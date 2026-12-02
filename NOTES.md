@@ -93,9 +93,8 @@ then `rc-launcher --version usa|eu`, level 5 demo (RC_BOOT_LEVEL and PS2X_PAD_LI
 screenshots correct, intro movie through the static FFmpeg, `quit` ends game and launcher (exit 0). Note: the launcher
 is a windowed program, so PowerShell's `&` does not wait for it; use `Start-Process -Wait` in scripts (two set-ups run
 at once overwrite each other's launcher.ini).
-Seen on the way: a hitch of 22-28 ms about every 6 s in races (PS2X_PRESENT_LOG longest gap). Not seen again in
-later runs (no present gap over 18 ms in races, same builds), so probably something else running on the PC then; 60-70
-ms gaps on level loads remain (the game's own fields stop, ~50 ms at field ~1818 of the RC_BOOT_LEVEL=5 run).
+Seen on the way, not explained: a hitch of 22-28 ms about every 6 s in races (PS2X_PRESENT_LOG longest gap). Not seen
+again in later runs; the cause was never found. 60-70 ms gaps on level loads remain (the game's own fields stop).
 
 ## Frame pacing (presenting in step with the game)
 
@@ -110,14 +109,23 @@ in the field the picture was grabbed): USA level 5, 60 fps, V-Sync off, 163 repe
 Now (ps2_runtime.cpp, lockToFields): unless variable refresh is on, the loop waits until a set part of the way into
 the current field (PS2X_PRESENT_PHASE, default 0.5; `off` restores the fixed-rate cap) and presents once per field.
 EeScheduler::fieldStartNanoseconds() gives the field's scheduled start (the steady grid, not when the game thread got
-to it). Sleep to 2 ms before, then yield. Results on this PC (Ryzen 7 3700X, RTX 2070 Super, 120 Hz screen), repeated
-pictures in the race:
-- 60 fps, V-Sync off: 163 -> 0 (USA level 5, and the playtest2 replay: 0 over fields 3400-5800); Europe the same.
-- 60 fps, V-Sync on: 0.
-- 120 fps, V-Sync on (the user's settings): 388 -> 171 in 26 s. The rest are fields the game finishes late at 120 (no
-  phase fixes those; the field grid itself jitters, ~119 fields/s). 0.85 instead of 0.5 was worse at 144 (396 vs 269).
-- 144 fps, V-Sync off: 422 -> 269, likewise limited by the game's own frame times.
-Europe's 50 Hz menus and movies now present 50 a second (before: 60, so one picture in five shown twice).
+to it). Sleep to 2 ms before, then yield.
+
+**Re-measured 2026-12-03** (this replaces the first results, which were windowed at 1x-2x with PS2X_FRAME_HASH=1 and
+compared different stretches; "163 -> 0" and "60 fps V-Sync before: 0" were not like-for-like, and the V-Sync 60 "before"
+and Europe "before" were never measured). All on the RC_BOOT_LEVEL=5 demo, not a driven race; Ryzen 7 3700X, RTX 2070
+Super, 120 Hz. Fullscreen, 4x, V-Sync on, the user's settings; seconds 14-28 and 33-43 of each run:
+- 120 fps, read-back (what v0.2.0 ships): about 45-58 presents/s, 17-24 ms a present spent preparing the picture, lock on
+  or off alike (differences between runs are as large). At 1x 108/s and at 2x 106/s: the cost comes with the resolution.
+- 120 fps, PS2X_GS_DIRECT_PRESENT=1 (shared GPU textures, off by default on Windows, on by default on Linux): 119.5/s,
+  0.6 ms. Three runs each, pictures by source_sequence: lock off 4.5-6.9% repeated, 1.8-2.8% skipped, interval sd 0.08 ms;
+  lock on 4.8-5.5% repeated, 2.8-4.6% skipped, sd 0.9-2.0 ms. The lock does not help there and spaces presents worse.
+- 60 fps, V-Sync on: direct, lock on or off: no repeats or skips. Read-back: 41 repeated pictures without the lock, 12 with.
+- The shot at field 2400 with direct presentation looks right (orientation, colours, full frame).
+Windowed, V-Sync off, 60 fps, read-back, the lock does remove most repeats (p-off/p-lock 149 -> 14 in a run, the 14 at a
+level load). Earlier windowed 120 and 144 runs: fewer repeated pictures (388 -> 171, 422 -> 269) but more irregular field
+steps (394 -> 717, 287 -> 725); the field number is read after the swap, so the second figure may be partly an artefact.
+Proposed: direct presentation on by default on Windows, the lock only with V-Sync off. Not tried: direct with V-Sync off.
 
 ## Where to pick up (2026-11-26): v0.2.0 (Windows) published; Windows only from here
 - Done: GitHub release v0.2.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.2.0):
