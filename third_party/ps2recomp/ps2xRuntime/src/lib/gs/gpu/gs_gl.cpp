@@ -349,10 +349,12 @@ namespace
 
 namespace GSSharedPresent
 {
+    // The window's context, for pictures presented from shared GPU textures. On by default; PS2X_GS_DIRECT_PRESENT=0
+    // reads every frame back to RAM (as does a driver that cannot share the contexts): at 4x that is most of a frame.
     void CaptureHostContext()
     {
         const char *value = std::getenv("PS2X_GS_DIRECT_PRESENT");
-        if (!value || *value != '1')
+        if (value && *value == '0')
             return;
         const HDC dc = wglGetCurrentDC();
         const HGLRC context = wglGetCurrentContext();

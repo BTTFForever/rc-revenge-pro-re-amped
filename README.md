@@ -99,7 +99,7 @@ For one run, an environment variable overrides the file: `RC_ASPECT=16:9`, `RC_H
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
 `PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).
 `PS2X_PRESENT_LOG=<file>` writes the window's presentation once a second (presents and game fields per second, mean
-and longest gap, swap interval, VRR, monitor rate). Without variable refresh the window presents once per game field,
+and longest gap, swap interval, VRR, monitor rate). With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)
@@ -116,7 +116,7 @@ four languages.
 `PS2X_RUMBLE_LOG=1` logs the game's motor values and what the virtual gamepads receive. Switches for comparing or bypassing the other enhancements
 (all on by default): `RC_FE_INTERP=0` (menus at the video rate), `RC_FRAME_TICK=0` (races above the video rate step
 their per-frame logic every picture, as before; `RC_TICK_LOG=1` logs passes, logic ticks and the rates of what they
-step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM),
+step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM; much slower at high internal resolutions),
 `PS2X_GS_HW_TRACK_MULTITEX=0` and `..._DIRECT=0` (fewer draws), `PS2X_GS_HW_MULTIPASS=0`. `RC_BOOT_LEVEL=<n>` starts
 the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
 over a lap. `PERF_INVESTIGATION.md` records each change, how it was checked and what it gained.

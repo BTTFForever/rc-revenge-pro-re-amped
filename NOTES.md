@@ -125,7 +125,13 @@ Super, 120 Hz. Fullscreen, 4x, V-Sync on, the user's settings; seconds 14-28 and
 Windowed, V-Sync off, 60 fps, read-back, the lock does remove most repeats (p-off/p-lock 149 -> 14 in a run, the 14 at a
 level load). Earlier windowed 120 and 144 runs: fewer repeated pictures (388 -> 171, 422 -> 269) but more irregular field
 steps (394 -> 717, 287 -> 725); the field number is read after the swap, so the second figure may be partly an artefact.
-Proposed: direct presentation on by default on Windows, the lock only with V-Sync off. Not tried: direct with V-Sync off.
+Done (2026-12-03, user's choice): direct presentation on by default on Windows too (gs_gl.cpp; PS2X_GS_DIRECT_PRESENT=0
+reads back as before, and a driver that cannot share the contexts falls back to it, logged), and the lock only with
+V-Sync off (swap interval 0). Checked after the change, demo level 5, seconds 14-40, pictures by source_sequence:
+USA fullscreen 4x V-Sync 120: 119.7/s, 6.7% repeated, 2.0% skipped, sd 0.08 ms; Europe the same: 118.0/s, 5.9% / 2.1%
+(one 375 ms gap at a level load); USA windowed V-Sync off 60: 60.0/s, 0.6% / 0.1%; V-Sync off 120: 119.4/s, 2.6% / 1.2%;
+the intro movies present normally (shot right); read-back for comparison: 39.2/s, 62% skipped. Not checked: switching
+fullscreen with F11 (cannot be driven from PS2X_PAD_LIVE), other GPUs or drivers, the read-back fallback being chosen.
 
 ## Where to pick up (2026-11-26): v0.2.0 (Windows) published; Windows only from here
 - Done: GitHub release v0.2.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.2.0):

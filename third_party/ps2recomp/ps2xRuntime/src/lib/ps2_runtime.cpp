@@ -3073,7 +3073,7 @@ void PS2Runtime::run()
             // it (PS2X_PRESENT_PHASE, default 0.5; "off": the fixed-rate cap as before). A window paced by its own
             // clock drifts against the game's (59.94 against 60, and both timers' jitter), and whenever the two line
             // up it shows one picture twice and skips the next, in bursts of a second or more every few seconds.
-            const bool lockToFields = !vrr && presentPhase >= 0.0;
+            const bool lockToFields = !vrr && swapInterval == 0 && presentPhase >= 0.0;
             const int cap = vrr || lockToFields ? 0 : ps2_host_display::hostTargetFps;
             if (cap != appliedCap)
             {
