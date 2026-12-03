@@ -223,6 +223,10 @@ system), sets `play.sh`'s defaults for any variable not already set, and reports
 On Windows: `rc-launcher.exe` beside `rc_revenge_pro_usa.exe` / `rc_revenge_pro_eu.exe`; the settings in
 `%APPDATA%\rc-revenge-pro\launcher.ini`, everything else in `%LOCALAPPDATA%\rc-revenge-pro\<usa|eu>\` (`game\` with the
 executable and the memory cards as plain folders, `logs\`, `shaders\`); an `.iso` is read where it is (no link).
+The window and taskbar icon is the game save's memory card icon (the van the PS2's memory card browser shows), drawn by
+the game from the player's disc once the front end has loaded and kept as `icon.ico` in that folder (nothing from the
+game ships); from the next start the window has it at once, and the launcher adds a Start menu shortcut
+(`RC Revenge Pro Re-Amped`) with it. The `.exe` files keep a plain icon.
 A disc image as the only argument (`rc-launcher.exe "<image>"`, as a launcher such as Quiver may pass the player's game copy) plays it, setting it up first if it is not the one set up already. On Windows a game executable started with no arguments (`rc_revenge_pro_usa.exe`) hands over to `rc-launcher.exe` beside it.
 Options: `--choose-disc` (another image or release), `--version usa|eu`, `--disc <image> [--setup-only]` (no dialogs,
 for scripts). `RC_GAME_BINARY=<path>` starts another game binary.

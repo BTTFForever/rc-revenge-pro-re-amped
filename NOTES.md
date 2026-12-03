@@ -96,6 +96,32 @@ at once overwrite each other's launcher.ini).
 Seen on the way, not explained: a hitch of 22-28 ms about every 6 s in races (PS2X_PRESENT_LOG longest gap). Not seen
 again in later runs; the cause was never found. 60-70 ms gaps on level loads remain (the game's own fields stop).
 
+## Window icon from the memory card icon (2026-12-03)
+
+The PS2 memory card browser shows a game save as a 3D model: for RC Revenge Pro the black van with red flames (the
+track saves show a piece of track with a chequered flag). The front end hands the load/save code its icons
+(`LoadSaveSetupClass`, from FrontEndSetupMenus): pointers at `loadSaveVarG + 0x100..0x10c`, sizes `iconSize1G[0..2]`
+(the game save, as the three icon.sys slots: the same van, the other two in livelier poses) and `iconSize2G` (the
+track save). `rc::saveIcon::capture()` (decomp/rc_save_icon.cpp), called right after, decodes the first
+(decomp/rc_save_icon_draw.h: the .ico format, a small textured z-buffered rasterizer, PNG and ICO writers), draws shape
+0 from the front three-quarters (yaw 30, pitch 15) at 16, 24, 32, 48, 64 and 256 pixels and writes `icon.ico` into the
+working folder when it changed. platform/win_icon.cpp posts WM_SETICON to the game's window (posted: the window's
+thread may be waiting on the game's), at start from an existing `icon.ico` and again after the capture. The launcher
+writes `%APPDATA%\Microsoft\Windows\Start Menu\Programs\RC Revenge Pro Re-Amped.lnk` (to itself, icon
+`<data folder>\icon.ico`) before and after the game runs, when the icon exists and the shortcut points elsewhere.
+No game art is in the repo or the release (`icon.ico` is in .gitignore).
+
+The .ico format, as decoded: header (0x00010000, shape count, texture type (bit 3: compressed), 1.0f, vertex count);
+per vertex shape count x int16 xyzw (4096 = 1), a normal (4 x int16), u, v (int16, 4096 = 1), rgba; then the
+animation: 5 words (id, frame length, speed, offset, frame count), per frame a shape and a key count and key count x
+(time, weight) floats; then the texture: a u32 size and RLE u16 words (bit 15 set: 0x8000 - (code ^ 0x8000) literal
+words; else the next word repeated `code` times), 128 x 128, 5:5:5 colour.
+
+Checked (2026-12-03): USA (tools/play.ps1) and Europe (the release launcher, empty data folder): `icon.ico` written
+1.5 s after start with RC_SKIP_INTRO=1, WM_GETICON returns the van at 32 and 16 px; a second start with the file has the
+icon 0.5 s after the window opens (before the intro); the launcher's shortcut points at itself with the icon. Not
+checked: what Explorer shows for the shortcut, and DPI scales above 100%.
+
 ## Frame pacing (presenting in step with the game)
 
 What the stutter really was: the window loop presented at its own fixed rate (raylib's SetTargetFPS, or the screen's

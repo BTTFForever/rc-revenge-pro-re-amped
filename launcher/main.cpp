@@ -14,6 +14,7 @@
 // Windows: %APPDATA%\rc-revenge-pro\launcher.ini and %LOCALAPPDATA%\rc-revenge-pro\<usa|eu>\ (game\ with the
 // executable and the memory cards mc0, mc1 as real folders; logs\; shaders\). No links (they need privileges there): an
 // .iso is read where it is, through RC_DISC_IMAGE; a .bin is converted once into that folder.
+// A Start menu shortcut "RC Revenge Pro Re-Amped" once the game has drawn its icon.ico there.
 // Environment: RC_GAME_BINARY (the game binary to start), RC_GPU=default (no PRIME offload), and every variable the game
 // reads (the defaults below are set only where the environment has none).
 
@@ -42,6 +43,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h> // IShellLinkW: the Start menu shortcut
 #else
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -476,6 +478,55 @@ bool chooseGpu()
 }
 
 #ifdef _WIN32
+// A Start menu shortcut to this launcher with the release's icon.ico: the memory card van the game draws from the
+// player's disc on its first run (decomp/rc_save_icon.h), so there is none until then. Rewritten only when it points
+// elsewhere (the launcher moved, or the other release is played).
+void startMenuShortcut(const Release &r)
+{
+    const fs::path icon = dataDir(r) / "icon.ico";
+    std::error_code ec;
+    if (!fs::is_regular_file(icon, ec))
+        return;
+    const fs::path link = knownDir(L"APPDATA") / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "RC Revenge Pro Re-Amped.lnk";
+    wchar_t self[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+    if (n == 0 || n >= 32768)
+        return;
+    const std::wstring target(self, n);
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW *shell = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void **>(&shell))))
+    {
+        IPersistFile *file = nullptr;
+        if (SUCCEEDED(shell->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&file))))
+        {
+            bool same = false;
+            if (fs::exists(link, ec) && SUCCEEDED(file->Load(link.c_str(), STGM_READ)))
+            {
+                wchar_t path[MAX_PATH] = {}, iconPath[MAX_PATH] = {};
+                int index = 0;
+                same = SUCCEEDED(shell->GetPath(path, MAX_PATH, nullptr, SLGP_RAWPATH)) && _wcsicmp(path, target.c_str()) == 0 &&
+                       SUCCEEDED(shell->GetIconLocation(iconPath, MAX_PATH, &index)) && _wcsicmp(iconPath, icon.c_str()) == 0;
+            }
+            if (!same)
+            {
+                shell->SetPath(target.c_str());
+                shell->SetArguments(L"");
+                shell->SetWorkingDirectory(fs::path(target).parent_path().c_str());
+                shell->SetIconLocation(icon.c_str(), 0);
+                shell->SetDescription(L"Play RC Revenge Pro: Re-Amped");
+                fs::create_directories(link.parent_path(), ec);
+                if (SUCCEEDED(file->Save(link.c_str(), TRUE)))
+                    log("Start menu shortcut: " + utf8(link));
+            }
+            file->Release();
+        }
+        shell->Release();
+    }
+    if (SUCCEEDED(com))
+        CoUninitialize();
+}
+
 // Starts the game with its output in the log file and the release's folder as its working folder, and waits for it. A
 // job object ties the game to the launcher: closing the launcher closes the game.
 int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
@@ -565,7 +616,10 @@ int play(const Release &r)
         g_sdl = false;
     }
 #ifdef _WIN32
-    return runGame(r, *binary, logFile);
+    startMenuShortcut(r);
+    const int code = runGame(r, *binary, logFile);
+    startMenuShortcut(r); // the first run has just drawn the icon
+    return code;
 #else
     const pid_t child = fork();
     if (child == 0)

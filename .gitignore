@@ -30,3 +30,6 @@ __pycache__/
 *.rcfr
 # Release builds (tools/release/build.sh): contain compiled game code, never commit
 /dist/
+
+# The window icon the game draws from the player's disc (decomp/rc_save_icon.h): game art, never committed
+icon.ico

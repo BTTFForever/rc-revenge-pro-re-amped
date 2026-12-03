@@ -13,6 +13,7 @@
 #include "front_fuzz.h"
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
+#include "../rc_save_icon.h"
 
 #include <optional>
 
@@ -69,6 +70,7 @@ void FrontSetupClass()
 #endif
         activateFirstMenu();
     guest_call<void>(sym::LoadSaveSetupClass, pFELevelData->pLoadSaveData);
+    rc::saveIcon::capture(); // RC: the window's icon from the card icon now in place
     frame.reset(); // the original leaves its frame before this tail jump
     guest_call<void>(sym::FontSet, pFELevelData->pGamePropFont);
 }
