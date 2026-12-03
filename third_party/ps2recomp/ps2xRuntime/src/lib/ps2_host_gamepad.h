@@ -26,6 +26,8 @@ namespace ps2_host_gamepad
     int axisFromKey(const char *key);
     // The game's motors for a slot: the small one on or off, the large one 0-255.
     void setRumble(int slot, uint8_t small, uint8_t large);
+    // The game ports (a bit each) whose rumble this gamepad plays: its light bar shows theirs (runtime/ps2_padfx.h).
+    void setSlotPorts(int slot, uint8_t ports);
 
     // Test aid (PS2X_SDL_VIRTUAL_PADS=<n>): n virtual SDL gamepads, pressed through PS2X_PAD_LIVE lines
     // "pad<n> <button or +/-axis> <hold ms> <gap ms>"; "pad<n> unplug" / "pad<n> plug" disconnect and reconnect it.

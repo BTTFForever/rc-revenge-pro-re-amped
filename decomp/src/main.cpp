@@ -12,6 +12,7 @@
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
 #include "../rc_split.h"
+#include "../rc_padfx.h"
 #include <cstdlib>
 #include "../rc_cars.h"
 
@@ -626,6 +627,7 @@ void MainGameProcess()
             guest_call(kRevSfxPauseFade, 0);
             call(kSfxDoSfx);
             call(kRCMusicFadeControl);
+            padfx::frame(padfx::Where::Race); // enhancement: the controllers' light bars (rc_padfx.h)
         }
         if (splitScreen() != 0)
             SetFrameWindow(2, static_cast<tTime>(gameTime()));

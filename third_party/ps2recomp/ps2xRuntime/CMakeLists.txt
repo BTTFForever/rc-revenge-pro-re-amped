@@ -409,6 +409,7 @@ add_library(ps2_runtime STATIC
     src/lib/ps2_host_input.cpp
     src/lib/static_mutex.cpp
     src/lib/ps2_host_gamepad.cpp
+    src/lib/ps2_host_padfx.cpp
     src/lib/ps2_rom_device.cpp
     src/lib/ps2_vfs.cpp
     src/lib/ps2_cd_image.cpp

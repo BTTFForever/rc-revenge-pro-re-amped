@@ -4,12 +4,14 @@
 // Front end: Game Options > Screen Adjust (the PS2's picture position, not needed on a PC) becomes Display (the
 // screen settings: aspect ratio, HUD and menus, screen mode, resolution, frame rate, smooth motion, V-Sync,
 // variable refresh, HUD scale, menu scale, button prompts, split screen); the game's own Controller configuration page (Game
-// Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...". The developers' hidden "Debug
-// Menus" item is shown.
+// Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
+// (Rumble effects, Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
+// developers' hidden "Debug Menus" item is shown.
 //
 // Pause menu (a race's, and a cup's, which shares its items): the race's own items (Resume, Restart, Quit / Quit
 // Championship, Show Track Directions), then "Game Options", which mirrors the front end's: Audio Setup (the pause
-// menu's own volume bars), Display, Controls (the vibration settings and the PC controls pages) and Debug Menus. Not
+// menu's own volume bars), Display, Controls (the vibration settings, the PC controls pages and the controller
+// effects' rows) and Debug Menus. Not
 // there: Game Setup (laps, weapons, number of cars: set before a race), Sound Mode (applied by the front end only),
 // the controller layouts ("Define Player n Controls": front-end pages), Load/Save Game, Load Track, Credits.
 //
@@ -56,6 +58,7 @@ namespace B = ps2_input_bindings;
 constexpr uint32_t kHeaderBytes = 0x80, kItemBytes = 0x18, kVarBytes = 0x1c;
 constexpr uint32_t kDebugMenusTag = 0x10000208u;
 constexpr uint32_t kTextBytes = 96, kDeviceChoicesBytes = 768;
+constexpr int kPadFirst = 4; // the Controls page's first controller effect row (after two vibration items, two links)
 
 // ---- Display ----
 struct Choice
@@ -118,12 +121,49 @@ void apply(settings::Settings &s, int i, int v)
     }
 }
 
+// ---- Controller effects (Controls pages) ----
+// Strengths in steps of 25 shown as words: the menu font is not known to have a percent sign.
+constexpr Choice kPadChoices[] = {
+    {"Rumble effects: %s", "Off*Low*Medium*High*Full", 5},
+    {"Menu haptics: %s", "Off*On", 2},
+    {"Light bar: %s", "Off*On", 2},
+    {"Trigger effects: %s", "Off*On", 2},
+    {"Controller speaker: %s", "Off*Low*Medium*High*Full", 5},
+};
+constexpr int kPadCount = static_cast<int>(sizeof(kPadChoices) / sizeof(kPadChoices[0]));
+
+int padValue(const settings::Settings &s, int i)
+{
+    switch (i)
+    {
+    case 0: return s.rumble / 25;
+    case 1: return s.menuHaptics ? 1 : 0;
+    case 2: return s.lightBar ? 1 : 0;
+    case 3: return s.triggerEffects ? 1 : 0;
+    case 4: return s.speaker / 25;
+    default: return 0;
+    }
+}
+
+void padApply(settings::Settings &s, int i, int v)
+{
+    switch (i)
+    {
+    case 0: s.rumble = v * 25; break;
+    case 1: s.menuHaptics = v != 0; break;
+    case 2: s.lightBar = v != 0; break;
+    case 3: s.triggerEffects = v != 0; break;
+    case 4: s.speaker = v * 25; break;
+    default: break;
+    }
+}
+
 // ---- Pages ----
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
-enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved };
+enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
 // The controls of the two control pages, in the order shown.
@@ -138,7 +178,7 @@ struct Item
     int count = 2;
     int link = -1; // link item: the page it opens
     Role role = RoleSetting;
-    int player = 0, control = 0; // a moved item: control is its Moved
+    int player = 0, control = 0; // a moved item: control is its Moved; a controller effect's: its kPadChoices index
 };
 struct PageDef
 {
@@ -364,6 +404,14 @@ void refreshControlTexts()
     }
 }
 
+// The controller effects' rows show the settings.
+void showPadValues(const settings::Settings &now)
+{
+    PageDef &c = g.defs[PageControls];
+    for (int k = 0; k < kPadCount; ++k)
+        feedback(c, kPadFirst + k) = c.last[static_cast<size_t>(kPadFirst + k)] = padValue(now, k);
+}
+
 bool makeDefs()
 {
     g.displayText = textGroup4({"Display", "Affichage", "Anzeige", "Pantalla"}, 16);
@@ -391,6 +439,10 @@ bool makeDefs()
     c.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedVibration2});
     c.items.push_back({textGroup("Player 1 PC Controls..."), 0, 0, PagePlayer1});
     c.items.push_back({textGroup("Player 2 PC Controls..."), 0, 0, PagePlayer2});
+    // The controller effects, after the links (items kPadFirst on; the front end chains them into its own page too).
+    for (int k = 0; k < kPadCount; ++k)
+        c.items.push_back({textGroup(kPadChoices[k].text), textGroup(kPadChoices[k].choices), kPadChoices[k].count, -1,
+                           RolePadFx, 0, k});
     for (int player = 0; player < 2; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -424,6 +476,7 @@ bool makeDefs()
     const settings::Settings now = settings::get();
     for (int i = 0; i < kEnhanceCount; ++i)
         feedback(e, i) = e.last[i] = value(now, i);
+    showPadValues(now);
     g.made = true;
     refreshControlTexts();
     return true;
@@ -771,6 +824,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         PageDef &e = g.defs[PageDisplay];
         for (int i = 0; i < kEnhanceCount; ++i)
             feedback(e, i) = e.last[i] = value(now, i);
+        showPadValues(now);
         refreshControlTexts();
     }
     // The front end's Game Options: its first item (Game Setup) links to the "Game options" page, the model. The pause
@@ -819,11 +873,16 @@ void install(ptr32<sUIgroup> pUIGroup)
             for (int i = 0; i < 2; ++i)
                 makeLink(g.frontPlayerLinks[i], linkItem, g.defs[PageControls].items[static_cast<size_t>(2 + i)].text, set[PagePlayer1 + i].header);
             ptr32<sMenuItemStd>(g.frontPlayerLinks[0])->pNext = ptr32<sMenuItemStd>(g.frontPlayerLinks[1]);
+            // Then the controller effects' rows: our Controls page's items (filled above in this menu system's look,
+            // and already chained one to the next to the end).
+            const Instance &rows = set[PageControls];
+            ptr32<sMenuItemStd>(g.frontPlayerLinks[1])->pNext = ptr32<sMenuItemStd>(rows.items[kPadFirst]);
+            const uint32_t tail = rows.items[static_cast<size_t>(kPadFirst + kPadCount - 1)];
             const ptr32<sMenuItemStd> last = lastItem(config);
-            if (last && last.address != g.frontPlayerLinks[1])
+            if (last && last.address != tail)
             {
                 last->pNext = ptr32<sMenuItemStd>(g.frontPlayerLinks[0]);
-                config->menuItems = static_cast<uint8>(config->menuItems + 2);
+                config->menuItems = static_cast<uint8>(config->menuItems + 2 + kPadCount);
             }
         }
         // Screen Adjust (moving the PS2's picture) becomes Display.
@@ -903,6 +962,17 @@ void poll()
             continue;
         e.last[i] = v;
         apply(s, i, v);
+        changed = true;
+    }
+    // The controller effects (Controls pages): read live by rc_padfx.cpp.
+    PageDef &c = g.defs[PageControls];
+    for (int k = 0; k < kPadCount; ++k)
+    {
+        const int i = kPadFirst + k, v = feedback(c, i);
+        if (v == c.last[static_cast<size_t>(i)] || v < 0 || v >= kPadChoices[k].count)
+            continue;
+        c.last[static_cast<size_t>(i)] = v;
+        padApply(s, k, v);
         changed = true;
     }
     if (changed)

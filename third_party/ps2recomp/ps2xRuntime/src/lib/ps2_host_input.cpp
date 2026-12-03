@@ -1078,10 +1078,12 @@ namespace ps2_host_input
             return state;
         }
 
-        // The game's motors to the gamepad each port reads (the one it used last); other gamepads still.
+        // The game's motors to the gamepad each port reads (the one it used last); other gamepads still. The light bar's
+        // colours (runtime/ps2_padfx.h) go the same way.
         void runRumble()
         {
             uint8_t small[ps2_host_gamepad::kSlots]{}, large[ps2_host_gamepad::kSlots]{};
+            uint8_t ports[ps2_host_gamepad::kSlots]{};
             std::array<B::Active, kPadPorts> active;
             {
                 std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);
@@ -1094,9 +1096,13 @@ namespace ps2_host_input
                     continue;
                 small[slot] = std::max(small[slot], g_motors[port][0].load(std::memory_order_relaxed));
                 large[slot] = std::max(large[slot], g_motors[port][1].load(std::memory_order_relaxed));
+                ports[slot] = static_cast<uint8_t>(ports[slot] | 1u << port);
             }
             for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
+            {
                 ps2_host_gamepad::setRumble(slot, small[slot], large[slot]);
+                ps2_host_gamepad::setSlotPorts(slot, ports[slot]); // the light bar follows the same mapping
+            }
         }
     }
 

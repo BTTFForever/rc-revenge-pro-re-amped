@@ -1,0 +1,169 @@
+# Controller enhancements (v0.3): design
+
+Light bar (DualShock 4 / DualSense), adaptive triggers (DualSense) and impulse triggers (Xbox), menu haptics and
+surface rumble, and the game's sound effects through the 2026 Steam Controller's haptic pads. Modelled on Motor Mash's
+(`C:\Users\Charlton\Desktop\Motor Mash`, commit add7177: `tools/mmcda/pad.h`, `rumble.h`, `steamhap.h`; same author),
+with RC's own event sources. Every feature can be switched off or turned down in the Controls menus and is saved in
+settings.ini. Decided by the user, 2026-12-03: all four features, menu rows plus settings.ini; the native renderer
+waits for 0.4/0.5.
+
+## 1. Shape
+
+Two halves, joined by a small API in the runtime:
+
+- **Game side** (`decomp/rc_padfx.cpp`, game thread): once a frame (from the main loop, after `ObjectSfxDoAll`) it
+  reads the game's state for each human player and turns it into requests; event hooks in the native code (a few
+  one-line calls) add one-off events. It knows nothing of SDL.
+  *As built (batch 1):* called from the race loop's logic block after `RCMusicFadeControl` (`main.cpp`, paused or
+  not, results screens included) and from `FrontEndProcess` after `enhance::poll()` (`front.cpp`). The race events
+  (pickup, hit, lap, finish, countdown, boost) are found by comparing each car's fields with the last frame's, so the
+  only event hook is `amenu::sfxSelect` (menu confirm).
+- **Host side** (`ps2xRuntime/src/lib/ps2_host_padfx.cpp`, window thread, beside `applyRumble()` at the end of
+  `ps2_host_gamepad::update()`): per game port, the light bar colour, the trigger effect, extra rumble pulses and menu
+  haptics are composed and sent to the slot that drives that port (the mapping `runRumble()` already uses). All SDL
+  calls stay on the window thread, as today.
+  *As built:* the per-port state and the composition are in `ps2_host_padfx.cpp`; the sending (`applyLight()`, after
+  `applyRumble()`) is in `ps2_host_gamepad.cpp`, beside the slots it writes to. `runRumble()` passes each slot the
+  ports it drives (`setSlotPorts`); a slot driving both ports shows the lower one's.
+- **API** (`runtime/ps2_padfx.h`): plain values written by the game thread, read by the window thread (atomics, and
+  one small mutex for the event queue):
+  `setLight(port, rgb, mode)`, `flash(port, rgb, ms)`, `strobe(port, rgb, ms)`, `setTriggers(port, effect)`,
+  `rumble(port, lo, hi, ms)` (Motor Mash's skip and shaping rules), `menuHaptic(kind)`, `speaker(...)` (section 6),
+  `setRacing(port, bool)`.
+- Player n is port n-1 (as the game's own vibration). Menu events go to the port whose pad pressed (`lastHitPadG`),
+  else port 0. *As built:* `lastHitPadG` is set only by the menus' style-2 input, so the active menu's pad mask
+  (`evenMoreFlags` 0x80 player 1, 0x08 player 2) is tried first; `lastHitPadG` after that.
+
+## 2. Light bar
+
+`SDL_SetGamepadLED`, sent when the colour changes (at most every 16 ms) and every 2 s as a keep-alive; does
+something only on DualSense / DualShock 4 (and is harmless elsewhere).
+
+| State | Colour |
+|---|---|
+| Race, base | the player's car colour (table, section 7), the alternative paint's when both players chose the same car |
+| Boost (`powerUpCounter` > 0: start boost, battery, sarge) | white pulse over the base, about 4 a second |
+| Pickup collected (spin ends, weapon given) | cyan flash, 300 ms |
+| Hit (`weaponAffect` 0 to non-zero, `skidOil` set) | red flash, 450 ms; heavy weapons (rocket, mega, shockwave, dump) red strobe, 1 s |
+| Lap completed | white flash, 600 ms; last lap twice |
+| Start lights | red, red, amber, green with the countdown (`hudVarG.iReadySteadyGo`) |
+| Race finished | gold (1st), silver (2nd), bronze (3rd), else the car colour, for 3 s |
+| Menus | the menus' highlight lime, `b0ff40` (the selected item measures `c7fd63` on screen; the menus' blue is the backdrop, too dark for a light bar), white flash 120 ms on confirm |
+| Car select | the colour of the car on the carousel (`mainVarG.p1Car` / `p2Car` follow the cursor) |
+| Paused | the base, dimmed to a third |
+| Setting off | the controller's own colour given back (SDL's player colour for its slot), then left alone |
+| Attract demo | player 1's controller follows the first car (the one the camera shows), as a race |
+
+Flashes hold for a third of their time and fade (Motor Mash's `led_mix`). On quit and when a pad is closed the light
+goes back to the controller's default.
+
+## 3. Triggers
+
+**DualSense:** `SDL_SendGamepadEffect` with SDL's 47-byte `DS5EffectsState_t` (byte 0 = 0x0C, right trigger effect
+at 10..20, left at 21..31; modes 0x05 off, 0x01 start/force resistance, 0x06 freq/strength/start vibration). Only
+triggers bound to Accelerate or Brake get an effect. **Xbox:** `SDL_RumbleGamepadTriggers` every 60 ms while racing,
+levels derived from the same effect (as Motor Mash), when the pad reports `SDL.joystick.cap.trigger_rumble`. That needs
+SDL's Windows.Gaming.Input joystick backend; RC enumerates Xbox pads through RawInput/XInput today, and Motor Mash
+turned those off to let WGI have them. **Risk:** that changes how every Xbox pad is opened; it is tried in its own
+batch and kept only if Xbox pads still work as before (otherwise impulse triggers are left out and said so).
+
+| Condition (first that applies) | Accelerate trigger |
+|---|---|
+| Not racing, paused, setting off | off |
+| Airborne (wheels 0 and 3 not touching; a boat: `sphere[3].liquidDepth < 0`) | off |
+| Boosting | vibration (freq 30, strength 90) |
+| Water (boat) | light vibration (freq 12, strength 40) |
+| Loose surfaces (sand / dirt / grass family, section 7) | resistance 80; deep ones 150 |
+| Slippery (grip 500 surfaces) | off |
+| Rumble strip (0x1e) | vibration (freq 20, strength 60) |
+| Road | resistance 10 |
+
+Brake trigger: resistance 30 on the road, 0 elsewhere. All triggers go off on pause, in menus, at the race's end, on
+quit and on close.
+
+## 4. Rumble: surfaces, landings, events
+
+Added on top of the game's own vibration (which stays exactly as the game sends it; the game's Vibration On/Off item
+switches both off). Combined in `applyRumble()`: per motor the larger of the game's level and the current extra pulse,
+times the strength setting; the extra pulses follow Motor Mash's rules (a weaker request than the running one is
+dropped, none accumulate; `hi *= 1.6` with a 75% floor for the DualSense's weak right motor).
+
+- Surfaces (speed at least a tenth of top speed): loose ground soft alternating ticks, deep ground a heavier drag,
+  rumble strip left to the game (it already vibrates there), slippery a faint hiss, water a slow swell. Tuned by feel.
+- Landing after at least 10 frames airborne: scaled by air time (Motor Mash's formula).
+- Boost: a kick at the start, then a light buzz.
+- Lap: a double tick; pickup collected: a light tap; hit: as the light bar's flash, by weapon.
+- The game already rumbles for weapons fired, crashes and the rumble strip: not doubled.
+
+**Menu haptics** (hooked in `amenu::sfxMove/sfxSelect/sfxBack` and `AMenuChangeMVAR`, which carry all front end and
+pause menu feedback): move / value changed a light tick (.12 / .30, 70 ms), confirm a tap (.35 / .35, 70 ms), back a
+lighter tap, car carousel turn a tick. Only to the pad that pressed.
+
+## 5. Settings and menus
+
+| settings.ini key | Range | Default | Row |
+|---|---|---|---|
+| `rumble` | 0-100 in 25s (0 = no extra rumble; the game's own vibration has its own item) | 100 | Rumble effects |
+| `menu_haptics` | 0 / 1 | 1 | Menu haptics |
+| `light_bar` | 0 / 1 | 1 | Light bar |
+| `trigger_effects` | 0 / 1 | 1 | Trigger effects |
+| `speaker` | 0-100 in 25s | 100 | Controller speaker |
+
+Rows on the pause menu's Controls page (`PageControls`) and appended to the front end's Controller configuration page
+beside the "Player n PC Controls" links, through `rc_enhance_menu.cpp`'s `kChoices` mechanism (with `poll()` extended
+to that page). Changing Rumble effects plays a short test rumble; Controller speaker a short sound.
+*As built (batch 1):* the two strength rows show words, Off / Low / Medium / High / Full (0 / 25 / 50 / 75 / 100),
+since the menu font may have no "%". Each key has an environment override for one run: `RC_RUMBLE`,
+`RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS`, `RC_SPEAKER`. Only Light bar does anything yet; the test
+rumble and sound come with their batches.
+
+## 6. Steam Controller speaker
+
+**Device:** the 2026 Steam Controller (28de:1302 wired, 1304 the puck; Bluetooth 1303 and the second puck 1305 to be
+tried). SDL 3.4.20 cannot send its haptic reports, so as Motor Mash: open its vendor HID interface (usage page 0xFF00+,
+`CreateFile` shared with SDL), mode report 0x86 (off then on, 200 ms apart; 8-bit mu-law at 8 kHz on the puck, 16-bit
+on USB), audio report 0x88 (31 mu-law or 15 16-bit samples a pad, both pads the same), paced by the performance
+counter on its own thread; back to mode off after 4 s of silence and on quit. `steamhap.h` ports almost as is
+(MinGW: `-lsetupapi -lhid`).
+
+**Sounds:** the game's own samples. When `BBTransferSRAM` uploads a bank (native code), the ADPCM bytes are still in
+EE memory: copy them to a host cache keyed by SPU address. `sfxVarG.effectList[id]` gives each effect's address, size,
+loop and rate (`dwMulti * 44100 / 4096`). Decoded to PCM on first use (the SPU2 emulator's `decodeBlock`, copied), kept,
+resampled to 8 kHz with the play's pitch (`pitch * dwMulti >> 8`).
+
+**Which sounds:** hooked in native `SfxPlay`: a play whose flags mark player n's car (`(flags & ~1) == 4`: crashes,
+weapon fire, pickups, collisions) goes to player n's controller; the menu sounds (0x43-0x46) to the pad that pressed;
+the start countdown and finish sounds to both. The engine: player n's engine loop (`pSounds->engine[0]`), its pitch
+followed every frame, at a low volume under the one-shots (a loop kept alive while the game keeps it, as Motor Mash's
+`sc_keep`). Four voices, mixed and clipped.
+
+The Steam Controller still gets the ordinary rumble (SDL drives its pads for that); while the speaker plays, rumble
+pulses on that controller are sent as haptic pulses (0x81) instead, so the two do not fight. To be checked by hand.
+
+## 7. Tables made for RC (data, no game art)
+
+- **Car colours:** 19 car types plus the alternative paint, as RGB. Made once from in-process screenshots of the car
+  select carousel (each car's dominant body colour), then reviewed by the user as a sheet of swatches beside the cars.
+- **Surfaces:** the material ids grouped by sound and grip (object2.cpp's rolling-sound choice and `mtlG`'s grip):
+  road; loose (sample 0x22 / 0x24 groups); deep (0x23 / 0x25); slippery (grip 500); water; rumble strip. Named by
+  listening to the samples and logging the material under the wheels on each level (`RC_PADFX_LOG=1`).
+
+## 8. Batches (Opus), each with its check
+
+1. **API, light bar, settings rows.** `ps2_padfx.h`, the host composer for the LED, `rc_padfx.cpp` (race / menu /
+   pause / car select / countdown / finish / boost / pickup / hit / lap), the five settings and rows, the car colour
+   table. *Check:* `RC_PADFX_LOG=1` logs every colour sent; SDL virtual DualSense (`PS2X_SDL_VIRTUAL_PAD_TYPE`) records
+   the LED calls through a demo race and a scripted menu walk; settings round-trip; the user's hand test.
+   *Built 2026-12-03* (NOTES.md "Controller enhancements, batch 1"); where it differs from the above, marked "As built".
+   The car colour table was measured with `RC_UNLOCK_ALL=1` (`decomp/rc_unlock.cpp`, a test aid: the game's own
+   all-cars and all-tracks cheats). Virtual pad type `ps5` added for the check.
+2. **Rumble and menu haptics.** Event and surface pulses, landing, merging with the game's vibration, menu hooks.
+   *Check:* `PS2X_RUMBLE_LOG` through a driven race (autopilot) and a menu walk; the surface log per level.
+3. **Triggers.** DualSense effect reports, then the WGI trial for Xbox impulse triggers. *Check:* the virtual
+   DualSense receives the effect bytes; Xbox: the user's pad, before and after the hint change.
+4. **Steam Controller speaker.** HID path, bank capture, decoder, mixer, hooks. *Check:* decoded effects written to
+   WAV and listened to; the HID writes logged; the user's controller.
+5. **Docs, release notes.** README's controls section, NOTES, release notes for v0.3.
+
+Nothing here touches the renderer, the oracle's functions' results (the hooks only read game state; `SfxPlay`'s and
+`BBTransferSRAM`'s behaviour is unchanged) or the recordings.

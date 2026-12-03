@@ -3,6 +3,7 @@
 #pragma once
 
 #include "rc_decomp.h"
+#include "rc_padfx.h"
 
 #include <cstring>
 
@@ -262,7 +263,7 @@ void guestSprintf(ptr32<char> dest, ptr32<char> format, A argument) { guest_call
 // SfxPlay from it, and the offline test a logging stand-in.
 inline void playSfx(int32_t sample, int32_t pitch) { guest_call<int32_t>(sym::SfxPlay, sample, 0x80, 0xf, 0xf, pitch, 0, 0); }
 inline void sfxMove() { playSfx(0x44, 0xf6); }
-inline void sfxSelect() { playSfx(0x45, 0x100); }
+inline void sfxSelect() { playSfx(0x45, 0x100); padfx::menuSelect(); } // enhancement: light bar flash (rc_padfx.h)
 inline void sfxBack() { playSfx(0x43, 0x100); }
 
 // AMenuSelectMenuItem's body, which the original also has inline in AMenuProcess and AMenuProcessAreaMenu: a link to

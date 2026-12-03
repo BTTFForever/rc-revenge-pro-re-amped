@@ -14,6 +14,8 @@
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
 #include "../rc_save_icon.h"
+#include "../rc_padfx.h"
+#include "../rc_unlock.h"
 
 #include <optional>
 
@@ -312,6 +314,7 @@ void FrontEndProcess()
     m.frameCount = 0;
     m.lastFrameTime = guest_call<int32_t>(sym::TimerGet, timer);
     guest_call<void>(sym::LoadingCallbackTerm);
+    unlock::frontEntry(); // test aid RC_UNLOCK_ALL (rc_unlock.h)
     bool doCredits = false;
     // Enhancement (FRONTEND_INTERP_DESIGN.md, rc_front_interp.h): with Smooth motion on and the frame rate above the
     // video rate, the vblank runs at that rate here too; the logic below runs on video-rate ticks, the passes between
@@ -349,6 +352,7 @@ void FrontEndProcess()
         m.time = time;
         guest_call<void>(sym::TaskProcess, time);
         enhance::poll(); // enhanced recomp: the settings pages (Game Options > Display, PC controls)
+        padfx::frame(padfx::Where::Front); // enhancement: the controllers' light bars (rc_padfx.h)
         guest_call<void>(sym::AnimUpdateAnims);
         guest_call<void>(sym::GfxTex_Update);
         if (const ptr32<sAMenuHeader> pMenu = menuSystem().pActiveMenu; pMenu && (pMenu->evenMoreFlags & 2u) != 0)

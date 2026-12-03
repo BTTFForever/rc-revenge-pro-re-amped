@@ -1768,6 +1768,53 @@ games and lib/ beside it; desktop entry; icon from `tools/release/icon.svg`, ori
 ~/tools/appimagetool): 23 MB. The AppImage itself (through FUSE) ran USA and Europe to a race, and a first run from
 empty folders (`--disc` with the USA .cue) set up and played. Name: `git describe`, so tag the release (v0.1.0) first.
 
+### Controller enhancements, batch 1 (2026-12-03)
+CONTROLLER_FX_DESIGN.md section 8 item 1: the API, the light bar and the five settings rows (README "Controller
+effects"). Runtime: `runtime/ps2_padfx.h` (game thread: `setLightEnabled`, `setLight` with dim / pulse modes,
+`clearLight`, `flash`, `strobe`; the later batches' calls only as comments), `ps2_host_padfx.cpp` (per-port state
+under one mutex and the composition: base, dimmed to a third, white pulse, flash held a third of its time then faded, strobe 70 ms),
+`ps2_host_gamepad.cpp` `applyLight()` after `applyRumble()` (window thread: the lowest port a slot drives, from
+`runRumble()`'s mapping through `setSlotPorts`; `SDL_SetGamepadLED` only when the pad reports
+`SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN`; on a change at most every 16 ms, else every 2 s; the controller's own colour,
+SDL's player colour for the slot, given back once when no port is set, the setting is off, on close and on shutdown).
+Game: `decomp/rc_padfx.cpp`, all polled from the car and HUD fields (pickup: `pickupSpinning` back to 0; hit:
+`weaponAffect` 0 to a weapon, or `skidOil`; lap: `carAI.iLapsCompleted`; start lights: `hudVarG.iReadySteadyGo`;
+finish: laps reaching `iNumberOfLaps`, `iRacePos`; boost: `powerUpCounter`; paused: `mainVarG.pauseMenu`; car select:
+the active menu's `moreFlags & 0x20`, its `pSelection` telling player 1's page from player 2's, `p1Car` / `p2Car`).
+Call sites, one line each: `main.cpp` race loop after `RCMusicFadeControl` (paused or not), `front.cpp`
+`FrontEndProcess` after `enhance::poll()`, `amenu.h` `sfxSelect()` (confirm flash; the port from the active menu's
+pad mask `evenMoreFlags & 0x88`, as `lastHitPadG` is set only by style-2 input: player 2's confirm on player 2's car
+page otherwise lit player 1's pad). The attract demo (no humans) lights player 1's pad with the first car.
+Settings: `rumble`, `speaker` (0-100 in 25s, rows Off/Low/Medium/High/Full: the font may have no "%"),
+`menu_haptics`, `light_bar`, `trigger_effects`; `RC_*` overrides; rows on the pause Controls page (after the player
+links) and on the front end's Controller configuration page (chained after "Player 2 PC Controls..."). Only
+`light_bar` acts yet.
+Test aids: `RC_PADFX_LOG=1` (`[padfx] port 1 slot 1 LED 28ff14 (car)`; on change only, same-reason lines at most
+every 100 ms with a count of those left out; keep-alives not logged), `PS2X_SDL_VIRTUAL_PAD_TYPE=ps5` (054c:0ce6, its
+SetLED logs `[gamepad] virtual pad 0 LED ...`), `RC_UNLOCK_ALL=1` (`decomp/rc_unlock.cpp`, called once at each
+`FrontEndProcess` entry: the game's own cheats 1 and 2, activated set and `SetCheatResults`, then
+`CarouselSetAvailability`; `ClearAllSecrets` re-applies activated cheats after a card load; a save writes
+`gameStateData`, not `rewards`, so nothing of it reaches the card).
+Car colours: measured on in-process screenshots (USA, 2x): the carousel with every car unlocked (19 shots) and, for the
+alternative paint, 19 two-player races with both players in the same car (player 2's half at the countdown). Each
+car's dominant body colour, sampled on a grid and brightened for an LED (a dark colour shows as off); black cars take
+their accent. Swatch sheet (game art crops, not in the repo): `..\car-colours.png`.
+Checked (USA, virtual DualSense, `RC_PADFX_LOG=1`; Europe built and run too): demo races (level 5) log the car colour,
+pickup flashes (cyan, faded), hit flashes (red), heavy-hit strobes (rocket, shockwave) and the controller's own colour
+between demo levels, and the virtual pad receives each logged colour (player 1 pinned to it with
+`PS2X_PAD1_DEVICE=pad2`, since a real DualSense was connected as gamepad 1); a two-player race: the start lights on both
+pads (red, amber, green), player 2 in the alternative paint, the pause dim; a menu walk with two virtual pads: the menu
+lime, the confirm flash on the pad that pressed (player 1's and player 2's car choices included), the carousel car's
+colour on each player's pad as it turns; `light_bar=0` (ini, Europe) and the Controls row: no LED sent, the default
+colours given back; settings: `RC_RUMBLE=30` loads as 25%, `rumble=60;speaker=0;menu_haptics=0;trigger_effects=0` in
+the ini load as 50/0/0/0, changes in the rows are written back. `RC_UNLOCK_ALL`: every car after a save and a load in
+the same session; the saved card loaded later without the variable has Sarge locked again (nothing reaches the card).
+Fixed on the way: the confirm flash took the port from the menu active when the sound played, which after player 1's
+car choice is already player 2's page; it now uses the menu active as the frame began (`frame()` runs before the
+menus' input). Not seen in a log: the lap and last-lap flashes, the finish colours and the boost pulse (no human lap
+was driven to the end); the confirm flash's full white is often caught part way into its fade (the window thread
+samples it). Not checked: a real controller by eye (the hand test), Xbox and Steam pads (no LED: nothing is sent).
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

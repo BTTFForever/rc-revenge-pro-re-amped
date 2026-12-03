@@ -94,6 +94,22 @@ Right Shift R2, Enter start, Tab select, WASD left stick; player 2 (when set to 
 they change and each key pressed (`[keyboard] key Enter pressed`: a controller left in its keyboard-and-mouse "lizard
 mode" types Enter with A, Escape with B and arrows with the d-pad, which shows here).
 
+**Controller effects** (first part, 2026-12-03; CONTROLLER_FX_DESIGN.md): five rows at the end of **Game Options >
+Controls** (and the pause menu's Controls page), saved in settings.ini: **Rumble effects** (Off, Low, Medium, High,
+Full; `rumble=0..100` in steps of 25), **Menu haptics** (`menu_haptics`), **Light bar** (`light_bar`), **Trigger
+effects** (`trigger_effects`), all On by default, and **Controller speaker** (`speaker`, as Rumble effects). Only the
+light bar works so far; the others are kept for the next parts. The light bar (DualSense and DualShock 4, through
+SDL's LED call, only on gamepads that report one) shows each player's car colour in a race (player 2 in the same car as
+player 1: the alternative paint's), a white pulse while boosting, a cyan flash for a pickup, a red flash when hit (a
+red strobe for a rocket, shockwave, mega blast or dump), a white flash each lap (two on the last), the start lights
+(red, red, amber, green), gold, silver or bronze for 3 s at the finish, the colour dimmed while paused; in the menus
+the menus' lime, a short white flash on the pad that confirmed, and on a car select page the colour of the car on the
+carousel. It goes to the gamepad that drives the player (the one the game's vibration goes to); a gamepad no player
+uses, the setting off, a closed gamepad and quitting give the controller its own colour back.
+`RC_RUMBLE`, `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run.
+`RC_PADFX_LOG=1` logs each colour sent (`[padfx] port 1 slot 1 LED 28ff14 (car)`; at most ten lines a second per
+reason) and which gamepads have a light bar.
+
 For one run, an environment variable overrides the file: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `PS2X_GS_HW_SCALE=<n>`,
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
@@ -109,7 +125,7 @@ in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD
 disconnect and reconnect one; `key <name> <hold ms> <gap ms>`, a settings-file key name, holds a key inside the game
 only, nothing reaches the desktop), through the whole gamepad path (`PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|xbox` gives them a DualShock 4's
 or an Xbox 360 controller's ids, so SDL labels their buttons that way; `steam` a 2026 Steam Controller's, and logs the feature
-reports sent to it; `RC_PROMPTS_LOG=1` logs what each button prompt shows); a line `quit` ends the game as the window's close
+reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logged, `[gamepad] virtual pad 0 LED ...`; `RC_PROMPTS_LOG=1` logs what each button prompt shows); a line `quit` ends the game as the window's close
 button does; a line `shot <name>` saves the window's picture as
 `<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `RC_MENU_DUMP=2` dumps the menus' texts in all
 four languages.
@@ -119,7 +135,9 @@ their per-frame logic every picture, as before; `RC_TICK_LOG=1` logs passes, log
 step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM; much slower at high internal resolutions),
 `PS2X_GS_HW_TRACK_MULTITEX=0` and `..._DIRECT=0` (fewer draws), `PS2X_GS_HW_MULTIPASS=0`. `RC_BOOT_LEVEL=<n>` starts
 the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
-over a lap. `PERF_INVESTIGATION.md` records each change, how it was checked and what it gained.
+over a lap. `RC_UNLOCK_ALL=1` (a test aid) unlocks every car and track on entering the front end, through the game's
+own cheats (as entering them on the title screen; not written to the memory card). `PERF_INVESTIGATION.md` records
+each change, how it was checked and what it gained.
 
 ## How it works
 

@@ -1,5 +1,6 @@
 #include "ps2_host_gamepad.h"
 #include "ps2_host_platform.h"
+#include "runtime/ps2_padfx.h"
 
 #include <array>
 #include <atomic>
@@ -36,9 +37,17 @@ namespace ps2_host_gamepad
             bool lizardOff = false;       // a 2026 Steam Controller whose lizard mode this game turned off
             bool lizardWarned = false;    // its refusal logged once
             uint64_t lizardSent = 0;      // SDL_GetTicks of the last lizard-off reports
+            bool led = false;             // it has an RGB LED (DualSense, DualShock 4): the light bar (ps2_padfx.h)
+            bool ledOwned = false;        // the game's colour is on it (else the controller's default)
+            uint32_t ledSent = 0xffffffffu; // the colour last sent
+            uint64_t ledAt = 0;           // ps2_padfx::nowMs of the last send
+            uint64_t ledLogAt = 0;        // RC_PADFX_LOG: the last line, and the changes not logged since
+            int ledLogSkipped = 0;
+            std::string ledLogReason;
         };
         std::array<Slot, kSlots> g_slots;
         std::atomic<uint16_t> g_rumble[kSlots]{}; // requested: small << 8 | large
+        std::atomic<uint8_t> g_slotPorts[kSlots]{}; // the game ports each gamepad drives (a bit per port)
         bool g_initialised = false, g_failed = false;
         std::vector<SDL_Joystick *> g_virtual;
 
@@ -62,6 +71,32 @@ namespace ps2_host_gamepad
             return true;
         }
 
+        // A virtual DualSense's light bar (PS2X_SDL_VIRTUAL_PAD_TYPE=ps5): each colour it receives, logged when it
+        // changes (at most ten lines a second, with a count of the changes left out), so the light bar's sequence can
+        // be checked without the controller.
+        bool SDLCALL virtualLED(void *userdata, Uint8 red, Uint8 green, Uint8 blue)
+        {
+            static uint32_t last[kSlots + 1];
+            static uint64_t loggedAt[kSlots + 1];
+            static int skipped[kSlots + 1];
+            const int pad = static_cast<int>(reinterpret_cast<intptr_t>(userdata));
+            const uint32_t rgb = static_cast<uint32_t>(red) << 16 | static_cast<uint32_t>(green) << 8 | blue;
+            if (pad < 0 || pad > kSlots || rgb == last[pad])
+                return true;
+            last[pad] = rgb;
+            const uint64_t now = SDL_GetTicks();
+            if (now - loggedAt[pad] < 100)
+            {
+                ++skipped[pad];
+                return true;
+            }
+            std::fprintf(stderr, "[gamepad] virtual pad %d LED %06x (%d changes not logged before it)\n", pad, rgb,
+                         skipped[pad]);
+            loggedAt[pad] = now;
+            skipped[pad] = 0;
+            return true;
+        }
+
         // Virtual gamepad i (0-based) attached and opened, in g_virtual[i].
         bool attachOne(int i)
         {
@@ -73,14 +108,21 @@ namespace ps2_host_gamepad
             desc.button_mask = (1u << (SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1)) - 1u;
             desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1u;
             desc.name = "RC virtual gamepad";
-            // PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|xbox (test aid): a vendor and product SDL knows, so the pad's type (and its
-            // face buttons' labels) are those of a DualShock 4 or an Xbox 360 controller.
+            // PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|ps5|xbox (test aid): a vendor and product SDL knows, so the pad's type (and
+            // its face buttons' labels) are those of a DualShock 4, a DualSense or an Xbox 360 controller. The DualSense
+            // also has a light bar (SDL reports an RGB LED for a virtual pad with a SetLED), whose colours are logged.
             if (const char *t = std::getenv("PS2X_SDL_VIRTUAL_PAD_TYPE"))
             {
                 if (std::strcmp(t, "ps4") == 0)
                 {
                     desc.vendor_id = 0x054c;
                     desc.product_id = 0x09cc;
+                }
+                else if (std::strcmp(t, "ps5") == 0)
+                {
+                    desc.vendor_id = 0x054c;
+                    desc.product_id = 0x0ce6;
+                    desc.SetLED = virtualLED;
                 }
                 else if (std::strcmp(t, "xbox") == 0)
                 {
@@ -294,6 +336,9 @@ namespace ps2_host_gamepad
             std::fprintf(stderr, "[gamepad] SDL %d.%d.%d gamepads (no window)\n", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
         }
 
+        void restoreLight(Slot &s, int slot); // below, with the light bar
+        bool padfxLogging();
+
         void open(SDL_JoystickID id)
         {
             for (const Slot &s : g_slots)
@@ -311,9 +356,15 @@ namespace ps2_host_gamepad
                     g_slots[i].name = n ? n : "Gamepad";
                     g_slots[i].type = SDL_GetGamepadType(pad);
                     g_slots[i].small = g_slots[i].large = 0;
+                    g_slots[i].led =
+                        SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
                     SDL_SetGamepadPlayerIndex(pad, i);
                     std::fprintf(stderr, "[gamepad] gamepad %d connected: %s\n", i + 1, g_slots[i].name.c_str());
                     logGamepad(pad, i);
+                    if (padfxLogging())
+                        std::fprintf(stderr, "[padfx] slot %d: %s\n", i + 1,
+                                     g_slots[i].led ? "has a light bar (RGB LED)"
+                                                    : "no light bar (SDL reports no RGB LED)");
                     return;
                 }
         }
@@ -324,6 +375,7 @@ namespace ps2_host_gamepad
                 if (g_slots[i].pad && g_slots[i].id == id)
                 {
                     std::fprintf(stderr, "[gamepad] gamepad %d disconnected: %s\n", i + 1, g_slots[i].name.c_str());
+                    restoreLight(g_slots[i], i);
                     steamLizardRestore(g_slots[i], i);
                     SDL_CloseGamepad(g_slots[i].pad);
                     g_slots[i] = Slot{};
@@ -350,6 +402,91 @@ namespace ps2_host_gamepad
                 // DualShock 2: the large motor is the low-frequency one (0-255), the small one high-frequency (on/off).
                 SDL_RumbleGamepad(s.pad, static_cast<Uint16>(large * 257u), small ? 0xFFFFu : 0u, small || large ? 1000u : 0u);
             }
+        }
+
+        // The controller's own colour, given back when the game stops colouring it: SDL's colour for its player index
+        // (the slot, SDL_SetGamepadPlayerIndex in open()), which its PlayStation drivers show until a colour is set and
+        // do not restore by themselves once one has been (SDL_hidapi_ps5.c / ps4.c, their player colour table).
+        uint32_t defaultLed(int slot)
+        {
+            static const uint32_t kPlayerColours[] = {0x000040u, 0x400000u, 0x004000u, 0x200020u};
+            return kPlayerColours[slot & 3];
+        }
+
+        bool padfxLogging()
+        {
+            static const bool on = [] { const char *v = std::getenv("RC_PADFX_LOG"); return v && *v && *v != '0'; }();
+            return on;
+        }
+
+        void sendLed(Slot &s, int slot, int port, uint32_t rgb, const char *reason, uint64_t now)
+        {
+            const bool changed = rgb != s.ledSent;
+            const bool ok = SDL_SetGamepadLED(s.pad, static_cast<Uint8>(rgb >> 16), static_cast<Uint8>(rgb >> 8),
+                                              static_cast<Uint8>(rgb));
+            s.ledSent = rgb;
+            s.ledAt = now;
+            // RC_PADFX_LOG: each new colour, at most ten lines a second unless the reason changes (a pulse or a fade
+            // changes the colour every frame), with the count of the changes left out; keep-alives are not logged.
+            if (!padfxLogging() || !changed)
+                return;
+            if (reason == s.ledLogReason && now - s.ledLogAt < 100)
+            {
+                ++s.ledLogSkipped;
+                return;
+            }
+            const std::string who = port < 0 ? std::string("-") : std::to_string(port + 1);
+            std::fprintf(stderr, "[padfx] port %s slot %d LED %06x (%s)%s%s%s\n", who.c_str(), slot + 1, rgb, reason,
+                         s.ledLogSkipped ? " after " : "",
+                         s.ledLogSkipped ? std::to_string(s.ledLogSkipped).c_str() : "",
+                         s.ledLogSkipped ? " unlogged changes" : "");
+            if (!ok)
+                std::fprintf(stderr, "[padfx] slot %d: SDL_SetGamepadLED failed: %s\n", slot + 1, SDL_GetError());
+            s.ledLogAt = now;
+            s.ledLogSkipped = 0;
+            s.ledLogReason = reason;
+        }
+
+        // The light bar (runtime/ps2_padfx.h): each gamepad with an LED shows the lowest game port it drives that the
+        // game colours; sent when the colour changes (at most every 16 ms) and every 2 s to keep it; the controller's
+        // own colour back once, when the game stops colouring it (no port, the setting off).
+        void applyLight()
+        {
+            const uint64_t now = ps2_padfx::nowMs();
+            for (int i = 0; i < kSlots; ++i)
+            {
+                Slot &s = g_slots[i];
+                if (!s.pad || !s.led)
+                    continue;
+                const uint8_t ports = g_slotPorts[i].load(std::memory_order_relaxed);
+                uint32_t rgb = 0;
+                char reason[96] = {};
+                int port = -1;
+                for (int p = 0; p < ps2_padfx::kPorts && port < 0; ++p)
+                    if ((ports & (1u << p)) && ps2_padfx::composeLight(p, now, rgb, reason, sizeof(reason)))
+                        port = p;
+                if (port < 0)
+                {
+                    if (s.ledOwned)
+                    {
+                        sendLed(s, i, -1, defaultLed(i), "the controller's own colour", now);
+                        s.ledOwned = false;
+                    }
+                    continue;
+                }
+                const bool first = !s.ledOwned;
+                if (first || (rgb != s.ledSent && now - s.ledAt >= 16) || now - s.ledAt >= 2000)
+                    sendLed(s, i, port, rgb, reason, now);
+                s.ledOwned = true;
+            }
+        }
+
+        // Before a gamepad is closed (still connected): its own colour back.
+        void restoreLight(Slot &s, int slot)
+        {
+            if (s.led && s.ledOwned && SDL_GamepadConnected(s.pad))
+                sendLed(s, slot, -1, defaultLed(slot), "the controller's own colour", ps2_padfx::nowMs());
+            s.ledOwned = false;
         }
     } // namespace
 
@@ -430,6 +567,7 @@ namespace ps2_host_gamepad
                     }
                 }
         applyRumble();
+        applyLight();
     }
 
     void shutdown()
@@ -439,6 +577,7 @@ namespace ps2_host_gamepad
         for (int i = 0; i < kSlots; ++i)
             if (g_slots[i].pad)
             {
+                restoreLight(g_slots[i], i);
                 steamLizardRestore(g_slots[i], i);
                 SDL_CloseGamepad(g_slots[i].pad); // SDL's 2015 Steam Controller driver restores its lizard mode here
                 g_slots[i] = Slot{};
@@ -520,6 +659,12 @@ namespace ps2_host_gamepad
             g_rumble[slot].store(static_cast<uint16_t>((small ? 1u : 0u) << 8 | large), std::memory_order_relaxed);
     }
 
+    void setSlotPorts(int slot, uint8_t ports)
+    {
+        if (slot >= 0 && slot < kSlots)
+            g_slotPorts[slot].store(ports, std::memory_order_relaxed);
+    }
+
     bool virtualSet(int index, const char *control, bool down)
     {
         if (index < 0 || index >= static_cast<int>(g_virtual.size()) || !control)
@@ -571,6 +716,7 @@ namespace ps2_host_gamepad
     int buttonFromKey(const char *) { return -1; }
     int axisFromKey(const char *) { return -1; }
     void setRumble(int, uint8_t, uint8_t) {}
+    void setSlotPorts(int, uint8_t) {}
     bool virtualSet(int, const char *, bool) { return false; }
 #endif
 }
