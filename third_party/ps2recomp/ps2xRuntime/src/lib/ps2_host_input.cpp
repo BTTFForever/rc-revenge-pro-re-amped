@@ -760,7 +760,8 @@ namespace ps2_host_input
         int g_lastPad[kPadPorts] = {-1, -1};          // the gamepad each player used last
         int g_p2AutoPad = -1;                          // player 2's Auto gamepad, kept while connected
         bool g_fallback[kPadPorts] = {false, false};  // logged: a chosen gamepad not connected
-        std::atomic<int64_t> g_menuUntil{0};           // menu mode until (steady clock, ns)
+        std::atomic<int64_t> g_drivingUntil[kPadPorts]{}; // each player drives until (steady clock, ns; 0: not)
+        std::atomic<float> g_throttle[kPadPorts][2]{};  // the analog throttle: accelerate, brake (0..1)
         // Button prompts: when each device was last pressed (a count of presses seen; 0 never): the keyboard, the slots.
         uint64_t g_pressCount = 0, g_keyboardPressed = 0, g_padPressed[ps2_host_gamepad::kSlots]{};
 
@@ -876,10 +877,13 @@ namespace ps2_host_input
             g_active = r;
         }
 
-        bool menuMode()
+        // A player drives (their own bindings apply); else the standard mapping (menus).
+        bool isDriving(uint32_t port)
         {
-            return std::chrono::steady_clock::now().time_since_epoch().count() < g_menuUntil.load(std::memory_order_relaxed);
+            const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+            return now < g_drivingUntil[port].load(std::memory_order_relaxed);
         }
+        bool menuMode() { return !isDriving(0u); } // player 1's port also takes the devices no player reads
 
         // How far a source is pressed, 0..1; *analog says it was a trigger or stick (pressure follows it).
         float sourceValue(int source, bool keyboard, int gamepad, bool *analog)
@@ -996,19 +1000,11 @@ namespace ps2_host_input
             }
         }
 
-        // Menu mode's extra devices on player 1's port: its bindings, with the defaults for a menu control left unbound.
-        B::Player menuBindings(const B::Player &pl)
+        // The analog throttle's dead zone: a trigger at rest, or barely touched, is not in use.
+        float throttleValue(float v)
         {
-            static const B::Player defaults = B::defaults(0);
-            B::Player out = pl;
-            for (const int c : {B::Up, B::Down, B::Left, B::Right, B::Cross, B::Circle, B::Triangle, B::Square, B::Start})
-            {
-                if (out.key[c] == 0)
-                    out.key[c] = defaults.key[c];
-                if (out.pad[c] == 0)
-                    out.pad[c] = defaults.pad[c];
-            }
-            return out;
+            constexpr float kDead = 0.06f;
+            return v <= kDead ? 0.0f : std::min(1.0f, (v - kDead) / (1.0f - kDead));
         }
 
         PadInputState readPort(uint32_t port)
@@ -1028,13 +1024,18 @@ namespace ps2_host_input
             }
             bool keyboard = act.keyboard;
             unsigned pads = act.pads;
+            // The player's own bindings only while driving; everywhere else the standard mapping, so a button bound
+            // for driving (the right trigger as Cross, say) never confirms in a menu.
+            const bool drive = isDriving(port);
+            if (!drive)
+                pl = B::standard(static_cast<int>(port));
             // Menus: the keyboard and every connected gamepad no player reads drive player 1 too (the game's menus also
-            // take player 2's port). Not a keyboard player 2 reads: its keys under player 1's bindings would be player
+            // take player 2's port). Not a keyboard player 2 reads: its keys under player 1's mapping would be player
             // 1's in a menu that only one player controls (the race's pause menu), and a Valve controller left in
             // lizard mode types Enter (player 1's Start) with its A button, which there resumes the race.
             unsigned extraPads = 0;
             bool extraKeyboard = false;
-            if (port == 0u && menuMode())
+            if (port == 0u && !drive)
             {
                 for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
                     if (ps2_host_gamepad::present(slot) && !((pads | otherPads) & (1u << slot)))
@@ -1043,7 +1044,11 @@ namespace ps2_host_input
             }
             state.connected = keyboard || pads != 0u || extraKeyboard || extraPads != 0u;
             if (!state.connected)
+            {
+                g_throttle[port][0].store(0.0f, std::memory_order_relaxed);
+                g_throttle[port][1].store(0.0f, std::memory_order_relaxed);
                 return state;
+            }
             state.leftX = kAxisNeutral;
             state.leftY = kAxisNeutral;
             state.rightX = kAxisNeutral;
@@ -1053,10 +1058,32 @@ namespace ps2_host_input
             bool analog[B::ControlCount]{};
             accumulate(pl, keyboard, pads, value, analog);
             if (extraKeyboard || extraPads)
-                accumulate(menuBindings(pl), extraKeyboard, extraPads, value, analog);
+                accumulate(pl, extraKeyboard, extraPads, value, analog); // the standard mapping (not driving)
             for (size_t c = 0; c < kControlButtons.size(); ++c)
                 if (value[c] >= (analog[c] ? 0.2f : 0.5f)) // a trigger or stick counts as a press from a fifth of its travel
                     state.buttons |= kControlButtons[c];
+            // The analog throttle, beside the pad (the game reads it with throttle()): only while driving.
+            const float accelerate = drive ? throttleValue(value[B::AnalogAccelerate]) : 0.0f;
+            const float brake = drive ? throttleValue(value[B::AnalogBrake]) : 0.0f;
+            g_throttle[port][0].store(accelerate, std::memory_order_relaxed);
+            g_throttle[port][1].store(brake, std::memory_order_relaxed);
+            {
+                // From driving to the menus the mapping changes under held inputs: a button that is down only
+                // because of that (gamepad A held as a driving control becomes Cross, which would pick the pause
+                // menu's first item) stays up until it has been released once. Not the other way: an accelerator
+                // held through "Resume" drives at once.
+                static bool wasDriving[kPadPorts]{};
+                static uint16_t held[kPadPorts]{}, blocked[kPadPorts]{};
+                const uint16_t now = static_cast<uint16_t>(state.buttons);
+                if (wasDriving[port] && !drive)
+                    blocked[port] = static_cast<uint16_t>(now & ~held[port]);
+                blocked[port] &= now;
+                if (drive)
+                    blocked[port] = 0;
+                wasDriving[port] = drive;
+                held[port] = now;
+                state.buttons &= static_cast<uint16_t>(~blocked[port]);
+            }
             applyPressure(state);
             // An analog source gives its pressure (a pressure-sensitive button on a trigger).
             for (const auto &[pressure, button] : kPressureButtons)
@@ -1302,10 +1329,12 @@ namespace ps2_input_bindings
         constexpr const char *kControlNames[ControlCount] = {
             "Up", "Down", "Left", "Right", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Start", "Select", "L3", "R3",
             "Left stick left", "Left stick right", "Left stick up", "Left stick down",
-            "Right stick left", "Right stick right", "Right stick up", "Right stick down"};
+            "Right stick left", "Right stick right", "Right stick up", "Right stick down",
+            "Accelerate (analog)", "Brake (analog)"};
         constexpr const char *kControlKeys[ControlCount] = {
             "up", "down", "left", "right", "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3",
-            "lstick_left", "lstick_right", "lstick_up", "lstick_down", "rstick_left", "rstick_right", "rstick_up", "rstick_down"};
+            "lstick_left", "lstick_right", "lstick_up", "lstick_down", "rstick_left", "rstick_right", "rstick_up", "rstick_down",
+            "analog_accelerate", "analog_brake"};
         constexpr const char *kDeviceNames[DeviceCount] = {"Auto", "Keyboard", "Gamepad 1", "Gamepad 2", "Gamepad 3", "Gamepad 4",
                                                            "Keyboard + Gamepad 1", "Keyboard + Gamepad 2", "None"};
         constexpr const char *kDeviceKeys[DeviceCount] = {"auto", "keyboard", "pad1", "pad2", "pad3", "pad4", "keyboard+pad1", "keyboard+pad2", "none"};
@@ -1495,6 +1524,9 @@ namespace ps2_input_bindings
         return b >= 0 ? padButtonSource(b) : -1;
     }
 
+    // The race controls' defaults. A gamepad's triggers are the analog throttle (right accelerates, left brakes and
+    // reverses), so L2 and R2 (Look backwards, and Fire or Reposition in the other controller layouts) are on the
+    // left and right stick clicks, which the game's L3 and R3 do not need: no layout uses them.
     Player defaults(int player)
     {
         Player p;
@@ -1502,21 +1534,34 @@ namespace ps2_input_bindings
         const int pad[ControlCount] = {
             padButtonSource(DUp), padButtonSource(DDown), padButtonSource(DLeft), padButtonSource(DRight),
             padButtonSource(South), padButtonSource(East), padButtonSource(West), padButtonSource(North),
-            padButtonSource(LeftShoulder), padButtonSource(RightShoulder), padAxisSource(LeftTrigger, false), padAxisSource(RightTrigger, false),
-            padButtonSource(StartB), padButtonSource(Back), padButtonSource(LeftStick), padButtonSource(RightStick),
+            padButtonSource(LeftShoulder), padButtonSource(RightShoulder), padButtonSource(LeftStick), padButtonSource(RightStick),
+            padButtonSource(StartB), padButtonSource(Back), 0, 0,
             padAxisSource(LeftX, true), padAxisSource(LeftX, false), padAxisSource(LeftY, true), padAxisSource(LeftY, false),
-            padAxisSource(RightX, true), padAxisSource(RightX, false), padAxisSource(RightY, true), padAxisSource(RightY, false)};
+            padAxisSource(RightX, true), padAxisSource(RightX, false), padAxisSource(RightY, true), padAxisSource(RightY, false),
+            padAxisSource(RightTrigger, false), padAxisSource(LeftTrigger, false)};
         std::copy(std::begin(pad), std::end(pad), p.pad);
         // Keyboard: player 1 as the runtime always had it (WASD the left stick); player 2 a second block, if chosen.
         static constexpr int kP1[ControlCount] = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_F, KEY_E, KEY_R, KEY_SPACE, KEY_Q, KEY_LEFT_SHIFT,
                                                   KEY_LEFT_CONTROL, KEY_RIGHT_SHIFT, KEY_ENTER, KEY_TAB, KEY_H, KEY_G,
-                                                  KEY_A, KEY_D, KEY_W, KEY_S, 0, 0, 0, 0};
+                                                  KEY_A, KEY_D, KEY_W, KEY_S, 0, 0, 0, 0, 0, 0};
         static constexpr int kP2[ControlCount] = {KEY_I, KEY_K, KEY_J, KEY_L, KEY_N, KEY_M, KEY_B, KEY_U, KEY_O, KEY_P,
                                                   KEY_Y, KEY_SEVEN, KEY_ZERO, KEY_NINE, 0, 0,
-                                                  0, 0, 0, 0, 0, 0, 0, 0};
+                                                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         const int *keys = player == 0 ? kP1 : kP2;
         for (int c = 0; c < ControlCount; ++c)
             p.key[c] = keys[c] ? (kKey | keys[c]) : 0;
+        return p;
+    }
+
+    Player standard(int player)
+    {
+        Player p = defaults(player); // the default keys
+        p.pad[L2] = padAxisSource(LeftTrigger, false);
+        p.pad[R2] = padAxisSource(RightTrigger, false);
+        p.pad[L3] = padButtonSource(LeftStick);
+        p.pad[R3] = padButtonSource(RightStick);
+        p.pad[AnalogAccelerate] = p.pad[AnalogBrake] = 0;
+        p.key[AnalogAccelerate] = p.key[AnalogBrake] = 0;
         return p;
     }
 
@@ -1602,11 +1647,36 @@ namespace ps2_input_bindings
 
     int gamepadButtonLabel(int slot, int sdlButton) { return ps2_host_gamepad::buttonLabelOf(slot, sdlButton); }
 
-    void menuFrame()
+    void setDriving(int player, bool driving)
     {
         using namespace ps2_host_input;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-        g_menuUntil.store(until.time_since_epoch().count(), std::memory_order_relaxed);
+        if (player < 0 || player >= static_cast<int>(kPadPorts))
+            return;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        g_drivingUntil[player].store(driving ? until.time_since_epoch().count() : 0, std::memory_order_relaxed);
+    }
+
+    bool driving(int player)
+    {
+        using namespace ps2_host_input;
+        return player >= 0 && player < static_cast<int>(kPadPorts) && isDriving(static_cast<uint32_t>(player));
+    }
+
+    bool throttle(int player, float *accelerate, float *brake)
+    {
+        using namespace ps2_host_input;
+        float a = 0.0f, b = 0.0f;
+        if (player >= 0 && player < static_cast<int>(kPadPorts) && isDriving(static_cast<uint32_t>(player)) &&
+            !g_suppress.load(std::memory_order_relaxed) && !(player == 0 && !padReplay().empty()))
+        {
+            a = g_throttle[player][0].load(std::memory_order_relaxed);
+            b = g_throttle[player][1].load(std::memory_order_relaxed);
+        }
+        if (accelerate)
+            *accelerate = a;
+        if (brake)
+            *brake = b;
+        return a > 0.0f || b > 0.0f;
     }
 
     void beginCapture(bool keyboard, int pad, int timeoutMs)

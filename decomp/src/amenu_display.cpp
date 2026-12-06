@@ -802,6 +802,7 @@ void AMenuDisplayOptions(ptr32<sAMenuHeader> pHeader)
         inst.pTitleText = options;
     if (prompts::hidesHints(text(inst.pTitleText).address))
         return; // enhanced recomp: button prompts off, no key hints
+    const prompts::HintScope hints; // enhanced recomp: the hints show the menus' own buttons (the standard mapping)
     inst.flags = 0x824;
     inst.height = 0x28;
     inst.y = RC_VERSION_EU ? 0xd8 : 0xc8;

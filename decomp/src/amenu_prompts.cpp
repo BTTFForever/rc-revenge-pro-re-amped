@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace rc::enhance {
+bool namesControls(); // rc_enhance_menu.cpp
+}
+
 namespace rc::prompts {
 
 namespace {
@@ -127,12 +131,32 @@ int promptPlayer()
     return 0;
 }
 
+int g_hints = 0; // a menu's key-hint line is being measured or drawn (HintScope)
+
+// The text is about driving, so the player's own bindings are shown: the rows of the game's "Define Player n
+// Controls" pages (not their key hints), and anything drawn while the player drives. Everything else is a menu's own
+// control: the standard mapping.
+bool raceControls(int player)
+{
+    if (g_hints)
+        return false;
+    if (B::driving(player))
+        return true;
+    const ptr32<sMenuSystem> ms = G(pMenuSystemG);
+    if (!ms)
+        return false;
+    const ptr32<sAMenuHeader> a = ms->pActiveMenu;
+    if (!a || a.address >= 0x2000000u || !a->pUIgroup || a->pUIgroup.address >= 0x2000000u)
+        return false;
+    return a->pUIgroup->selectionTag == 0x10000214u || a->pUIgroup->selectionTag == 0x10000215u;
+}
+
 struct Binding
 {
     B::PromptDevice dev;
     B::Player p, d;
     bool playstation = false; // the gamepad's face buttons are labelled Cross, Circle, ...
-    // An unbound control: the menus use the default.
+    // An unbound race control: shown as the default.
     int source(int control) const
     {
         const int s = dev.gamepad ? p.pad[control] : p.key[control];
@@ -161,8 +185,10 @@ Binding binding()
     Binding b;
     const int player = promptPlayer();
     b.dev = B::promptDevice(player);
-    b.p = B::player(player);
-    b.d = B::defaults(player);
+    // Menus: the standard mapping; text about driving: the player's bindings.
+    const bool race = raceControls(player);
+    b.p = race ? B::player(player) : B::standard(player);
+    b.d = race ? B::defaults(player) : b.p;
     b.playstation = b.dev.gamepad && B::gamepadButtonLabel(b.dev.slot, kPadSouth) == 5;
     return b;
 }
@@ -480,6 +506,8 @@ void rewrite(uint32_t address)
 {
     if (g_nested || !address || settings::prompts() == settings::PromptsPs2 || address >= 0x2000000u)
         return;
+    if (enhance::namesControls())
+        return; // the PC Controls pages list the DualShock 2's controls by name
     char *s = static_cast<char *>(guest_host(address));
     const size_t n = std::strlen(s);
     if (n == 0 || n > 400)
@@ -522,6 +550,9 @@ void rewrite(uint32_t address)
         }
     }
 }
+
+HintScope::HintScope() { ++g_hints; }
+HintScope::~HintScope() { --g_hints; }
 
 bool hidesHints(uint32_t textAddress)
 {

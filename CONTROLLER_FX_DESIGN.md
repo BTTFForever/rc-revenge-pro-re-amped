@@ -109,6 +109,12 @@ bound to, the Brake effect to Reverse's trigger, or the Handbrake's when Reverse
 and bindings Accelerate is Cross on A and no trigger gets an effect**: bind Cross (and Square) to the triggers in Game
 Options > Controls to feel them. Layouts 1 and 3 accelerate with the right stick: no Accelerate effect.
 
+*As built (batch 3b, 2026-12-06):* the triggers drive by default (the analog throttle: the bindings' Accelerate
+(analog) on the right trigger, Brake (analog) on the left, fed to the game's own analog throttle; README "Analog
+triggers", NOTES.md "Controller enhancements, batch 3b"), so **which trigger** is now: the trigger Accelerate (analog)
+is bound to, and Brake (analog)'s; only when an analog entry is on no trigger, the rule above for that side. With the
+default bindings every layout has the Accelerate effect on the right trigger and the brake's on the left.
+
 **Xbox impulse triggers:** the output is built (`SDL_RumbleGamepadTriggers` every 60 ms, 100 ms each, Motor Mash's
 levels: a resistance under 40 nothing, else force / 255 * 0.45; a vibration strength / 255 * 0.7 on every other send),
 behind `SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN`. **The hints were not changed**: SDL 3.4 reads Xbox pads through
@@ -225,6 +231,10 @@ pulses on that controller are sent as haptic pulses (0x81) instead, so the two d
    DualSense receives the effect bytes; Xbox: the user's pad, before and after the hint change.
    *Built 2026-12-06* (NOTES.md "Controller enhancements, batch 3"): the DualSense effects; the impulse-trigger
    output behind SDL's capability, with the hints left as they were (an opt-in `PS2X_XBOX_TRIGGERS` for the trial).
+   **3b** *(built 2026-12-06, NOTES.md "Controller enhancements, batch 3b")*: race controls and menu controls
+   separate (the bindings only while driving, a fixed standard mapping elsewhere), the analog trigger throttle and
+   the new gamepad defaults with the settings migration, the trigger effects on the analog triggers, and the pause
+   Controls page's row fix.
 4. **Steam Controller speaker.** HID path, bank capture, decoder, mixer, hooks. *Check:* decoded effects written to
    WAV and listened to; the HID writes logged; the user's controller.
 5. **Docs, release notes.** README's controls section, NOTES, release notes for v0.3.

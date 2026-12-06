@@ -19,7 +19,7 @@ symlinks left and no Windows-illegal file names. The memory cards in ~/.local/sh
 The build scripts (setup.sh, play.sh, release/) are Linux/bash; a Windows build needs its own set-up.
 
 ## Windows build (2026-11-26): native, USA and Europe to a race
-Toolchain: MSYS2's MinGW-w64 (MINGW64 environment: GCC 16.2, CMake, Ninja, SDL3 3.4.20, FFmpeg 8, glslang, xxhash,
+Toolchain: MSYS2's MinGW-w64 (MINGW64 environment: GCC 16.2, CMake, Ninja, SDL3 3.4.22, FFmpeg 8, glslang, xxhash,
 zlib; packages in README "Requirements"), Python 3.14 for Windows. MSVC was not tried: the code relies on GCC
 extensions throughout, and GCC was the fastest compiler on Linux. Scripts: `tools/setup.ps1`, `tools/play.ps1` and
 `tools/version.ps1` (the counterparts of setup.sh, play.sh and version.sh). What had to change:
@@ -1993,9 +1993,143 @@ repeated); the Handbrake fallback for the brake side; Europe in a run.
 
 Found on the way, not changed (from batch 1): on the pause menu's Controller configuration page, Left / Right changed
 the row above the highlighted one in these runs (highlight on Controller speaker: Trigger effects changed; on Trigger
-effects: Light bar changed), driven by `PS2X_PAD_LIVE` hex lines. To be looked at by hand.
+effects: Light bar changed), driven by `PS2X_PAD_LIVE` hex lines. To be looked at by hand. (Fixed in batch 3b, below.)
 During the hot-plug try the virtual pad's unplug moved player 1 to Auto for 4 s and the real DualSense (slot 1) was
 sent the car's light bar colour, then its own colour back; no trigger report (that run had the setting off).
+
+### Controller enhancements, batch 3b (2026-12-06)
+Three things the user asked for after batch 3 (README "Controls": race and menu controls, "Analog triggers").
+
+**A. Race controls and menu controls are separate.** Until now a player's bindings were read everywhere, so a button
+bound for driving (the right trigger as Cross) also confirmed in the menus.
+- Runtime (`runtime/ps2_input_bindings.h`, `ps2_host_input.cpp`): `setDriving(player, bool)` / `driving(player)` replace
+  `menuFrame()` (the sense is turned round: the game says when a player drives; it lapses 500 ms after the calls stop,
+  so every screen that is not a race is a menu without having to say so). `readPort()`: while a port drives, its
+  player's bindings; else `standard(player)`: the old gamepad defaults (A / B / X / Y = Cross / Circle / Square /
+  Triangle, bumpers L1 / R1, triggers L2 / R2, Start, Back = Select, stick clicks L3 / R3, d-pad, sticks) and the
+  default keys (player 1's block; player 2's block for a keyboard player 2 reads, so two players on one keyboard do
+  not both get the arrows). The extra devices of player 1's port in the menus (the keyboard and the gamepads no player reads) use
+  the same mapping; `menuBindings()` (player 1's bindings with defaults for the unbound) is gone.
+- From driving to a menu the mapping changes under held inputs: a DualShock 2 button that is down on that sample only
+  because of the change is held up until it has been released once (gamepad A bound to a driving control and held
+  while Start is pressed would otherwise pick the pause menu's Resume). Not the other way: an accelerator held through
+  Resume drives at once (and for one sample the confirming button still has its menu meaning, as Cross has on a PS2).
+- Game (`rc_padfx.cpp`, the race frame it already had): a port drives when its human car exists, `mainVarG.status` is
+  `MAIN_CONTINUE` (1: not the demo 0x10, not `MAIN_RACE_OVER` 0x20), `pauseMenu` is 0 and the car's
+  `carAI.iTimeFinishedRace` is 0; the countdown counts as driving (the start boost). `front()` says not driving. The
+  Track Editor's race runs the same loop (level 0x61); its building screens run neither and lapse. `RC_PADFX_LOG=1`:
+  `[padfx] port 1 controls: the player's race controls` / `the standard menu controls`.
+- Button prompts (`amenu_prompts.cpp`, "Match controls"): `binding()` takes the standard mapping, except where the text
+  is about driving: the rows of the "Define Player n Controls" pages (UI group tags 0x10000214 / 215) and anything drawn
+  while the player drives. The key-hint line is drawn inside `prompts::HintScope` (`AMenuDisplayOptions`), so on those
+  pages too it shows the menu's buttons. On the PC Controls pages the rows' control names ("L2 - Look backwards") are no
+  longer rewritten into prompts (`enhance::namesControls()`): they name the DualShock 2 control being bound.
+
+**B. Analog triggers.** Two entries were added to the bindings after the DualShock 2's controls: `AnalogAccelerate`,
+`AnalogBrake` ("Accelerate (analog)", "Brake (analog)"; settings keys `p<n>_pad_analog_accelerate`, `..._brake`, and
+`p<n>_key_...`, none by default). The runtime reads them with the rest (a trigger's travel 0..1; a button or key is 1),
+takes off a 6% dead zone and keeps them beside the pad state; the game reads them with
+`ps2_input_bindings::throttle(player, &accelerate, &brake)` (zero when not driving, during a rebind, and while a pad
+recording replays).
+- Game (`ai.cpp` `PlayerGetInput`, marked enhancement, after the layouts' right-stick zeroing): when either is in use,
+  `input.y1 = -(accelerate - brake) * 127` and `input.dataY[0] = 1`. `PlayerControl` then does what it does for a right
+  stick: `ProcessControlInput`'s analogue path with `curvedata`, the start boost (armed with `|y1| < 0x28`, fired by
+  `y1 < -0x27`), the brake lights (`PlayerDetectBraking` reads the physics throttle). `dataY` is set because a stick
+  only switches the control to analogue past 60 of 127, which would leave the first half of a trigger dead.
+  `PLAYER_INPUT_ACCELERATE_HARD` is set past 70% (the PS2 took it from the button's pressure, 0x5b of 0xff; it picks
+  `powerUpFactorSecret` during a boost).
+- **Not as first planned:** `PLAYER_INPUT_ACCELERATE` / `_REVERSE` are not set from the triggers. `PlayerControl`
+  computes `digital` from them, and a non-zero `digital` drops `ProcessControlInput` to the buttons' ramp (15 a frame
+  to full throttle): the trigger would have been an on/off button. Nothing else reads those two responses (the boost
+  and the brake lights have the stick path), so nothing is lost. A held Accelerate or Reverse button still wins over
+  the triggers, as it does over the stick. With the triggers at rest the new block does nothing: buttons and the
+  layouts' right stick are exactly the PS2's.
+- Brake and reverse: the physics has one signed throttle (`inputEngineThrottle`, wheel torque `throttle * drive`); a
+  negative one slows a car going forwards and then drives it backwards. The Reverse button ramps it to -127; the left
+  trigger sets it by its pull. The same path, so the same behaviour.
+- The curve is the game's (made for a stick), and it is steep. Measured (virtual pad, `RC_THROTTLE_LOG=1`; trigger
+  travel, stick value, throttle): 40% 46 4, 50% 59 10, 60% 73 20, 70% 86 34, 80% 100 55, 90% 113 86, 100% 127 125;
+  20% and 30% give 0. Half the trigger is under a tenth of the throttle. Kept as asked (the game's own response); a
+  gentler map for triggers would be one line in `PlayerGetInput` (send the stick value whose curve output is linear in
+  the pull). To be judged by hand.
+- Gamepad defaults (`defaults()`): Accelerate (analog) right trigger, Brake (analog) left trigger; **L2 on the left
+  stick's click, R2 on the right stick's**; L3 and R3 on nothing. Why: the controller layouts' key tables
+  (`PlayerInit`) use L2 for Look backwards (layouts One and Three) or Reposition (Two) and R2 for Fire weapon (Two,
+  Three); no layout, and nothing else in a race, reads L3 or R3 (pad bits 1, 2), so their buttons are free and every
+  game function stays reachable with the defaults. All four face buttons and both bumpers are taken in the default
+  layout. The keyboard defaults are unchanged. The Buttons page lists the two analog entries first and no longer L3 /
+  R3 (twelve rows fit a page; a rebind that takes an input L3 or R3 still holds just clears it there).
+- Migration (`rc_settings.cpp` `migrateThrottle`, `controls_version` 2 to 3, per player with gamepad lines in the
+  file): L2 / R2 still on the triggers and L3 / R3 still on the stick clicks move to the new defaults (a stick click
+  the player gave to something else stays there, and L2 or R2 is then unbound); the analog entries get a trigger only
+  if no other control has it. **The user's own case is converted:** Cross on the right trigger with Square on the left
+  (both) become the analog throttle, Cross and Square return to A and X, and a control that had been handed A or X by
+  the rebind's swap (R2, L2) goes to its new default. Logged: `[settings] player 1 gamepad bindings from before the
+  analog throttle: Accelerate (analog) +righttrigger, Brake (analog) +lefttrigger, L2 leftstick, R2 rightstick; Cross
+  and Square were on the triggers: ...`. Only one of the two on a trigger (or any other control on one) is left as it
+  is. A version 3 file with Cross on a trigger is that: a digital, pressure-sensitive Cross, as before.
+- Trigger effects (`rc_padfx.cpp` `triggers()`): the Accelerate effect goes to the trigger Accelerate (analog) is on,
+  the brake's to Brake (analog)'s; a side whose analog entry is on no trigger falls back to batch 3's rule (the
+  layout's button's trigger).
+- A pad recording holds the DualShock 2 state only: the analog throttle is not recorded and is off during a replay
+  (the recordings and the oracle are untouched: with no trigger input the native code path is the old one).
+
+**C. The pause Controls page's rows.** Reproduced with `PS2X_PAD_LIVE` in a single race: highlight on Trigger effects,
+Left / Right changed Light bar. Cause: the page is built from the pause menu's own items, and outside a two-player race
+`MenuInitScan` hides Player 2's vibration item (flags 0x20); it was still linked into the page. The menu code allows
+for hidden items only at a menu's start (`GetNthVisibleItem`), so the highlight counted the rows shown and Left / Right
+the items: every row after the hidden one acted on the row above. Fix (`rc_enhance_menu.cpp` `fill()`): a hidden moved
+item is left out of the page, as a missing one is. The front end's Controller configuration page has no hidden item
+and was right (checked: each of its four effect rows changes itself).
+
+Test aids added: a virtual pad's axis by amount (`pad1 +righttrigger:40 500 100`), `RC_THROTTLE_LOG=1`
+(`[throttle] player 1 stick y -86 analogue 1 response 00000 -> throttle 34 hard 0 boost 0 forward speed 1247 lights
+0`, on each change of a human car's throttle).
+
+Checked (USA, virtual pads, players pinned with `PS2X_PAD1_DEVICE=pad2` `PS2X_PAD2_DEVICE=pad3`, scratch APPDATA):
+- Menus with Cross on the right trigger (a version 3 file, the analog entries on none; virtual `xboxone` and `ps5`
+  pads): two right-trigger presses give no `menu: confirm` in the front end's Race Menu, on the Track Editor's "Are
+  you sure" dialog, in the Track Editor's first building screen (the start grid is not placed) and in the pause menu
+  (the race stays paused); A confirms in each. The key hints show A / Y (Cross / Triangle pictures on the `ps5` pad),
+  not the binding. Keyboard through `key` lines: Down and Up move (`menu: move`), and after a key the hints show the
+  default keys (`}6 -> cap F`, `}7 -> cap Space`).
+- Race, default bindings (L11, single race): right trigger at 40 / 50 / 60 / 70 / 80 / 90 / 100% gives throttle 4 / 10
+  / 20 / 34 / 55 / 86 / 125 with `response 00000` (no digital Accelerate), `hard 255` from 80% travel; left trigger
+  50% at speed: throttle -10, brake lights on, the car slows, then -125 and the forward speed goes negative; A (Cross):
+  `response 00004`, the ramp 15, 25 ... 127; X (Square): `response 00008`, -15 ... -127.
+- Start boost from the right trigger (tapped 50 ms on, 50 off through the lights): `throttle 125 hard 255 boost 60`,
+  and the triggers' boost effect `06 1e 5a` on the right trigger.
+- Defaults with no settings file: `Accelerate on the right trigger, Brake on the left trigger`, the throttle as above.
+- Migration: the user's real file's contents (version 2, all defaults) load as `Accelerate (analog) +righttrigger,
+  Brake (analog) +lefttrigger, L2 leftstick, R2 rightstick` and are written back as version 3 with `p1_pad_l3=none`;
+  a version 2 file with Cross on `+righttrigger`, R2 on `a`, Square on `+lefttrigger`, L2 on `x` (what the rebind's swap
+  leaves) loads as the analog throttle with Cross and Square on their buttons (the log line above) and drives
+  proportionally. A version 3 file with Cross / Square on the triggers and no analog entries: `response 00004` /
+  `00008` ramps from the triggers, as before, with the trigger effects on those triggers (batch 3's rule).
+- Trigger effects (virtual `ps5` pad): `right 01 00 0a 00 left 01 00 1e 00 (road)` with the analog entries on the
+  triggers, received by the virtual pad with the same bytes; air, boost, paused and finished as in batch 3.
+- PC Controls: the Buttons page lists Accelerate (analog), Brake (analog), Cross ... Select; rebinding Accelerate
+  (analog) to the right trigger took it from Cross (`Cross: was on Pad RT, now None`); Reset to defaults wrote the new
+  defaults (`p1_pad_l2=leftstick`, `p1_pad_r2=rightstick`, `p1_pad_l3=none`, the analog entries on the triggers).
+- Prompts, Match controls, Cross on the right trigger: on "Define Player 1 Controls" the rows show the bindings
+  (Accelerate `cap R2`, Reverse `cap L2`, Look backwards `cap L3` on the `ps5` pad) and the hint line the standard
+  buttons (Triangle Back, Cross Select); every other menu's hints the standard buttons.
+- Driving and not: `port 1 controls: the player's race controls` from the countdown, `the standard menu controls` on
+  pause, back on resume; a two-player autopilot race to the end: port 2 standard at its finish while port 1 still
+  drove, port 1 at its own.
+- The pause Controls page (single race): highlight on Controller speaker, Trigger effects, Light bar and Menu haptics
+  in turn, Left changed that row each time (`speaker 75%`, `trigger effects 0`, `light bar 0`, `menu haptics 75%`). The
+  front end's page: Controller speaker and Trigger effects each changed themselves.
+- The race logs looked at have no line for slot 1 (the real DualSense). Europe builds; not run.
+
+Not checked: by hand on a real controller (the feel of the curve above all); a keyboard-only player's race bindings
+against the menus (the same code path as the gamepad's); two players on one keyboard; the results screen and podium
+by pressing (the log shows the port back on the standard mapping at the finish); a Track Editor race; the held-button
+rule at the pause (no test held a remapped button through Start); layouts Two and Four with the triggers; Europe in a
+run. Known limits: the controller layout pages still show only the layout's button for Accelerate and Reverse (A, X),
+not the triggers; a pad recording does not hold the analog throttle. During the Reset to defaults check player 1's
+device went back to Auto (Reset resets the device too) for about a second before the game was quit: the real
+DualSense was then among player 1's gamepads (whether it was sent a colour in that second was not looked at).
 
 ## Where to resume (2026-11-12)
 

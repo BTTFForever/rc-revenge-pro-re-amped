@@ -132,6 +132,18 @@ void survey(const _sObject &car, Surface s, bool racing);
 Surface g_surface[ps2_padfx::kPorts] = {}; // the ground under each port's car (surface())
 void triggers(int port, const _sObject *car, bool demo);
 
+// Tells the runtime whether the player drives (their own bindings) or not (the menus' standard mapping); logged on
+// a change.
+void setDriving(int port, bool driving)
+{
+    static int last[ps2_padfx::kPorts] = {-1, -1};
+    ps2_input_bindings::setDriving(port, driving);
+    if (logOn() && last[port] != (driving ? 1 : 0))
+        std::fprintf(stderr, "[padfx] port %d controls: %s\n", port + 1,
+                     driving ? "the player's race controls" : "the standard menu controls");
+    last[port] = driving ? 1 : 0;
+}
+
 void event(int port, const char *what, int value)
 {
     if (logOn())
@@ -261,6 +273,12 @@ void race()
         if (port == 0 && cars[0])
             survey(*cars[0], s, racing);
         triggers(port, cars[port], demo);
+        // Race controls and menu controls are separate (runtime/ps2_input_bindings.h): the player's own bindings and
+        // the analog throttle apply only while their car is theirs to drive, the countdown included (the start
+        // boost); paused, finished, in the demo and everywhere outside a race every device has the standard mapping.
+        const bool driving = cars[port] && !demo && static_cast<uint32_t>(m.status) == 1u && m.pauseMenu == 0 &&
+                             cars[port]->carAI.iTimeFinishedRace == 0;
+        setDriving(port, driving);
     }
 }
 
@@ -282,6 +300,7 @@ void front()
     carouselTurn(carPort >= 0 ? G(pMenuSystemG)->pActiveMenu.address : 0u, carPort, carType);
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
     {
+        setDriving(port, false); // menus: the standard mapping
         g_surface[port] = Surface::Road;
         ps2_padfx::clearTriggers(port, "off: menus");
         if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
@@ -549,11 +568,21 @@ TriggerPair triggersFor(Surface s, bool boosting)
     }
 }
 
+// A gamepad source that is a trigger: 1 the right one, 2 the left one, 0 anything else. An axis source is
+// axis << 1 | negative; SDL's axes 4 and 5 are the left and the right trigger.
+int triggerOfSource(int source)
+{
+    if ((source & 0xF0000) != ps2_input_bindings::kPadAxis)
+        return 0;
+    const int axis = (source & 0xFFFF) >> 1;
+    return axis == 5 ? 1 : axis == 4 ? 2 : 0;
+}
+
 // Which trigger of the player's gamepad a game action is on: 1 the right one, 2 the left one, 0 neither. key is
 // the action's entry in the player's keys (PlayerInit: the pad bit of the layout's button, plus 16 for player 2,
 // 0xff when the layout puts the action on a stick); the bindings say which gamepad control plays that button
-// (Game Options > Controls). Only a button bound to a trigger gets an effect: with the default layout and bindings
-// Accelerate is Cross on the A button, and no trigger does anything.
+// (Game Options > Controls). The analog throttle's triggers come first (triggers()): this is for a player who put
+// the layout's Accelerate or Reverse button on a trigger instead.
 int triggerOf(const ps2_input_bindings::Player &bindings, uint8_t key)
 {
     namespace B = ps2_input_bindings;
@@ -563,12 +592,7 @@ int triggerOf(const ps2_input_bindings::Player &bindings, uint8_t key)
     // triangle 12, circle 13, cross 14, square 15) as the bindings' controls.
     static constexpr int kControlOfBit[16] = {B::Select, B::L3, B::R3, B::Start, B::Up, B::Right, B::Down, B::Left,
                                               B::L2, B::R2, B::L1, B::R1, B::Triangle, B::Circle, B::Cross, B::Square};
-    const int source = bindings.pad[kControlOfBit[key & 15]];
-    if ((source & 0xF0000) != B::kPadAxis)
-        return 0;
-    // A gamepad axis source is axis << 1 | negative; SDL's axes 4 and 5 are the left and the right trigger.
-    const int axis = (source & 0xFFFF) >> 1;
-    return axis == 5 ? 1 : axis == 4 ? 2 : 0;
+    return triggerOfSource(bindings.pad[kControlOfBit[key & 15]]);
 }
 
 // The ground the triggers follow: the car's ground once it has been the same for three frames, so one frame off the
@@ -620,10 +644,13 @@ void triggers(int port, const _sObject *car, bool demo)
     const TriggerPair pair = triggersFor(seen.shown, car->pPhysics->powerUpCounter > 0);
     const uint8_t *keys = G(playerVarG).player[port].keys;
     const ps2_input_bindings::Player bindings = ps2_input_bindings::player(port);
-    // Accelerate, then the brake: Reverse (which brakes a car going forwards), or the Handbrake when Reverse is
-    // not on a trigger.
-    const int accelerate = triggerOf(bindings, keys[2]);
-    const int reverse = triggerOf(bindings, keys[3]);
+    // Accelerate, then the brake: the analog throttle's triggers first (the default: right accelerates, left
+    // brakes); else the trigger the layout's Accelerate button is bound to, and Reverse's (which brakes a car going
+    // forwards), or the Handbrake's when Reverse is not on a trigger.
+    const int analogAccelerate = triggerOfSource(bindings.pad[ps2_input_bindings::AnalogAccelerate]);
+    const int analogBrake = triggerOfSource(bindings.pad[ps2_input_bindings::AnalogBrake]);
+    const int accelerate = analogAccelerate ? analogAccelerate : triggerOf(bindings, keys[2]);
+    const int reverse = analogBrake ? analogBrake : triggerOf(bindings, keys[3]);
     const int brake = reverse ? reverse : triggerOf(bindings, keys[4]);
     ps2_padfx::TriggerEffect right, left;
     if (brake == 1)

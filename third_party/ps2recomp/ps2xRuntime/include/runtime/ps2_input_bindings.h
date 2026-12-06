@@ -16,6 +16,9 @@ namespace ps2_input_bindings
     {
         Up, Down, Left, Right, Cross, Circle, Square, Triangle, L1, R1, L2, R2, Start, Select, L3, R3,
         LeftStickLeft, LeftStickRight, LeftStickUp, LeftStickDown, RightStickLeft, RightStickRight, RightStickUp, RightStickDown,
+        // Not a DualShock 2 control: the analog throttle (an enhancement). How far each is pressed reaches the game
+        // beside the pad (throttle()), which feeds it to its own analog throttle: by default a gamepad's triggers.
+        AnalogAccelerate, AnalogBrake,
         ControlCount
     };
     const char *controlName(int control);   // "Cross", "Left stick left"
@@ -51,6 +54,11 @@ namespace ps2_input_bindings
         int pad[ControlCount]{}; // gamepad source per control
     };
     Player defaults(int player); // both Auto
+    // The fixed mapping every device has outside a race (menus): a gamepad's A, B, X, Y as Cross, Circle, Square,
+    // Triangle, the bumpers L1 / R1, the triggers L2 / R2, Start, Back as Select, the stick clicks L3 / R3, the d-pad
+    // and both sticks; the keyboard the default keys (player 1's; player 2's for a keyboard player 2 reads). No
+    // analog throttle.
+    Player standard(int player);
     Player player(int player);
     void setPlayer(int player, const Player &p);
 
@@ -83,10 +91,18 @@ namespace ps2_input_bindings
     // 8 Triangle), 0 unknown.
     int gamepadButtonLabel(int slot, int sdlButton);
 
-    // The game is in a menu (called each menu frame; lapses a moment after the calls stop): the keyboard and every
-    // connected gamepad no player reads also drive player 1's port, with player 1's bindings (the defaults for any
-    // menu control left unbound), so a device setting can never lock the menus.
-    void menuFrame();
+    // Race controls and menu controls are separate. A player's bindings apply only while that player drives: the
+    // game says so each frame of a race in which the player's car is under their control (not paused, not finished);
+    // it lapses half a second after the calls stop (a race left by any way). Everywhere else every device has the
+    // standard() mapping, and the keyboard and every connected gamepad no player reads also drive player 1's port,
+    // so neither a binding nor a device setting can lock the menus or make a driving button confirm in them.
+    void setDriving(int player, bool driving);
+    bool driving(int player);
+
+    // The analog throttle while the player drives: how far AnalogAccelerate and AnalogBrake are pressed, 0..1, past
+    // a small dead zone (0 below it). False (and zeros) when neither is, when the player is not driving, during a
+    // rebind and while a pad recording is replayed (a recording holds the DualShock 2's state only).
+    bool throttle(int player, float *accelerate, float *brake);
 
     // Rebinding: the next newly pressed key (when keyboard is true) or button/axis of gamepad slot pad (-1: none).
     // Escape cancels, Delete or Backspace clears; after timeoutMs it gives up. While a capture runs the game sees

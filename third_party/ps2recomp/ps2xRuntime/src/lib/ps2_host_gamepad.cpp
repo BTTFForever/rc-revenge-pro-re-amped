@@ -954,12 +954,24 @@ namespace ps2_host_gamepad
             return false;
         if (control[0] == '+' || control[0] == '-')
         {
-            const int a = axisFromKey(control + 1);
+            // "+righttrigger:35": 35% of the way (an analog trigger part pulled, a stick part pushed); no number: all.
+            std::string name(control + 1);
+            int percent = 100;
+            if (const size_t colon = name.find(':'); colon != std::string::npos)
+            {
+                percent = std::clamp(std::atoi(name.c_str() + colon + 1), 0, 100);
+                name.resize(colon);
+            }
+            const int a = axisFromKey(name.c_str());
             if (a < 0)
                 return false;
             const bool trigger = a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-            const Sint16 value = !down ? (trigger ? -32768 : 0) : control[0] == '+' ? 32767 : -32768;
-            return SDL_SetJoystickVirtualAxis(joy, a, value);
+            int value = trigger ? -32768 : 0;
+            if (down && trigger)
+                value = -32768 + percent * 65535 / 100;
+            else if (down)
+                value = (control[0] == '+' ? 32767 : -32768) * percent / 100;
+            return SDL_SetJoystickVirtualAxis(joy, a, static_cast<Sint16>(value));
         }
         const int b = buttonFromKey(control);
         return b >= 0 && SDL_SetJoystickVirtualButton(joy, b, down);

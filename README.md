@@ -72,16 +72,47 @@ connected gamepads' names; gamepads that are not connected are marked and skippe
 sticks...** pages, and Reset to defaults. **Auto** (the default for both players): player 1 reads the keyboard and every
 connected gamepad player 2 does not use (all of them drive; rumble goes to the one used last), player 2 the next
 gamepad connected after player 1's (kept while it stays connected; with one gamepad, player 2 has none). A chosen
-gamepad that is not connected (at start, or unplugged) counts as Auto until it is back (logged as `[controls]`). In the
-menus (front end and pause menu) the keyboard and every connected gamepad can always navigate, whatever the devices
-are set to (with player 1's bindings, the defaults for any menu control left unbound; not a device player 2 reads, such
-as player 2's keyboard), so a device setting cannot lock you out. Settings files from before Auto (no `controls_version=2` line) keep their devices, except the old defaults
+gamepad that is not connected (at start, or unplugged) counts as Auto until it is back (logged as `[controls]`). **Race
+controls and menu controls are separate** (2026-12-06): the bindings on these pages apply only while a player drives (a
+race, a Track Editor race or test drive: from the countdown until that player's car has finished, and not while
+paused). Everywhere else (the front end, the pause menu, results and podium, the Track Editor's building screens,
+load and save, these pages themselves) every device has a fixed standard mapping, so a button bound for driving never
+confirms or cancels in a menu: a gamepad's A, B, X, Y are Cross, Circle, Square, Triangle (confirm on A, back on Y, as
+the key hints show), LB / RB are L1 / R1, LT / RT are L2 / R2, Start is Start, Back is Select, the stick clicks L3 / R3,
+with the d-pad and both sticks; the keyboard has the default keys below (player 1's; a keyboard that player 2 reads has
+player 2's default keys). Start pauses either way. With Button prompts on "Match controls" the menus' key hints and the
+Track Editor's help show that standard mapping, and the rows of the controller layout pages ("Define Player n
+Controls", which are about driving) show the player's bindings. In the
+menus the keyboard and every connected gamepad can always navigate, whatever the devices
+are set to (not a device player 2 reads, such
+as player 2's keyboard), so neither a binding nor a device setting can lock you out. A button held while the game goes
+from driving to a menu (pausing, the finish) counts in the menu only once it has been released. Settings files from before Auto (no `controls_version=2` line) keep their devices, except the old defaults
 (player 1 `keyboard+pad1`, player 2 `pad2`, always written whether chosen or not), which become `auto`. To rebind, press left or right on a control, then the new key or
 gamepad button, stick direction or trigger (Escape cancels, Delete clears, after 6 s it gives up; an input another
 control of that player already had moves to that control). Each control shows what it does in the player's chosen
 layout ("Cross - Accelerate"). Gamepads go through SDL3 (its controller database, hot-plugging, rumble for the game's
 vibration, sticks analog; a button bound to a trigger is pressure-sensitive, as the game reads pressure for accelerate
-and handbrake). Valve controllers (Steam Controller 2015 and 2026, Steam Deck) are opened through SDL's HIDAPI drivers,
+and handbrake).
+**Analog triggers** (2026-12-06, an enhancement): the Buttons page starts with **Accelerate (analog)** and **Brake
+(analog)**, by default a gamepad's right and left trigger (`p1_pad_analog_accelerate=+righttrigger`,
+`p1_pad_analog_brake=+lefttrigger`; no keys by default). They drive the game's own analog throttle, the one its
+controller layouts Two and Four have on the right stick, in every layout: how far the trigger is pulled sets the
+throttle through the game's response curve (measured: 40% of the trigger gives 4 of 127, 50% 10, 60% 20, 70% 34, 80%
+55, 90% 86, all of it 125; under about a third nothing), the left trigger brakes a car going forwards and then reverses
+it, as the Reverse button does, both together give the difference, the start boost works as with the stick (trigger
+released as the last light shows, then pulled), and past 70% the pull counts as the PS2's hard press of Accelerate.
+The Accelerate and Reverse buttons of the layout (Cross and Square in the default one) work as before and win over
+the triggers while held. Since the triggers are no longer L2 and R2, the gamepad defaults put **L2 on the left stick's
+click and R2 on the right stick's** (Look backwards is L2 in the default layout; Fire or Reposition in others); L3 and
+R3, which no layout uses, are not bound and not on the page. The keyboard defaults are unchanged. A settings file from
+before this (`controls_version` below 3) is brought over when it is read: a gamepad's L2 / R2 still on the triggers
+and L3 / R3 still on the stick clicks move to the new defaults; a binding you changed stays, and a trigger you gave to
+another control stays that control's alone (no analog throttle on it). One case is converted: Cross on the right
+trigger with Square on the left (the way to drive with the triggers until now) becomes the analog throttle, Cross and
+Square go back to A and X. To have a trigger as a plain button again, bind the button to it on the Buttons page (the
+analog entry then loses it). A pad recording (`tools/play.ps1 record`) holds the DualShock 2's state only: the
+analog throttle is not recorded, and is off during a replay. `RC_THROTTLE_LOG=1` logs a human car's throttle as it
+changes. Valve controllers (Steam Controller 2015 and 2026, Steam Deck) are opened through SDL's HIDAPI drivers,
 which switch off their keyboard-and-mouse "lizard mode"; that needs Steam's udev rules (the `steam-devices` package,
 `60-steam-input.rules`), and the game logs it if such a controller is present but its hidraw node is not readable.
 For the 2026 Steam Controller (wired, Bluetooth or its puck) SDL's own reports leave its keys on, so the game sends the
@@ -89,7 +120,8 @@ ones Linux's hid-steam uses while it has the controller (`[gamepad] slot 1: Stea
 lizard mode back on when it closes or the game ends (`... lizard mode on again`); `PS2X_STEAM_LIZARD=1` leaves it alone.
 Keyboard defaults for player 1: arrows, F cross, E circle, R square, Space triangle, Q L1, Left Shift R1, Left Ctrl L2,
 Right Shift R2, Enter start, Tab select, WASD left stick; player 2 (when set to the keyboard) IJKL, N, M, B, U, O, P, Y, 7,
-0, 9. Saved in the same settings file (`p1_device=auto`, `p1_key_cross=F`, `p1_pad_cross=a`, ...).
+0, 9. Saved in the same settings file (`p1_device=auto`, `p1_key_cross=F`, `p1_pad_cross=a`, ...,
+`controls_version=3`).
 `PS2X_GAMEPAD_LOG=1` logs every SDL joystick and gamepad (name, GUID, path, driver, mapping), each gamepad's buttons as
 they change and each key pressed (`[keyboard] key Enter pressed`: a controller left in its keyboard-and-mouse "lizard
 mode" types Enter with A, Escape with B and arrows with the d-pad, which shows here).
@@ -116,12 +148,11 @@ ground: a light resistance on the road (10 of 255), more on dirt and paths (80),
 shallow water (40), a low buzz on cobbles, flagstones and boards (20 Hz), a sharper one on the kerbs' rumble strips
 (35 Hz), a slow throb in a boat (12 Hz), a fast buzz while boosting (30 Hz), and nothing (a slack trigger) in the air
 and on slippery ground; the trigger that brakes has a light resistance (30) on the road only. Off in the menus, while
-paused, during the countdown, after the finish, with the setting off, when the gamepad is closed and on quitting. **A
-trigger gets an effect only if the game's Accelerate or Reverse button is bound to it** (Reverse is the brake; the
-Handbrake's trigger when Reverse is on none): in the default layout Accelerate is Cross and Reverse is Square, and the
-default bindings put those on A and X, so out of the box no trigger does anything; bind Cross to the right trigger
-and Square to the left one (Game Options > Controls > Player n PC Controls > Buttons) to feel them. The controller
-layouts that accelerate with the right stick give the triggers no Accelerate effect. Rumble is not touched: this is in
+paused, during the countdown, after the finish, with the setting off, when the gamepad is closed and on quitting. The
+effects follow the bindings: the Accelerate effect goes to the trigger bound to Accelerate (analog), the brake's to
+the trigger bound to Brake (analog), which with the default bindings are the right and the left trigger, in every
+controller layout. With an analog entry on no trigger, the old rule applies for that side: the trigger the layout's
+Accelerate button is bound to, and Reverse's (the Handbrake's when Reverse is on none). Rumble is not touched: this is in
 the triggers only. Xbox One / Series impulse triggers (the motors in the triggers) get the same effects as motor
 levels when SDL reports trigger motors for the pad, which it does not with its default Windows backend (XInput); the
 other backends change how every Xbox pad is read, so they are not the default: `PS2X_XBOX_TRIGGERS=wgi` (Windows.Gaming.Input
@@ -129,7 +160,8 @@ alone, as Motor Mash) or `PS2X_XBOX_TRIGGERS=rawinput` (RawInput paired with XIn
 for a run (NOTES "Controller enhancements, batch 3" lists what to check; a USB cable was needed in Motor Mash).
 `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run (an older
 file's `rumble=` is ignored and its `menu_haptics=1` reads as Full).
-`RC_PADFX_LOG=1` logs each colour sent (`[padfx] port 1 slot 1 LED 28ff14 (car)`; at most ten lines a second per
+`RC_PADFX_LOG=1` logs which controls each port has (`[padfx] port 1 controls: the player's race controls` / `the
+standard menu controls`), each colour sent (`[padfx] port 1 slot 1 LED 28ff14 (car)`; at most ten lines a second per
 reason), which gamepads have a light bar, each menu tick asked for (`[padfx] port 1 rumble lo 0.120 hi 0.300 70 ms
 (menu: move)`), each trigger effect sent (`[padfx] port 1 slot 1 triggers right 01 00 50 00 left 05 00 00 00
 (loose)`, and which trigger each action is on: `[padfx] port 1 triggers: loose; Accelerate on the right trigger, Brake
@@ -149,7 +181,8 @@ in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)
 (0x0008 start, 0x4000 cross, 0x1000 triangle, 0x0010/0x0040/0x0080/0x0020 up/down/left/right); with
 `PS2X_SDL_VIRTUAL_PADS=<n>` the game also gets n virtual SDL gamepads, pressed by lines `pad<n> <SDL button or
-+/-axis> <hold ms> <gap ms>` (`pad1 a 100 300`, `pad2 +righttrigger 2000 100`; `pad3 unplug` and `pad3 plug`
++/-axis> <hold ms> <gap ms>` (`pad1 a 100 300`, `pad2 +righttrigger 2000 100`, `pad1 +righttrigger:40 500 100` for a
+trigger pulled or a stick pushed 40% of the way; `pad3 unplug` and `pad3 plug`
 disconnect and reconnect one; `key <name> <hold ms> <gap ms>`, a settings-file key name, holds a key inside the game
 only, nothing reaches the desktop), through the whole gamepad path (`PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|xbox` gives them a DualShock 4's
 or an Xbox 360 controller's ids, so SDL labels their buttons that way; `steam` a 2026 Steam Controller's, and logs the feature

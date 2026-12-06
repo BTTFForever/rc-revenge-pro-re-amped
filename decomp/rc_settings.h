@@ -8,7 +8,9 @@
 //   split=horizontal|vertical (two-player races: player 1 above player 2, or left and right; rc_split.h)
 //   cars_single=0|2..12, cars_multi=0|2..12 (cars in a race, Game Setup's Number of Cars; 0: the memory card's; rc_cars.h)
 //   p1_device=auto|keyboard|pad1..pad4|keyboard+pad1|keyboard+pad2|none, p1_key_cross=F, p1_pad_cross=a, ... (players 1
-//   and 2; runtime/ps2_input_bindings.h), controls_version=2 (older files: the old default devices become auto)
+//   and 2: the race controls; p1_pad_analog_accelerate=+righttrigger, p1_pad_analog_brake=+lefttrigger the analog
+//   throttle; runtime/ps2_input_bindings.h), controls_version=3 (older files: the old default devices become auto,
+//   the old default trigger bindings the analog throttle)
 //   menu_haptics=0..100 (steps of 25; an older file's 1 is 100), light_bar=0|1, trigger_effects=0|1,
 //   speaker=0..100 (steps of 25): the controller effects (CONTROLLER_FX_DESIGN.md, rc_padfx.cpp; Controls pages).
 //   Races rumble as the game alone does (an older file's rumble= line is ignored).

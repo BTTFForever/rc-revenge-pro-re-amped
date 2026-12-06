@@ -140,8 +140,68 @@ int setenv(const char *name, const char *value, int overwrite)
 // The file's controls_version (0: none, a file from before the Auto device). Version 2 files keep the devices as saved;
 // in older ones the old defaults (player 1 keyboard+pad1, player 2 pad2), which were always written whether chosen or
 // not, become Auto.
+// Version 3 (race and menu controls separate, the analog throttle): an older file's gamepad bindings are brought to
+// the new defaults where they were the old ones (migrateThrottle).
+constexpr int kControlsVersion = 3;
 int g_controlsVersion = 0;
 bool g_sawDevice[2] = {false, false};
+bool g_sawPad[2] = {false, false};
+
+// A file from before the analog throttle (controls_version < 3), one player's gamepad bindings. Then the triggers
+// were L2 and R2 and the stick clicks L3 and R3; now the triggers are the analog throttle, L2 and R2 are on the stick
+// clicks and L3 and R3 (which the game never reads in a race) on nothing. Only what still has the old default moves;
+// a binding the player changed is kept, and a trigger the player gave to another control stays that control's alone
+// (no analog throttle on it). One case is brought over: Cross on the right trigger with Square on the left, the only
+// way to drive with the triggers until now (digital, in the default layout); those become the analog throttle, Cross
+// and Square go back to their own buttons, and a control that had been handed one of those buttons by the swap goes to
+// its default.
+void migrateThrottle(B::Player &p, int player)
+{
+    const B::Player now = B::defaults(player), old = B::standard(player); // standard(): the old gamepad defaults
+    const int rt = now.pad[B::AnalogAccelerate], lt = now.pad[B::AnalogBrake];
+    const auto holder = [&](int source, int except)
+    {
+        for (int c = 0; c < B::ControlCount; ++c)
+            if (c != except && source != 0 && p.pad[c] == source)
+                return c;
+        return -1;
+    };
+    p.pad[B::AnalogAccelerate] = p.pad[B::AnalogBrake] = 0;
+    bool moved[B::ControlCount]{};
+    const bool pair = p.pad[B::Cross] == rt && p.pad[B::Square] == lt;
+    if (pair)
+        for (const int c : {B::Cross, B::Square})
+        {
+            p.pad[c] = 0;
+            if (const int other = holder(now.pad[c], c); other >= 0)
+            {
+                p.pad[other] = 0;
+                moved[other] = true;
+            }
+            p.pad[c] = now.pad[c];
+        }
+    for (const int c : {B::L2, B::R2, B::L3, B::R3})
+        if (p.pad[c] == old.pad[c])
+        {
+            p.pad[c] = 0;
+            moved[c] = true;
+        }
+    for (int c = 0; c < B::ControlCount; ++c)
+        if (moved[c] && now.pad[c] != 0 && holder(now.pad[c], c) < 0)
+            p.pad[c] = now.pad[c];
+    if (holder(rt, -1) < 0)
+        p.pad[B::AnalogAccelerate] = rt;
+    if (holder(lt, -1) < 0)
+        p.pad[B::AnalogBrake] = lt;
+    const auto key = [&](int c) { return B::sourceKey(p.pad[c]); };
+    std::fprintf(stderr, "[settings] player %d gamepad bindings from before the analog throttle: "
+                         "Accelerate (analog) %s, Brake (analog) %s, L2 %s, R2 %s%s\n",
+                 player + 1, key(B::AnalogAccelerate).c_str(), key(B::AnalogBrake).c_str(), key(B::L2).c_str(),
+                 key(B::R2).c_str(),
+                 pair ? "; Cross and Square were on the triggers: now the analog throttle, Cross and Square on their "
+                        "buttons"
+                      : "");
+}
 
 // A controls line: p1_device=..., p1_key_<control>=..., p1_pad_<control>=... (players 1 and 2).
 bool readControl(const std::string &key, const std::string &value, B::Player players[2])
@@ -169,6 +229,8 @@ bool readControl(const std::string &key, const std::string &value, B::Player pla
         if (control == B::controlKey(c))
         {
             const int source = isKey ? B::parseKeySource(value.c_str()) : B::parsePadSource(value.c_str());
+            if (isPad)
+                g_sawPad[key[1] - '1'] = true;
             if (source >= 0)
                 (isKey ? p.key : p.pad)[c] = source;
             else
@@ -240,8 +302,9 @@ void writeControls(std::ofstream &out)
         << "# keyboard+pad2, none; auto: player 1 the keyboard and every gamepad player 2 does not use, player 2 the next\n"
         << "# gamepad; a chosen gamepad that is not connected counts as auto until it is), then each DualShock 2 control's key\n"
         << "# (raylib names: A, F1, space, left_shift, ...) and gamepad input (SDL names: a, b, x, y, dpup, leftshoulder,\n"
-        << "# start, back, +righttrigger, -leftx, ...); none unbinds\n"
-        << "controls_version=2\n";
+        << "# start, back, +righttrigger, -leftx, ...); none unbinds. These are the race controls: outside a race\n"
+        << "# every device has a fixed standard mapping. analog_accelerate and analog_brake: the analog throttle\n"
+        << "controls_version=" << kControlsVersion << "\n";
     for (int i = 0; i < 2; ++i)
     {
         const B::Player p = B::player(i);
@@ -320,6 +383,10 @@ __attribute__((constructor(101))) void load()
                 std::fprintf(stderr, "[settings] player %d device: %s (the old default) is now Auto\n", i + 1, B::deviceKey(oldDefault[i]));
             }
     }
+    if (g_controlsVersion < kControlsVersion)
+        for (int i = 0; i < 2; ++i)
+            if (g_sawPad[i])
+                migrateThrottle(players[i], i);
     const char *v = nullptr;
     if (envSet("RC_ASPECT", v))
         s.aspect = aspectFromText(v);

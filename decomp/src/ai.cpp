@@ -10,6 +10,7 @@
 #include "ee_math.h"
 
 #include "rc_decomp.h"
+#include "runtime/ps2_input_bindings.h"
 #include "../rc_cars.h"
 
 // Europe variant: AINodeGetReSpawnNode differs only in register use and instruction order (the same body;
@@ -1767,6 +1768,28 @@ void PlayerTestWeapon(ptr32<_sObject> pObject, tTime time)
     guest_call(kObjectTestWaterEscape, pObject);
 }
 
+namespace {
+
+// Test aid (RC_THROTTLE_LOG=1): a human car's throttle as PlayerControl leaves it, when it changes. Reads only.
+void throttleLog(const _sObject &obj, const sPlayerInput &input, int32_t throttle, int32_t hard)
+{
+    static const bool on = [] { const char *v = std::getenv("RC_THROTTLE_LOG"); return v && *v && *v != '0'; }();
+    static int32_t last[2] = {0x7fff, 0x7fff};
+    const int player = obj.playerType & 1;
+    const int32_t key = throttle | hard << 8 | (obj.pPhysics->powerUpCounter > 0 ? 0x10000 : 0);
+    if (!on || key == last[player])
+        return;
+    last[player] = key;
+    const ee_float forward = obj.pPhysics->mat.Xz * obj.pPhysics->vel.x + obj.pPhysics->mat.Yz * obj.pPhysics->vel.y +
+                             obj.pPhysics->mat.Zz * obj.pPhysics->vel.z;
+    std::fprintf(stderr, "[throttle] player %d stick y %d analogue %d response %05x -> throttle %d hard %d boost %d "
+                         "forward speed %.0f lights %d\n",
+                 player + 1, input.y1, input.dataY[0], static_cast<unsigned>(input.response), throttle, hard,
+                 obj.pPhysics->powerUpCounter, static_cast<double>(forward.v) * 0.00024414062, obj.lightsOn & 1);
+}
+
+} // namespace
+
 // Reads a player's pad into their input: the buttons of their controller layout (keys) as responses, the sticks, and
 // the pressure of the accelerate and handbrake buttons on a pad that reports it (hard presses). The previous input is
 // kept. With the track mirrored, left and right swap; the weapon that reverses the steering (13) swaps them back, and
@@ -1832,6 +1855,27 @@ ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
         input.x1 = 0;
         input.y1 = 0;
     }
+    // Enhancement (PC controls): the analog throttle, by default a gamepad's triggers (right accelerates, left
+    // brakes and reverses). It goes in as the game's own analogue throttle, the right stick's forward and back
+    // axis, so PlayerControl's response curve, start boost (armed with the throttle released, fired by a pull past
+    // 0x27) and brake lights work as they do for a stick, in every layout. The Accelerate and Reverse responses are
+    // not set: they would switch ProcessControlInput to its digital ramp, full throttle at any pull. dataY marks
+    // the control analogue at once (a stick has to pass 60 of 127 first, which would leave a light pull dead). A
+    // held Accelerate or Reverse button still wins, as it does over the stick. With the triggers at rest nothing
+    // here runs and the input is the PS2's.
+    {
+        float accelerate = 0.0f, brake = 0.0f;
+        if (ps2_input_bindings::throttle(static_cast<int>(player), &accelerate, &brake))
+        {
+            const float net = (accelerate - brake) * 127.0f;
+            const int32_t pull = static_cast<int32_t>(net + (net < 0.0f ? -0.5f : 0.5f));
+            input.y1 = static_cast<int8>(-pull);
+            input.dataY[0] = 1;
+            // A hard press, as the PS2 took from the Accelerate button's pressure: here past 70% of the trigger.
+            if (accelerate >= 0.7f)
+                add(PLAYER_INPUT_ACCELERATE_HARD);
+        }
+    }
     if (mirrored != 0)
     {
         input.x0 = static_cast<int8>(~input.x0);
@@ -1894,6 +1938,7 @@ void PlayerControl(ptr32<void> pData, tTime time)
             inputs[1] = static_cast<int16>(PlayerCatchup(pObj, inputs[1]));
             response = input.response;
         }
+        throttleLog(obj, input, inputs[1], inputs[3]);
         if ((response & PLAYER_INPUT_RIGHT_CAR) != 0 && obj.rightCar == 0)
         {
             const _sFPhysLibCar &physics = *obj.pPhysics;

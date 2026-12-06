@@ -27,7 +27,9 @@
 // languages (Game Options, Audio Setup, Controls and their pages' titles) are copied from it for the pause menu;
 // "Display" is Display / Affichage / Anzeige / Pantalla; the settings themselves are in English.
 //
-// A player's page: the device (Auto, keyboard, a gamepad or both), Buttons... and D-pad and sticks... (twelve controls each:
+// A player's page (the race controls: outside a race every device has the runtime's fixed standard mapping, so a
+// binding never changes how the menus are worked): the device (Auto, keyboard, a gamepad or both), Buttons... and
+// D-pad and sticks... (twelve controls each:
 // a page shows about twelve rows, and the menu code's scrolling is not usable for these pages), Reset to defaults.
 // Each control shows what it does in the player's controller layout (the game's own setting) and its key and gamepad
 // input; left or right on it waits for the new key or button (Escape cancels, Delete clears, 6 s gives up; an input
@@ -165,7 +167,10 @@ enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
 // The controls of the two control pages, in the order shown.
-constexpr int kButtonsPage[] = {B::Cross, B::Circle, B::Square, B::Triangle, B::L1, B::R1, B::L2, B::R2, B::Start, B::Select, B::L3, B::R3};
+// The buttons page: the analog throttle (an enhancement, the triggers by default), then the DualShock 2's buttons. L3
+// and R3 are not offered: no controller layout uses them, and these are the race controls only (twelve rows fit).
+constexpr int kButtonsPage[] = {B::AnalogAccelerate, B::AnalogBrake, B::Cross, B::Circle, B::Square, B::Triangle,
+                                B::L1, B::R1, B::L2, B::R2, B::Start, B::Select};
 constexpr int kSticksPage[] = {B::Up, B::Down, B::Left, B::Right, B::LeftStickLeft, B::LeftStickRight, B::LeftStickUp, B::LeftStickDown,
                                B::RightStickLeft, B::RightStickRight, B::RightStickUp, B::RightStickDown};
 
@@ -555,7 +560,11 @@ void fill(Instance (&set)[PageCount], int id, ptr32<sAMenuHeader> modelPage, ptr
         const Item &it = d.items[i];
         if (it.role == RoleMoved)
         {
-            if (const uint32_t at = g.moved[it.control])
+            // A hidden one too (flags 0x20: MenuInitScan hides player 2's vibration item outside a two-player race).
+            // Left in the list it is not drawn, but the menu code only allows for hidden items at a menu's start:
+            // the highlight counted the rows shown and left / right the items, so every row after it changed the row
+            // above the highlighted one (the Controls page's controller effects).
+            if (const uint32_t at = g.moved[it.control]; at && (ptr32<sMenuItemStd>(at)->flags & 0x20u) == 0)
                 list.push_back(at);
             continue;
         }
@@ -649,7 +658,8 @@ void finishCapture()
         for (int c = 0; c < B::ControlCount; ++c)
             if (c != control && slot[c] == source)
             {
-                slot[c] = old; // the other control takes this one's old input
+                // The other control takes this one's old input (L3 and R3, on no page, just lose it).
+                slot[c] = c == B::L3 || c == B::R3 ? 0 : old;
                 std::fprintf(stderr, "[controls] player %d %s: was on %s, now %s\n", player + 1, B::controlName(c), B::sourceName(source).c_str(),
                              B::sourceName(old).c_str());
             }
@@ -929,11 +939,24 @@ void install(ptr32<sUIgroup> pUIGroup)
     }
 }
 
+// The active menu is one of the players' PC Controls pages. Their rows name the DualShock 2's controls ("L2 - Look
+// backwards: Pad LS"): names, which the button prompts leave as they are (amenu_prompts.cpp).
+bool namesControls()
+{
+    const ptr32<sMenuSystem> ms = G(pMenuSystemG);
+    if (!g.made || !ms || !ms->pActiveMenu)
+        return false;
+    const uint32_t active = ms->pActiveMenu.address;
+    for (int id = PagePlayer1; id < PageCount; ++id)
+        if ((g.front[id].made && g.front[id].header == active) || (g.pause[id].made && g.pause[id].header == active))
+            return true;
+    return false;
+}
+
 // Each front-end frame and each paused race frame: a choice the player changed becomes the setting (applied live where
 // it can be, and saved), or starts a rebind.
 void poll()
 {
-    B::menuFrame(); // menus: the keyboard and every gamepad can drive them, whatever the device settings
     if (!g.made)
         return;
     if (std::getenv("RC_ENHANCE_DEBUG"))

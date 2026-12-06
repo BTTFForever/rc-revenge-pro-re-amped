@@ -7,7 +7,11 @@
 // arrows stay pictures while they are on the d-pad or the arrow keys. Button names written as words (the controller
 // layout pages' "R1 button", "left analog stick"; the Track Editor help's "L2 button", "START button") follow too: the
 // bound button or key in its device's style (RB, LT, Start; R1, L2 on a PlayStation pad; a key cap), the d-pad and
-// sticks kept in words on a gamepad that uses them. "Off": the key-hint line under a menu ("Back", "Select", "Move") is
+// sticks kept in words on a gamepad that uses them. Which mapping "Match controls" shows: race controls and menu
+// controls are separate (runtime/ps2_input_bindings.h), so the menus' own buttons (the key hints, the Track Editor's
+// help) come from the fixed standard mapping (A is Cross, the default keys), and the player's bindings are shown where
+// the text is about driving: the rows of the controller layout pages, and anything drawn while the player drives.
+// "Off": the key-hint line under a menu ("Back", "Select", "Move") is
 // not drawn; elsewhere buttons are named neutrally, by place, in the language's pattern ("bottom button", "Touche du
 // bas", "Untere-Taste", "bot\xb3n inferior"; "right trigger button", "the pause menu"), and the arrows go.
 #pragma once
@@ -32,5 +36,12 @@ bool dropsSpace(uint8_t code);
 void rewrite(uint32_t address);
 // AMenuDisplayOptions: the key-hint line (a string with pictures) is not drawn.
 bool hidesHints(uint32_t text);
+// While a menu's key-hint line is measured and drawn: its buttons are the menu's own (the standard mapping), on the
+// controller layout pages too, whose rows show the race controls.
+struct HintScope
+{
+    HintScope();
+    ~HintScope();
+};
 
 } // namespace rc::prompts
