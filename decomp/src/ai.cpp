@@ -7,6 +7,7 @@
 // Positions here are the physics position divided by 256, in 16-bit vectors.
 
 #include "ai_fuzz.h"
+#include "../rc_speaker.h"
 #include "ee_math.h"
 
 #include "rc_decomp.h"
@@ -944,7 +945,9 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
                 if (carAI.iLapsCompleted == main.iNumberOfLaps - 1)
                 {
                     guest_call(kRCMusicSwitchLastLap, carAI.iLapsCompleted); // $a0 still holds the lap count
+                    speaker::placed(guest_addr(&obj)); // enhancement, read-only: whose last lap (the speaker)
                     guest_call(kSfxPlay, 0x37, 0xff, 0xf, 0xf, 0x128, 0, 0);
+                    speaker::placed(0);
                 }
             }
             const int32_t lap = carAI.iLapsCompleted;

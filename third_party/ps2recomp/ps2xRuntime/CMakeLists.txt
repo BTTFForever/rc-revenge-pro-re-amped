@@ -410,6 +410,7 @@ add_library(ps2_runtime STATIC
     src/lib/static_mutex.cpp
     src/lib/ps2_host_gamepad.cpp
     src/lib/ps2_host_padfx.cpp
+    src/lib/ps2_host_steamhap.cpp
     src/lib/ps2_rom_device.cpp
     src/lib/ps2_vfs.cpp
     src/lib/ps2_cd_image.cpp
@@ -532,6 +533,10 @@ target_include_directories(ps2_runtime PUBLIC
 )
 
 target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
+# RC: the Steam Controller's haptic pads as a speaker (ps2_host_steamhap.cpp): its HID interface, opened directly.
+if(WIN32)
+    target_link_libraries(ps2_runtime PUBLIC setupapi hid)
+endif()
 # RC: gamepads through SDL3 (ps2_host_gamepad.cpp), next to the raylib window; without SDL3, keyboard only.
 if(NOT TARGET SDL3::SDL3)
     find_package(SDL3 CONFIG QUIET COMPONENTS SDL3-shared)

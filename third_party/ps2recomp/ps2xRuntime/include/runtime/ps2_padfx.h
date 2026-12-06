@@ -64,8 +64,7 @@ namespace ps2_padfx
     // Both of the port's triggers off (menus, pause, the race's end, no human player there). reason: as above.
     void clearTriggers(int port, const char *reason);
 
-    // Later batches (CONTROLLER_FX_DESIGN.md section 8), declared here so the shape is fixed; not defined yet:
-    //   void speaker(int port, int sound);                            // batch 4: Steam Controller speaker
+    // Batch 4, the Steam Controller speaker, has its own API: runtime/ps2_steamhap.h.
 
     // ---- Window thread (ps2_host_gamepad) ----
     // What port shows now (milliseconds of a steady clock: nowMs()). False when the port is not set or the feature is

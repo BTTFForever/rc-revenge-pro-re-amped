@@ -176,7 +176,8 @@ to that page). Changing Rumble effects plays a short test rumble; Controller spe
 *As built (batch 1):* the two strength rows show words, Off / Low / Medium / High / Full (0 / 25 / 50 / 75 / 100),
 since the menu font may have no "%". Each key has an environment override for one run: `RC_RUMBLE`,
 `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS`, `RC_SPEAKER`. Only Light bar does anything yet; the test
-rumble and sound come with their batches.
+rumble and sound come with their batches. *(Batch 4:* changing Controller speaker plays the menus' confirm sound at
+the new volume on the pad that changed it; 0 opens no device.*)*
 
 ## 6. Steam Controller speaker
 
@@ -200,6 +201,22 @@ followed every frame, at a low volume under the one-shots (a loop kept alive whi
 
 The Steam Controller still gets the ordinary rumble (SDL drives its pads for that); while the speaker plays, rumble
 pulses on that controller are sent as haptic pulses (0x81) instead, so the two do not fight. To be checked by hand.
+
+*As built (batch 4, 2026-12-06; NOTES.md "Controller enhancements, batch 4"):*
+- A module of its own, `runtime/ps2_steamhap.h` / `ps2_host_steamhap.cpp` (not `ps2_padfx::speaker`), with a device
+  and a thread per gamepad slot, so two players' controllers each get their own sounds. The interface: SDL's device
+  path when it is the vendor interface, else looked for (on a puck, which has a vendor interface for each of its four
+  controllers, the one of SDL's USB interface). Product 1302 gets 16-bit, 1303-1305 mu-law.
+- Whose sound: not `(flags & ~1) == 4` (flag bit 0 is the camera, and ambient sounds use 4 too) but the position
+  `RevSfxPlay3D` is given: inside a human player's car object, and in split screen only the play for that player's
+  camera. A pickup taken (0x1a) and the last lap (0x37) are `SfxPlay` calls without a position: their two call
+  sites name the car. Position-less one-shots in a race (the start count, the mega weapon) go to every player.
+- Loops in general (engine, rolling, skid, scrapes), not only the engine: followed while the game's play lives, the
+  engine at 0.22 of a one-shot's gain (`RC_SPEAKER_ENGINE=0` leaves it out).
+- Rate: the chip's 48,000 / 4096 a pitch unit, not 44,100. Averaging when stepping down to 8 kHz.
+- Not built: rumble as 0x81 pulses while the speaker plays (SDL's 0x80 rumble reports go on as before; unknown how
+  the controller mixes them with audio). A dry run for tests (`PS2X_STEAMHAP_DRYRUN`).
+- Not tried on a controller yet.
 
 ## 7. Tables made for RC (data, no game art)
 
@@ -240,6 +257,9 @@ pulses on that controller are sent as haptic pulses (0x81) instead, so the two d
    Controls page's row fix.
 4. **Steam Controller speaker.** HID path, bank capture, decoder, mixer, hooks. *Check:* decoded effects written to
    WAV and listened to; the HID writes logged; the user's controller.
+   *Built 2026-12-06* (NOTES.md "Controller enhancements, batch 4"; section 6 "As built"): checked on a dry-run sink
+   (reports and the mixed stream to files) and by measuring the decoded WAVs; not listened to, and no real
+   controller yet.
 5. **Docs, release notes.** README's controls section, NOTES, release notes for v0.3.
 
 Nothing here touches the renderer, the oracle's functions' results (the hooks only read game state; `SfxPlay`'s and

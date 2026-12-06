@@ -14,6 +14,7 @@
 
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
+#include "../rc_speaker.h"
 
 // Europe variant: RevSfxUpdateAmbient differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -172,7 +173,12 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
                      5);
     }
     if ((flags & 4) != 0)
-        return SfxPlay(num, static_cast<uint8>(volume), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, flags, 0);
+    {
+        speaker::placed(pos.address, flags & 1); // enhancement, read-only: whose sound it is (the Steam Controller speaker)
+        const int16 id = SfxPlay(num, static_cast<uint8>(volume), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, flags, 0);
+        speaker::placed(0);
+        return id;
+    }
     if ((flags & 8) == 0)
         return -1;
     SfxEffectLRPan(num, static_cast<uint8>(lr));
@@ -223,7 +229,12 @@ int16 RevSfxPlay3DCombine(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, 
     const int32_t lr = static_cast<int8_t>(part(mul(weight0, lrs[0])) + part(mul(weight1, lrs[1])));
     const int32_t fb = static_cast<int8_t>(part(mul(weight0, fbs[0])) + part(mul(weight1, fbs[1])));
     if ((flags & 4) != 0)
-        return SfxPlay(num, static_cast<uint8>(louder), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, 0, 0);
+    {
+        speaker::placed(pos.address);
+        const int16 id = SfxPlay(num, static_cast<uint8>(louder), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, 0, 0);
+        speaker::placed(0);
+        return id;
+    }
     if ((flags & 8) == 0)
         return -1;
     SfxEffectLRPan(num, static_cast<uint8>(lr));

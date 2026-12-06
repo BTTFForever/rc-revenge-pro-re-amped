@@ -8,6 +8,7 @@
 // Written from the instructions. The Europe version differs only in register use and store order (shared body).
 
 #include "res_fuzz.h"
+#include "../rc_speaker.h"
 
 RC_VERSION_VARIANT(BBLoad)
 
@@ -93,6 +94,7 @@ void BBTransferSRAM(int32 flags, int32 dataSize, int32 dataDest, ptr32<sBBHeader
             guest_call(sym::printf, sym::sec_rodata + 0x268u, iop); // "Allocated IOP memory at : 0x%x\n"
         guest_call(sym::sceSdTransToIOP, from, iop, size, 1);
         guest_call(sym::printf, sym::sec_rodata + 0x288u, size, dest); // "Sending 0x%x bytes to SPU RAM at..."
+        speaker::spuUpload(dest, from, size); // enhancement, read-only: the Steam Controller speaker
         guest_call(sym::sceSdRemote, 1, 0x80d0, 1, 0, iop, dest, size); // the transfer
         guest_call(sym::sceSdRemote, 1, 0x80f0, 1, 1);                  // and its wait ($t0-$t2 left as the first call left them)
         return iop;
@@ -121,6 +123,7 @@ void BBTransferSRAM(int32 flags, int32 dataSize, int32 dataDest, ptr32<sBBHeader
         const uint32_t from = pData.address + (mem<uint32_t>(header + 0x2cu) - mem<uint32_t>(header + 0x28u)) - kGenericHead;
         guest_call(sym::sceSdTransToIOP, from, iop, rest, 1);
         guest_call(sym::printf, sym::sec_rodata + 0x288u, rest, restDest);
+        speaker::spuUpload(restDest, from, rest);
         guest_call(sym::sceSdRemote, 1, 0x80d0, 1, 0, iop, restDest, rest);
         guest_call(sym::sceSdRemote, 1, 0x80f0, 1, 1);
     }

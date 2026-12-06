@@ -37,6 +37,7 @@
 // actions) are buffers rewritten in place.
 #include "rc_decomp.h"
 #include "rc_padfx.h"
+#include "rc_speaker.h"
 #include "rc_settings.h"
 #include "runtime/ps2_input_bindings.h"
 
@@ -987,7 +988,7 @@ void poll()
     }
     // The controller effects (Controls pages): read live by rc_padfx.cpp.
     PageDef &c = g.defs[PageControls];
-    bool hapticsChanged = false;
+    bool hapticsChanged = false, speakerChanged = false;
     for (int k = 0; k < kPadCount; ++k)
     {
         const int i = kPadFirst + k, v = feedback(c, i);
@@ -997,12 +998,15 @@ void poll()
         padApply(s, k, v);
         changed = true;
         hapticsChanged = hapticsChanged || k == 0;
+        speakerChanged = speakerChanged || k == 3;
     }
     if (changed)
     {
         settings::set(s);
         if (hapticsChanged)
             padfx::menuHapticsChanged(); // a tick at the new strength on the pad that changed it
+        if (speakerChanged)
+            speaker::volumeChanged(); // the confirm sound at the new volume on that pad's Steam Controller
         RcRefreshRaceUpdate(); // the race frame rate and smooth motion, if a race is on
         std::fprintf(stderr, "[enhance] settings changed and saved to %s\n", settings::filePath());
     }

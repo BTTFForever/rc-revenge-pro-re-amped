@@ -1,6 +1,7 @@
 #include "ps2_host_gamepad.h"
 #include "ps2_host_platform.h"
 #include "runtime/ps2_padfx.h"
+#include "runtime/ps2_steamhap.h"
 
 #include <algorithm>
 #include <array>
@@ -831,10 +832,19 @@ namespace ps2_host_gamepad
         applyRumble();
         applyLight();
         applyTriggers();
+        // The Steam Controller speaker (runtime/ps2_steamhap.h): which slots hold one, and the ports each plays.
+        for (int i = 0; i < kSlots; ++i)
+        {
+            const Slot &s = g_slots[i];
+            const bool steam = s.pad && isSteamController2026(SDL_GetGamepadVendor(s.pad), SDL_GetGamepadProduct(s.pad));
+            ps2_steamhap::setSlot(i, steam, steam ? SDL_GetGamepadProduct(s.pad) : 0, steam ? SDL_GetGamepadPath(s.pad) : nullptr,
+                                  g_slotPorts[i].load(std::memory_order_relaxed));
+        }
     }
 
     void shutdown()
     {
+        ps2_steamhap::shutdown(); // the pads out of audio mode while the controller is still open
         if (!g_initialised || g_failed)
             return;
         for (int i = 0; i < kSlots; ++i)

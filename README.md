@@ -126,11 +126,10 @@ Right Shift R2, Enter start, Tab select, WASD left stick; player 2 (when set to 
 they change and each key pressed (`[keyboard] key Enter pressed`: a controller left in its keyboard-and-mouse "lizard
 mode" types Enter with A, Escape with B and arrows with the d-pad, which shows here).
 
-**Controller effects** (2026-12-03, menu haptics and trigger effects 2026-12-06; CONTROLLER_FX_DESIGN.md): four rows at the end of
+**Controller effects** (2026-12-03, menu haptics, trigger effects and the speaker 2026-12-06; CONTROLLER_FX_DESIGN.md): four rows at the end of
 **Game Options > Controls** (and the pause menu's Controls page), saved in settings.ini: **Menu haptics** (Off, Low,
 Medium, High, Full; `menu_haptics=0..100` in steps of 25, Full by default), **Light bar** (`light_bar`), **Trigger
-effects** (`trigger_effects`), both On by default, and **Controller speaker** (`speaker`, as Menu haptics). The light
-bar, menu haptics and trigger effects work so far; the speaker is kept for the next part. In races the controller rumbles exactly as
+effects** (`trigger_effects`), both On by default, and **Controller speaker** (`speaker`, as Menu haptics). In races the controller rumbles exactly as
 the game itself makes it (its own Vibration item per player), nothing added: the user's choice. Menu haptics: a light
 tick on each move and changed value (a volume slider's too) and on each turn of the car select carousel, a tap on
 confirm, a lighter one on back, a soft one when a page opens by itself, in the front end and the pause menu, on the pad
@@ -158,6 +157,15 @@ levels when SDL reports trigger motors for the pad, which it does not with its d
 other backends change how every Xbox pad is read, so they are not the default: `PS2X_XBOX_TRIGGERS=wgi` (Windows.Gaming.Input
 alone, as Motor Mash) or `PS2X_XBOX_TRIGGERS=rawinput` (RawInput paired with XInput and Windows.Gaming.Input) tries one
 for a run (NOTES "Controller enhancements, batch 3" lists what to check; a USB cable was needed in Motor Mash).
+Controller speaker (the 2026 Steam Controller, wired or on its puck): the game's own sound effects play through the
+controller's two haptic pads, at the row's volume (Off: the controller is left alone). Each player's controller gets
+that player's sounds: the engine (quietly, following the revs), tyres, skids, knocks against walls and cars, weapons
+and explosions at the car, pickups, the last lap's sound; the start count goes to every player, and the menus' move,
+select and back sounds to the pad that pressed. Other cars and the scenery are not played. Changing the row plays the
+select sound at the new volume. The pads go back to normal 4 s after the last sound and when the game ends. Not yet
+tried on a controller (NOTES "Controller enhancements, batch 4" has what was checked); `PS2X_STEAMHAP_LOG=1` logs
+what is opened and sent (`[steamhap] slot 1: haptics interface opened ...`, `audio mode on`), `RC_SPEAKER_LOG=1` each
+sound and where it went, `RC_SPEAKER_ENGINE=0` leaves the engine out.
 `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run (an older
 file's `rumble=` is ignored and its `menu_haptics=1` reads as Full).
 `RC_PADFX_LOG=1` logs which controls each port has (`[padfx] port 1 controls: the player's race controls` / `the

@@ -19,6 +19,7 @@
 
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
+#include "../rc_speaker.h"
 
 // Europe variant: SfxDoSfx differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -262,6 +263,7 @@ int32 SfxTransEffect(ptr32<void> pVagPtr, ptr32<void> pImgPtr, uint32 resId)
     if (guest_call<int32_t>(kSdTransToIOP, pVagPtr.address + 0x30u, iop, size, 1) == -1)
         return 0;
     guest_call(kPrintf, kSendingFormat, size, spuAddr);
+    speaker::spuUpload(static_cast<uint32_t>(spuAddr), pVagPtr.address + 0x30u, static_cast<uint32_t>(size)); // read-only
     if (sdRemote(kVoiceTrans, 1, 0, iop, spuAddr, size) == -1)
         return -1;
     sdRemote(kVoiceTransStatus, 1, 1);
@@ -483,6 +485,7 @@ int16 SfxPlay(int16 wSampleId, uint8 bVolume, uint8 bLRPan, uint8 bFBPan, int16 
         p.bVoice2 = -1;
     }
     SetEffectVolume(id);
+    speaker::played(id, wSampleId); // enhancement, read-only: the Steam Controller speaker
     return id;
 }
 

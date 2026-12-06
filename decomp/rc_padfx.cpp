@@ -18,6 +18,7 @@
 #include "rc_padfx.h"
 #include "rc_decomp.h"
 #include "rc_settings.h"
+#include "rc_speaker.h"
 
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_padfx.h"
@@ -331,7 +332,7 @@ int g_menuPad = -1;
 
 // The pad a menu event belongs to: a page only one pad drives (player 1's or player 2's car select) is that pad's;
 // otherwise the pad the menu code took the press from (AMenuNewProcessInput), else lastHitPadG.
-int menuPort()
+int menuPortNow()
 {
     const uint32_t pads = g_menuPads;
     if (pads == 0x08u || pads == 0x80u)
@@ -368,7 +369,7 @@ void pageOpen(bool menusLive)
     if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms)
         menu = ms->pActiveMenu.address;
     if (menusLive && menu != g_lastMenu && menu != 0 && g_lastMenu != 0 && ps2_padfx::nowMs() - g_lastHaptic > 200)
-        haptic(menuPort(), 0.25f, 0.25f, 60, "menu: page open");
+        haptic(menuPortNow(), 0.25f, 0.25f, 60, "menu: page open");
     g_lastMenu = menu;
 }
 
@@ -822,16 +823,19 @@ void frame(Where where)
         front();
     // Page taps: the front end's menus, and the pause menu while paused.
     pageOpen(where == Where::Front || G(mainVarG).pauseMenu != 0);
+    speaker::frame(where == Where::Race);
 }
+
+int menuPort() { return menuPortNow(); }
 
 void menuSelect()
 {
-    const int port = menuPort();
+    const int port = menuPortNow();
     ps2_padfx::flash(port, kWhite, 120, "confirm");
     haptic(port, 0.35f, 0.35f, 70, "menu: confirm");
 }
 
-void menuMove() { haptic(menuPort(), 0.12f, 0.30f, 70, "menu: move"); }
+void menuMove() { haptic(menuPortNow(), 0.12f, 0.30f, 70, "menu: move"); }
 
 void menuSlider()
 {
@@ -841,10 +845,10 @@ void menuSlider()
     if (now - last < 90)
         return;
     last = now;
-    haptic(menuPort(), 0.12f, 0.30f, 70, "menu: slider");
+    haptic(menuPortNow(), 0.12f, 0.30f, 70, "menu: slider");
 }
 
-void menuBack() { haptic(menuPort(), 0.22f, 0.22f, 60, "menu: back"); }
+void menuBack() { haptic(menuPortNow(), 0.22f, 0.22f, 60, "menu: back"); }
 
 void menuInput(int pad)
 {
@@ -852,7 +856,7 @@ void menuInput(int pad)
         g_menuPad = pad;
 }
 
-void menuHapticsChanged() { haptic(menuPort(), 0.12f, 0.30f, 70, "menu haptics: the new strength"); }
+void menuHapticsChanged() { haptic(menuPortNow(), 0.12f, 0.30f, 70, "menu haptics: the new strength"); }
 
 Surface surface(int port) { return port >= 0 && port < ps2_padfx::kPorts ? g_surface[port] : Surface::Road; }
 

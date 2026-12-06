@@ -21,6 +21,8 @@ void menuSlider(); // a slider's change (AMenuChangeMVAR): the move tick, at mos
 void menuBack();
 // The pad whose press or hold the menu code just took (AMenuNewProcessInput: 0 or 1).
 void menuInput(int pad);
+// The pad a menu event belongs to now (0 or 1): for the Steam Controller speaker's menu sounds (rc_speaker.cpp).
+int menuPort();
 // The Menu haptics row changed: a tick at the new strength on the pad that changed it.
 void menuHapticsChanged();
 

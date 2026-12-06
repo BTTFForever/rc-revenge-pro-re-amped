@@ -2156,6 +2156,99 @@ trigger; a knock on wall hits and weapon hits. `rc_padfx.cpp` `triggersFor` / `s
   crash knocks, a weapon and a heavy weapon knock in a minute; level 5 (boats) resistance 20-48 on the water, no
   vibration, 100 reports a minute. Europe builds. Not felt on a real DualSense yet.
 
+### Controller enhancements, batch 4 (2026-12-06)
+CONTROLLER_FX_DESIGN.md section 8 item 4: the game's own sound effects on the 2026 Steam Controller's haptic pads
+(README "Controller effects"). Built:
+- Runtime, `runtime/ps2_steamhap.h` / `ps2_host_steamhap.cpp` (linked with `setupapi` and `hid`, ps2xRuntime's
+  CMakeLists): Motor Mash's `steamhap.h` with a device per gamepad slot. `ps2_host_gamepad::update()` tells it each
+  slot's controller (28de:1302-1305, SDL's device path) and the ports it plays (`g_slotPorts`, the rumble's mapping);
+  a thread per controller, started at its first sound, opens the HID interface (`CreateFile`, shared, overlapped:
+  SDL's path if it is the vendor interface with output reports, else the vendor interface (usage page 0xFF00 up, output
+  reports) of the same product and, on a puck, the same USB interface `&mi_0x`), switches the pads to audio (0x86 off
+  for sides 2 and 5, 10 ms, on, 200 ms; format 0 for 1302, 8 for the rest), mixes four voices (free voice, else the
+  one nearest its end; clipped; the volume applied here, so it is live) and writes 0x88 reports paced by the clock (a
+  high-resolution waitable timer; more than 100 ms behind: counted afresh, no burst). A write waits at most 250 ms.
+  Mode off after 4 s without a sounding voice, when the volume becomes 0 (device closed too), when the controller
+  leaves the slot, and in `ps2_host_gamepad::shutdown()` before the gamepads are closed. A voice steps through its clip
+  at the play's rate; faster than 8 kHz, the samples a step covers are averaged (no folding of the high notes). A
+  looping voice lives while `keep()` is called (300 ms), stops with a fade, and at volume 0 waits without keeping the
+  pads in audio mode.
+- Samples, `decomp/rc_speaker.cpp`: `BBTransferSRAM` (both of its transfers) and `SfxTransEffect` (single VAGs) hand
+  the bytes on their way to the sound chip to `speaker::spuUpload`, which keeps them in a 2 MB host image by SPU
+  address. An effect (`sfxVarG.effectList[n]`: `dwAddr`, `dwSize`, `dwLoop`, `dwLoopAddr`, `dwMulti`) is decoded on
+  its first play (PS-ADPCM as ps2xIOP's `IopSpu2::decodeBlock`: 16-byte blocks, to the block flagged as the end) and
+  kept until the next upload. Rate: `(wPitch * dwMulti >> 8) * 48000 / 4096` (the chip's; the game's multiplier
+  assumes 44,100, so a 22,050 Hz effect plays at 24,000, as on the console).
+- Plays: `SfxPlay` calls `speaker::played(id, sample)` once it has a voice; `RevSfxPlay3D` / `RevSfxPlay3DCombine`
+  say where the sound is and whose camera hears it (`speaker::placed`), as do `CarHitPickup` (0x1a) and the last
+  lap's sound (0x37, ai.cpp), which the game plays without a position. Routing: menu sounds 0x43-0x46 with no
+  position to `padfx::menuPort()`; a sound at a human player's car (the position inside that car's object or render
+  object) to that player, in split screen only the play for that player's own camera (the game plays each car's
+  engine once for each camera); a one-shot with no position during a race (the start count 0x3d, 0x3c, 0x3b, 0x3e,
+  the mega weapon 0x1e) to every human player; everything else (other cars, ambient sounds, weapons in flight, the
+  front end's carousel engines, the attract demo) to none. Gain 1.6 x the play's volume / 255 (Motor Mash's); loops
+  0.5; the engine (the car's `pDef + 0x34` sample) 0.22.
+- Loops (`dwLoop`): followed each frame from `padfx::frame` while the game's play lives (`wControlFlags & 1`, a
+  voice), at the play's pitch and volume now; ended with an 80 ms fade (SfxStop's five frames) when the play ends or
+  its id is used again; silent while paused. **The engine is on**, decided on the mixed stream: with the engine at
+  0.22 the stream's level is 700-1,000 rms (peaks about 4,000 of 32,767) between events against full-scale one-shots,
+  and it follows the pitch; `RC_SPEAKER_ENGINE=0` leaves it out for a comparison by hand. With it on, the pads stay in
+  audio mode for the whole race.
+- Settings: `speaker` (and `RC_SPEAKER`, which was there) read every frame; 0 never opens a device and closes an open
+  one. Changing the Controller speaker row plays the confirm sound (0x45) at the new volume on the pad that changed it.
+- SDL 3.4.22's driver (`SDL_hidapi_steam_triton.c`, read at tag release-3.4.22): every 3 s a feature report (id 1,
+  `ID_SET_SETTINGS_VALUES`: lizard mode off, the IMU mode when sensors are on); the rumble as output report 0x80,
+  sent on each call and again every 40 ms while a motor is on (in the driver's update, on the thread that pumps SDL);
+  nothing else. It never writes 0x86 or 0x88, so nothing of SDL's switches the audio mode. What the controller does
+  with a 0x80 rumble report while its pads are in audio mode is not known (Motor Mash sends both); the design's idea
+  of sending rumble as 0x81 pulses meanwhile is not built. On the puck SDL takes USB interfaces 2 to 5, one per
+  controller; each has a vendor collection (`col03`, usage ff00:0001, input 54, output 64, feature 64 bytes), seen
+  with the user's puck (28de:1304) by listing the HID interfaces, nothing written.
+- Test aids: `PS2X_STEAMHAP_DRYRUN=<prefix>` (no device opened; any 2026 Steam Controller slot, the virtual pads of
+  type `steam` included, writes `<prefix>-slot<n>.rep`, records of an 8-byte time in microseconds and the 64-byte
+  report, and `<prefix>-slot<n>.wav`, the mixed 8 kHz stream), `PS2X_STEAMHAP_LOG=1`, `PS2X_STEAMHAP_FORMAT=ulaw|pcm16`,
+  `PS2X_STEAMHAP_TEST_PORTS=<bits>` (every Steam Controller also plays these ports, whichever gamepad drives them),
+  `RC_SPEAKER_LOG=1` (every play and where it went), `RC_SPEAKER_DUMP=<folder>` (every effect as `sfx_<n>.wav`).
+
+Checked (USA, virtual Steam pads, the dry run, autopilot; Europe built, not run):
+- Decoder: 117 effects of level 1's banks written as WAV (22,050 Hz effects at 24,000 Hz, four at 48,000) and
+  measured (length, peak, rms, spectrum, envelope in eight parts), not listened to. All peak at 13,500-32,700 without
+  flat tops, 59 one-shots end on flag 1 and 58 loops on flag 3, matching `dwLoop`. Menu move 0x44 0.14 s, a steady
+  375 Hz tone; select 0x45 0.39 s, 550 Hz, and back 0x43 its mirror image in time; the count 0x3d / 0x3c / 0x3b
+  0.28 / 0.34 / 0.40 s and go 0x3e 0.53 s; pickup 0x1a 0.53 s; a weapon's firing (0x19, the oil squirt) 0.31 s; the
+  crashes: a car hit 0x54 / 0x55 0.21 / 0.17 s and a wall hit 0x4a 0.17 s, each a knock that dies away, the splash
+  0x42 0.71 s of decaying noise, the explosion 0x38 0.94 s, low (150 Hz), decaying; the engine 0x0a a 1.53 s loop
+  around 530 Hz; the skid 0x27 a steady 1 kHz loop.
+- The stream against the samples: in a race's mixed WAV the count 0x3d is found 3.70 s in (its play was logged 3.705 s
+  after the mode went on) with correlation 1.000 and level ratio 1.00 against the decoded effect stepped down to
+  8 kHz at gain 1.23; 0x3e 0.994. The reports decode to the WAV exactly in 16-bit and within mu-law's step (644 at
+  most) in mu-law, both pads the same.
+- A single-player race (level 1, 4 cars, 100 s): `[speaker] play 10: effect 3d vol 196 pitch 100 flags 0 pos 0,
+  24000 Hz -> ports 1 (race, no position: every player)`, the engine, rolling (0x23, 0x22), skid (0x27), the car's
+  second sound (0x2a, its `kEngines` `handle2`), the collision knocks (`scrape`: walls and ground by material 0x49,
+  0x4a, 0x4d, another car 0x54 / 0x55), an explosion at the car (0x38), pickups and the last lap to player 1's pad;
+  other cars, ambient sounds and the level's atmosphere loops `not played`. `[steamhap] slot 2: audio mode on (a sound) at 235
+  ms`, 25,346 audio reports in 98.2 s, intervals median 3.875 ms (1st to 99th percentile 3.862-3.888, longest 6.0),
+  `audio mode off (the game's end) ... (258.1 a second)`, `closed (the game's end)`. 0.02% of the samples clipped.
+- Two players, split screen (level 4): each player's sounds to their own pad (`2c flags 5 => ports 2 player 2's car`),
+  the count to both (`ports 3`), the other camera's copy of an engine `not played`; with `PS2X_STEAMHAP_FORMAT=pcm16`
+  533.3 reports a second, median 1.875 ms.
+- Front end, two pads: player 1's move, select and back on slot 2, player 2's move on slot 3 (`-> ports 2 (menu: the
+  pad that pressed)`); `audio mode off (4 s of silence)` 4.0 s after each pad's last sample, on again at the next
+  sound (the first sound after a switch starts about 210 ms late, the mode change's wait), off and closed at `quit`.
+- Volume: the move blip peaks at 17,864 / 8,932 / 4,466 at 100 / 50 / 25; `RC_SPEAKER=0`: no thread, no device, no
+  file. The pause menu's row: each step plays `Controller speaker: the new volume`, Off gives `audio mode off (speaker
+  off)` and `closed`, Low opens again; `speaker=50` written.
+Not checked: **any real controller** (the user's, on its puck, was awake for the first runs only, and those were dry
+runs; it had gone to sleep before a test tone could be sent): whether SDL's path opens directly or the interface
+search is used, the sound itself, its level, rumble during audio mode, wired (16-bit) and Bluetooth. Europe in play.
+The offline oracle (no Windows build of it here): the hooks only add calls that read. With `RC_SHADOW` a compared
+`SfxPlay` would report its play twice.
+One slip in testing: the first dry-run race pinned player 1 to `pad2`, which with the real DualSense and the real
+Steam Controller both connected was the real Steam Controller, so that race's ordinary rumble (the game's own, through
+SDL) went to it for about two minutes; no audio report did (dry run). The later runs find the virtual pads' slots
+first.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

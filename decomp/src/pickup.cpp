@@ -8,6 +8,7 @@
 // entries are signed bytes, the players' unsigned.
 
 #include "pickup_fuzz.h"
+#include "../rc_speaker.h"
 #include "weapon.h"
 #include "../rc_cars.h"
 
@@ -349,7 +350,11 @@ void CarHitPickup(ptr32<_sObject> pCar, ptr32<_sPickup> pPickup)
         VfxAddNew(pCar, static_cast<int32>(p), weaponNo, 0x15);
         at<uint8_t>(car + 0x196u) = 1;
         if (at<uint8_t>(car + 0x44u) != 2)
+        {
+            speaker::placed(car); // enhancement, read-only: whose pickup it is, for the Steam Controller speaker
             guest_call(weapon::kSfxPlay, 0x1a, 0xc4, 0xf, 0xf, 0x100, 0, 0);
+            speaker::placed(0);
+        }
     }
     OColDeleteObject(ptr32<_sOColObj>(p + 0xcu)); // a tail call
 }
