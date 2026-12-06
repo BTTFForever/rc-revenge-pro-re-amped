@@ -1815,6 +1815,78 @@ menus' input). Not seen in a log: the lap and last-lap flashes, the finish colou
 was driven to the end); the confirm flash's full white is often caught part way into its fade (the window thread
 samples it). Not checked: a real controller by eye (the hand test), Xbox and Steam pads (no LED: nothing is sent).
 
+### Controller enhancements, batch 2 (2026-12-06)
+CONTROLLER_FX_DESIGN.md section 8 item 2, changed by **the user's decision: races rumble exactly as the game makes
+them, with no extra race rumble** (no surfaces, landings, boost, laps, pickups or hits). Built:
+- Runtime: `ps2_padfx.h` `rumble(port, lo, hi, ms, reason, delayMs, raw)`, `stopRumble`, `setRumbleStrength`; the
+  window thread's `composeRumble`. `ps2_host_padfx.cpp`: one running pulse a port plus four delayed ones, Motor
+  Mash's rules (a request weaker, by raw lo + hi, than the running pulse is dropped; shaping `hi *= 1.6`, `hi` at
+  least `.75 * lo` when `lo >= .1`, both `* 1.15`, clamped; `raw` skips it). `ps2_host_gamepad.cpp` `applyRumble()`:
+  while a pulse runs, per motor the larger of the game's level (large `* 257`, small on/off) and the pulse times the
+  strength, sent for the pulse's time left (1000 ms if the game's motors are on, renewed every 500 ms); the first
+  send after it ends is the game's alone, then the old path runs as before. With no pulse the game's rumble goes out
+  through the same calls with the same values and timings.
+- Menu haptics (`rc_padfx.cpp`): move and value change .12 / .30 70 ms (`amenu.h` `sfxMove`; sliders from
+  `AMenuChangeMVAR`, which plays no sound for them, at most one every 90 ms), confirm .35 / .35 70 ms (`sfxSelect`,
+  with batch 1's flash), back .22 / .22 60 ms (`sfxBack`), a page that opens with no press in the last 200 ms
+  .25 / .25 60 ms (polled: the active menu changing), the carousel's turn 0 / .45 110 ms (`p1Car` / `p2Car` changing
+  on the same car page). The pad: the active menu's pad mask, else the pad `AMenuNewProcessInput` last took input
+  from (`amenu_process.cpp`, one line: `padfx::menuInput(padUsed)`), else `lastHitPadG`. Nothing for a player whose
+  game Vibration item is Off (`playerConfig[n].vibrationOnOff != 0`).
+- Settings: `rumble` and the on/off `menu_haptics` became one `menu_haptics` 0-100 in 25s (default 100, row "Menu
+  haptics: Off/Low/Medium/High/Full", on both Controls pages); the `rumble` key, `RC_RUMBLE` and the Rumble effects
+  row are gone. An older file's `menu_haptics=1` reads as 100, `0` as 0; `rumble=` is ignored and not written back.
+  Changing the row ticks the pad that changed it at the new strength.
+- Surface grouping for the trigger effects (batch 3): `padfx::surface(port)` and `surfaceName()` (`rc_padfx.h`),
+  from the race frame (not paused, after the countdown, before the finish; Road in the demo and the menus). No rumble.
+  `RC_PADFX_LOG=1` logs each change of group (or of the front left wheel's material), at most every 250 ms, and a
+  survey every 600 frames, for port 1's car (the demo car included):
+  `[padfx] port 1 surface slippery (wheels 23 23 00 00, touching f, mode 1) level 4 speed 15107`,
+  `[padfx] surface survey level 21, 600 frames, top speed 17188: materials 10 100.0%; groups ...`.
+
+Surface groups (material = `wheel.drivingOnMtl`; touching = `wheel` flags bit 0; boat = mode 2). A car's group is
+the majority of its touching wheels, a tie to the first of Deep, ShallowWater, Slippery, Loose, Bumpy, RumbleStrip;
+Air when wheels 0 and 3 are both off the ground; a boat is BoatWater, or Air when `sphere[3].liquidDepth < 0`.
+
+| Group | Materials | Evidence |
+|---|---|---|
+| Road | the rest: 00, 01, 07, 0f, 18, 1d, 37 ... | seen: 00 concrete (L11), 01 carpet (L7), 07 space station deck (L14), 37 cave rock (L2) |
+| Bumpy | 02, 10, 11 | seen: 02 castle flagstones (L1), pirate town cobbles (L6); 10 wooden boardwalk (L10, L21); 2 / 16 / 17 share rolling sample 0x22 |
+| Loose | 03, 04, 08 | seen: 08 farm dirt track (L4); 04 the graveyard path (L1, 61% of its frames, by context); 03 green dust (grass); 3 rolls on 0x24, 4 on 0x23 |
+| Deep | 06, 0b, 0d, 14 | seen: 0d desert sand (L3, L15), 0b western street sand (L10, L22); all four leave wheel mark 8 |
+| Slippery | 05, 0e, 23 | data: grip 750, 2000 (white skid), 500 in `MtlInit`; 23 seen 1% on L4 and L16 |
+| ShallowWater | 0a, 12, 13, 45 | data: 0a rolls as water, wheel mark 2; 12 seen under the boats (L21, L9); 45 under the boats of L5 |
+| RumbleStrip | 1e | `collision.cpp` vibrates the pad on it ("Rumble strip"); seen 1-2% on L4, L11, L13, L22 |
+
+Demo survey (USA, car 0, 22 levels, the main materials' share of wheel frames): L1 04 61% 01 13% 02 16%; L2 07 72%
+37 28%; L3 0d 68% 0f 17% 08 14%; L4 08 63% 00 32%; L6 0b 44% 10 37% 02 19%; L7 01 57% 08 24% 02 20%; L10 and L22 0b
+87%; L11 00 87% 1d 12%; L13 04 30% 10 25% 0f 22%; L14 07 88%; L15 0d 77%; L16 00 47% 08 46%; L18 02 63% 10 25%; L19
+08 51% 01 37%; L23 00 64% 1d 14% 07 12% 18 10%; the boat levels (5, 9, 21 ...) BoatWater. Top speed about 18-20k
+(26500 at the physics clamp). Seen materials named from in-process screenshots of the demo (not in the repo); 03, 05,
+06, 0a, 0e, 11, 13, 14 and 45 are placed by the game's data only (dust colour, rolling sound, wheel mark, grip).
+
+Checked (USA, two virtual DualSense pads, players pinned to them with `PS2X_PAD1_DEVICE=pad2`,
+`PS2X_PAD2_DEVICE=pad3`, a real DualSense on slot 1; `PS2X_RUMBLE_LOG=1`, `RC_PADFX_LOG=1`; Europe built and run too):
+- Slot 1 never got a rumble send; port 1 went to slot 2 ("virtual pad 1"), port 2 to slot 3.
+- Menu walk: `[padfx] port 1 rumble lo 0.120 hi 0.300 70 ms (menu: move)` then `[gamepad] slot 2 rumble low 9044
+  high 36175 70 ms: game small 0 large 0, extra port 1 low 9044 high 36175 (menu: move)`; confirm 26378 / 42205;
+  back 16580 / 26529; then `... extra ended` with zeros. Player 2's presses tick slot 3 only. A slider (music volume)
+  ticks about every 100 ms while held. Carousel turns 0 / 54263 108 ms on each player's car page, on that player's pad.
+- Menu haptics row Full, High, Medium, Low: the move tick's low motor 9044, 6783, 4522, 2261; Off: nothing.
+- Player 1's Vibration Off: no port 1 ticks, port 2 still ticks. (Turning it back On gives no tick for that press:
+  the sound plays before the value flips.)
+- `menu_haptics=0` in the ini loads as 0% with no ticks; the row raised to Low ticks and writes `menu_haptics=25`
+  with no `rumble` line; an old `menu_haptics=1` with `rumble=50` loads as 100%.
+- A two-player autopilot race on L4 (`RC_BOOT_RACE`, `RC_TEST_AUTOPILOT`, `RC_BOOT_SPLIT`, `RC_BOOT_CARS=4`): 626 game
+  motor changes for port 1 sent unchanged (`[gamepad] virtual pad 1 rumble low 36751 high 0 at 11912 ms`), no extra
+  pulse in the race; the pause menu's moves ticked.
+- Europe: moves and confirm tick slots 2 and 3 as in USA.
+
+Not checked: a tick landing while the game's own motors run (the merged path with both nonzero; no natural case was
+caught); the page-open tap (the pause menu opening sent none, the polled change does not fire on every page; results
+not reached); the hand feel on a real DualSense; port 2's car got no game motor values in the boot race (the game's
+or the autopilot's doing, not looked into); the materials placed by data only.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

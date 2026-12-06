@@ -99,6 +99,18 @@ dropped, none accumulate; `hi *= 1.6` with a 75% floor for the DualSense's weak 
 pause menu feedback): move / value changed a light tick (.12 / .30, 70 ms), confirm a tap (.35 / .35, 70 ms), back a
 lighter tap, car carousel turn a tick. Only to the pad that pressed.
 
+*As built (batch 2, 2026-12-06):* **the user decided that races rumble exactly as the game makes them: no extra race
+rumble at all** (no surfaces, landings, boost, laps, pickups or hits). What stays of this section: the host's
+`rumble(port, lo, hi, ms)` with Motor Mash's skip and shaping rules and the merge in `applyRumble()` (per motor the
+larger of the game's level and the running pulse, the pulse times the Menu haptics strength), used by the menu
+haptics; with no pulse running the game's rumble goes out as before (same calls, same timings). The surface grouping
+(section 7) is built and logged for the trigger effects (batch 3), and sends no rumble. Menu haptics as built: move and
+value change (sliders too, from `AMenuChangeMVAR`, which plays no sound for them) .12 / .30 70 ms; confirm .35 / .35
+70 ms; back .22 / .22 60 ms; a page that opens with no press in the last 200 ms (results, the pause menu) .25 / .25 60
+ms; the carousel's turn (`p1Car` / `p2Car` changing on the same car select page) 0 / .45 110 ms on that page's pad. The
+pad: the active menu's pad mask, else the pad `AMenuNewProcessInput` last took input from (a one-line hook), else
+`lastHitPadG`. Off for a player whose game Vibration item is Off (`playerConfig[n].vibrationOnOff`).
+
 ## 5. Settings and menus
 
 | settings.ini key | Range | Default | Row |
@@ -112,6 +124,10 @@ lighter tap, car carousel turn a tick. Only to the pad that pressed.
 Rows on the pause menu's Controls page (`PageControls`) and appended to the front end's Controller configuration page
 beside the "Player n PC Controls" links, through `rc_enhance_menu.cpp`'s `kChoices` mechanism (with `poll()` extended
 to that page). Changing Rumble effects plays a short test rumble; Controller speaker a short sound.
+*As built (batch 2):* with no race rumble, `rumble` and the on/off `menu_haptics` became one setting, `menu_haptics`
+0-100 in 25s (default 100, row "Menu haptics: Off/Low/Medium/High/Full"), the strength of the menu ticks; the
+`rumble` key, `RC_RUMBLE` and the Rumble effects row are gone (an older file's `rumble=` is ignored, its
+`menu_haptics=1` reads as 100). Changing the row plays a menu tick at the new strength on the pad that changed it.
 *As built (batch 1):* the two strength rows show words, Off / Low / Medium / High / Full (0 / 25 / 50 / 75 / 100),
 since the menu font may have no "%". Each key has an environment override for one run: `RC_RUMBLE`,
 `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS`, `RC_SPEAKER`. Only Light bar does anything yet; the test
@@ -147,6 +163,13 @@ pulses on that controller are sent as haptic pulses (0x81) instead, so the two d
 - **Surfaces:** the material ids grouped by sound and grip (object2.cpp's rolling-sound choice and `mtlG`'s grip):
   road; loose (sample 0x22 / 0x24 groups); deep (0x23 / 0x25); slippery (grip 500); water; rumble strip. Named by
   listening to the samples and logging the material under the wheels on each level (`RC_PADFX_LOG=1`).
+  *As built (batch 2, 2026-12-06):* `padfx::surface(port)` (`rc_padfx.h`), logged, no rumble. Groups: Road (the
+  rest: concrete, carpet, decks, rock), Bumpy (02, 10, 11: flagstones and cobbles, wooden boards; added, since the
+  game gives them their own rolling sound), Loose (03, 04, 08: dirt, paths), Deep (06, 0b, 0d, 14: sand that keeps
+  tyre marks), Slippery (05, 0e, 23: low grip), ShallowWater (0a, 12, 13, 45), RumbleStrip (1e), BoatWater (a boat in
+  the water), Air (wheels 0 and 3 both off the ground; a boat with `liquidDepth < 0`). A car's group is the majority
+  of its touching wheels, a tie to the first of Deep, ShallowWater, Slippery, Loose, Bumpy, RumbleStrip. Named from a demo survey of 22 levels and in-process screenshots;
+  the table and evidence are in NOTES.md "Controller enhancements, batch 2". Tuned by feel in batch 3.
 
 ## 8. Batches (Opus), each with its check
 
@@ -159,6 +182,9 @@ pulses on that controller are sent as haptic pulses (0x81) instead, so the two d
    all-cars and all-tracks cheats). Virtual pad type `ps5` added for the check.
 2. **Rumble and menu haptics.** Event and surface pulses, landing, merging with the game's vibration, menu hooks.
    *Check:* `PS2X_RUMBLE_LOG` through a driven race (autopilot) and a menu walk; the surface log per level.
+   *Built 2026-12-06* (NOTES.md "Controller enhancements, batch 2"), changed by the user's decision: no race rumble
+   (the game's own, unchanged); the host rumble API and merge, the menu haptics with one 0-100 setting, the surface
+   grouping logged for batch 3.
 3. **Triggers.** DualSense effect reports, then the WGI trial for Xbox impulse triggers. *Check:* the virtual
    DualSense receives the effect bytes; Xbox: the user's pad, before and after the hint change.
 4. **Steam Controller speaker.** HID path, bank capture, decoder, mixer, hooks. *Check:* decoded effects written to

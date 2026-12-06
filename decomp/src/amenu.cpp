@@ -445,6 +445,8 @@ void AMenuChangeMVAR(ptr32<sAMenuHeader> pHeader, int32_t changeType, int32_t)
         change = 4;
     if ((pItem->flags & 0x300u) == 0)
         sfxMove();
+    else
+        padfx::menuSlider(); // enhancement: a slider plays no sound, but its change ticks too (rc_padfx.h)
     pVar = pItem->pMenuVar;
     const int32_t maxValue = pVar->maxValue, minValue = pVar->minValue;
     if (maxValue - minValue == 1)

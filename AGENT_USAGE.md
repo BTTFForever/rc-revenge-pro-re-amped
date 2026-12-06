@@ -1,10 +1,5 @@
-# Delegated work log
-
-Which model did what, how much it used, and how it went. Kept so Fable 5.2 usage stays in check (user, 2026-11-11).
-
-| Date | Model | Task | Tokens | Tool calls | Time | Result |
-|---|---|---|---|---|---|---|
-| 2026-11-11 | Fable 5.2 | Collision units ACOL, CARCOL, TCOL (48 fn) | 414,763 reported for the resumed stint; the first stint (cut off by the spend limit) went unreported | 106 (resumed stint) | about 15 min, then 8 min | Good. Ported 45 of 48 functions plus 8 MEM/RES/TSO helpers it needed; 0 mismatches on 5 levels. Found a real bug in the random-input harness (inputs were silently skipped). Left 3 CARCOL functions recompiled for a sound reason. Independent re-run on level 17: 3,050 compared, 0 mismatches. Weakness: heavy token use. |
+| 2026-12-06 | Opus 5.5 | Controller enhancements batch 2 (scope changed mid-batch by the user: race rumble stays the game's own): host rumble pulses with Motor Mash's skip and shaping rules merged into applyRumble (the game's rumble unchanged when no pulse runs), menu haptics (move, value change incl. sliders, confirm, back, page open, carousel turn) to the pad that pressed, one menu_haptics 0-100 setting replacing rumble + menu_haptics, the surface grouping (Road, Bumpy, Loose, Deep, Slippery, ShallowWater, RumbleStrip, Air, BoatWater) from a 22-level survey with screenshots, for the trigger batch. Checked with virtual DualSense pads and logs, both versions | 90,031 | 251 | ~75 min | Hand test: menu ticks on a DualSense; races feel as before |
+eavy token use. |
 | 2026-11-11 | Sonnet 5.5 | Re-run random-input checks on the 95 earlier functions after the harness fix | 65,016 | 16 | 3 min | Good. Found 2 real bugs hidden by the old harness (ArcTan signed divide, PS2C_Vec16Normalise sign extension) with correct diagnoses; Opus fixed both, re-checked at 2000 inputs, 0 mismatches. About 1/6 of the tokens of the Fable task. |
 | 2026-11-11 | Sonnet 5.5 | Re-run random tests on collision functions that used to be cut short, after the harness fixes | 40,045 | 6 | 4 min | Good. 26 functions, 0 mismatches, 0 cut short. Concise, correct report. |
 | 2026-11-12 | Sonnet 5.5 | GPU experiment: track geometry in device-local buffers | 69,175 | 32 | 29 min | Negative result, well measured: device copies were slower (level 18 down about 7-8 fps), so PCIe reads are not the bottleneck. Kept as opt-in PS2X_GS_DEVICE_VERTS. Found that run.sh does not enable the HW renderer/track shader. |

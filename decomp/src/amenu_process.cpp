@@ -144,6 +144,7 @@ int32_t AMenuNewProcessInput(int32_t pad, eMenuInputStyle style, ptr32<sAMenuHea
     }
     if (result != 0)
     {
+        padfx::menuInput(padUsed); // enhancement: the menu ticks go to this pad (rc_padfx.h)
         if (static_cast<int32_t>(style) == 2)
             G(lastHitPadG) = static_cast<uint8>(padUsed);
         else if (static_cast<int32_t>(style) == 3)

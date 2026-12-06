@@ -94,11 +94,16 @@ Right Shift R2, Enter start, Tab select, WASD left stick; player 2 (when set to 
 they change and each key pressed (`[keyboard] key Enter pressed`: a controller left in its keyboard-and-mouse "lizard
 mode" types Enter with A, Escape with B and arrows with the d-pad, which shows here).
 
-**Controller effects** (first part, 2026-12-03; CONTROLLER_FX_DESIGN.md): five rows at the end of **Game Options >
-Controls** (and the pause menu's Controls page), saved in settings.ini: **Rumble effects** (Off, Low, Medium, High,
-Full; `rumble=0..100` in steps of 25), **Menu haptics** (`menu_haptics`), **Light bar** (`light_bar`), **Trigger
-effects** (`trigger_effects`), all On by default, and **Controller speaker** (`speaker`, as Rumble effects). Only the
-light bar works so far; the others are kept for the next parts. The light bar (DualSense and DualShock 4, through
+**Controller effects** (2026-12-03, menu haptics 2026-12-06; CONTROLLER_FX_DESIGN.md): four rows at the end of
+**Game Options > Controls** (and the pause menu's Controls page), saved in settings.ini: **Menu haptics** (Off, Low,
+Medium, High, Full; `menu_haptics=0..100` in steps of 25, Full by default), **Light bar** (`light_bar`), **Trigger
+effects** (`trigger_effects`), both On by default, and **Controller speaker** (`speaker`, as Menu haptics). The light
+bar and menu haptics work so far; the others are kept for the next parts. In races the controller rumbles exactly as
+the game itself makes it (its own Vibration item per player), nothing added: the user's choice. Menu haptics: a light
+tick on each move and changed value (a volume slider's too) and on each turn of the car select carousel, a tap on
+confirm, a lighter one on back, a soft one when a page opens by itself, in the front end and the pause menu, on the pad
+that pressed only; merged with the game's own vibration (per motor the stronger), off for a player whose Vibration is
+Off. Changing the Menu haptics row plays a tick at the new strength. The light bar (DualSense and DualShock 4, through
 SDL's LED call, only on gamepads that report one) shows each player's car colour in a race (player 2 in the same car as
 player 1: the alternative paint's), a white pulse while boosting, a cyan flash for a pickup, a red flash when hit (a
 red strobe for a rocket, shockwave, mega blast or dump), a white flash each lap (two on the last), the start lights
@@ -106,9 +111,14 @@ red strobe for a rocket, shockwave, mega blast or dump), a white flash each lap 
 the menus' lime, a short white flash on the pad that confirmed, and on a car select page the colour of the car on the
 carousel. It goes to the gamepad that drives the player (the one the game's vibration goes to); a gamepad no player
 uses, the setting off, a closed gamepad and quitting give the controller its own colour back.
-`RC_RUMBLE`, `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run.
+`RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run (an older
+file's `rumble=` is ignored and its `menu_haptics=1` reads as Full).
 `RC_PADFX_LOG=1` logs each colour sent (`[padfx] port 1 slot 1 LED 28ff14 (car)`; at most ten lines a second per
-reason) and which gamepads have a light bar.
+reason), which gamepads have a light bar, each menu tick asked for (`[padfx] port 1 rumble lo 0.120 hi 0.300 70 ms
+(menu: move)`) and the ground under player 1's car (`[padfx] port 1 surface loose (wheels 03 03 03 03, ...)`, and every
+10 s a survey of the materials and groups, NOTES "Controller enhancements, batch 2"). With `PS2X_RUMBLE_LOG=1` the
+sends that carry a menu tick are logged with the game's part and the tick's (`[gamepad] slot 2 rumble low ... game
+small 0 large 0, extra port 1 ...`).
 
 For one run, an environment variable overrides the file: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `PS2X_GS_HW_SCALE=<n>`,
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
@@ -129,7 +139,7 @@ reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logg
 button does; a line `shot <name>` saves the window's picture as
 `<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `RC_MENU_DUMP=2` dumps the menus' texts in all
 four languages.
-`PS2X_RUMBLE_LOG=1` logs the game's motor values and what the virtual gamepads receive. Switches for comparing or bypassing the other enhancements
+`PS2X_RUMBLE_LOG=1` logs the game's motor values and what the virtual gamepads receive (with the time). Switches for comparing or bypassing the other enhancements
 (all on by default): `RC_FE_INTERP=0` (menus at the video rate), `RC_FRAME_TICK=0` (races above the video rate step
 their per-frame logic every picture, as before; `RC_TICK_LOG=1` logs passes, logic ticks and the rates of what they
 step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM; much slower at high internal resolutions),

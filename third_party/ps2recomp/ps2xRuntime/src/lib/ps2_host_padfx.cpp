@@ -1,12 +1,15 @@
 // RC: the controller effects' shared state (runtime/ps2_padfx.h). The game thread writes each port's light; the window
 // thread composes it when it sends (ps2_host_gamepad.cpp). One small mutex: a light is several values that must be read
-// together (a flash's colour, start and length), and both sides touch it about once a frame.
+// together (a flash's colour, start and length), and both sides touch it about once a frame. The rumble pulses have a
+// mutex of their own (the game thread asks, the window thread plays the waiting ones and reads the running one).
 #include "runtime/ps2_padfx.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 namespace ps2_padfx
@@ -30,6 +33,77 @@ namespace ps2_padfx
         std::mutex g_mutex;
         Light g_lights[kPorts];
         std::atomic<bool> g_enabled{true};
+
+        // A rumble pulse: as asked (lo + hi decide which of two pulses wins) and as sent (shaped).
+        struct Pulse
+        {
+            float askLo = 0, askHi = 0, lo = 0, hi = 0;
+            uint64_t end = 0;        // nowMs when it stops (0: none)
+            uint32_t ms = 0;
+            uint64_t due = 0;        // a waiting pulse: when it plays (0: the slot is free)
+            bool raw = false;
+            const char *reason = "";
+        };
+        struct Rumble
+        {
+            Pulse running;
+            Pulse waiting[4];
+            const char *logReason = ""; // RC_PADFX_LOG: the last request logged, when, and how many left out since
+            uint64_t logAt = 0;
+            int logSkipped = 0;
+        };
+        std::mutex g_rumbleMutex; // apart from the light's: pulses come from the menus' hooks too
+        Rumble g_rumbles[kPorts];
+        std::atomic<int> g_strength{100};
+
+        bool logOn()
+        {
+            static const bool on = [] { const char *v = std::getenv("RC_PADFX_LOG"); return v && *v && *v != '0'; }();
+            return on;
+        }
+
+        // Motor Mash's skip and shaping rules (tools/mmcda/pad.h, the pad thread's rumble): a weaker request than the
+        // pulse still running is dropped; otherwise it replaces it. Called with g_rumbleMutex held.
+        void play(int port, Pulse p, uint64_t now)
+        {
+            Rumble &r = g_rumbles[port];
+            const bool skip = r.running.end > now && r.running.askLo + r.running.askHi > p.askLo + p.askHi;
+            if (logOn())
+            {
+                // A stream of surface pulses would fill the log: one line per reason every 250 ms, with a count.
+                if (p.reason == r.logReason && now - r.logAt < 250)
+                    ++r.logSkipped;
+                else
+                {
+                    std::fprintf(stderr, "[padfx] port %d rumble lo %.3f hi %.3f %u ms (%s)%s", port + 1, p.askLo,
+                                 p.askHi, p.ms, p.reason, skip ? ", dropped: a stronger one runs" : "");
+                    if (r.logSkipped)
+                        std::fprintf(stderr, " after %d unlogged", r.logSkipped);
+                    std::fprintf(stderr, "\n");
+                    r.logReason = p.reason;
+                    r.logAt = now;
+                    r.logSkipped = 0;
+                }
+            }
+            if (skip)
+                return;
+            float lo = p.askLo, hi = p.askHi;
+            if (!p.raw)
+            {
+                // One profile for every pad (Motor Mash's): the light side lifted and, for events, never under 75%
+                // of the heavy side (the DualSense's right motor is weak), and everything a little stronger.
+                hi *= 1.6f;
+                if (lo >= 0.1f && hi < lo * 0.75f)
+                    hi = lo * 0.75f;
+                lo *= 1.15f;
+                hi *= 1.15f;
+            }
+            p.lo = std::min(std::max(lo, 0.0f), 1.0f);
+            p.hi = std::min(std::max(hi, 0.0f), 1.0f);
+            p.end = now + p.ms;
+            p.due = 0;
+            r.running = p;
+        }
 
         // Motor Mash's led_mix: a to b by k (0..1), per channel.
         uint32_t mix(uint32_t a, uint32_t b, float k)
@@ -149,6 +223,78 @@ namespace ps2_padfx
                 std::snprintf(reason, static_cast<size_t>(reasonBytes), "%s%s", l.reason,
                               l.mode & kDim ? ", dimmed" : "");
         }
+        return true;
+    }
+
+    void setRumbleStrength(int percent) { g_strength.store(std::min(std::max(percent, 0), 100)); }
+
+    void rumble(int port, float lo, float hi, uint32_t ms, const char *reason, uint32_t delayMs, bool raw)
+    {
+        if (port < 0 || port >= kPorts || ms == 0 || g_strength.load() <= 0 || (lo <= 0.0f && hi <= 0.0f))
+            return;
+        Pulse p;
+        p.askLo = lo;
+        p.askHi = hi;
+        p.ms = ms;
+        p.raw = raw;
+        p.reason = reason ? reason : "";
+        const uint64_t now = nowMs();
+        std::lock_guard<std::mutex> lock(g_rumbleMutex);
+        if (delayMs == 0)
+        {
+            play(port, p, now);
+            return;
+        }
+        // The second part of a two-part effect: kept until it is due (composeRumble plays it).
+        for (Pulse &w : g_rumbles[port].waiting)
+            if (w.due == 0)
+            {
+                w = p;
+                w.due = now + delayMs;
+                return;
+            }
+    }
+
+    void stopRumble(int port)
+    {
+        if (port < 0 || port >= kPorts)
+            return;
+        std::lock_guard<std::mutex> lock(g_rumbleMutex);
+        Rumble &r = g_rumbles[port];
+        if (logOn() && r.running.end > nowMs())
+            std::fprintf(stderr, "[padfx] port %d rumble stopped (%s cut short)\n", port + 1, r.running.reason);
+        r.running = Pulse{};
+        for (Pulse &w : r.waiting)
+            w = Pulse{};
+    }
+
+    bool composeRumble(int port, uint64_t now, float &lo, float &hi, uint32_t &leftMs, const char *&reason)
+    {
+        if (port < 0 || port >= kPorts)
+            return false;
+        std::lock_guard<std::mutex> lock(g_rumbleMutex);
+        Rumble &r = g_rumbles[port];
+        // Waiting pulses that are due, oldest first, through the same rule as a new request.
+        for (;;)
+        {
+            Pulse *next = nullptr;
+            for (Pulse &w : r.waiting)
+                if (w.due != 0 && w.due <= now && (!next || w.due < next->due))
+                    next = &w;
+            if (!next)
+                break;
+            const Pulse p = *next;
+            *next = Pulse{};
+            play(port, p, p.due);
+        }
+        const int strength = g_strength.load();
+        if (strength <= 0 || r.running.end <= now)
+            return false;
+        const float s = static_cast<float>(strength) / 100.0f;
+        lo = r.running.lo * s;
+        hi = r.running.hi * s;
+        leftMs = static_cast<uint32_t>(r.running.end - now);
+        reason = r.running.reason;
         return true;
     }
 }

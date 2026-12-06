@@ -1,4 +1,6 @@
-// Controller effects, the game's side (rc_padfx.h, CONTROLLER_FX_DESIGN.md). Batch 1: the light bar.
+// Controller effects, the game's side (rc_padfx.h, CONTROLLER_FX_DESIGN.md). Batch 1: the light bar. Batch 2: menu
+// haptics and the surface grouping (for batch 3's triggers). The races' rumble stays the game's own (the user's choice,
+// 2026-12-06): nothing here adds to it.
 //
 // Once a logic frame the game's state is read for each human player and turned into the colour its controller shows
 // (ps2_padfx::setLight), and changes seen since the last frame into one-off flashes. Everything is polled, not hooked
@@ -7,17 +9,18 @@
 // weaponAffect going from 0 to a weapon (WeaponHitCar and the weapons' own updates set it to the weapon's number) or
 // skidOil being set (an oil slick), a lap is carAI.iLapsCompleted growing (AINodeUpdateFinishDistance), the start
 // lights are hudVarG.iReadySteadyGo (HudTask: 5 before the count, 4..1 a light each second, 0 racing), boost is the
-// physics' powerUpCounter. The one hook is menuSelect (amenu::sfxSelect), which only reads the menu's pad mask (as
-// the frame began) and lastHitPadG.
+// physics' powerUpCounter. The hooks are the menus' sounds (amenu::sfxSelect / sfxMove / sfxBack, AMenuChangeMVAR's
+// sliders) and AMenuNewProcessInput's pad, which only say that something happened; they read nothing back.
 //
-// Player n is pad port n-1 (as the game's own vibration); the runtime sends a port's colour to the gamepad that plays
-// that port's rumble.
+// Player n is pad port n-1 (as the game's own vibration); the runtime sends a port's colour and its menu ticks to the
+// gamepad that plays that port's rumble, the ticks merged with the game's own vibration (ps2_host_gamepad.cpp).
 #include "rc_padfx.h"
 #include "rc_decomp.h"
 #include "rc_settings.h"
 
 #include "runtime/ps2_padfx.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -119,6 +122,12 @@ bool logOn()
     static const bool on = [] { const char *v = std::getenv("RC_PADFX_LOG"); return v && *v && *v != '0'; }();
     return on;
 }
+
+// Below, with the menus' and the surfaces' code.
+void carouselTurn(uint32_t menu, int port, int type);
+Surface surfaceOf(const _sFPhysLibCar &car);
+void survey(const _sObject &car, Surface s, bool racing);
+Surface g_surface[ps2_padfx::kPorts] = {}; // the ground under each port's car (surface())
 
 void event(int port, const char *what, int value)
 {
@@ -238,6 +247,17 @@ void race()
                          && cars[0]->pDef->type == cars[1]->pDef->type;
         racePort(port, *cars[port], alt);
     }
+    // The ground under each player's car while it races (not paused, not in the countdown, not after its finish):
+    // kept for the trigger effects. Player 1's (and the demo's first car's, logged only) for the grouping.
+    const bool running = m.pauseMenu == 0 && G(hudVarG).iReadySteadyGo == 0;
+    for (int port = 0; port < ps2_padfx::kPorts; ++port)
+    {
+        const bool racing = cars[port] && cars[port]->pPhysics && running && g_seen[port].finishedAt == 0;
+        const Surface s = racing ? surfaceOf(*cars[port]->pPhysics) : Surface::Road;
+        g_surface[port] = demo ? Surface::Road : s;
+        if (port == 0 && cars[0])
+            survey(*cars[0], s, racing);
+    }
 }
 
 void front()
@@ -255,8 +275,10 @@ void front()
             carPort = which == 2 || which == guest_addr(&m.car2CarMenuPos) ? 1 : 0;
             carType = carPort ? m.p2Car : m.p1Car;
         }
+    carouselTurn(carPort >= 0 ? G(pMenuSystemG)->pActiveMenu.address : 0u, carPort, carType);
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
     {
+        g_surface[port] = Surface::Road;
         if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
             ps2_padfx::setLight(port, carColour(carType, false), 0, kCarSelect[carType - 1]);
         else
@@ -276,6 +298,205 @@ uint32_t activeMenuPads()
 // The active menu's pads as this frame began (frame() runs before the menus take their input): a confirm can switch
 // to the next page before its sound plays, as player 1's car choice does to player 2's page.
 uint32_t g_menuPads = 0;
+// The pad whose input the menu code took last (menuInput), -1 before any.
+int g_menuPad = -1;
+
+// The pad a menu event belongs to: a page only one pad drives (player 1's or player 2's car select) is that pad's;
+// otherwise the pad the menu code took the press from (AMenuNewProcessInput), else lastHitPadG.
+int menuPort()
+{
+    const uint32_t pads = g_menuPads;
+    if (pads == 0x08u || pads == 0x80u)
+        return pads == 0x08u ? 1 : 0;
+    if (g_menuPad == 0 || g_menuPad == 1)
+        return g_menuPad;
+    return G(lastHitPadG) == 1 ? 1 : 0;
+}
+
+// ---- Menu haptics ----
+// Motor Mash's menu values (tools/mmcda/rumble.h's menu sounds): a move or a changed value a light tick, a confirm a
+// tap, a page opening a softer one; back a tap lighter than confirm; the carousel's turn a tick on the light motor.
+// The setting (0-100) is the strength; the game's Vibration item of the player whose pad it is turns them off too.
+uint64_t g_lastHaptic = 0; // nowMs of the last tick: a page opened by a press is not tapped twice
+
+void haptic(int port, float lo, float hi, uint32_t ms, const char *reason)
+{
+    const int strength = settings::get().menuHaptics;
+    if (strength <= 0 || port < 0 || port >= ps2_padfx::kPorts)
+        return;
+    if (G(frontEndVarG).gameStateData.playerConfig[port].vibrationOnOff != 0)
+        return; // the player's Vibration is Off
+    ps2_padfx::setRumbleStrength(strength);
+    ps2_padfx::rumble(port, lo, hi, ms, reason);
+    g_lastHaptic = ps2_padfx::nowMs();
+}
+
+// A page opening by itself (results, a dialog) gets a soft tap; one opened by a confirm or back already had its tap.
+uint32_t g_lastMenu = 0;
+
+void pageOpen(bool menusLive)
+{
+    uint32_t menu = 0;
+    if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms)
+        menu = ms->pActiveMenu.address;
+    if (menusLive && menu != g_lastMenu && menu != 0 && g_lastMenu != 0 && ps2_padfx::nowMs() - g_lastHaptic > 200)
+        haptic(menuPort(), 0.25f, 0.25f, 60, "menu: page open");
+    g_lastMenu = menu;
+}
+
+// The car select carousel's turn (p1Car / p2Car follow it), on the page's own pad.
+struct Carousel
+{
+    uint32_t menu = 0;
+    int type = 0;
+};
+Carousel g_carousel;
+
+void carouselTurn(uint32_t menu, int port, int type)
+{
+    if (menu != 0 && menu == g_carousel.menu && type != g_carousel.type && g_carousel.type != 0)
+        haptic(port, 0.0f, 0.45f, 110, "menu: carousel turn"); // a little longer and stronger than the move tick
+    g_carousel = Carousel{menu, type};
+}
+
+// ---- Surfaces ----
+// The materials under the wheels (wheel.drivingOnMtl, mtlG's 71 entries) grouped by what they feel like. The game has
+// no names for them; the grouping is from the evidence in NOTES "Controller enhancements, batch 2": where each was
+// logged under player 1's wheels on every level's demo (RC_PADFX_LOG) and seen in a screenshot, its dust and skid
+// colours, tyre marks and grip (MtlInit), and the rolling sound the car plays on it (ObjectEngineSFXParms). Seen:
+// 00 concrete, 01 carpet, 07 a space station's deck, 37 cave rock (road); 02 cobbles and flagstones, 10 wooden boards
+// (bumpy); 08 a farm's dirt track, 04 the graveyard's path (loose); 0b a western street's sand, 0d desert sand (deep);
+// 12 water. Not seen, grouped by their data only: 03, 05, 06, 0a, 0e, 11, 13, 14, 23, 45 and 1e.
+Surface classify(int material)
+{
+    switch (material)
+    {
+    case 0x1e: return Surface::RumbleStrip;                                   // the game vibrates on it itself
+    case 0x0a: case 0x12: case 0x13: case 0x45: return Surface::ShallowWater; // wheel mark 2 (ai.cpp: on water)
+    case 0x05: case 0x0e: case 0x23: return Surface::Slippery;               // grip 750, 2000 (white skid), 500
+    case 0x06: case 0x0b: case 0x0d: case 0x14: return Surface::Deep;        // soft: they keep tyre marks (8)
+    case 0x03: case 0x04: case 0x08: return Surface::Loose;                  // grass (green dust), path, dirt
+    case 0x02: case 0x10: case 0x11: return Surface::Bumpy;                  // the cobbles' rolling sound (0x22)
+    default: return Surface::Road;
+    }
+}
+
+// Which group wins when the wheels disagree: most wheels, then this order.
+int rank(Surface s)
+{
+    switch (s)
+    {
+    case Surface::Deep: return 7;
+    case Surface::ShallowWater: return 6;
+    case Surface::Slippery: return 5;
+    case Surface::Loose: return 4;
+    case Surface::Bumpy: return 3;
+    case Surface::RumbleStrip: return 2;
+    default: return 1;
+    }
+}
+
+Surface surfaceOf(const _sFPhysLibCar &car)
+{
+    if (car.mode == 2)
+    {
+        // A boat: the fourth collision sphere's water depth, -1 out of the water (as the boat's sounds test it).
+        const ptr32<_sFPhysLibColSphere> spheres = car.pSphere;
+        return spheres && static_cast<float>(spheres.get()[3].liquidDepth) < 0.0f ? Surface::Air : Surface::BoatWater;
+    }
+    // Airborne as the engine sound decides it: neither the front left nor the rear right wheel touching.
+    if ((car.wheel[0].flags & 1u) == 0 && (car.wheel[3].flags & 1u) == 0)
+        return Surface::Air;
+    int count[9] = {};
+    Surface best = Surface::Road;
+    for (const sFPhysLibWheel &w : car.wheel)
+    {
+        if ((w.flags & 1u) == 0 || w.drivingOnMtl == 0x46)
+            continue;
+        const Surface s = classify(w.drivingOnMtl);
+        const int n = ++count[static_cast<int>(s)], b = count[static_cast<int>(best)];
+        if (n > b || (n == b && rank(s) > rank(best)))
+            best = s;
+    }
+    return best;
+}
+
+
+// RC_PADFX_LOG: the ground under player 1's car (the demo's first car), for the grouping. Each change of group or of
+// the front left wheel's material (at most four lines a second), and every 10 s a survey: the share of wheel-frames on each material, of frames in each group,
+// and the top speed.
+struct Survey
+{
+    uint32_t object = 0;
+    int level = -1;
+    uint32_t frames = 0, materials[0x48] = {}, groups[9] = {};
+    float topSpeed = 0;
+    Surface logged = Surface::Road;
+    int loggedMaterial = -1; // the front left wheel's
+    uint64_t loggedAt = 0;
+};
+Survey g_survey;
+
+void surveyDump(Survey &v)
+{
+    if (v.frames == 0)
+        return;
+    uint32_t wheels = 0;
+    for (uint32_t m : v.materials)
+        wheels += m;
+    std::fprintf(stderr, "[padfx] surface survey level %d, %u frames, top speed %.0f: materials", v.level, v.frames,
+                 v.topSpeed);
+    for (int i = 0; i < 0x48; ++i)
+        if (v.materials[i] && wheels)
+            std::fprintf(stderr, " %02x %.1f%%", i, 100.0 * v.materials[i] / wheels);
+    std::fprintf(stderr, "; groups");
+    for (int i = 0; i < 9; ++i)
+        if (v.groups[i])
+            std::fprintf(stderr, " %s %.1f%%", surfaceName(static_cast<Surface>(i)), 100.0 * v.groups[i] / v.frames);
+    std::fprintf(stderr, "\n");
+    std::fill(std::begin(v.materials), std::end(v.materials), 0u);
+    std::fill(std::begin(v.groups), std::end(v.groups), 0u);
+    v.frames = 0;
+    v.topSpeed = 0;
+}
+
+void survey(const _sObject &car, Surface s, bool racing)
+{
+    if (!logOn() || !car.pPhysics)
+        return;
+    Survey &v = g_survey;
+    const int level = G(mainVarG).level;
+    const uint32_t address = guest_addr(&car);
+    if (address != v.object || level != v.level)
+    {
+        surveyDump(v);
+        v.object = address;
+        v.level = level;
+    }
+    if (!racing)
+        return;
+    const _sFPhysLibCar &p = *car.pPhysics;
+    ++v.frames;
+    ++v.groups[static_cast<int>(s)];
+    v.topSpeed = std::max(v.topSpeed, static_cast<float>(p.speed));
+    for (const sFPhysLibWheel &w : p.wheel)
+        if ((w.flags & 1u) != 0 && w.drivingOnMtl >= 0 && w.drivingOnMtl < 0x48)
+            ++v.materials[w.drivingOnMtl];
+    const uint64_t now = ps2_padfx::nowMs();
+    if ((s != v.logged || p.wheel[0].drivingOnMtl != v.loggedMaterial) && now - v.loggedAt >= 250)
+    {
+        std::fprintf(stderr, "[padfx] port 1 surface %s (wheels %02x %02x %02x %02x, touching %x, mode %d) level %d "
+                     "speed %.0f\n", surfaceName(s), p.wheel[0].drivingOnMtl & 0xff, p.wheel[1].drivingOnMtl & 0xff,
+                     p.wheel[2].drivingOnMtl & 0xff, p.wheel[3].drivingOnMtl & 0xff,
+                     (p.wheel[0].flags & 1u) | (p.wheel[1].flags & 1u) << 1 | (p.wheel[2].flags & 1u) << 2 |
+                         (p.wheel[3].flags & 1u) << 3, p.mode, level, static_cast<float>(p.speed));
+        v.logged = s;
+        v.loggedMaterial = p.wheel[0].drivingOnMtl;
+        v.loggedAt = now;
+    }
+    if (v.frames >= 600)
+        surveyDump(v);
+}
 
 } // namespace
 
@@ -283,19 +504,62 @@ void frame(Where where)
 {
     g_menuPads = activeMenuPads();
     ps2_padfx::setLightEnabled(settings::get().lightBar);
+    ps2_padfx::setRumbleStrength(settings::get().menuHaptics);
     if (where == Where::Race)
         race();
     else
         front();
+    // Page taps: the front end's menus, and the pause menu while paused.
+    pageOpen(where == Where::Front || G(mainVarG).pauseMenu != 0);
 }
 
 void menuSelect()
 {
-    // A page only one pad drives (player 1's or player 2's car select) is that pad's; otherwise the pad that pressed
-    // last (lastHitPadG, which the menu code sets only for some of its presses).
-    const uint32_t pads = g_menuPads;
-    const int port = pads == 0x08u ? 1 : pads == 0x80u ? 0 : G(lastHitPadG) == 1 ? 1 : 0;
+    const int port = menuPort();
     ps2_padfx::flash(port, kWhite, 120, "confirm");
+    haptic(port, 0.35f, 0.35f, 70, "menu: confirm");
+}
+
+void menuMove() { haptic(menuPort(), 0.12f, 0.30f, 70, "menu: move"); }
+
+void menuSlider()
+{
+    // A held slider changes every frame: one tick every 90 ms of it, a ratchet rather than a buzz.
+    static uint64_t last = 0;
+    const uint64_t now = ps2_padfx::nowMs();
+    if (now - last < 90)
+        return;
+    last = now;
+    haptic(menuPort(), 0.12f, 0.30f, 70, "menu: slider");
+}
+
+void menuBack() { haptic(menuPort(), 0.22f, 0.22f, 60, "menu: back"); }
+
+void menuInput(int pad)
+{
+    if (pad == 0 || pad == 1)
+        g_menuPad = pad;
+}
+
+void menuHapticsChanged() { haptic(menuPort(), 0.12f, 0.30f, 70, "menu haptics: the new strength"); }
+
+Surface surface(int port) { return port >= 0 && port < ps2_padfx::kPorts ? g_surface[port] : Surface::Road; }
+
+const char *surfaceName(Surface s)
+{
+    switch (s)
+    {
+    case Surface::Road: return "road";
+    case Surface::Loose: return "loose";
+    case Surface::Deep: return "deep";
+    case Surface::Slippery: return "slippery";
+    case Surface::Bumpy: return "bumpy";
+    case Surface::ShallowWater: return "shallow water";
+    case Surface::RumbleStrip: return "rumble strip";
+    case Surface::BoatWater: return "boat on water";
+    case Surface::Air: return "air";
+    }
+    return "?";
 }
 
 } // namespace rc::padfx

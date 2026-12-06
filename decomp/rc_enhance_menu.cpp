@@ -5,7 +5,7 @@
 // screen settings: aspect ratio, HUD and menus, screen mode, resolution, frame rate, smooth motion, V-Sync,
 // variable refresh, HUD scale, menu scale, button prompts, split screen); the game's own Controller configuration page (Game
 // Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
-// (Rumble effects, Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
+// (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
 // developers' hidden "Debug Menus" item is shown.
 //
 // Pause menu (a race's, and a cup's, which shares its items): the race's own items (Resume, Restart, Quit / Quit
@@ -34,6 +34,7 @@
 // already used by another control of that player moves to the old one's). Texts that change (bindings, gamepad names,
 // actions) are buffers rewritten in place.
 #include "rc_decomp.h"
+#include "rc_padfx.h"
 #include "rc_settings.h"
 #include "runtime/ps2_input_bindings.h"
 
@@ -124,8 +125,7 @@ void apply(settings::Settings &s, int i, int v)
 // ---- Controller effects (Controls pages) ----
 // Strengths in steps of 25 shown as words: the menu font is not known to have a percent sign.
 constexpr Choice kPadChoices[] = {
-    {"Rumble effects: %s", "Off*Low*Medium*High*Full", 5},
-    {"Menu haptics: %s", "Off*On", 2},
+    {"Menu haptics: %s", "Off*Low*Medium*High*Full", 5},
     {"Light bar: %s", "Off*On", 2},
     {"Trigger effects: %s", "Off*On", 2},
     {"Controller speaker: %s", "Off*Low*Medium*High*Full", 5},
@@ -136,11 +136,10 @@ int padValue(const settings::Settings &s, int i)
 {
     switch (i)
     {
-    case 0: return s.rumble / 25;
-    case 1: return s.menuHaptics ? 1 : 0;
-    case 2: return s.lightBar ? 1 : 0;
-    case 3: return s.triggerEffects ? 1 : 0;
-    case 4: return s.speaker / 25;
+    case 0: return s.menuHaptics / 25;
+    case 1: return s.lightBar ? 1 : 0;
+    case 2: return s.triggerEffects ? 1 : 0;
+    case 3: return s.speaker / 25;
     default: return 0;
     }
 }
@@ -149,11 +148,10 @@ void padApply(settings::Settings &s, int i, int v)
 {
     switch (i)
     {
-    case 0: s.rumble = v * 25; break;
-    case 1: s.menuHaptics = v != 0; break;
-    case 2: s.lightBar = v != 0; break;
-    case 3: s.triggerEffects = v != 0; break;
-    case 4: s.speaker = v * 25; break;
+    case 0: s.menuHaptics = v * 25; break;
+    case 1: s.lightBar = v != 0; break;
+    case 2: s.triggerEffects = v != 0; break;
+    case 3: s.speaker = v * 25; break;
     default: break;
     }
 }
@@ -966,6 +964,7 @@ void poll()
     }
     // The controller effects (Controls pages): read live by rc_padfx.cpp.
     PageDef &c = g.defs[PageControls];
+    bool hapticsChanged = false;
     for (int k = 0; k < kPadCount; ++k)
     {
         const int i = kPadFirst + k, v = feedback(c, i);
@@ -974,10 +973,13 @@ void poll()
         c.last[static_cast<size_t>(i)] = v;
         padApply(s, k, v);
         changed = true;
+        hapticsChanged = hapticsChanged || k == 0;
     }
     if (changed)
     {
         settings::set(s);
+        if (hapticsChanged)
+            padfx::menuHapticsChanged(); // a tick at the new strength on the pad that changed it
         RcRefreshRaceUpdate(); // the race frame rate and smooth motion, if a race is on
         std::fprintf(stderr, "[enhance] settings changed and saved to %s\n", settings::filePath());
     }

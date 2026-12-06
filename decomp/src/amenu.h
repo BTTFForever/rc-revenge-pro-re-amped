@@ -262,9 +262,10 @@ void guestSprintf(ptr32<char> dest, ptr32<char> format, A argument) { guest_call
 // The menu sounds: move (0x44), select (0x45) and back (0x43). Through the guest's table: the game gets the native
 // SfxPlay from it, and the offline test a logging stand-in.
 inline void playSfx(int32_t sample, int32_t pitch) { guest_call<int32_t>(sym::SfxPlay, sample, 0x80, 0xf, 0xf, pitch, 0, 0); }
-inline void sfxMove() { playSfx(0x44, 0xf6); }
-inline void sfxSelect() { playSfx(0x45, 0x100); padfx::menuSelect(); } // enhancement: light bar flash (rc_padfx.h)
-inline void sfxBack() { playSfx(0x43, 0x100); }
+// Enhancement: each also gives the pad that pressed its feedback (rc_padfx.h: a tick, a tap, the confirm flash).
+inline void sfxMove() { playSfx(0x44, 0xf6); padfx::menuMove(); }
+inline void sfxSelect() { playSfx(0x45, 0x100); padfx::menuSelect(); }
+inline void sfxBack() { playSfx(0x43, 0x100); padfx::menuBack(); }
 
 // AMenuSelectMenuItem's body, which the original also has inline in AMenuProcess and AMenuProcessAreaMenu: a link to
 // another menu makes it the active one (unless it needs a second pad that is not there), a code link stores the code

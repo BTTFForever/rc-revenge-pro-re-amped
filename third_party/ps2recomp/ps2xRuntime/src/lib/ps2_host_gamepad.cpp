@@ -2,6 +2,7 @@
 #include "ps2_host_platform.h"
 #include "runtime/ps2_padfx.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -32,6 +33,8 @@ namespace ps2_host_gamepad
             SDL_GamepadType type = SDL_GAMEPAD_TYPE_STANDARD; // for the button prompts' labels
             uint8_t small = 0, large = 0; // the motors last sent
             uint64_t rumbleSent = 0;      // SDL_GetTicks of the last send
+            bool extra = false;           // the last send had an extra pulse in it (runtime/ps2_padfx.h)
+            Uint16 mergedLo = 0, mergedHi = 0; // what the last merged send asked of the two motors
             uint32_t loggedButtons = 0;   // PS2X_GAMEPAD_LOG: the buttons and axes last logged
             int loggedAxes[SDL_GAMEPAD_AXIS_COUNT]{};
             bool lizardOff = false;       // a 2026 Steam Controller whose lizard mode this game turned off
@@ -51,11 +54,16 @@ namespace ps2_host_gamepad
         bool g_initialised = false, g_failed = false;
         std::vector<SDL_Joystick *> g_virtual;
 
+        // A virtual pad's rumble (PS2X_RUMBLE_LOG): each value SDL hands it (the game's own and the extra pulses, as
+        // applyRumble merged them, and the stop SDL sends by itself when a rumble's duration runs out), with the time,
+        // so a pulse's length can be read off the log.
         bool SDLCALL virtualRumble(void *userdata, Uint16 low, Uint16 high)
         {
             static const bool log = std::getenv("PS2X_RUMBLE_LOG") != nullptr;
             if (log)
-                std::fprintf(stderr, "[gamepad] virtual pad %d rumble low %u high %u\n", static_cast<int>(reinterpret_cast<intptr_t>(userdata)), low, high);
+                std::fprintf(stderr, "[gamepad] virtual pad %d rumble low %u high %u at %llu ms\n",
+                             static_cast<int>(reinterpret_cast<intptr_t>(userdata)), low, high,
+                             static_cast<unsigned long long>(SDL_GetTicks()));
             return true;
         }
 
@@ -385,6 +393,8 @@ namespace ps2_host_gamepad
         void applyRumble()
         {
             const uint64_t now = SDL_GetTicks();
+            const uint64_t fxNow = ps2_padfx::nowMs();
+            static const bool log = std::getenv("PS2X_RUMBLE_LOG") != nullptr;
             for (int i = 0; i < kSlots; ++i)
             {
                 Slot &s = g_slots[i];
@@ -392,6 +402,62 @@ namespace ps2_host_gamepad
                     continue;
                 const uint16_t want = g_rumble[i].load(std::memory_order_relaxed);
                 const uint8_t small = static_cast<uint8_t>(want >> 8), large = static_cast<uint8_t>(want);
+                // The extra pulses (runtime/ps2_padfx.h) of the ports this gamepad plays, the strongest of each motor.
+                const uint8_t ports = g_slotPorts[i].load(std::memory_order_relaxed);
+                float xLo = 0.0f, xHi = 0.0f;
+                uint32_t xLeft = 0;
+                const char *xReason = nullptr;
+                int xPort = -1;
+                for (int p = 0; p < ps2_padfx::kPorts; ++p)
+                {
+                    float lo = 0.0f, hi = 0.0f;
+                    uint32_t left = 0;
+                    const char *reason = nullptr;
+                    if (!(ports & (1u << p)) || !ps2_padfx::composeRumble(p, fxNow, lo, hi, left, reason))
+                        continue;
+                    if (xPort < 0 || lo + hi > xLo + xHi)
+                    {
+                        xReason = reason;
+                        xPort = p;
+                    }
+                    xLo = std::max(xLo, lo);
+                    xHi = std::max(xHi, hi);
+                    xLeft = std::max(xLeft, left);
+                }
+                if (xPort >= 0 || s.extra)
+                {
+                    // Merged: per motor the larger of the game's level and the pulse. While a pulse runs it is sent
+                    // when the sum changes and renewed every 500 ms as the game's own is; with the game's motors
+                    // still it lasts only what is left of the pulse. The first send after it ends is the game's own
+                    // level again (or nothing), and from then on the game's rumble goes out exactly as before.
+                    const Uint16 gameLo = static_cast<Uint16>(large * 257u), gameHi = small ? 0xFFFFu : 0u;
+                    const Uint16 lo = std::max(gameLo, static_cast<Uint16>(xLo * 65535.0f + 0.5f));
+                    const Uint16 hi = std::max(gameHi, static_cast<Uint16>(xHi * 65535.0f + 0.5f));
+                    const bool gameOn = small || large;
+                    const Uint32 ms = gameOn ? 1000u : xPort >= 0 ? std::max<Uint32>(xLeft, 1u) : 0u;
+                    const bool changedSum = lo != s.mergedLo || hi != s.mergedHi || (xPort < 0) != !s.extra;
+                    if (!changedSum && ((lo == 0 && hi == 0) || now - s.rumbleSent < 500))
+                        continue;
+                    s.small = small;
+                    s.large = large;
+                    s.mergedLo = lo;
+                    s.mergedHi = hi;
+                    s.rumbleSent = now;
+                    s.extra = xPort >= 0;
+                    SDL_RumbleGamepad(s.pad, lo, hi, ms);
+                    if (log)
+                    {
+                        if (xPort >= 0)
+                            std::fprintf(stderr, "[gamepad] slot %d rumble low %u high %u %u ms: game small %u large %u, "
+                                         "extra port %d low %u high %u (%s)\n", i + 1, lo, hi, ms, small, large, xPort + 1,
+                                         static_cast<unsigned>(xLo * 65535.0f + 0.5f),
+                                         static_cast<unsigned>(xHi * 65535.0f + 0.5f), xReason ? xReason : "");
+                        else
+                            std::fprintf(stderr, "[gamepad] slot %d rumble low %u high %u %u ms: game small %u large %u, "
+                                         "extra ended\n", i + 1, lo, hi, ms, small, large);
+                    }
+                    continue;
+                }
                 const bool changed = small != s.small || large != s.large;
                 // A rumble lasts the duration given: renewed while on.
                 if (!changed && (small == 0 && large == 0 || now - s.rumbleSent < 500))

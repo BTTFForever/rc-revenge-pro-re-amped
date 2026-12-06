@@ -81,8 +81,12 @@ int splitFromText(const std::string &text)
 
 int carsFromNumber(int n) { return n <= 0 ? 0 : std::clamp(n, 2, 8); }
 
-// A percentage to the nearest step of 25 (rumble, speaker).
+// A percentage to the nearest step of 25 (menu haptics, speaker).
 int percent25(int n) { return std::clamp((n + 12) / 25 * 25, 0, 100); }
+
+// Menu haptics' strength: 0-100 in 25s; a file from batch 1 has on/off (1 is full, 0 off). Its rumble= line, the
+// strength of a race rumble that was not kept (the races rumble as the game alone does), is ignored.
+int hapticsFromNumber(int n) { return n == 1 ? 100 : percent25(n); }
 
 int promptsFromText(const std::string &text)
 {
@@ -215,10 +219,8 @@ void readFile(Settings &s)
             s.carsSingle = carsFromNumber(number);
         else if (key == "cars_multi")
             s.carsMulti = carsFromNumber(number);
-        else if (key == "rumble")
-            s.rumble = percent25(number);
         else if (key == "menu_haptics")
-            s.menuHaptics = number != 0;
+            s.menuHaptics = hapticsFromNumber(number);
         else if (key == "light_bar")
             s.lightBar = number != 0;
         else if (key == "trigger_effects")
@@ -277,10 +279,9 @@ void writeFile(const Settings &s)
         << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
-        << "# Controller effects (also in Controls): extra rumble and the Steam Controller speaker 0-100 in steps\n"
-        << "# of 25, menu haptics, light bar (DualSense / DualShock 4) and trigger effects 0 or 1\n"
-        << "rumble=" << s.rumble << "\n"
-        << "menu_haptics=" << (s.menuHaptics ? 1 : 0) << "\n"
+        << "# Controller effects (also in Controls): menu haptics and the Steam Controller speaker 0-100 in steps\n"
+        << "# of 25, light bar (DualSense / DualShock 4) and trigger effects 0 or 1\n"
+        << "menu_haptics=" << s.menuHaptics << "\n"
         << "light_bar=" << (s.lightBar ? 1 : 0) << "\n"
         << "trigger_effects=" << (s.triggerEffects ? 1 : 0) << "\n"
         << "speaker=" << s.speaker << "\n";
@@ -338,10 +339,8 @@ __attribute__((constructor(101))) void load()
         s.carsSingle = carsFromNumber(std::atoi(v));
     if (envSet("RC_CARS_MULTI", v))
         s.carsMulti = carsFromNumber(std::atoi(v));
-    if (envSet("RC_RUMBLE", v))
-        s.rumble = percent25(std::atoi(v));
     if (envSet("RC_MENU_HAPTICS", v))
-        s.menuHaptics = *v != '0';
+        s.menuHaptics = hapticsFromNumber(std::atoi(v));
     if (envSet("RC_LIGHT_BAR", v))
         s.lightBar = *v != '0';
     if (envSet("RC_TRIGGER_EFFECTS", v))
@@ -393,10 +392,10 @@ __attribute__((constructor(101))) void load()
     if (s.aspect != Aspect4x3)
         ps2_host_display::setInitialWindowSize(static_cast<int>(720 * kAspects[s.aspect] + 0.5f), 720);
     applyLive(s, s, true);
-    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, scale %d, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, rumble %d%%, menu haptics %d, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
+    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, scale %d, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
                  kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, s.scale, kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
-                 s.rumble, s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
+                 s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
 }
 
 } // namespace
@@ -413,11 +412,11 @@ void set(const Settings &s)
         ps2_host_display::requestTargetFps(std::max(60, kRaceFps[s.raceFps]));
     if (s.vrr != before.vrr)
         std::fprintf(stderr, "[settings] variable refresh %s\n", s.vrr ? "on" : "off");
-    if (s.rumble != before.rumble || s.menuHaptics != before.menuHaptics || s.lightBar != before.lightBar ||
+    if (s.menuHaptics != before.menuHaptics || s.lightBar != before.lightBar ||
         s.triggerEffects != before.triggerEffects || s.speaker != before.speaker)
-        std::fprintf(stderr, "[settings] controller effects: rumble %d%%, menu haptics %d, light bar %d, "
+        std::fprintf(stderr, "[settings] controller effects: menu haptics %d%%, light bar %d, "
                              "trigger effects %d, speaker %d%%\n",
-                     s.rumble, s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
+                     s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
     writeFile(s);
 }
 
