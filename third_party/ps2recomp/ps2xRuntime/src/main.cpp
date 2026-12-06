@@ -179,19 +179,18 @@ int main(int argc, char *argv[])
         std::string elfName = pathObj.filename().string();
         std::string normalizedId = normalizeGameId(elfName);
 
-        std::string windowTitle = "PS2-Recomp | ";
-        const char *gameName = getGameName(normalizedId);
-
-#if !defined(PLATFORM_VITA)
-        if (gameName)
+        // RC: the project's name, then the version and its disc code ("RC Revenge Pro: Re-Amped - USA (SLUS-20153)"),
+        // the region taken from the games database's "RC Revenge Pro (USA)".
+        std::string windowTitle = "RC Revenge Pro: Re-Amped";
+        if (const char *gameName = getGameName(normalizedId))
         {
-            windowTitle += std::string(gameName) + " | " + elfName;
+            const std::string name = gameName;
+            const size_t open = name.rfind('(');
+            const size_t close = name.rfind(')');
+            if (open != std::string::npos && close != std::string::npos && close > open + 1)
+                windowTitle += " - " + name.substr(open + 1, close - open - 1);
         }
-        else
-#endif
-        {
-            windowTitle += elfName;
-        }
+        windowTitle += " (" + normalizedId + ")";
 
         PS2Runtime runtime;
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
