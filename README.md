@@ -94,11 +94,11 @@ Right Shift R2, Enter start, Tab select, WASD left stick; player 2 (when set to 
 they change and each key pressed (`[keyboard] key Enter pressed`: a controller left in its keyboard-and-mouse "lizard
 mode" types Enter with A, Escape with B and arrows with the d-pad, which shows here).
 
-**Controller effects** (2026-12-03, menu haptics 2026-12-06; CONTROLLER_FX_DESIGN.md): four rows at the end of
+**Controller effects** (2026-12-03, menu haptics and trigger effects 2026-12-06; CONTROLLER_FX_DESIGN.md): four rows at the end of
 **Game Options > Controls** (and the pause menu's Controls page), saved in settings.ini: **Menu haptics** (Off, Low,
 Medium, High, Full; `menu_haptics=0..100` in steps of 25, Full by default), **Light bar** (`light_bar`), **Trigger
 effects** (`trigger_effects`), both On by default, and **Controller speaker** (`speaker`, as Menu haptics). The light
-bar and menu haptics work so far; the others are kept for the next parts. In races the controller rumbles exactly as
+bar, menu haptics and trigger effects work so far; the speaker is kept for the next part. In races the controller rumbles exactly as
 the game itself makes it (its own Vibration item per player), nothing added: the user's choice. Menu haptics: a light
 tick on each move and changed value (a volume slider's too) and on each turn of the car select carousel, a tap on
 confirm, a lighter one on back, a soft one when a page opens by itself, in the front end and the pause menu, on the pad
@@ -111,11 +111,29 @@ red strobe for a rocket, shockwave, mega blast or dump), a white flash each lap 
 the menus' lime, a short white flash on the pad that confirmed, and on a car select page the colour of the car on the
 carousel. It goes to the gamepad that drives the player (the one the game's vibration goes to); a gamepad no player
 uses, the setting off, a closed gamepad and quitting give the controller its own colour back.
+Trigger effects (a DualSense's adaptive triggers): while a player's car races, the trigger that accelerates feels the
+ground: a light resistance on the road (10 of 255), more on dirt and paths (80), heavy on deep sand (160), a little in
+shallow water (40), a low buzz on cobbles, flagstones and boards (20 Hz), a sharper one on the kerbs' rumble strips
+(35 Hz), a slow throb in a boat (12 Hz), a fast buzz while boosting (30 Hz), and nothing (a slack trigger) in the air
+and on slippery ground; the trigger that brakes has a light resistance (30) on the road only. Off in the menus, while
+paused, during the countdown, after the finish, with the setting off, when the gamepad is closed and on quitting. **A
+trigger gets an effect only if the game's Accelerate or Reverse button is bound to it** (Reverse is the brake; the
+Handbrake's trigger when Reverse is on none): in the default layout Accelerate is Cross and Reverse is Square, and the
+default bindings put those on A and X, so out of the box no trigger does anything; bind Cross to the right trigger
+and Square to the left one (Game Options > Controls > Player n PC Controls > Buttons) to feel them. The controller
+layouts that accelerate with the right stick give the triggers no Accelerate effect. Rumble is not touched: this is in
+the triggers only. Xbox One / Series impulse triggers (the motors in the triggers) get the same effects as motor
+levels when SDL reports trigger motors for the pad, which it does not with its default Windows backend (XInput); the
+other backends change how every Xbox pad is read, so they are not the default: `PS2X_XBOX_TRIGGERS=wgi` (Windows.Gaming.Input
+alone, as Motor Mash) or `PS2X_XBOX_TRIGGERS=rawinput` (RawInput paired with XInput and Windows.Gaming.Input) tries one
+for a run (NOTES "Controller enhancements, batch 3" lists what to check; a USB cable was needed in Motor Mash).
 `RC_MENU_HAPTICS`, `RC_LIGHT_BAR`, `RC_TRIGGER_EFFECTS` and `RC_SPEAKER` override the file for one run (an older
 file's `rumble=` is ignored and its `menu_haptics=1` reads as Full).
 `RC_PADFX_LOG=1` logs each colour sent (`[padfx] port 1 slot 1 LED 28ff14 (car)`; at most ten lines a second per
 reason), which gamepads have a light bar, each menu tick asked for (`[padfx] port 1 rumble lo 0.120 hi 0.300 70 ms
-(menu: move)`) and the ground under player 1's car (`[padfx] port 1 surface loose (wheels 03 03 03 03, ...)`, and every
+(menu: move)`), each trigger effect sent (`[padfx] port 1 slot 1 triggers right 01 00 50 00 left 05 00 00 00
+(loose)`, and which trigger each action is on: `[padfx] port 1 triggers: loose; Accelerate on the right trigger, Brake
+on the left trigger`) and the ground under player 1's car (`[padfx] port 1 surface loose (wheels 03 03 03 03, ...)`, and every
 10 s a survey of the materials and groups, NOTES "Controller enhancements, batch 2"). With `PS2X_RUMBLE_LOG=1` the
 sends that carry a menu tick are logged with the game's part and the tick's (`[gamepad] slot 2 rumble low ... game
 small 0 large 0, extra port 1 ...`).

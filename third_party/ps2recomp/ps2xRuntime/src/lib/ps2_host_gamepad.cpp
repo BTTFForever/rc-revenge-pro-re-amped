@@ -47,6 +47,14 @@ namespace ps2_host_gamepad
             uint64_t ledLogAt = 0;        // RC_PADFX_LOG: the last line, and the changes not logged since
             int ledLogSkipped = 0;
             std::string ledLogReason;
+            // Trigger effects (ps2_padfx.h): a DualSense's adaptive triggers, or an Xbox pad's impulse triggers.
+            bool ds5 = false;             // a DualSense: it takes the 47-byte effect report
+            bool impulse = false;         // SDL reports trigger motors (and it is not a DualSense)
+            bool trigKnown = false;       // an effect report went to it since it was opened
+            ps2_padfx::TriggerEffect trigRight, trigLeft; // what was sent last (or is being pulsed)
+            uint64_t trigAt = 0;          // ps2_padfx::nowMs of the last send
+            bool impulseOn = false;       // the trigger motors were last told to run
+            bool impulsePhase = false;    // a vibration is every other update: which half
         };
         std::array<Slot, kSlots> g_slots;
         std::atomic<uint16_t> g_rumble[kSlots]{}; // requested: small << 8 | large
@@ -69,10 +77,19 @@ namespace ps2_host_gamepad
 
         std::vector<SDL_JoystickID> g_virtualIds;
 
-        // A virtual pad's effect (PS2X_SDL_VIRTUAL_PAD_TYPE=steam: the Steam Controller's feature reports): logged.
+        // A virtual pad's effect (PS2X_SDL_VIRTUAL_PAD_TYPE=steam: the Steam Controller's feature reports; ps5: the
+        // DualSense's 47-byte effect report, of which the trigger effects' first four bytes are shown): logged.
         bool SDLCALL virtualEffect(void *userdata, const void *data, int size)
         {
             const auto *b = static_cast<const uint8_t *>(data);
+            if (size == 47)
+            {
+                std::fprintf(stderr, "[gamepad] virtual pad %d effect (47 bytes): enable %02x %02x, right trigger "
+                             "%02x %02x %02x %02x, left trigger %02x %02x %02x %02x\n",
+                             static_cast<int>(reinterpret_cast<intptr_t>(userdata)), b[0], b[1], b[10], b[11], b[12],
+                             b[13], b[21], b[22], b[23], b[24]);
+                return true;
+            }
             std::fprintf(stderr, "[gamepad] virtual pad %d effect (%d bytes): %02x %02x %02x %02x %02x %02x\n",
                          static_cast<int>(reinterpret_cast<intptr_t>(userdata)), size, b[0], size > 1 ? b[1] : 0, size > 2 ? b[2] : 0,
                          size > 3 ? b[3] : 0, size > 4 ? b[4] : 0, size > 5 ? b[5] : 0);
@@ -105,6 +122,21 @@ namespace ps2_host_gamepad
             return true;
         }
 
+        // A virtual Xbox One pad's trigger motors (PS2X_SDL_VIRTUAL_PAD_TYPE=xboxone): each change, logged. SDL reports
+        // trigger rumble for a virtual pad that has this callback, as it does for a real pad whose driver has them.
+        bool SDLCALL virtualTriggerRumble(void *userdata, Uint16 left, Uint16 right)
+        {
+            static uint32_t last[kSlots + 1];
+            const int pad = static_cast<int>(reinterpret_cast<intptr_t>(userdata));
+            const uint32_t both = static_cast<uint32_t>(left) << 16 | right;
+            if (pad < 0 || pad > kSlots || both == last[pad])
+                return true;
+            last[pad] = both;
+            std::fprintf(stderr, "[gamepad] virtual pad %d trigger rumble left %u right %u at %llu ms\n", pad, left, right,
+                         static_cast<unsigned long long>(SDL_GetTicks()));
+            return true;
+        }
+
         // Virtual gamepad i (0-based) attached and opened, in g_virtual[i].
         bool attachOne(int i)
         {
@@ -116,9 +148,10 @@ namespace ps2_host_gamepad
             desc.button_mask = (1u << (SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1)) - 1u;
             desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1u;
             desc.name = "RC virtual gamepad";
-            // PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|ps5|xbox (test aid): a vendor and product SDL knows, so the pad's type (and
-            // its face buttons' labels) are those of a DualShock 4, a DualSense or an Xbox 360 controller. The DualSense
-            // also has a light bar (SDL reports an RGB LED for a virtual pad with a SetLED), whose colours are logged.
+            // PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|ps5|xbox|xboxone (test aid): a vendor and product SDL knows, so the pad's
+            // type (and its face buttons' labels) are those of a DualShock 4, a DualSense, an Xbox 360 or an Xbox
+            // Series controller. The DualSense also has a light bar (SDL reports an RGB LED for a virtual pad with a
+            // SetLED), whose colours are logged; the Xbox Series pad has trigger motors, whose levels are logged.
             if (const char *t = std::getenv("PS2X_SDL_VIRTUAL_PAD_TYPE"))
             {
                 if (std::strcmp(t, "ps4") == 0)
@@ -136,6 +169,12 @@ namespace ps2_host_gamepad
                 {
                     desc.vendor_id = 0x045e;
                     desc.product_id = 0x028e;
+                }
+                else if (std::strcmp(t, "xboxone") == 0)
+                {
+                    desc.vendor_id = 0x045e;
+                    desc.product_id = 0x0b12;
+                    desc.RumbleTriggers = virtualTriggerRumble;
                 }
                 else if (std::strcmp(t, "steam") == 0) // the 2026 Steam Controller over Bluetooth (its lizard-mode reports)
                 {
@@ -327,6 +366,29 @@ namespace ps2_host_gamepad
             SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1");
             SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK, "1");
             checkValveHidraw();
+            // Xbox impulse triggers (the motors in an Xbox One / Series pad's triggers) cannot be reached through
+            // XInput, which is how SDL reads Xbox pads on Windows by default. Two of SDL's other Windows backends can:
+            // Windows.Gaming.Input by itself (Motor Mash's three hints), or RawInput, which keeps XInput for the
+            // rumble and pairs the pad with its Windows.Gaming.Input twin for the triggers. Either changes how every
+            // Xbox pad is opened (another name and GUID, so another mapping path; Windows.Gaming.Input reads nothing
+            // while the window is not focused and has no Guide button), so neither is the default: this is an opt-in
+            // for one run, to try with a real pad (NOTES "Controller enhancements, batch 3"). Without it an Xbox pad
+            // reports no trigger motors and gets no trigger effect.
+            if (const char *x = std::getenv("PS2X_XBOX_TRIGGERS"); x && *x)
+            {
+                if (std::strcmp(x, "wgi") == 0)
+                {
+                    SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1");
+                    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+                    SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
+                }
+                else if (std::strcmp(x, "rawinput") == 0)
+                    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
+                std::fprintf(stderr, "[gamepad] PS2X_XBOX_TRIGGERS=%s: Xbox pads through %s (a trial, not the default)\n", x,
+                             std::strcmp(x, "wgi") == 0        ? "Windows.Gaming.Input, XInput and RawInput off"
+                             : std::strcmp(x, "rawinput") == 0 ? "RawInput, paired with XInput and Windows.Gaming.Input"
+                                                               : "the default backend (unknown value: wgi or rawinput)");
+            }
             if (const char *db = std::getenv("PS2X_GAMECONTROLLERDB"); db && *db)
                 SDL_SetHint(SDL_HINT_GAMECONTROLLERCONFIG_FILE, db);
             if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
@@ -345,6 +407,7 @@ namespace ps2_host_gamepad
         }
 
         void restoreLight(Slot &s, int slot); // below, with the light bar
+        void restoreTriggers(Slot &s, int slot); // below, with the trigger effects
         bool padfxLogging();
 
         void open(SDL_JoystickID id)
@@ -366,13 +429,21 @@ namespace ps2_host_gamepad
                     g_slots[i].small = g_slots[i].large = 0;
                     g_slots[i].led =
                         SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+                    // Trigger effects: a DualSense takes the effect report; any other pad whose driver reports
+                    // trigger motors (Xbox One / Series, through Windows.Gaming.Input) gets them as motor levels.
+                    g_slots[i].ds5 = g_slots[i].type == SDL_GAMEPAD_TYPE_PS5;
+                    g_slots[i].impulse = !g_slots[i].ds5 &&
+                        SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
                     SDL_SetGamepadPlayerIndex(pad, i);
                     std::fprintf(stderr, "[gamepad] gamepad %d connected: %s\n", i + 1, g_slots[i].name.c_str());
                     logGamepad(pad, i);
                     if (padfxLogging())
-                        std::fprintf(stderr, "[padfx] slot %d: %s\n", i + 1,
+                        std::fprintf(stderr, "[padfx] slot %d: %s; %s\n", i + 1,
                                      g_slots[i].led ? "has a light bar (RGB LED)"
-                                                    : "no light bar (SDL reports no RGB LED)");
+                                                    : "no light bar (SDL reports no RGB LED)",
+                                     g_slots[i].ds5       ? "adaptive triggers (DualSense)"
+                                     : g_slots[i].impulse ? "impulse triggers (SDL reports trigger motors)"
+                                                          : "no trigger effects (not a DualSense, no trigger motors)");
                     return;
                 }
         }
@@ -384,6 +455,7 @@ namespace ps2_host_gamepad
                 {
                     std::fprintf(stderr, "[gamepad] gamepad %d disconnected: %s\n", i + 1, g_slots[i].name.c_str());
                     restoreLight(g_slots[i], i);
+                    restoreTriggers(g_slots[i], i);
                     steamLizardRestore(g_slots[i], i);
                     SDL_CloseGamepad(g_slots[i].pad);
                     g_slots[i] = Slot{};
@@ -554,6 +626,130 @@ namespace ps2_host_gamepad
                 sendLed(s, slot, -1, defaultLed(slot), "the controller's own colour", ps2_padfx::nowMs());
             s.ledOwned = false;
         }
+
+        // ---- Trigger effects (runtime/ps2_padfx.h) ----
+        // A DualSense's adaptive triggers: SDL_SendGamepadEffect with SDL's DS5EffectsState_t (47 bytes, all 0 but:
+        // byte 0 = 0x04 | 0x08, "the right and the left trigger effect are in this report", so the rumble, the light
+        // bar and the rest are left as they are; bytes 10..20 the right trigger's effect, 21..31 the left's).
+        void sendDs5Triggers(Slot &s, int slot, int port, const ps2_padfx::Triggers &t, uint64_t now)
+        {
+            uint8_t fx[47] = {};
+            fx[0] = 0x04 | 0x08;
+            ps2_padfx::triggerBytes(t.right, fx + 10);
+            ps2_padfx::triggerBytes(t.left, fx + 21);
+            const bool ok = SDL_SendGamepadEffect(s.pad, fx, sizeof(fx));
+            const bool first = !s.trigKnown;
+            s.trigRight = t.right;
+            s.trigLeft = t.left;
+            s.trigKnown = true;
+            s.trigAt = now;
+            if (!padfxLogging())
+                return;
+            const std::string who = port < 0 ? std::string("-") : std::to_string(port + 1);
+            std::fprintf(stderr, "[padfx] port %s slot %d triggers right %02x %02x %02x %02x left %02x %02x %02x %02x (%s)%s\n",
+                         who.c_str(), slot + 1, fx[10], fx[11], fx[12], fx[13], fx[21], fx[22], fx[23], fx[24], t.reason,
+                         first ? ", the first since this gamepad was opened" : "");
+            if (!ok)
+                std::fprintf(stderr, "[padfx] slot %d: SDL_SendGamepadEffect failed: %s\n", slot + 1, SDL_GetError());
+        }
+
+        // Each gamepad's triggers follow the lowest game port it drives that has an effect (as the light bar).
+        // DualSense: sent when the bytes change (at most every 30 ms while an effect runs; "off" at once), and once
+        // after the gamepad is opened, so a reconnected controller gets the current effect back and one left with an
+        // effect by a game that died is cleared. With the setting off, or to a gamepad no player drives, nothing is
+        // sent unless it got an effect before. Impulse triggers: the same effects as motor levels, every 60 ms while one runs (each send lasts
+        // 100 ms; a vibration is every other send), then one stop.
+        void applyTriggers()
+        {
+            const uint64_t now = ps2_padfx::nowMs();
+            for (int i = 0; i < kSlots; ++i)
+            {
+                Slot &s = g_slots[i];
+                if (!s.pad || (!s.ds5 && !s.impulse))
+                    continue;
+                const uint8_t ports = g_slotPorts[i].load(std::memory_order_relaxed);
+                ps2_padfx::Triggers t, off;
+                int port = -1, offPort = -1; // the port whose effect it is, or whose reason for none
+                for (int p = 0; p < ps2_padfx::kPorts && port < 0; ++p)
+                    if (ports & (1u << p))
+                    {
+                        if (ps2_padfx::composeTriggers(p, t))
+                            port = p;
+                        else if (offPort < 0)
+                        {
+                            off.reason = t.reason; // why that port's are off (paused, the menus, in the air ...)
+                            offPort = p;
+                        }
+                    }
+                const bool none = port < 0;
+                if (none)
+                {
+                    t = off;
+                    port = offPort;
+                    if (!ps2_padfx::triggersEnabled())
+                        t.reason = "off: the Trigger effects setting";
+                    else if (offPort < 0)
+                        t.reason = "off: no player on this gamepad";
+                    else if (!*t.reason)
+                        t.reason = "off";
+                }
+                const bool changed = !(t.right == s.trigRight) || !(t.left == s.trigLeft);
+                if (s.ds5)
+                {
+                    // A DualSense no player drives (ports == 0) is not touched until one does.
+                    if (!s.trigKnown ? ps2_padfx::triggersEnabled() && ports != 0
+                                     : changed && (none || now - s.trigAt >= 30))
+                        sendDs5Triggers(s, i, port, t, now);
+                    continue;
+                }
+                if (none && !s.impulseOn)
+                    continue;
+                if (!none && !changed && now - s.trigAt < 60)
+                    continue;
+                s.impulsePhase = !s.impulsePhase;
+                const float left = none ? 0.0f : ps2_padfx::triggerImpulse(t.left, s.impulsePhase);
+                const float right = none ? 0.0f : ps2_padfx::triggerImpulse(t.right, s.impulsePhase);
+                const bool ok = SDL_RumbleGamepadTriggers(s.pad, static_cast<Uint16>(left * 65535.0f + 0.5f),
+                                                          static_cast<Uint16>(right * 65535.0f + 0.5f), none ? 0u : 100u);
+                if (padfxLogging() && (changed || none))
+                {
+                    const std::string who = port < 0 ? std::string("-") : std::to_string(port + 1);
+                    const auto level = [](const ps2_padfx::TriggerEffect &e) { return ps2_padfx::triggerImpulse(e, true); };
+                    std::fprintf(stderr, "[padfx] port %s slot %d impulse triggers right %.2f%s left %.2f%s (%s)%s%s\n",
+                                 who.c_str(), i + 1, level(t.right),
+                                 t.right.mode == ps2_padfx::kTriggerVibrate ? " pulsed" : "", level(t.left),
+                                 t.left.mode == ps2_padfx::kTriggerVibrate ? " pulsed" : "", t.reason,
+                                 ok ? "" : ": SDL_RumbleGamepadTriggers failed: ", ok ? "" : SDL_GetError());
+                }
+                s.trigRight = t.right;
+                s.trigLeft = t.left;
+                s.trigAt = now;
+                s.impulseOn = !none;
+            }
+        }
+
+        // Before a gamepad is closed (still connected): its triggers free again. A DualSense keeps the last effect
+        // until it is told otherwise, also after the game has gone.
+        void restoreTriggers(Slot &s, int slot)
+        {
+            if (!SDL_GamepadConnected(s.pad))
+                return;
+            const ps2_padfx::TriggerEffect off;
+            if (s.ds5 && s.trigKnown && (!(s.trigRight == off) || !(s.trigLeft == off)))
+            {
+                ps2_padfx::Triggers t;
+                t.reason = "off: the gamepad is closed";
+                sendDs5Triggers(s, slot, -1, t, ps2_padfx::nowMs());
+            }
+            if (s.impulse && s.impulseOn)
+            {
+                SDL_RumbleGamepadTriggers(s.pad, 0, 0, 0);
+                if (padfxLogging())
+                    std::fprintf(stderr, "[padfx] port - slot %d impulse triggers right 0.00 left 0.00 (off: the gamepad "
+                                 "is closed)\n", slot + 1);
+                s.impulseOn = false;
+            }
+        }
     } // namespace
 
     void update()
@@ -634,6 +830,7 @@ namespace ps2_host_gamepad
                 }
         applyRumble();
         applyLight();
+        applyTriggers();
     }
 
     void shutdown()
@@ -644,6 +841,7 @@ namespace ps2_host_gamepad
             if (g_slots[i].pad)
             {
                 restoreLight(g_slots[i], i);
+                restoreTriggers(g_slots[i], i);
                 steamLizardRestore(g_slots[i], i);
                 SDL_CloseGamepad(g_slots[i].pad); // SDL's 2015 Steam Controller driver restores its lizard mode here
                 g_slots[i] = Slot{};

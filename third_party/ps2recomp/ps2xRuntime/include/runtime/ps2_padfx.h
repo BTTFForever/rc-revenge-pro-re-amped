@@ -45,8 +45,26 @@ namespace ps2_padfx
     // Ends the port's running pulse and drops its waiting ones (pause, the race's end).
     void stopRumble(int port);
 
+    // Batch 3: trigger effects. A DualSense's adaptive triggers take an 11-byte effect each (SDL's DS5EffectsState_t,
+    // sent with SDL_SendGamepadEffect); an Xbox pad's impulse triggers (the small motors in the triggers) take a level
+    // derived from the same effect. The game says what each physical trigger of a port's gamepad should do; the window
+    // thread sends it when it changes. A port nobody sets has both triggers off.
+    constexpr uint8_t kTriggerOff = 0x05;     // no effect: the trigger moves freely
+    constexpr uint8_t kTriggerResist = 0x01;  // a steady resistance: a the position it starts at, b its force (0-255)
+    constexpr uint8_t kTriggerVibrate = 0x06; // a vibration: a its frequency (Hz), b its strength, c where it starts
+    struct TriggerEffect
+    {
+        uint8_t mode = kTriggerOff, a = 0, b = 0, c = 0;
+        bool operator==(const TriggerEffect &o) const { return mode == o.mode && a == o.a && b == o.b && c == o.c; }
+    };
+    // Trigger effects on or off (settings.ini trigger_effects). Off: every gamepad that got an effect gets "off" once.
+    void setTriggersEnabled(bool on);
+    // A port's two triggers (the right and the left one of its gamepad). reason: a string literal, for RC_PADFX_LOG.
+    void setTriggers(int port, TriggerEffect right, TriggerEffect left, const char *reason);
+    // Both of the port's triggers off (menus, pause, the race's end, no human player there). reason: as above.
+    void clearTriggers(int port, const char *reason);
+
     // Later batches (CONTROLLER_FX_DESIGN.md section 8), declared here so the shape is fixed; not defined yet:
-    //   void setTriggers(int port, int effect);                      // batch 3: DualSense / Xbox trigger effects
     //   void speaker(int port, int sound);                            // batch 4: Steam Controller speaker
 
     // ---- Window thread (ps2_host_gamepad) ----
@@ -58,4 +76,19 @@ namespace ps2_padfx
     // The port's extra rumble now: the running pulse, shaped and times the strength (0..1 each), the ms it has left and
     // its reason. False when none runs (or the strength is 0). Plays the waiting pulses that are due first.
     bool composeRumble(int port, uint64_t nowMs, float &lo, float &hi, uint32_t &leftMs, const char *&reason);
+
+    // The port's triggers now. False when it has none (not set, both off, or the feature off): then they are off,
+    // and out.reason says why (the reason clearTriggers or the last setTriggers gave).
+    struct Triggers
+    {
+        TriggerEffect right, left;
+        const char *reason = "";
+    };
+    bool composeTriggers(int port, Triggers &out);
+    bool triggersEnabled();
+    // An effect as the DualSense takes it: 11 bytes, the mode and its parameters first, the rest 0.
+    void triggerBytes(const TriggerEffect &e, uint8_t out[11]);
+    // An effect as an impulse trigger's level, 0..1 (Motor Mash's): a resistance under 40 nothing, else its force
+    // times 0.45; a vibration its strength times 0.7 on every other update (pulse: which half this update is).
+    float triggerImpulse(const TriggerEffect &e, bool pulse);
 }

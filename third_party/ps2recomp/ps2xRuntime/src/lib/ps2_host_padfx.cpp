@@ -56,6 +56,17 @@ namespace ps2_padfx
         Rumble g_rumbles[kPorts];
         std::atomic<int> g_strength{100};
 
+        // The triggers: under the light's mutex (two effects and a reason, read together).
+        struct TriggerState
+        {
+            bool set = false;
+            Triggers t;
+        };
+        TriggerState g_triggers[kPorts];
+        // Off until the game has read its settings (its first frame), so a controller is not sent an effect report
+        // by a game whose Trigger effects setting is off.
+        std::atomic<bool> g_triggersEnabled{false};
+
         bool logOn()
         {
             static const bool on = [] { const char *v = std::getenv("RC_PADFX_LOG"); return v && *v && *v != '0'; }();
@@ -296,5 +307,63 @@ namespace ps2_padfx
         leftMs = static_cast<uint32_t>(r.running.end - now);
         reason = r.running.reason;
         return true;
+    }
+
+    void setTriggersEnabled(bool on) { g_triggersEnabled.store(on, std::memory_order_relaxed); }
+    bool triggersEnabled() { return g_triggersEnabled.load(std::memory_order_relaxed); }
+
+    void setTriggers(int port, TriggerEffect right, TriggerEffect left, const char *reason)
+    {
+        if (port < 0 || port >= kPorts)
+            return;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        TriggerState &s = g_triggers[port];
+        s.set = true;
+        s.t.right = right;
+        s.t.left = left;
+        s.t.reason = reason ? reason : "";
+    }
+
+    void clearTriggers(int port, const char *reason)
+    {
+        if (port < 0 || port >= kPorts)
+            return;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_triggers[port] = TriggerState{};
+        g_triggers[port].t.reason = reason ? reason : "";
+    }
+
+    bool composeTriggers(int port, Triggers &out)
+    {
+        if (port < 0 || port >= kPorts)
+            return false;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const TriggerState &s = g_triggers[port];
+        if (!triggersEnabled() || !s.set || (s.t.right.mode == kTriggerOff && s.t.left.mode == kTriggerOff))
+        {
+            out.reason = s.t.reason; // why they are off
+            return false;
+        }
+        out = s.t;
+        return true;
+    }
+
+    void triggerBytes(const TriggerEffect &e, uint8_t out[11])
+    {
+        for (int i = 0; i < 11; ++i)
+            out[i] = 0;
+        out[0] = e.mode;
+        out[1] = e.a;
+        out[2] = e.b;
+        out[3] = e.c;
+    }
+
+    float triggerImpulse(const TriggerEffect &e, bool pulse)
+    {
+        if (e.mode == kTriggerResist)
+            return e.b < 40 ? 0.0f : static_cast<float>(e.b) / 255.0f * 0.45f;
+        if (e.mode == kTriggerVibrate)
+            return pulse ? static_cast<float>(e.b) / 255.0f * 0.7f : 0.0f;
+        return 0.0f;
     }
 }

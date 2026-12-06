@@ -1,6 +1,7 @@
 // Controller effects, the game's side (rc_padfx.h, CONTROLLER_FX_DESIGN.md). Batch 1: the light bar. Batch 2: menu
-// haptics and the surface grouping (for batch 3's triggers). The races' rumble stays the game's own (the user's choice,
-// 2026-12-06): nothing here adds to it.
+// haptics and the surface grouping. Batch 3: the trigger effects (a DualSense's adaptive triggers, an Xbox pad's
+// impulse triggers), by the ground under the car. The races' rumble stays the game's own (the user's choice,
+// 2026-12-06): nothing here adds to it; a trigger effect is in the trigger, not in the rumble motors.
 //
 // Once a logic frame the game's state is read for each human player and turned into the colour its controller shows
 // (ps2_padfx::setLight), and changes seen since the last frame into one-off flashes. Everything is polled, not hooked
@@ -18,6 +19,7 @@
 #include "rc_decomp.h"
 #include "rc_settings.h"
 
+#include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_padfx.h"
 
 #include <algorithm>
@@ -128,6 +130,7 @@ void carouselTurn(uint32_t menu, int port, int type);
 Surface surfaceOf(const _sFPhysLibCar &car);
 void survey(const _sObject &car, Surface s, bool racing);
 Surface g_surface[ps2_padfx::kPorts] = {}; // the ground under each port's car (surface())
+void triggers(int port, const _sObject *car, bool demo);
 
 void event(int port, const char *what, int value)
 {
@@ -257,6 +260,7 @@ void race()
         g_surface[port] = demo ? Surface::Road : s;
         if (port == 0 && cars[0])
             survey(*cars[0], s, racing);
+        triggers(port, cars[port], demo);
     }
 }
 
@@ -279,6 +283,7 @@ void front()
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
     {
         g_surface[port] = Surface::Road;
+        ps2_padfx::clearTriggers(port, "off: menus");
         if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
             ps2_padfx::setLight(port, carColour(carType, false), 0, kCarSelect[carType - 1]);
         else
@@ -498,6 +503,149 @@ void survey(const _sObject &car, Surface s, bool racing)
         surveyDump(v);
 }
 
+// ---- Trigger effects ----
+// What the Accelerate trigger does on each ground, and the Brake trigger on the road. Motor Mash's values
+// (tools/mmcda/rumble.h) where RC has the same ground, the rest made for RC's:
+//   air           off: the wheels drive nothing, the trigger goes slack (a jump is felt as the resistance dropping)
+//   boosting      a fast buzz, 30 Hz at 90 (Motor Mash's): start boost, battery, Sarge's siren; over any ground
+//   boat          a slow, light throb, 12 Hz at 40: an outboard in water, clearly not a road
+//   deep          resistance 160: sand that keeps tyre marks drags the car (Motor Mash's mud is 170; RC's sand is
+//                 most of whole levels, the desert and the western town, so a little less to hold for a whole race)
+//   loose         resistance 80 (Motor Mash's grass and dirt): dirt tracks and paths
+//   shallow water resistance 40: wheels in water push a little, less than dirt
+//   bumpy         a low buzz, 20 Hz at 60 (Motor Mash's cobbles): flagstones, cobbles, wooden boards
+//   rumble strip  a sharper buzz, 35 Hz at 80: the kerb the game itself vibrates on; faster than the cobbles' so the
+//                 two tell apart
+//   slippery      off: no grip, nothing to push against (Motor Mash's ice)
+//   road          resistance 10 (Motor Mash's): just enough to tell the road from the air
+// The Brake trigger: resistance 30 on the road (a pedal with something behind it), off everywhere else: on loose
+// or slippery ground and in the air the brakes bite less, and the trigger says so.
+struct TriggerPair
+{
+    ps2_padfx::TriggerEffect accelerate, brake;
+    const char *reason;
+};
+
+TriggerPair triggersFor(Surface s, bool boosting)
+{
+    using ps2_padfx::kTriggerResist;
+    using ps2_padfx::kTriggerVibrate;
+    using ps2_padfx::TriggerEffect;
+    const TriggerEffect off;
+    if (s == Surface::Air)
+        return {off, off, "air"};
+    if (boosting)
+        return {TriggerEffect{kTriggerVibrate, 30, 90, 0}, off, "boost"};
+    switch (s)
+    {
+    case Surface::BoatWater: return {TriggerEffect{kTriggerVibrate, 12, 40, 0}, off, "boat on water"};
+    case Surface::Deep: return {TriggerEffect{kTriggerResist, 0, 160, 0}, off, "deep"};
+    case Surface::Loose: return {TriggerEffect{kTriggerResist, 0, 80, 0}, off, "loose"};
+    case Surface::ShallowWater: return {TriggerEffect{kTriggerResist, 0, 40, 0}, off, "shallow water"};
+    case Surface::Bumpy: return {TriggerEffect{kTriggerVibrate, 20, 60, 0}, off, "bumpy"};
+    case Surface::RumbleStrip: return {TriggerEffect{kTriggerVibrate, 35, 80, 0}, off, "rumble strip"};
+    case Surface::Slippery: return {off, off, "slippery"};
+    default: return {TriggerEffect{kTriggerResist, 0, 10, 0}, TriggerEffect{kTriggerResist, 0, 30, 0}, "road"};
+    }
+}
+
+// Which trigger of the player's gamepad a game action is on: 1 the right one, 2 the left one, 0 neither. key is
+// the action's entry in the player's keys (PlayerInit: the pad bit of the layout's button, plus 16 for player 2,
+// 0xff when the layout puts the action on a stick); the bindings say which gamepad control plays that button
+// (Game Options > Controls). Only a button bound to a trigger gets an effect: with the default layout and bindings
+// Accelerate is Cross on the A button, and no trigger does anything.
+int triggerOf(const ps2_input_bindings::Player &bindings, uint8_t key)
+{
+    namespace B = ps2_input_bindings;
+    if (key == 0xff)
+        return 0;
+    // The pad's bits (select 0, L3 1, R3 2, start 3, up 4, right 5, down 6, left 7, L2 8, R2 9, L1 10, R1 11,
+    // triangle 12, circle 13, cross 14, square 15) as the bindings' controls.
+    static constexpr int kControlOfBit[16] = {B::Select, B::L3, B::R3, B::Start, B::Up, B::Right, B::Down, B::Left,
+                                              B::L2, B::R2, B::L1, B::R1, B::Triangle, B::Circle, B::Cross, B::Square};
+    const int source = bindings.pad[kControlOfBit[key & 15]];
+    if ((source & 0xF0000) != B::kPadAxis)
+        return 0;
+    // A gamepad axis source is axis << 1 | negative; SDL's axes 4 and 5 are the left and the right trigger.
+    const int axis = (source & 0xFFFF) >> 1;
+    return axis == 5 ? 1 : axis == 4 ? 2 : 0;
+}
+
+// The ground the triggers follow: the car's ground once it has been the same for three frames, so one frame off the
+// ground on a bump or one wheel-frame on a kerb does not switch the effect off and on (a click in the trigger).
+struct TriggerSeen
+{
+    Surface shown = Surface::Road, last = Surface::Road;
+    int frames = 0;
+    bool racing = false;
+    const char *logged = nullptr; // RC_PADFX_LOG: the reason last logged, and which triggers
+    int loggedSides = -1;
+};
+TriggerSeen g_triggerSeen[ps2_padfx::kPorts];
+
+// A human player's triggers while the car races; off (free triggers) with no player, in the demo, while paused,
+// during the countdown and once the car has finished. Reads the game's state only.
+void triggers(int port, const _sObject *car, bool demo)
+{
+    TriggerSeen &seen = g_triggerSeen[port];
+    const char *off = nullptr;
+    if (!car || !car->pPhysics || demo)
+        off = "off: no player";
+    else if (G(mainVarG).pauseMenu != 0)
+        off = "off: paused";
+    else if (G(hudVarG).iReadySteadyGo != 0)
+        off = "off: countdown";
+    else if (g_seen[port].finishedAt != 0 || car->carAI.iTimeFinishedRace != 0)
+        off = "off: finished";
+    if (off || !settings::get().triggerEffects)
+    {
+        ps2_padfx::clearTriggers(port, off ? off : "off: the Trigger effects setting");
+        seen.racing = false;
+        return;
+    }
+    const Surface now = g_surface[port];
+    if (!seen.racing)
+    {
+        seen.shown = seen.last = now;
+        seen.frames = 0;
+        seen.racing = true;
+    }
+    else if (now != seen.last)
+    {
+        seen.last = now;
+        seen.frames = 1;
+    }
+    else if (++seen.frames >= 3)
+        seen.shown = now;
+    const TriggerPair pair = triggersFor(seen.shown, car->pPhysics->powerUpCounter > 0);
+    const uint8_t *keys = G(playerVarG).player[port].keys;
+    const ps2_input_bindings::Player bindings = ps2_input_bindings::player(port);
+    // Accelerate, then the brake: Reverse (which brakes a car going forwards), or the Handbrake when Reverse is
+    // not on a trigger.
+    const int accelerate = triggerOf(bindings, keys[2]);
+    const int reverse = triggerOf(bindings, keys[3]);
+    const int brake = reverse ? reverse : triggerOf(bindings, keys[4]);
+    ps2_padfx::TriggerEffect right, left;
+    if (brake == 1)
+        right = pair.brake;
+    else if (brake == 2)
+        left = pair.brake;
+    if (accelerate == 1)
+        right = pair.accelerate;
+    else if (accelerate == 2)
+        left = pair.accelerate;
+    ps2_padfx::setTriggers(port, right, left, pair.reason);
+    const int sides = accelerate | brake << 2;
+    if (logOn() && (pair.reason != seen.logged || sides != seen.loggedSides))
+    {
+        static constexpr const char *kSide[3] = {"no trigger", "the right trigger", "the left trigger"};
+        std::fprintf(stderr, "[padfx] port %d triggers: %s; Accelerate on %s, Brake on %s\n", port + 1, pair.reason,
+                     kSide[accelerate], kSide[brake]);
+        seen.logged = pair.reason;
+        seen.loggedSides = sides;
+    }
+}
+
 } // namespace
 
 void frame(Where where)
@@ -505,6 +653,7 @@ void frame(Where where)
     g_menuPads = activeMenuPads();
     ps2_padfx::setLightEnabled(settings::get().lightBar);
     ps2_padfx::setRumbleStrength(settings::get().menuHaptics);
+    ps2_padfx::setTriggersEnabled(settings::get().triggerEffects);
     if (where == Where::Race)
         race();
     else

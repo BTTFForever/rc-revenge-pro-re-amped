@@ -1887,6 +1887,116 @@ caught); the page-open tap (the pause menu opening sent none, the polled change 
 not reached); the hand feel on a real DualSense; port 2's car got no game motor values in the boot race (the game's
 or the autopilot's doing, not looked into); the materials placed by data only.
 
+### Controller enhancements, batch 3 (2026-12-06)
+CONTROLLER_FX_DESIGN.md section 8 item 3: the trigger effects (README "Controller effects"). Races still rumble exactly
+as the game makes them; this is in the triggers only. No new setting: `trigger_effects` (and its row) now acts.
+- Runtime: `ps2_padfx.h` `TriggerEffect {mode, a, b, c}` (`kTriggerOff` 05, `kTriggerResist` 01: start, force,
+  `kTriggerVibrate` 06: frequency, strength, start), `setTriggersEnabled`, `setTriggers(port, right, left, reason)`,
+  `clearTriggers(port, reason)`; the window thread's `composeTriggers`, `triggerBytes`, `triggerImpulse`
+  (`ps2_host_padfx.cpp`, under the light's mutex; off until the game's first frame has read the setting).
+  `ps2_host_gamepad.cpp` `applyTriggers()` after `applyLight()`: each gamepad follows the lowest port it drives that has
+  an effect. A DualSense (`SDL_GetGamepadType` = PS5): `SDL_SendGamepadEffect` with SDL's `DS5EffectsState_t`, 47
+  bytes of 0 but byte 0 = 0x0c (only "the trigger effects are in this report": rumble and light bar untouched), bytes
+  10..20 the right trigger's effect, 21..31 the left's; sent when the bytes change (at most every 30 ms while an
+  effect runs, "off" at once), once after the gamepad is opened if a player drives it (a reconnected pad gets the
+  current effect; one left with an effect by a game that died is cleared), "off" before it is closed and at shutdown
+  (`restoreTriggers`, when the last report was not already off). A gamepad no player drives is never sent a report;
+  nor is any gamepad with the setting off from the start.
+- Game (`rc_padfx.cpp` `triggers()`, from the race frame, reads only): per human player, off with a reason (no
+  player, the demo, paused, countdown, finished: the lap count or `carAI.iTimeFinishedRace`, the setting; `front()`
+  gives "off: menus"); else by the surface group and `powerUpCounter`. The group must be the same for three frames
+  before the triggers follow it, so a one-frame hop does not click the trigger off and on.
+- Which trigger: `playerVarG.player[n].keys` (PlayerInit: 2 Accelerate, 3 Reverse, 4 Handbrake; the pad bit of the
+  layout's button, + 16 for player 2, 0xff on a stick) gives the DualShock 2 button, `ps2_input_bindings::player(n)
+  .pad[]` its gamepad source; a source that is SDL axis 5 / 4 is the right / left trigger. Accelerate's effect goes to
+  its trigger; the Brake effect to Reverse's trigger, or the Handbrake's when Reverse is on none. **With the default
+  layout (Accelerate = Cross, Reverse = Square) and default bindings (Cross = A, Square = X) no trigger gets an
+  effect**: Cross and Square have to be bound to the triggers. Layouts 1 and 3 (right stick drives): none.
+
+Values (the first that applies; bytes mode, a, b):
+
+| Condition | Accelerate trigger | Why |
+|---|---|---|
+| Air | off `05` | nothing to drive: a jump is the resistance dropping away |
+| Boosting | vibration 30 Hz / 90 `06 1e 5a` | Motor Mash's boost; over any ground |
+| BoatWater | vibration 12 Hz / 40 `06 0c 28` | a slow light throb, an outboard; unlike any road |
+| Deep | resistance 160 `01 00 a0` | Motor Mash's mud is 170; RC's sand is most of whole levels (3, 10, 15, 22), a little less to hold |
+| Loose | resistance 80 `01 00 50` | Motor Mash's grass and dirt |
+| ShallowWater | resistance 40 `01 00 28` | pushes a little, less than dirt |
+| Bumpy | vibration 20 Hz / 60 `06 14 3c` | Motor Mash's cobbles |
+| RumbleStrip | vibration 35 Hz / 80 `06 23 50` | sharper and faster than cobbles, to tell the kerb apart |
+| Slippery | off `05` | no grip (Motor Mash's ice) |
+| Road | resistance 10 `01 00 0a` | Motor Mash's: just enough to tell road from air |
+
+Brake trigger: resistance 30 (`01 00 1e`) on the road, off everywhere else (the boost included).
+
+**Xbox impulse triggers: the output is built, SDL's hints are NOT changed.** `applyTriggers()` drives
+`SDL_RumbleGamepadTriggers` for a gamepad that is not a DualSense and reports
+`SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN`: every 60 ms while an effect runs, 100 ms each, Motor Mash's levels (a
+resistance under 40 nothing, else force / 255 * 0.45; a vibration strength / 255 * 0.7 on every other send), one stop
+when the effect ends and before the pad is closed. Why the hints stay (SDL 3.4's source, release-3.4.x):
+- Today Xbox pads are read through XInput: `SDL_JOYSTICK_RAWINPUT` and `SDL_JOYSTICK_WGI` both default to off
+  (`RAWINPUT_JoystickInit`, `WGI_JoystickInit`: `SDL_GetHintBoolean(..., false)`), and SDL's HIDAPI Xbox drivers are off
+  on Windows. XInput has no trigger motors, so the capability is never set and an Xbox pad gets nothing.
+- Motor Mash's three hints (WGI on, RawInput and XInput off) change, for every Xbox pad: the GUID (driver signature
+  'w', version 0) and name, so the mapping comes from another path; the buttons arrive as WGI's raw indexes with no
+  Guide button; "the axes are all zero when the application loses focus" (SDL's comment: WGI gives no input to a
+  window that is not focused; XInput does, and the game asks for background events); and with XInput off DirectInput
+  no longer skips XInput devices (`SDL_IsXInputDevice` is false unless XInput or RawInput is on) while the Windows
+  driver is asked before WGI, so which of the two gets the pad is a matter of order. None of that can be checked with a
+  virtual pad (it goes through SDL's virtual driver whatever the hints say), and no Xbox pad was at hand.
+- The alternative, `SDL_JOYSTICK_RAWINPUT=1`, keeps XInput for the rumble and pairs the pad with its WGI twin for the
+  triggers (`RAWINPUT_JoystickRumbleTriggers`, capability set for Xbox One pads), but also gives another GUID, and
+  nothing is sent until a button press has paired it ("Controller isn't correlated yet").
+So: not safe to switch unseen. `PS2X_XBOX_TRIGGERS=wgi` (Motor Mash's hints) or `=rawinput` sets them for one run
+(`[gamepad] PS2X_XBOX_TRIGGERS=...`). **For the user to try with an Xbox One / Series pad** (USB first: Motor Mash
+needed the cable), with `PS2X_GAMEPAD_LOG=1 RC_PADFX_LOG=1`, without and with each value: the pad's name and mapping
+line, every button and both sticks and triggers (separate axes), Guide, the game's rumble, unplug and plug, input
+while the window is not focused, a DualSense and a Steam Controller connected at the same time (their HIDAPI paths and
+the lizard-mode reports), and `[padfx] slot n: ... impulse triggers`, then the triggers in a race. If one of the two
+passes all of it, it can become the default.
+
+Test aids: the virtual `ps5` pad's SendEffect logs a 47-byte report's enable bytes and both trigger effects
+(`[gamepad] virtual pad 1 effect (47 bytes): enable 0c 00, right trigger 01 00 50 00, left trigger 05 00 00 00`);
+`PS2X_SDL_VIRTUAL_PAD_TYPE=xboxone` (045e:0b12, with a RumbleTriggers callback, so SDL reports trigger motors) logs
+each change of the trigger motors (`[gamepad] virtual pad 1 trigger rumble left 0 right 10794 at 9690 ms`).
+`RC_PADFX_LOG=1`: `[padfx] slot 2: has a light bar (RGB LED); adaptive triggers (DualSense)`, `[padfx] port 1 triggers:
+loose; Accelerate on the right trigger, Brake on the left trigger` (the game's side, on a change), `[padfx] port 1
+slot 2 triggers right 01 00 50 00 left 05 00 00 00 (loose)` (each report sent), `[padfx] port 1 slot 2 impulse
+triggers right 0.16 pulsed left 0.00 (bumpy)`.
+
+Checked (USA, two virtual pads, players pinned with `PS2X_PAD1_DEVICE=pad2`, `PS2X_PAD2_DEVICE=pad3`, a real DualSense
+on slot 1 in use by another game: no log has a trigger line for slot 1; `RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`, Cross on
+`+righttrigger` and Square on `+lefttrigger` in a scratch settings.ini; Europe built, not run):
+- L4: road `01 00 0a` / brake `01 00 1e`, slippery `05` (the start grid's 23), loose `01 00 50`, air `05` on each
+  jump; pause `(off: paused)`, resume the effect again; quit `(off: the gamepad is closed)`.
+- L3: deep `01 00 a0`, shallow water `01 00 28`, loose, road, air. L6: bumpy `06 14 3c`, deep, air. L1: loose, road,
+  bumpy, air. L21: bumpy on the jetty, then `06 0c 28` (boat on water). Every report the log names reached the virtual
+  pad with the same bytes.
+- Boost (L11, no autopilot, Cross tapped through the start lights for the start boost): `06 1e 5a` / brake `05`, then
+  road again.
+- Finish (L3, three laps, 3rd): `(off: finished)` once and nothing after it, while the car drove on.
+- Front end: one `(off: menus)` report per driven pad after it is opened, nothing more.
+- `RC_TRIGGER_EFFECTS=0`: no report at all. Switched off in the pause menu's row during a race: no report after the
+  resume (the triggers were already off from the pause) or at the quit.
+- Default bindings: `Accelerate on no trigger, Brake on no trigger`; only the `05 / 05` report after the open.
+- Two players (split), player 2 with Cross on `+lefttrigger`: port 2's effects on slot 3's left trigger, port 1's on
+  slot 2's right.
+- Virtual `xboxone` pad (L6): `right 0.16 pulsed` = 10794 and 0 in turns about every 63 ms on bumpy, a steady 0.28
+  on deep, 0 on pause and at the close.
+
+Not checked: a real DualSense by hand (the feel, and that SDL's driver accepts the report over Bluetooth: a failure is
+logged as `SDL_SendGamepadEffect failed`); a real Xbox pad at all; the rumble strip's effect in a log (the autopilot
+never held three frames on a kerb); the re-send after a real reconnect (the same path as the first report after an
+open; a virtual pad's unplug makes its player fall back to Auto, which is the real controller here, so it was not
+repeated); the Handbrake fallback for the brake side; Europe in a run.
+
+Found on the way, not changed (from batch 1): on the pause menu's Controller configuration page, Left / Right changed
+the row above the highlighted one in these runs (highlight on Controller speaker: Trigger effects changed; on Trigger
+effects: Light bar changed), driven by `PS2X_PAD_LIVE` hex lines. To be looked at by hand.
+During the hot-plug try the virtual pad's unplug moved player 1 to Auto for 4 s and the real DualSense (slot 1) was
+sent the car's light bar colour, then its own colour back; no trigger report (that run had the setting off).
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

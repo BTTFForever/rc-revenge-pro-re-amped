@@ -81,6 +81,42 @@ batch and kept only if Xbox pads still work as before (otherwise impulse trigger
 Brake trigger: resistance 30 on the road, 0 elsewhere. All triggers go off on pause, in menus, at the race's end, on
 quit and on close.
 
+*As built (batch 3, 2026-12-06):* `ps2_padfx::setTriggers(port, right, left, reason)` / `clearTriggers(port, reason)`
+from `rc_padfx.cpp`'s race frame, sent by `applyTriggers()` in `ps2_host_gamepad.cpp` (after `applyLight()`).
+DualSense (`SDL_GetGamepadType` = PS5): the 47-byte report when the bytes change (at most every 30 ms while an effect
+runs, "off" at once), once after the gamepad is opened if a player drives it, "off" before it is closed and on quit;
+a gamepad no player drives, or the setting off from the start, is never sent anything. The effect follows the car's
+ground once it has been the same for three frames. Values as built:
+
+| Condition (first that applies) | Accelerate trigger | Bytes |
+|---|---|---|
+| No human player, demo, menus, paused, countdown, finished, setting off | off | `05` |
+| Air | off | `05` |
+| Boosting (`powerUpCounter` > 0) | vibration 30 Hz, strength 90 | `06 1e 5a` |
+| BoatWater | vibration 12 Hz, strength 40 | `06 0c 28` |
+| Deep | resistance 160 | `01 00 a0` |
+| Loose | resistance 80 | `01 00 50` |
+| ShallowWater | resistance 40 | `01 00 28` |
+| Bumpy | vibration 20 Hz, strength 60 | `06 14 3c` |
+| RumbleStrip | vibration 35 Hz, strength 80 | `06 23 50` |
+| Slippery | off | `05` |
+| Road | resistance 10 | `01 00 0a` |
+
+Brake trigger: resistance 30 (`01 00 1e`) on the road, off elsewhere (also while boosting). **Which trigger:** the
+game's layout gives each action a DualShock 2 button (`playerVarG.player[n].keys`: 2 Accelerate, 3 Reverse, 4
+Handbrake), the bindings give that button a gamepad control; the Accelerate effect goes to the trigger its button is
+bound to, the Brake effect to Reverse's trigger, or the Handbrake's when Reverse is on none. **With the default layout
+and bindings Accelerate is Cross on A and no trigger gets an effect**: bind Cross (and Square) to the triggers in Game
+Options > Controls to feel them. Layouts 1 and 3 accelerate with the right stick: no Accelerate effect.
+
+**Xbox impulse triggers:** the output is built (`SDL_RumbleGamepadTriggers` every 60 ms, 100 ms each, Motor Mash's
+levels: a resistance under 40 nothing, else force / 255 * 0.45; a vibration strength / 255 * 0.7 on every other send),
+behind `SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN`. **The hints were not changed**: SDL 3.4 reads Xbox pads through
+XInput by default on Windows (RawInput and Windows.Gaming.Input are both off by default), which reports no trigger
+motors, so by default an Xbox pad gets no trigger effect. Reasons in NOTES.md "Controller enhancements, batch 3".
+`PS2X_XBOX_TRIGGERS=wgi` (Motor Mash's three hints) or `=rawinput` (`SDL_JOYSTICK_RAWINPUT=1`) switches the backend for
+one run, for the user's trial with a real pad.
+
 ## 4. Rumble: surfaces, landings, events
 
 Added on top of the game's own vibration (which stays exactly as the game sends it; the game's Vibration On/Off item
@@ -187,6 +223,8 @@ pulses on that controller are sent as haptic pulses (0x81) instead, so the two d
    grouping logged for batch 3.
 3. **Triggers.** DualSense effect reports, then the WGI trial for Xbox impulse triggers. *Check:* the virtual
    DualSense receives the effect bytes; Xbox: the user's pad, before and after the hint change.
+   *Built 2026-12-06* (NOTES.md "Controller enhancements, batch 3"): the DualSense effects; the impulse-trigger
+   output behind SDL's capability, with the hints left as they were (an opt-in `PS2X_XBOX_TRIGGERS` for the trial).
 4. **Steam Controller speaker.** HID path, bank capture, decoder, mixer, hooks. *Check:* decoded effects written to
    WAV and listened to; the HID writes logged; the user's controller.
 5. **Docs, release notes.** README's controls section, NOTES, release notes for v0.3.
