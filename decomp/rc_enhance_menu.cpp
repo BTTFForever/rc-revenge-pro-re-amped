@@ -160,11 +160,33 @@ void padApply(settings::Settings &s, int i, int v)
     }
 }
 
+// ---- Cheats (front end's Game Options > Cheats...; rc_unlock.cpp) ----
+constexpr Choice kCheatChoices[] = {
+    {"Every vehicle: %s", "Off*On", 2},
+    {"Every track: %s", "Off*On", 2},
+    {"Reversed tracks: %s", "Off*On", 2},
+    {"Mirror mode: %s", "Off*On", 2},
+    {"Every championship: %s", "Off*On", 2},
+};
+constexpr int kCheatCount = static_cast<int>(sizeof(kCheatChoices) / sizeof(kCheatChoices[0]));
+
+bool &cheatOf(settings::Settings &s, int i)
+{
+    switch (i)
+    {
+    case 0: return s.cheatCars;
+    case 1: return s.cheatTracks;
+    case 2: return s.cheatReversed;
+    case 3: return s.cheatMirror;
+    default: return s.cheatCups;
+    }
+}
+
 // ---- Pages ----
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageUnlock, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
@@ -209,7 +231,9 @@ struct Built
     uint32_t displayText = 0;                   // "Display" in the four languages
     uint32_t copied[CopiedCount]{};
     uint32_t pauseLink = 0;                     // the pause menu's Game Options item
-    uint32_t frontFallbackLink = 0;             // Display after the front end's last item, should Screen Adjust not be found
+    uint32_t frontFallbackLink = 0;
+    uint32_t frontCheatsLink = 0;               // Cheats... at the end of the front end's Game Options
+    uint32_t cheatsText = 0;                    // "Cheats..."              // Display after the front end's last item, should Screen Adjust not be found
     uint32_t frontPlayerLinks[2]{};             // the player pages' links in the game's Controller configuration page
     uint32_t moved[MovedCount]{};               // the pause menu's moved items (this level's)
     // a rebind waiting for its input
@@ -448,10 +472,12 @@ bool makeDefs()
     for (int k = 0; k < kPadCount; ++k)
         c.items.push_back({textGroup(kPadChoices[k].text), textGroup(kPadChoices[k].choices), kPadChoices[k].count, -1,
                            RolePadFx, 0, k});
-    // Unlock everything: one row, chained onto the end of the front end's Game Options (its page is never shown).
-    PageDef &u = g.defs[PageUnlock];
-    u.title = textGroup("Unlock everything");
-    u.items.push_back({textGroup("Unlock everything: %s"), textGroup("Off*On"), 2, -1});
+    // Cheats: a page linked from the end of the front end's Game Options.
+    PageDef &u = g.defs[PageCheats];
+    u.title = textGroup("Cheats");
+    g.cheatsText = textGroup("Cheats...");
+    for (const Choice &ch : kCheatChoices)
+        u.items.push_back({textGroup(ch.text), textGroup(ch.choices), ch.count, -1});
     for (int player = 0; player < 2; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -485,7 +511,11 @@ bool makeDefs()
     const settings::Settings now = settings::get();
     for (int i = 0; i < kEnhanceCount; ++i)
         feedback(e, i) = e.last[i] = value(now, i);
-    feedback(u, 0) = u.last[0] = now.unlockAll ? 1 : 0;
+    {
+        settings::Settings copy = now;
+        for (int i = 0; i < kCheatCount; ++i)
+            feedback(u, i) = u.last[static_cast<size_t>(i)] = cheatOf(copy, i) ? 1 : 0;
+    }
     showPadValues(now);
     g.made = true;
     refreshControlTexts();
@@ -839,8 +869,10 @@ void install(ptr32<sUIgroup> pUIGroup)
         PageDef &e = g.defs[PageDisplay];
         for (int i = 0; i < kEnhanceCount; ++i)
             feedback(e, i) = e.last[i] = value(now, i);
-        PageDef &u = g.defs[PageUnlock];
-        feedback(u, 0) = u.last[0] = now.unlockAll ? 1 : 0;
+        PageDef &u = g.defs[PageCheats];
+        settings::Settings copy = now;
+        for (int i = 0; i < kCheatCount; ++i)
+            feedback(u, i) = u.last[static_cast<size_t>(i)] = cheatOf(copy, i) ? 1 : 0;
         showPadValues(now);
         refreshControlTexts();
     }
@@ -923,14 +955,16 @@ void install(ptr32<sUIgroup> pUIGroup)
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
         }
-        // Unlock everything, the last row of Game Options (front end only: the cars and tracks are chosen there).
-        fill(set, PageUnlock, model, choiceItem, linkItem, menu);
-        const uint32_t unlockRow = set[PageUnlock].items[0];
-        if (const ptr32<sMenuItemStd> last = lastItem(menu); last && last.address != unlockRow)
+        // Cheats..., the last item of Game Options (front end only: the cars, tracks and cups are chosen there).
+        fill(set, PageCheats, model, choiceItem, linkItem, menu);
+        if (g.frontCheatsLink || (g.frontCheatsLink = alloc(kItemBytes)))
         {
-            last->pNext = ptr32<sMenuItemStd>(unlockRow);
-            ptr32<sMenuItemStd>(unlockRow)->pNext = nullptr;
-            menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
+            makeLink(g.frontCheatsLink, linkItem, g.cheatsText, set[PageCheats].header);
+            if (const ptr32<sMenuItemStd> last = lastItem(menu); last && last.address != g.frontCheatsLink)
+            {
+                last->pNext = ptr32<sMenuItemStd>(g.frontCheatsLink);
+                menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
+            }
         }
         return;
     }
@@ -1017,20 +1051,23 @@ void poll()
         hapticsChanged = hapticsChanged || k == 0;
         speakerChanged = speakerChanged || k == 3;
     }
-    // Unlock everything (front end's Game Options).
-    PageDef &u = g.defs[PageUnlock];
-    bool unlockChanged = false;
-    if (const int v = feedback(u, 0); v != u.last[0] && (v == 0 || v == 1))
+    // Cheats (front end's Game Options > Cheats...).
+    PageDef &u = g.defs[PageCheats];
+    bool cheatsChanged = false;
+    for (int i = 0; i < kCheatCount; ++i)
     {
-        u.last[0] = v;
-        s.unlockAll = v != 0;
-        changed = unlockChanged = true;
+        const int v = feedback(u, i);
+        if (v == u.last[static_cast<size_t>(i)] || (v != 0 && v != 1))
+            continue;
+        u.last[static_cast<size_t>(i)] = v;
+        cheatOf(s, i) = v != 0;
+        changed = cheatsChanged = true;
     }
     if (changed)
     {
         settings::set(s);
-        if (unlockChanged)
-            unlock::changed(s.unlockAll);
+        if (cheatsChanged)
+            unlock::changed(); // the game's own rebuild of what is unlocked, with the switches
         if (hapticsChanged)
             padfx::menuHapticsChanged(); // a tick at the new strength on the pad that changed it
         if (speakerChanged)

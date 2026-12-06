@@ -289,8 +289,18 @@ void readFile(Settings &s)
             s.triggerEffects = number != 0;
         else if (key == "speaker")
             s.speaker = percent25(number);
-        else if (key == "unlock_all")
-            s.unlockAll = number != 0;
+        else if (key == "unlock_all") // before the Cheats page (2026-12-06)
+            s.cheatCars = s.cheatTracks = s.cheatReversed = s.cheatMirror = number != 0;
+        else if (key == "cheat_cars")
+            s.cheatCars = number != 0;
+        else if (key == "cheat_tracks")
+            s.cheatTracks = number != 0;
+        else if (key == "cheat_reversed")
+            s.cheatReversed = number != 0;
+        else if (key == "cheat_mirror")
+            s.cheatMirror = number != 0;
+        else if (key == "cheat_cups")
+            s.cheatCups = number != 0;
         else if (key == "controls_version")
             g_controlsVersion = number;
         else if (g_loadPlayers)
@@ -350,8 +360,12 @@ void writeFile(const Settings &s)
         << "light_bar=" << (s.lightBar ? 1 : 0) << "\n"
         << "trigger_effects=" << (s.triggerEffects ? 1 : 0) << "\n"
         << "speaker=" << s.speaker << "\n"
-        << "# Every car and track unlocked (the game's own cheats; nothing of it is saved to the memory card) 0 or 1\n"
-        << "unlock_all=" << (s.unlockAll ? 1 : 0) << "\n";
+        << "# Cheats (also in Game Options > Cheats; the game's own, never saved to the memory card) 0 or 1\n"
+        << "cheat_cars=" << (s.cheatCars ? 1 : 0) << "\n"
+        << "cheat_tracks=" << (s.cheatTracks ? 1 : 0) << "\n"
+        << "cheat_reversed=" << (s.cheatReversed ? 1 : 0) << "\n"
+        << "cheat_mirror=" << (s.cheatMirror ? 1 : 0) << "\n"
+        << "cheat_cups=" << (s.cheatCups ? 1 : 0) << "\n";
     writeControls(out);
 }
 
@@ -419,7 +433,7 @@ __attribute__((constructor(101))) void load()
     if (envSet("RC_SPEAKER", v))
         s.speaker = percent25(std::atoi(v));
     if (envSet("RC_UNLOCK_ALL", v))
-        s.unlockAll = *v != '0';
+        s.cheatCars = s.cheatTracks = s.cheatReversed = s.cheatMirror = *v != '0';
     if (envSet("PS2X_FULLSCREEN", v))
         s.fullscreen = *v != '0';
     if (envSet("PS2X_GS_HW_SCALE", v))

@@ -314,7 +314,7 @@ void FrontEndProcess()
     m.frameCount = 0;
     m.lastFrameTime = guest_call<int32_t>(sym::TimerGet, timer);
     guest_call<void>(sym::LoadingCallbackTerm);
-    unlock::frontEntry(); // test aid RC_UNLOCK_ALL (rc_unlock.h)
+    unlock::frontEntry(); // enhancement: Game Options > Cheats (rc_unlock.h)
     bool doCredits = false;
     // Enhancement (FRONTEND_INTERP_DESIGN.md, rc_front_interp.h): with Smooth motion on and the frame rate above the
     // video rate, the vblank runs at that rate here too; the logic below runs on video-rate ticks, the passes between

@@ -14,12 +14,13 @@
 //   menu_haptics=0..100 (steps of 25; an older file's 1 is 100), light_bar=0|1, trigger_effects=0|1,
 //   speaker=0..100 (steps of 25): the controller effects (CONTROLLER_FX_DESIGN.md, rc_padfx.cpp; Controls pages).
 //   Races rumble as the game alone does (an older file's rumble= line is ignored).
-//   unlock_all=0|1: every car and track unlocked through the game's own cheats (rc_unlock.cpp; not saved to the
-//   memory card; Game Options > Unlock everything).
+//   cheat_cars, cheat_tracks, cheat_reversed, cheat_mirror, cheat_cups =0|1: the game's own cheats as switches
+//   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
+//   the first four.
 // An environment variable, where one exists, wins over the file for that run (RC_ASPECT / RC_WIDESCREEN,
 // RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, PS2X_GS_HW_SCALE, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
 // PS2X_PAD1_DEVICE, PS2X_PAD2_DEVICE, PS2X_BIND_<button>, RC_MENU_HAPTICS, RC_LIGHT_BAR, RC_TRIGGER_EFFECTS,
-// RC_SPEAKER, RC_UNLOCK_ALL), so test scripts keep working.
+// RC_SPEAKER, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
 #pragma once
 
 #include <cstdint>
@@ -60,7 +61,12 @@ struct Settings
     bool lightBar = true;     // DualSense / DualShock 4 light bar colours (rc_padfx.cpp)
     bool triggerEffects = true; // DualSense adaptive triggers, Xbox impulse triggers
     int speaker = 100;        // the Steam Controller's haptic speaker volume, percent in steps of 25
-    bool unlockAll = false;   // every car and track (the game's cheats 1 and 2), never saved to the memory card
+    // Cheats (Game Options > Cheats; rc_unlock.cpp), never saved to the memory card.
+    bool cheatCars = false;     // every vehicle (the game's cheat 1)
+    bool cheatTracks = false;   // every track (cheat 2's normal direction)
+    bool cheatReversed = false; // every track reversed (cheat 2)
+    bool cheatMirror = false;   // mirror mode on every track (cheat 2)
+    bool cheatCups = false;     // every championship to choose (cheat 3's, without changing the cups won)
 };
 
 const Settings &get();

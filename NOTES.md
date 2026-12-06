@@ -2249,16 +2249,30 @@ Steam Controller both connected was the real Steam Controller, so that race's or
 SDL) went to it for about two minutes; no audio report did (dry run). The later runs find the virtual pads' slots
 first.
 
-### Unlock everything as a setting (2026-12-06)
+### Cheats page (2026-12-06)
 
-The `RC_UNLOCK_ALL` test aid became a user setting (the user's request): settings.ini `unlock_all=0|1` (default 0;
-`RC_UNLOCK_ALL` still wins for a run), a row "Unlock everything: Off/On" chained onto the end of the front end's Game
-Options (after Debug Menus; `rc_enhance_menu.cpp` page `PageUnlock`, whose page itself is never shown; not in the
-pause menu). On: the game's cheats 1 and 2 at once and at every front-end entry (`rc_unlock.cpp`). Off: their
-`activated` cleared, so the game's next rebuild of the rewards (a card load, a cup or time trial result, the next start)
-locks them again; nothing is written to the memory card either way. Checked (USA, fresh card, virtual pad walk): the row
-shows Off, Right sets On, `[unlock] every car and track unlocked`, `unlock_all=1` saved, Single Race's carousel then
-turns through Dark Avenger, Concept 3000, Canary XL, Big Momma, Zany Zoomer, Lunar Loader. Off not walked.
+First a single "Unlock everything" row (the `RC_UNLOCK_ALL` test aid as a setting); then, at the user's request, a
+Cheats page with the game's own cheats as separate switches, so a player can unlock some, all, or none.
+
+The game's cheats (front_rewards.cpp; key sequences entered on the title screen, sCheatKeyData cheatData1G..5G):
+1 every car; 2 every track in every direction and mirror mode; 3 one more cup won (adds to the saved cups won);
+4 the next language; 5 every time trial's target set to 9:59.9 and the best times rewritten. FrontEndProcess listens
+only for 1 to 3; 4 and 5 are in the data but never checked.
+
+Game Options > Cheats... (front end only; `rc_enhance_menu.cpp` PageCheats, a link after Debug Menus): Every vehicle
+(cheat 1), Every track (bit 1 of every level), Reversed tracks (bit 2), Mirror mode (bits 4 and 8 and
+rewards.mirrorMode), Every championship (all eight cups shown, cheat 3's effect without changing the cups won).
+settings.ini `cheat_cars`, `cheat_tracks`, `cheat_reversed`, `cheat_mirror`, `cheat_cups` (an older `unlock_all=1`
+turns on the first four; `RC_UNLOCK_ALL=1` too, for a run). Not offered: 4 (not a cheat) and 5 (rewrites saved times).
+How (`rc_unlock.cpp`): ClearAllSecrets, where every rebuild of the rewards starts, ends with `unlock::applyRewards`;
+SetCupAvailability ends with `unlock::applyCups`; a change in the page runs SetCupAvailability(0), the game's own
+rebuild from the cups won, so a switch turned off locks again at once. Nothing here changes gameStateData, the part
+the memory card saves. The title-screen cheats still work on top.
+
+Checked (USA, fresh card, virtual pad walk): the page with five rows Off; Every vehicle and Every championship on
+(`[cheats] every vehicle 1 ... every championship 1`, `cheat_cars=1`, `cheat_cups=1` saved); Championship select
+then lists all eight cups (Bronze to Platinum Reverse) on a fresh card; Mirror mode on and Every championship off
+logged. Not seen: the cup list after switching off, the mirror and reversed tracks in track select, Europe in play.
 
 ## Where to resume (2026-11-12)
 

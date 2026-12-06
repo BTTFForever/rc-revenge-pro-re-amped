@@ -7,6 +7,7 @@
 
 #include "front.h"
 #include "front_fuzz.h"
+#include "../rc_unlock.h"
 
 #include <optional>
 
@@ -187,6 +188,7 @@ void ClearAllSecrets(ptr32<rewardTable> pRewards)
     SetCheatResults(ptr32<sCheatKeyData>(sym::cheatData1G));
     frame.reset(); // the original leaves its frame before this tail jump
     SetCheatResults(ptr32<sCheatKeyData>(sym::cheatData2G));
+    unlock::applyRewards(r); // enhancement: the Cheats page's switches (rc_unlock.h; host memory writes only)
 }
 
 namespace {
@@ -298,6 +300,7 @@ void SetCupAvailability(int32_t flag)
         mainVars().rewards.carConcept2000 = 1;
         mainVars().rewards.carUFO = 1;
     }
+    unlock::applyCups(); // enhancement: Cheats > Every championship (rc_unlock.h)
 }
 
 // The camera tags of the current world's three locked track pictures (0 for a track already available).
