@@ -165,8 +165,8 @@ fullscreen with F11 (cannot be driven from PS2X_PAD_LIVE), other GPUs or drivers
   `ninja -j 6` first, then packed by `toolseleaseuild.ps1` (its own ninja calls then have nothing to do). Checked from
   the unzipped package with an empty profile: USA and Europe start through the launcher (`--disc`), titles
   "RC Revenge Pro: Re-Amped - USA (SLUS-20153)" / "... - Europe (SLES-50077)", intro movie, menus, Cheats page.
-- Next: 0.4/0.5 (native renderer, OpenAL audio). Still open: Xbox impulse triggers on a real Xbox pad; the v0.2.0
-  release page wording.
+- Next: 0.4/0.5 (native renderer, OpenAL audio). Still open: Xbox impulse triggers on a real Xbox pad. The v0.2.0
+  release page's frame-pacing line was corrected on 2026-12-07 (now as notes-v0.2.0.md).
 
 ## Where to pick up (2026-11-26): v0.2.0 (Windows) published; Windows only from here
 - Done: GitHub release v0.2.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.2.0):
