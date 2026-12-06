@@ -16,7 +16,9 @@ Playing
    (or --version usa / --version eu once both are set up).
 
 Settings are in the game's own menus: Game Options > Display (aspect ratio, widescreen, resolution, frame rate,
-smooth motion, V-Sync), Game Options > Controls (keyboard and gamepads for each player). F11 toggles fullscreen.
+smooth motion, V-Sync), Game Options > Controls (keyboard and gamepads for each player;
+light bar, adaptive triggers, menu haptics, Steam Controller speaker), Game Options > Audio Setup (volume,
+audio latency), Game Options > Cheats... (the game's own cheats as switches). F11 toggles fullscreen.
 
 Requirements: Windows 10 or 11 (64-bit), a CPU with AVX2 (about 2013 or later), a graphics card with OpenGL 4.6 (NVIDIA GTX 600 series or later, AMD and Intel with current drivers).
 
