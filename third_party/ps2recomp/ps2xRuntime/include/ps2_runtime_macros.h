@@ -373,7 +373,11 @@ inline __m128 ps2_vmul(__m128 a, __m128 b)
 // PS2 VU (Vector Unit) operations
 #define PS2_VADD(a, b) ps2VuClampVector(_mm_add_ps((__m128)(a), (__m128)(b)))
 #define PS2_VSUB(a, b) ps2VuClampVector(_mm_sub_ps((__m128)(a), (__m128)(b)))
-#define PS2_VMUL(a, b) ps2VuClampVector(_mm_mul_ps((__m128)(a), (__m128)(b)))
+// RC: the VU has no infinities or NaNs: an operand whose exponent is 255 is an ordinary, very large number, so zero
+// times it is zero. Left as they are, such operands are IEEE infinities and NaNs, whose product with zero is a NaN
+// that the clamp then turns into the largest number (the game multiplies vectors' never-set lanes by a matrix's
+// zeros, NOTES.md "Speedometer flash"). So the operands are clamped as well as the product.
+#define PS2_VMUL(a, b) ps2VuClampVector(_mm_mul_ps(ps2VuClampVector((__m128)(a)), ps2VuClampVector((__m128)(b))))
 
 // FPU and VU helpers from the port work: flag-aware FCR31/VU-status arithmetic used by the VU0 macro
 // translations and the ps2xTest checks. The macros above supersede the port's FPU_* macro rewrites.
@@ -570,7 +574,7 @@ inline float ps2VuRsqrt(uint16_t &status, float numerator, float value)
 
 
 #define PS2_VDIV(a, b) _mm_div_ps((__m128)(a), (__m128)(b))
-#define PS2_VMULQ(a, q) ps2VuClampVector(_mm_mul_ps((__m128)(a), _mm_set1_ps(q)))
+#define PS2_VMULQ(a, q) ps2VuClampVector(_mm_mul_ps(ps2VuClampVector((__m128)(a)), ps2VuClampVector(_mm_set1_ps(q))))
 #define PS2_VBLEND(a, b, mask) PS2_BLENDV_PS((__m128)(a), (__m128)(b), (__m128)(mask))
 
 // Memory access helpers - Hybrid Fast/Slow Path

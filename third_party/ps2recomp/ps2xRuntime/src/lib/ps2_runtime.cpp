@@ -41,6 +41,12 @@
 #include <sstream>
 #include <rlgl.h>
 
+// PS2X_WATCH_RECT (the watch below) reads a few of the window's pixels each present.
+#if defined(_WIN32)
+extern "C" __declspec(dllimport) void __stdcall glReadPixels(int x, int y, int width, int height, unsigned format, unsigned type, void *pixels);
+#define PS2X_HAS_WATCH_RECT 1
+#endif
+
 namespace ps2_stubs
 {
     void resetSifState();
@@ -3209,6 +3215,75 @@ void PS2Runtime::run()
             ExportImage(screen, path.string().c_str());
             UnloadImage(screen);
         }
+#if defined(PS2X_HAS_WATCH_RECT)
+        // Test aid: PS2X_WATCH_RECT=<x0>,<y0>,<x1>,<y1> (fractions of the window) with PS2X_WATCH_LOG=<file> writes,
+        // for every present, its number, the game's field, the picture's sequence and the rectangle's mean red, green
+        // and blue: a one-picture flash in a small part of the screen can then be counted without anyone watching.
+        // A present whose mean differs from the one before by PS2X_WATCH_JUMP (default 25, on any channel) also saves
+        // the window as watch-<present>.png in PS2X_SCREENSHOT_DIR (at most PS2X_WATCH_SHOTS, default 40).
+        {
+            static const char *const watchSpec = std::getenv("PS2X_WATCH_RECT");
+            static float watchRect[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            static std::ofstream watchLog;
+            static bool watchReady = false, watchOn = false;
+            static double watchLast[3] = {-1.0, -1.0, -1.0};
+            static uint64_t watchPresent = 0u;
+            static int watchShots = 40;
+            static double watchJump = 25.0;
+            if (!watchReady)
+            {
+                watchReady = true;
+                const char *logPath = std::getenv("PS2X_WATCH_LOG");
+                if (watchSpec && logPath &&
+                    std::sscanf(watchSpec, "%f,%f,%f,%f", &watchRect[0], &watchRect[1], &watchRect[2], &watchRect[3]) == 4)
+                {
+                    watchLog.open(logPath, std::ios::out | std::ios::trunc | std::ios::binary);
+                    watchOn = watchLog.is_open();
+                    if (const char *value = std::getenv("PS2X_WATCH_JUMP"))
+                        watchJump = std::atof(value);
+                    if (const char *value = std::getenv("PS2X_WATCH_SHOTS"))
+                        watchShots = std::atoi(value);
+                }
+            }
+            if (watchOn)
+            {
+                rlDrawRenderBatchActive();
+                const int sw = GetRenderWidth(), sh = GetRenderHeight();
+                const int x0 = std::clamp(static_cast<int>(watchRect[0] * sw), 0, sw - 1), x1 = std::clamp(static_cast<int>(watchRect[2] * sw), x0 + 1, sw);
+                const int y0 = std::clamp(static_cast<int>(watchRect[1] * sh), 0, sh - 1), y1 = std::clamp(static_cast<int>(watchRect[3] * sh), y0 + 1, sh);
+                static std::vector<uint8_t> pixels;
+                pixels.resize(static_cast<size_t>(x1 - x0) * static_cast<size_t>(y1 - y0) * 4u);
+                glReadPixels(x0, sh - y1, x1 - x0, y1 - y0, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, pixels.data());
+                double sum[3] = {0.0, 0.0, 0.0};
+                for (size_t i = 0; i < pixels.size(); i += 4u)
+                    for (int c = 0; c < 3; ++c)
+                        sum[c] += pixels[i + static_cast<size_t>(c)];
+                bool jump = false;
+                for (int c = 0; c < 3; ++c)
+                {
+                    sum[c] /= static_cast<double>(pixels.size() / 4u);
+                    jump = jump || (watchLast[c] >= 0.0 && std::abs(sum[c] - watchLast[c]) >= watchJump);
+                    watchLast[c] = sum[c];
+                }
+                char line[160];
+                std::snprintf(line, sizeof line, "%llu %llu %llu %.1f %.1f %.1f%s\n", static_cast<unsigned long long>(watchPresent),
+                              static_cast<unsigned long long>(eeScheduler().currentVSyncTick()),
+                              static_cast<unsigned long long>(sharedFrame.sequence), sum[0], sum[1], sum[2], jump ? " jump" : "");
+                watchLog << line;
+                if (jump && watchShots > 0)
+                {
+                    --watchShots;
+                    watchLog.flush();
+                    const char *directory = std::getenv("PS2X_SCREENSHOT_DIR");
+                    const auto path = std::filesystem::path(directory && *directory ? directory : ".") / ("watch-" + std::to_string(watchPresent) + ".png");
+                    const Image screen = LoadImageFromScreen();
+                    ExportImage(screen, path.string().c_str());
+                    UnloadImage(screen);
+                }
+                ++watchPresent;
+            }
+        }
+#endif
         const auto swapStart = tracingFrames ? PresentClock::now() : presentStart;
         EndDrawing();
         {

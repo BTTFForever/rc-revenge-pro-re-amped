@@ -196,7 +196,9 @@ only, nothing reaches the desktop), through the whole gamepad path (`PS2X_SDL_VI
 or an Xbox 360 controller's ids, so SDL labels their buttons that way; `steam` a 2026 Steam Controller's, and logs the feature
 reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logged, `[gamepad] virtual pad 0 LED ...`; `RC_PROMPTS_LOG=1` logs what each button prompt shows); a line `quit` ends the game as the window's close
 button does; a line `shot <name>` saves the window's picture as
-`<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `RC_MENU_DUMP=2` dumps the menus' texts in all
+`<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `PS2X_WATCH_RECT=<x0>,<y0>,<x1>,<y1>` (fractions of the
+window) with `PS2X_WATCH_LOG=<file>` logs that rectangle's mean colour at every present, to count a brief flash without
+watching (NOTES "Speedometer bar flashed to full"; `tools/watch_flashes.py`). `RC_MENU_DUMP=2` dumps the menus' texts in all
 four languages.
 `PS2X_RUMBLE_LOG=1` logs the game's motor values and what the virtual gamepads receive (with the time). Switches for comparing or bypassing the other enhancements
 (all on by default): `RC_FE_INTERP=0` (menus at the video rate), `RC_FRAME_TICK=0` (races above the video rate step

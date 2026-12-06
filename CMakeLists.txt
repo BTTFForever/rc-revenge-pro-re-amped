@@ -356,6 +356,11 @@ target_link_libraries(rc_tex_test PRIVATE rc_tex rc_record ZLIB::ZLIB)
 add_executable(rc_record_test EXCLUDE_FROM_ALL tools/rc_replay/record_test.cpp)
 target_include_directories(rc_record_test PRIVATE "${RC_RECORD_DIR}")
 target_link_libraries(rc_record_test PRIVATE rc_record)
+# rc_vumul_test: the VU multiply's operands (tools/vu_mul_test.cpp; NOTES.md "Speedometer bar flashed to full"), with
+# the recompiled game code's options. ninja -C build-decomp rc_vumul_test && build-decomp/rc_vumul_test
+add_executable(rc_vumul_test EXCLUDE_FROM_ALL tools/vu_mul_test.cpp)
+target_compile_options(rc_vumul_test PRIVATE ${RC_GAME_OPT_LIST})
+target_link_libraries(rc_vumul_test PRIVATE ps2_runtime)
 foreach(t rc_record rc_record_emu)
     target_include_directories(${t} PRIVATE "${RC_RECORD_DIR}")
 endforeach()

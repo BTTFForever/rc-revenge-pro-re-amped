@@ -345,7 +345,9 @@ void HudSpriteHI(ptr32<_sSprite> pSpr, ee_float fX, ee_float fY, uint32 rgb, ee_
 }
 
 // HudSpriteHI turned by ang (radians, at least -3.2) about its centre, half height: the speedometer's needle mask.
-// The corner vectors' z and w lanes are never set (stale stack): the rotation matrix's zeros multiply them.
+// The corner vectors' z and w lanes are never set (stale stack): the rotation matrix's zeros multiply them. A stale
+// word can have exponent 255 (a small negative integer, say), a large number to the VU: the product must be zero, as
+// PS2_VMUL gives it (NOTES.md "Speedometer bar flashed to full"), or the corner lands far off screen.
 void HudRotSpriteHI(ptr32<_sSprite> pSpr, ee_float fX, ee_float fY, uint32 rgb, ee_float otz, ee_float ang)
 {
     const rc::widescreen::AnchorScope uiScope(rc::gfx::AnchorCentre, rc::widescreen::AnchorScope::Ui); // widescreen: menus and 2D pillarboxed
