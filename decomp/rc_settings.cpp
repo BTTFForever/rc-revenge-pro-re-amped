@@ -289,6 +289,8 @@ void readFile(Settings &s)
             s.triggerEffects = number != 0;
         else if (key == "speaker")
             s.speaker = percent25(number);
+        else if (key == "unlock_all")
+            s.unlockAll = number != 0;
         else if (key == "controls_version")
             g_controlsVersion = number;
         else if (g_loadPlayers)
@@ -347,7 +349,9 @@ void writeFile(const Settings &s)
         << "menu_haptics=" << s.menuHaptics << "\n"
         << "light_bar=" << (s.lightBar ? 1 : 0) << "\n"
         << "trigger_effects=" << (s.triggerEffects ? 1 : 0) << "\n"
-        << "speaker=" << s.speaker << "\n";
+        << "speaker=" << s.speaker << "\n"
+        << "# Every car and track unlocked (the game's own cheats; nothing of it is saved to the memory card) 0 or 1\n"
+        << "unlock_all=" << (s.unlockAll ? 1 : 0) << "\n";
     writeControls(out);
 }
 
@@ -414,6 +418,8 @@ __attribute__((constructor(101))) void load()
         s.triggerEffects = *v != '0';
     if (envSet("RC_SPEAKER", v))
         s.speaker = percent25(std::atoi(v));
+    if (envSet("RC_UNLOCK_ALL", v))
+        s.unlockAll = *v != '0';
     if (envSet("PS2X_FULLSCREEN", v))
         s.fullscreen = *v != '0';
     if (envSet("PS2X_GS_HW_SCALE", v))

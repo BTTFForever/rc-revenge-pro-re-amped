@@ -2249,6 +2249,17 @@ Steam Controller both connected was the real Steam Controller, so that race's or
 SDL) went to it for about two minutes; no audio report did (dry run). The later runs find the virtual pads' slots
 first.
 
+### Unlock everything as a setting (2026-12-06)
+
+The `RC_UNLOCK_ALL` test aid became a user setting (the user's request): settings.ini `unlock_all=0|1` (default 0;
+`RC_UNLOCK_ALL` still wins for a run), a row "Unlock everything: Off/On" chained onto the end of the front end's Game
+Options (after Debug Menus; `rc_enhance_menu.cpp` page `PageUnlock`, whose page itself is never shown; not in the
+pause menu). On: the game's cheats 1 and 2 at once and at every front-end entry (`rc_unlock.cpp`). Off: their
+`activated` cleared, so the game's next rebuild of the rewards (a card load, a cup or time trial result, the next start)
+locks them again; nothing is written to the memory card either way. Checked (USA, fresh card, virtual pad walk): the row
+shows Off, Right sets On, `[unlock] every car and track unlocked`, `unlock_all=1` saved, Single Race's carousel then
+turns through Dark Avenger, Concept 3000, Canary XL, Big Momma, Zany Zoomer, Lunar Loader. Off not walked.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

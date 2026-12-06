@@ -39,6 +39,7 @@
 #include "rc_padfx.h"
 #include "rc_speaker.h"
 #include "rc_settings.h"
+#include "rc_unlock.h"
 #include "runtime/ps2_input_bindings.h"
 
 #include <algorithm>
@@ -163,7 +164,7 @@ void padApply(settings::Settings &s, int i, int v)
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageUnlock, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
@@ -447,6 +448,10 @@ bool makeDefs()
     for (int k = 0; k < kPadCount; ++k)
         c.items.push_back({textGroup(kPadChoices[k].text), textGroup(kPadChoices[k].choices), kPadChoices[k].count, -1,
                            RolePadFx, 0, k});
+    // Unlock everything: one row, chained onto the end of the front end's Game Options (its page is never shown).
+    PageDef &u = g.defs[PageUnlock];
+    u.title = textGroup("Unlock everything");
+    u.items.push_back({textGroup("Unlock everything: %s"), textGroup("Off*On"), 2, -1});
     for (int player = 0; player < 2; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -480,6 +485,7 @@ bool makeDefs()
     const settings::Settings now = settings::get();
     for (int i = 0; i < kEnhanceCount; ++i)
         feedback(e, i) = e.last[i] = value(now, i);
+    feedback(u, 0) = u.last[0] = now.unlockAll ? 1 : 0;
     showPadValues(now);
     g.made = true;
     refreshControlTexts();
@@ -833,6 +839,8 @@ void install(ptr32<sUIgroup> pUIGroup)
         PageDef &e = g.defs[PageDisplay];
         for (int i = 0; i < kEnhanceCount; ++i)
             feedback(e, i) = e.last[i] = value(now, i);
+        PageDef &u = g.defs[PageUnlock];
+        feedback(u, 0) = u.last[0] = now.unlockAll ? 1 : 0;
         showPadValues(now);
         refreshControlTexts();
     }
@@ -914,6 +922,15 @@ void install(ptr32<sUIgroup> pUIGroup)
                 last->pNext = ptr32<sMenuItemStd>(g.frontFallbackLink);
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
+        }
+        // Unlock everything, the last row of Game Options (front end only: the cars and tracks are chosen there).
+        fill(set, PageUnlock, model, choiceItem, linkItem, menu);
+        const uint32_t unlockRow = set[PageUnlock].items[0];
+        if (const ptr32<sMenuItemStd> last = lastItem(menu); last && last.address != unlockRow)
+        {
+            last->pNext = ptr32<sMenuItemStd>(unlockRow);
+            ptr32<sMenuItemStd>(unlockRow)->pNext = nullptr;
+            menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
         }
         return;
     }
@@ -1000,9 +1017,20 @@ void poll()
         hapticsChanged = hapticsChanged || k == 0;
         speakerChanged = speakerChanged || k == 3;
     }
+    // Unlock everything (front end's Game Options).
+    PageDef &u = g.defs[PageUnlock];
+    bool unlockChanged = false;
+    if (const int v = feedback(u, 0); v != u.last[0] && (v == 0 || v == 1))
+    {
+        u.last[0] = v;
+        s.unlockAll = v != 0;
+        changed = unlockChanged = true;
+    }
     if (changed)
     {
         settings::set(s);
+        if (unlockChanged)
+            unlock::changed(s.unlockAll);
         if (hapticsChanged)
             padfx::menuHapticsChanged(); // a tick at the new strength on the pad that changed it
         if (speakerChanged)

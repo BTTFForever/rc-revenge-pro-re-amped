@@ -204,8 +204,9 @@ their per-frame logic every picture, as before; `RC_TICK_LOG=1` logs passes, log
 step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM; much slower at high internal resolutions),
 `PS2X_GS_HW_TRACK_MULTITEX=0` and `..._DIRECT=0` (fewer draws), `PS2X_GS_HW_MULTIPASS=0`. `RC_BOOT_LEVEL=<n>` starts
 the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
-over a lap. `RC_UNLOCK_ALL=1` (a test aid) unlocks every car and track on entering the front end, through the game's
-own cheats (as entering them on the title screen; not written to the memory card). `PERF_INVESTIGATION.md` records
+over a lap. Game Options > Unlock everything (settings.ini `unlock_all`, or `RC_UNLOCK_ALL=1` for one run) unlocks
+every car and track through the game's own cheats (as entering them on the title screen; never written to the memory
+card); switched off, they lock again at the next card load, cup or time trial result, or start. `PERF_INVESTIGATION.md` records
 each change, how it was checked and what it gained.
 
 ## How it works
