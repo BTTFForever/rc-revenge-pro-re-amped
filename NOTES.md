@@ -2137,9 +2137,12 @@ The user's design after trying batch 3b: much lighter triggers; boats as cars (t
 was disliked); resistance light at low speed and heavier towards top speed; the suspension's springiness in the
 trigger; a knock on wall hits and weapon hits. `rc_padfx.cpp` `triggersFor` / `springAndCrash` / `kick`:
 
-- Accelerate trigger resistance = 4 + 48 x (speed / top speed)^2 + 30 x springs, plus deep +20, loose +10, shallow
-  water +6; a third of it on slippery ground; off in the air; in steps of 4, at most 20 changes a second (a change of
-  24 or more at once). Boost: a light 30 Hz buzz at 35. Brake trigger: resistance 12 on firm ground or water, else off.
+- Second pass, same day (user: the throttle's stiffening was not noticeable; both triggers alike; nothing at a
+  standstill): both triggers get resistance = (110 x speed / top speed + 35 x springs x min(1, 3 x speed share)) x
+  ground (deep 1.25, loose 1.12, shallow water 1.08, slippery 0.35); free below the first step of 4; off in the air;
+  at most 20 changes a second (a change of 24 or more at once). Boost: a light 30 Hz buzz at 35 on both. Checked
+  (level 1): free at the start, 4, 8, 20 ... as the car speeds up, mostly 108-132 at full pace on the dirt, both
+  triggers the same, crash and weapon knocks; about 8 reports a second.
 - Top speed: per car type, the highest non-boosting speed seen this session, at least 16,000 (the starter car tops
   out near 17,600 on level 1; 25,000 boosting).
 - Springs: the touching wheels' mean `vertPos` (rests near 3,360 on level 1) away from a slow follower (8% a frame),

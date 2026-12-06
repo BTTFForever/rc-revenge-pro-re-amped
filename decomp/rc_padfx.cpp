@@ -527,20 +527,19 @@ void survey(const _sObject &car, Surface s, bool racing)
 }
 
 // ---- Trigger effects ----
-// The Accelerate trigger's feel (the user's design, 2026-12-06): light, a resistance that grows with the car's speed
-// towards its top speed, so the pedal stiffens as the car runs out of pace; the suspension's movement on top (a bump,
-// a landing, cobbles: the trigger gives a little as the springs work); the ground adds a little; and a short knock
-// on both triggers when the car hits a wall or another car hard, or a weapon hits it. No steady vibration (the user
-// did not like the boats' constant throb): boats feel as cars do, by speed. Values (resistance 0-255):
-//   speed         4 at a crawl, + 48 x (speed / top speed) squared: about 16 at half speed, 52 at the top
-//   suspension    + up to 30, the springs' travel away from where they have been settling
-//   ground        deep sand + 20, loose dirt and grass + 10, shallow water + 6; slippery ground a third of it all
+// The triggers' feel (the user's design, 2026-12-06): both triggers, throttle and brake, alike. Nothing at a
+// standstill; a resistance that grows with the car's speed to its heaviest at the car's top speed; the suspension's
+// movement on top once the car is moving (a bump, a landing, cobbles: the trigger gives and firms as the springs
+// work); the ground a little; vibration only for boost and the knocks (crashes, weapon hits). Boats feel as cars do.
+// Values (resistance 0-255):
+//   speed         110 x (speed / top speed): 0 standing, 55 at half speed, 110 at the top
+//   suspension    + up to 35, the springs' travel away from where they have been settling, faded in over the first
+//                 third of the speed (so a car standing still has a free trigger)
+//   ground        deep sand x 1.25, loose dirt and grass x 1.12, shallow water x 1.08, slippery ground x 0.35
 //                 (nothing to push against); in the air nothing (the wheels drive nothing)
-//   boost         a light buzz, 30 Hz at 35
+//   boost         a light buzz on both triggers, 30 Hz at 35
 //   knock         a 25 Hz vibration on both triggers: a weapon 140 for 0.2 s, a heavy weapon 200 for 0.35 s, a crash
 //                 100-200 by how hard, 0.15 s
-// The Brake trigger: resistance 12 on firm ground or water (something behind the pedal), off where the brakes bite
-// less (loose, deep, slippery, in the air).
 struct TriggerPair
 {
     ps2_padfx::TriggerEffect accelerate, brake;
@@ -556,25 +555,31 @@ TriggerPair triggersFor(Surface s, bool boosting, float speed, float spring)
     if (s == Surface::Air)
         return {off, off, "air"};
     if (boosting)
-        return {TriggerEffect{kTriggerVibrate, 30, 35, 0}, off, "boost"};
+    {
+        const TriggerEffect buzz{kTriggerVibrate, 30, 35, 0};
+        return {buzz, buzz, "boost"};
+    }
     speed = std::clamp(speed, 0.0f, 1.0f);
     spring = std::clamp(spring, 0.0f, 1.0f);
-    float force = 4.0f + 48.0f * speed * speed + 30.0f * spring;
-    const TriggerEffect brakeFirm{kTriggerResist, 0, 12, 0};
-    TriggerEffect brake = off;
+    float factor = 1.0f;
     const char *reason = "road";
     switch (s)
     {
-    case Surface::Deep: force += 20.0f; reason = "deep"; break;
-    case Surface::Loose: force += 10.0f; reason = "loose"; break;
-    case Surface::ShallowWater: force += 6.0f; brake = brakeFirm; reason = "shallow water"; break;
-    case Surface::Slippery: force /= 3.0f; reason = "slippery"; break;
-    case Surface::BoatWater: brake = brakeFirm; reason = "boat on water"; break;
-    default: brake = brakeFirm; break; // road, bumpy, the rumble strip: the springs say the rest
+    case Surface::Deep: factor = 1.25f; reason = "deep"; break;
+    case Surface::Loose: factor = 1.12f; reason = "loose"; break;
+    case Surface::ShallowWater: factor = 1.08f; reason = "shallow water"; break;
+    case Surface::Slippery: factor = 0.35f; reason = "slippery"; break;
+    case Surface::BoatWater: reason = "boat on water"; break;
+    default: break; // road, bumpy, the rumble strip: the springs say the rest
     }
-    // In steps of 4, so the pad is sent a new effect only when the feel has moved by something it can show.
-    const int level = std::clamp(static_cast<int>(force + 2.0f) / 4 * 4, 4, 160);
-    return {TriggerEffect{kTriggerResist, 0, static_cast<uint8_t>(level), 0}, brake, reason};
+    const float force = (110.0f * speed + 35.0f * spring * std::min(1.0f, speed * 3.0f)) * factor;
+    // In steps of 4, so the pad is sent a new effect only when the feel has moved by something it can show; below
+    // the first step the trigger is free.
+    const int level = std::min(static_cast<int>(force + 2.0f) / 4 * 4, 160);
+    if (level <= 0)
+        return {off, off, reason};
+    const TriggerEffect feel{kTriggerResist, 0, static_cast<uint8_t>(level), 0};
+    return {feel, feel, reason};
 }
 // A gamepad source that is a trigger: 1 the right one, 2 the left one, 0 anything else. An axis source is
 // axis << 1 | negative; SDL's axes 4 and 5 are the left and the right trigger.
@@ -764,6 +769,8 @@ void triggers(int port, const _sObject *car, bool demo)
         seen.heldForce = pair.accelerate.b;
         seen.heldAt = nowMs;
     }
+    if (pair.brake.mode == ps2_padfx::kTriggerResist)
+        pair.brake = pair.accelerate; // the same feel, held to the same rate
     const bool knocking = nowMs < seen.kickUntil;
     if (knocking)
     {
