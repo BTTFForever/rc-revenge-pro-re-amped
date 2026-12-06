@@ -23,6 +23,7 @@
 #include "runtime/ps2_padfx.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -131,6 +132,7 @@ Surface surfaceOf(const _sFPhysLibCar &car);
 void survey(const _sObject &car, Surface s, bool racing);
 Surface g_surface[ps2_padfx::kPorts] = {}; // the ground under each port's car (surface())
 void triggers(int port, const _sObject *car, bool demo);
+void kick(int port, int strength, int ms, const char *reason);
 
 // Tells the runtime whether the player drives (their own bindings) or not (the menus' standard mapping); logged on
 // a change.
@@ -190,6 +192,8 @@ void racePort(int port, const _sObject &car, bool alt)
                 ps2_padfx::strobe(port, kRed, 1000, "heavy hit");
             else
                 ps2_padfx::flash(port, kRed, 450, "hit");
+            kick(port, heavy(car.weaponAffect) ? 200 : 140, heavy(car.weaponAffect) ? 350 : 200,
+                 heavy(car.weaponAffect) ? "kick: heavy weapon hit" : "kick: weapon hit");
             event(port, "hit by weapon", car.weaponAffect);
         }
         if (!seen.skidOil && car.skidOil != 0)
@@ -523,29 +527,27 @@ void survey(const _sObject &car, Surface s, bool racing)
 }
 
 // ---- Trigger effects ----
-// What the Accelerate trigger does on each ground, and the Brake trigger on the road. Motor Mash's values
-// (tools/mmcda/rumble.h) where RC has the same ground, the rest made for RC's:
-//   air           off: the wheels drive nothing, the trigger goes slack (a jump is felt as the resistance dropping)
-//   boosting      a fast buzz, 30 Hz at 90 (Motor Mash's): start boost, battery, Sarge's siren; over any ground
-//   boat          a slow, light throb, 12 Hz at 40: an outboard in water, clearly not a road
-//   deep          resistance 160: sand that keeps tyre marks drags the car (Motor Mash's mud is 170; RC's sand is
-//                 most of whole levels, the desert and the western town, so a little less to hold for a whole race)
-//   loose         resistance 80 (Motor Mash's grass and dirt): dirt tracks and paths
-//   shallow water resistance 40: wheels in water push a little, less than dirt
-//   bumpy         a low buzz, 20 Hz at 60 (Motor Mash's cobbles): flagstones, cobbles, wooden boards
-//   rumble strip  a sharper buzz, 35 Hz at 80: the kerb the game itself vibrates on; faster than the cobbles' so the
-//                 two tell apart
-//   slippery      off: no grip, nothing to push against (Motor Mash's ice)
-//   road          resistance 10 (Motor Mash's): just enough to tell the road from the air
-// The Brake trigger: resistance 30 on the road (a pedal with something behind it), off everywhere else: on loose
-// or slippery ground and in the air the brakes bite less, and the trigger says so.
+// The Accelerate trigger's feel (the user's design, 2026-12-06): light, a resistance that grows with the car's speed
+// towards its top speed, so the pedal stiffens as the car runs out of pace; the suspension's movement on top (a bump,
+// a landing, cobbles: the trigger gives a little as the springs work); the ground adds a little; and a short knock
+// on both triggers when the car hits a wall or another car hard, or a weapon hits it. No steady vibration (the user
+// did not like the boats' constant throb): boats feel as cars do, by speed. Values (resistance 0-255):
+//   speed         4 at a crawl, + 48 x (speed / top speed) squared: about 16 at half speed, 52 at the top
+//   suspension    + up to 30, the springs' travel away from where they have been settling
+//   ground        deep sand + 20, loose dirt and grass + 10, shallow water + 6; slippery ground a third of it all
+//                 (nothing to push against); in the air nothing (the wheels drive nothing)
+//   boost         a light buzz, 30 Hz at 35
+//   knock         a 25 Hz vibration on both triggers: a weapon 140 for 0.2 s, a heavy weapon 200 for 0.35 s, a crash
+//                 100-200 by how hard, 0.15 s
+// The Brake trigger: resistance 12 on firm ground or water (something behind the pedal), off where the brakes bite
+// less (loose, deep, slippery, in the air).
 struct TriggerPair
 {
     ps2_padfx::TriggerEffect accelerate, brake;
     const char *reason;
 };
 
-TriggerPair triggersFor(Surface s, bool boosting)
+TriggerPair triggersFor(Surface s, bool boosting, float speed, float spring)
 {
     using ps2_padfx::kTriggerResist;
     using ps2_padfx::kTriggerVibrate;
@@ -554,20 +556,26 @@ TriggerPair triggersFor(Surface s, bool boosting)
     if (s == Surface::Air)
         return {off, off, "air"};
     if (boosting)
-        return {TriggerEffect{kTriggerVibrate, 30, 90, 0}, off, "boost"};
+        return {TriggerEffect{kTriggerVibrate, 30, 35, 0}, off, "boost"};
+    speed = std::clamp(speed, 0.0f, 1.0f);
+    spring = std::clamp(spring, 0.0f, 1.0f);
+    float force = 4.0f + 48.0f * speed * speed + 30.0f * spring;
+    const TriggerEffect brakeFirm{kTriggerResist, 0, 12, 0};
+    TriggerEffect brake = off;
+    const char *reason = "road";
     switch (s)
     {
-    case Surface::BoatWater: return {TriggerEffect{kTriggerVibrate, 12, 40, 0}, off, "boat on water"};
-    case Surface::Deep: return {TriggerEffect{kTriggerResist, 0, 160, 0}, off, "deep"};
-    case Surface::Loose: return {TriggerEffect{kTriggerResist, 0, 80, 0}, off, "loose"};
-    case Surface::ShallowWater: return {TriggerEffect{kTriggerResist, 0, 40, 0}, off, "shallow water"};
-    case Surface::Bumpy: return {TriggerEffect{kTriggerVibrate, 20, 60, 0}, off, "bumpy"};
-    case Surface::RumbleStrip: return {TriggerEffect{kTriggerVibrate, 35, 80, 0}, off, "rumble strip"};
-    case Surface::Slippery: return {off, off, "slippery"};
-    default: return {TriggerEffect{kTriggerResist, 0, 10, 0}, TriggerEffect{kTriggerResist, 0, 30, 0}, "road"};
+    case Surface::Deep: force += 20.0f; reason = "deep"; break;
+    case Surface::Loose: force += 10.0f; reason = "loose"; break;
+    case Surface::ShallowWater: force += 6.0f; brake = brakeFirm; reason = "shallow water"; break;
+    case Surface::Slippery: force /= 3.0f; reason = "slippery"; break;
+    case Surface::BoatWater: brake = brakeFirm; reason = "boat on water"; break;
+    default: brake = brakeFirm; break; // road, bumpy, the rumble strip: the springs say the rest
     }
+    // In steps of 4, so the pad is sent a new effect only when the feel has moved by something it can show.
+    const int level = std::clamp(static_cast<int>(force + 2.0f) / 4 * 4, 4, 160);
+    return {TriggerEffect{kTriggerResist, 0, static_cast<uint8_t>(level), 0}, brake, reason};
 }
-
 // A gamepad source that is a trigger: 1 the right one, 2 the left one, 0 anything else. An axis source is
 // axis << 1 | negative; SDL's axes 4 and 5 are the left and the right trigger.
 int triggerOfSource(int source)
@@ -597,6 +605,7 @@ int triggerOf(const ps2_input_bindings::Player &bindings, uint8_t key)
 
 // The ground the triggers follow: the car's ground once it has been the same for three frames, so one frame off the
 // ground on a bump or one wheel-frame on a kerb does not switch the effect off and on (a click in the trigger).
+// Also the speed, the suspension and the knocks.
 struct TriggerSeen
 {
     Surface shown = Surface::Road, last = Surface::Road;
@@ -604,8 +613,102 @@ struct TriggerSeen
     bool racing = false;
     const char *logged = nullptr; // RC_PADFX_LOG: the reason last logged, and which triggers
     int loggedSides = -1;
+    float prevSpeed = 0.0f;
+    bool haveSpeed = false;
+    uint8_t heldForce = 0;   // the Accelerate resistance last sent, and when (at most 20 changes a second)
+    uint64_t heldAt = 0;
+    float settle = 0.0f;     // the springs' travel, slowly following (where they settle)
+    bool haveSettle = false;
+    uint64_t kickUntil = 0;  // a knock until (ms), and how strong
+    int kickStrength = 0;
+    const char *kickReason = nullptr;
 };
 TriggerSeen g_triggerSeen[ps2_padfx::kPorts];
+
+// Each car type's top speed as seen in races (not boosting), at least the starter cars' (about 17,600 on the first
+// level): kept for the session, so the stiffening suits a fast car once it has been driven flat out.
+float g_topSpeed[64] = {};
+constexpr float kTopSpeedFloor = 16000.0f;
+// The springs' travel that gives the full suspension feel, and the crash range (the speed lost in one logic frame)
+// from the lightest knock to the strongest. Measured with RC_TRIGGER_LOG=1 on level 1, a whole race with the
+// starter car (NOTES): the wheels rest near 3360 and swing by 220 (median), 1400 (one frame in ten), 2600 (one in a
+// hundred); the speed (top about 17,600, 25,000 boosting) drops by more than 530 in one frame in a hundred, by 2,700
+// in a thousand (wall hits), and to 0 when the car is put back on the track (not a crash).
+constexpr float kSpringScale = 1.0f / 2500.0f;
+constexpr float kCrashMin = 1800.0f, kCrashMax = 5000.0f;
+
+bool feelLogOn()
+{
+    static const bool on = [] { const char *v = std::getenv("RC_TRIGGER_LOG"); return v && *v && *v != '0'; }();
+    return on;
+}
+
+void kick(int port, int strength, int ms, const char *reason)
+{
+    if (port < 0 || port >= ps2_padfx::kPorts)
+        return;
+    TriggerSeen &seen = g_triggerSeen[port];
+    const uint64_t now = ps2_padfx::nowMs();
+    if (now < seen.kickUntil && seen.kickStrength > strength)
+        return; // a stronger knock is still going
+    seen.kickUntil = now + static_cast<uint64_t>(ms);
+    seen.kickStrength = std::clamp(strength, 0, 255);
+    seen.kickReason = reason;
+    if (logOn())
+        std::fprintf(stderr, "[padfx] port %d trigger %s, %d for %d ms\n", port + 1, reason, strength, ms);
+}
+
+// The car's speed as a share of its top speed (0..1, past 1 while boosting).
+float speedShare(const _sObject &car, bool boosting)
+{
+    const float speed = std::abs(static_cast<float>(car.pPhysics->speed));
+    const int type = car.pDef ? static_cast<int>(car.pDef->type) & 63 : 0;
+    if (!boosting)
+        g_topSpeed[type] = std::max(g_topSpeed[type], speed);
+    return speed / std::max(kTopSpeedFloor, g_topSpeed[type]);
+}
+
+// The suspension: the wheels' travel away from where it has been settling, 0..1. A crash: the car losing more than
+// kCrashMin of its speed in one frame (braking takes many); a drop to a standstill is the car being put back on
+// the track, not a crash. (The car's velocity vector and the collision spheres' counts were tried first: the wheels'
+// spheres touch the ground in nearly every frame, so they cannot tell a wall from the road.)
+float springAndCrash(int port, const _sObject &car)
+{
+    TriggerSeen &seen = g_triggerSeen[port];
+    const _sFPhysLibCar &p = *car.pPhysics;
+    float travel = 0.0f;
+    int touching = 0;
+    for (const _sFPhysLibWheel &w : p.wheel)
+        if (w.flags & 1u)
+        {
+            travel += static_cast<float>(w.vertPos);
+            ++touching;
+        }
+    float spring = 0.0f;
+    if (touching)
+    {
+        travel /= static_cast<float>(touching);
+        if (!seen.haveSettle)
+            seen.settle = travel, seen.haveSettle = true;
+        seen.settle += (travel - seen.settle) * 0.08f;
+        spring = std::abs(travel - seen.settle) * kSpringScale;
+    }
+
+    const float speed = std::abs(static_cast<float>(p.speed));
+    const float drop = seen.haveSpeed ? seen.prevSpeed - speed : 0.0f;
+    seen.prevSpeed = speed;
+    seen.haveSpeed = true;
+    if (feelLogOn())
+        std::fprintf(stderr, "[trigfeel] port %d speed %.0f travel %.1f settle %.1f spring %.3f drop %.0f\n", port + 1,
+                     static_cast<double>(speed), static_cast<double>(travel), static_cast<double>(seen.settle),
+                     static_cast<double>(spring), static_cast<double>(drop));
+    if (drop > kCrashMin && speed > 200.0f)
+    {
+        const float share = std::min(1.0f, (drop - kCrashMin) / (kCrashMax - kCrashMin));
+        kick(port, 100 + static_cast<int>(100.0f * share), 150, "kick: crash");
+    }
+    return spring;
+}
 
 // A human player's triggers while the car races; off (free triggers) with no player, in the demo, while paused,
 // during the countdown and once the car has finished. Reads the game's state only.
@@ -625,6 +728,9 @@ void triggers(int port, const _sObject *car, bool demo)
     {
         ps2_padfx::clearTriggers(port, off ? off : "off: the Trigger effects setting");
         seen.racing = false;
+        seen.haveSpeed = seen.haveSettle = false;
+        seen.heldAt = 0;
+        seen.kickUntil = 0;
         return;
     }
     const Surface now = g_surface[port];
@@ -641,7 +747,29 @@ void triggers(int port, const _sObject *car, bool demo)
     }
     else if (++seen.frames >= 3)
         seen.shown = now;
-    const TriggerPair pair = triggersFor(seen.shown, car->pPhysics->powerUpCounter > 0);
+    const bool boosting = car->pPhysics->powerUpCounter > 0;
+    const float spring = springAndCrash(port, *car);
+    TriggerPair pair = triggersFor(seen.shown, boosting, speedShare(*car, boosting), spring);
+    const uint64_t nowMs = ps2_padfx::nowMs();
+    // The resistance follows the speed and the springs, but the pad is sent a new value at most 20 times a second
+    // (a big change at once): each change is a 47-byte report.
+    if (pair.accelerate.mode == ps2_padfx::kTriggerResist && seen.heldAt != 0)
+    {
+        const int diff = std::abs(static_cast<int>(pair.accelerate.b) - static_cast<int>(seen.heldForce));
+        if (nowMs - seen.heldAt < 50 && diff < 24)
+            pair.accelerate.b = seen.heldForce;
+    }
+    if (pair.accelerate.mode == ps2_padfx::kTriggerResist && (seen.heldAt == 0 || pair.accelerate.b != seen.heldForce))
+    {
+        seen.heldForce = pair.accelerate.b;
+        seen.heldAt = nowMs;
+    }
+    const bool knocking = nowMs < seen.kickUntil;
+    if (knocking)
+    {
+        const ps2_padfx::TriggerEffect knock{ps2_padfx::kTriggerVibrate, 25, static_cast<uint8_t>(seen.kickStrength), 0};
+        pair = {knock, knock, seen.kickReason};
+    }
     const uint8_t *keys = G(playerVarG).player[port].keys;
     const ps2_input_bindings::Player bindings = ps2_input_bindings::player(port);
     // Accelerate, then the brake: the analog throttle's triggers first (the default: right accelerates, left

@@ -67,6 +67,9 @@ SDL's Windows.Gaming.Input joystick backend; RC enumerates Xbox pads through Raw
 turned those off to let WGI have them. **Risk:** that changes how every Xbox pad is opened; it is tried in its own
 batch and kept only if Xbox pads still work as before (otherwise impulse triggers are left out and said so).
 
+**Changed 2026-12-06 (user):** the table below is batch 3's. The triggers now follow speed, springs and knocks
+(NOTES "Trigger feel by speed, springs and knocks"); boats feel as cars.
+
 | Condition (first that applies) | Accelerate trigger |
 |---|---|
 | Not racing, paused, setting off | off |

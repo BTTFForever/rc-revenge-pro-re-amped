@@ -2131,6 +2131,28 @@ not the triggers; a pad recording does not hold the analog throttle. During the 
 device went back to Auto (Reset resets the device too) for about a second before the game was quit: the real
 DualSense was then among player 1's gamepads (whether it was sent a colour in that second was not looked at).
 
+### Trigger feel by speed, springs and knocks (2026-12-06)
+
+The user's design after trying batch 3b: much lighter triggers; boats as cars (the boat's 12 Hz throb on the trigger
+was disliked); resistance light at low speed and heavier towards top speed; the suspension's springiness in the
+trigger; a knock on wall hits and weapon hits. `rc_padfx.cpp` `triggersFor` / `springAndCrash` / `kick`:
+
+- Accelerate trigger resistance = 4 + 48 x (speed / top speed)^2 + 30 x springs, plus deep +20, loose +10, shallow
+  water +6; a third of it on slippery ground; off in the air; in steps of 4, at most 20 changes a second (a change of
+  24 or more at once). Boost: a light 30 Hz buzz at 35. Brake trigger: resistance 12 on firm ground or water, else off.
+- Top speed: per car type, the highest non-boosting speed seen this session, at least 16,000 (the starter car tops
+  out near 17,600 on level 1; 25,000 boosting).
+- Springs: the touching wheels' mean `vertPos` (rests near 3,360 on level 1) away from a slow follower (8% a frame),
+  full at 2,500 (median swing 220, one frame in ten 1,400, one in a hundred 2,600).
+- Knocks (25 Hz vibration on both triggers): weapon 140 for 0.2 s, heavy weapon (1, 4, 9, 15) 200 for 0.35 s, crash
+  100-200 for 0.15 s when the speed drops by more than 1,800 in one frame (full at 5,000), not to a standstill (the
+  car put back on the track). The velocity vector (huge units) and the collision spheres' counts (the wheels touch the
+  ground every frame) could not tell a wall from the road.
+- `RC_TRIGGER_LOG=1` logs speed, spring travel and the speed drop each frame.
+- Checked (USA, virtual DualSense, autopilot, `RC_BOOT_RACE=1`): level 1, about 12 trigger reports a second, five
+  crash knocks, a weapon and a heavy weapon knock in a minute; level 5 (boats) resistance 20-48 on the water, no
+  vibration, 100 reports a minute. Europe builds. Not felt on a real DualSense yet.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;
