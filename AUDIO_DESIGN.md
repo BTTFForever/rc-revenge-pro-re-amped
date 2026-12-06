@@ -313,6 +313,15 @@ test program next to `Spu2Mixer` (`rc_audio_replay`).
 - Also logged: underruns and misses over a 5-minute race, and the EE thread's time per frame spent in the IOP and
   the sound RPCs (before/after), to show the sound work left the frame.
 
+## 0. Decided (user, 2026-12-07)
+
+- Output through **SDL3 audio**. OpenAL is not used in 0.4; it is reconsidered in 0.5 (likely only as an optional
+  headphone mode) or dropped.
+- 0.4 also makes **pads and the memory card native**, after the audio batches (pads first, then the card, which must
+  keep the `mc0`/`mc1` file format so existing saves load). With sound, pads and card native, the IOP emulator and all
+  seven IRX can leave the 0.4 build. Their design: `PADS_CARD_DESIGN.md`.
+- The other recommendations in section 5 stand unless the user says otherwise.
+
 ## 5. Decisions for the user
 
 1. **Output API.** Recommendation: **SDL3 audio.**
