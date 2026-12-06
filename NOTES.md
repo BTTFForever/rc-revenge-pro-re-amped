@@ -2357,6 +2357,38 @@ effect: less slack for a slow frame, so a long hitch may click where Normal woul
 Checked: the front-end row (Normal, then Low with right; `audio_latency=low` saved); the pause menu's Audio options row
 (Low, from `RC_AUDIO_LATENCY=low`). Not seen: Europe in play, a listening test.
 
+### Native Vulkan renderer on Windows: first run (2026-12-07)
+
+The check before 0.4 work. `RC_RENDERER=vk RC_VK_PICTURE=native RC_VK_READER=fast` (the reader on its own thread) on
+Windows 11, RTX 2070 SUPER, driver 610.88 (Vulkan 1.4), USA, the ordinary `build-decomp` game: no code change needed.
+SDL3 window, RHI swapchain (FIFO), `Gs2dVk` blend by local read (exact), the virtual pads and `PS2X_PAD_LIVE` work;
+`[vk-host] closed: ... 0 validation error(s)` (the Khronos layer itself is not installed here, so that count proves
+little). Front end and races draw; a race screenshot pair (`RC_VK_SHOT_DIR`, `RC_VK_SHOT_AT=1500,3000`, level 18)
+shows the same frame natively (640x240) as the emulated GS (scale 2).
+
+Level 18 (the heaviest), 8 cars on autopilot, 90 s, game frames a second per 5 s (`RC_DEBUG_DUMP`, tools/fps.py), GPU
+busy (nvidia-smi), CPU seconds of the process:
+
+| run | race fps | game fps | GPU busy | CPU s |
+|---|---|---|---|---|
+| emulated GS (default) | 120 | 120 throughout (after the load) | 58% | 185 |
+| native | 120 | 65-119 | 53% | 286 |
+| native, emulated GS draws discarded (`PS2X_GS_DISCARD_DRAWS=1`) | 120 | 68-119 | 21% | 220 |
+| emulated GS (default) | 60 | 60 throughout | 35% | 100 |
+| native | 60 | 60 throughout, 0 reader waits | 38% | 206 |
+
+What holds the native renderer: the reader thread, 11-13 ms a cycle on level 18 (VU1 arithmetic on the CPU), over the
+8.3 ms a 120 fps race has (500-600 waits per 600 cycles), under the 16.7 ms of 60. The native list on the GPU is
+1.3-1.9 ms a frame. Linux (RTX 2060) held 40-49 at 60 because the emulated GS's hardware renderer filled the GPU;
+here at 60 it does not. The native presenter's host loop runs at 60 a second, and the native picture has none of the
+PC display features yet (resolution scale, smooth motion between ticks, HUD/menu scale); widescreen, done in game
+code, already shows. Not tried: Europe, the other heavy levels, the CPU backend (`PS2X_GS_HW=0`, which grew to ~12 GB
+on Linux), the validation layer.
+
+Meaning for 0.4/0.5: the native renderer works on Windows as it is. Before it can be the default it needs the reader
+under 8 ms on the heavy levels (or 120 fps races drawn from the 60 Hz ticks with smooth motion, as the emulated path
+does), the emulated GS off for real, and P3's PC features.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;
