@@ -27,6 +27,10 @@ public:
     void setAudioReady(bool ready);
     void submitPcm(std::span<const int16_t> samples);
     void resetPcm();
+    // RC: the output buffer's size. Normal waits for about 43 ms of sound before playing (and after a dropout);
+    // low latency for much less, and trims any build-up back to it. Applies at once.
+    static void setLowLatency(bool on);
+    static bool lowLatency();
 
 private:
     struct DecodedSample

@@ -4,6 +4,7 @@
 
 #include "runtime/ps2_display_options.h"
 #include "runtime/ps2_input_bindings.h"
+#include "runtime/ps2_audio.h"
 
 #include <algorithm>
 #include <atomic>
@@ -275,6 +276,8 @@ void readFile(Settings &s)
             s.menuScale = uiScaleIndex(number);
         else if (key == "button_prompts")
             s.prompts = promptsFromText(value);
+        else if (key == "audio_latency")
+            s.lowLatencyAudio = value == "low";
         else if (key == "split")
             s.split = splitFromText(value);
         else if (key == "cars_single")
@@ -351,6 +354,8 @@ void writeFile(const Settings &s)
         << "menu_scale=" << kUiScales[s.menuScale] << "\n"
         << "button_prompts=" << kPromptNames[s.prompts] << "\n"
         << "split=" << kSplitNames[s.split] << "\n"
+        << "# Sound delay: normal (about 43 ms buffered) or low (much less; a stall may cut the sound briefly)\n"
+        << "audio_latency=" << (s.lowLatencyAudio ? "low" : "normal") << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
@@ -380,6 +385,8 @@ void applyLive(const Settings &before, const Settings &s, bool first)
         ps2_host_display::requestSwapInterval(swapInterval(s.vsync));
     if (first || before.vrr != s.vrr)
         ps2_host_display::setVariableRefresh(s.vrr);
+    if (first || before.lowLatencyAudio != s.lowLatencyAudio)
+        PS2AudioBackend::setLowLatency(s.lowLatencyAudio);
 }
 
 // Before the runtime starts: the file, then the environment, then what the runtime reads from the environment.
@@ -418,6 +425,8 @@ __attribute__((constructor(101))) void load()
         s.menuScale = uiScaleIndex(std::atoi(v));
     if (envSet("RC_BUTTON_PROMPTS", v))
         s.prompts = promptsFromText(v);
+    if (envSet("RC_AUDIO_LATENCY", v))
+        s.lowLatencyAudio = std::strcmp(v, "low") == 0;
     if (envSet("RC_SPLIT", v))
         s.split = splitFromText(v);
     if (envSet("RC_CARS_SINGLE", v))

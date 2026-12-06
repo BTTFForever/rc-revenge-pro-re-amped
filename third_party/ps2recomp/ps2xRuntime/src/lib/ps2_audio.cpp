@@ -2,6 +2,7 @@
 #include "runtime/ps2_memory.h"
 #include "ps2_host_backend.h"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -75,6 +76,35 @@ namespace ps2_vag
                 std::vector<int16_t> &outPcm, uint32_t &outSampleRate);
 }
 
+namespace
+{
+    // RC: low latency (settings.ini audio_latency=low). The sound chip hands over 512 frames (10.7 ms) at a time; the
+    // buffer must hold more than that, and more than one output period. Sizes in samples (two a frame); the low ones
+    // can be tried with PS2X_AUDIO_LOW_PRIME / PS2X_AUDIO_LOW_MAX.
+    std::atomic<bool> g_lowLatency{false};
+    size_t envSamples(const char *name, size_t fallback)
+    {
+        const char *v = std::getenv(name);
+        const long n = v && *v ? std::strtol(v, nullptr, 10) : 0;
+        return n >= 256 && n <= 12288 ? static_cast<size_t>(n) & ~size_t{1} : fallback;
+    }
+    size_t primeSamples()
+    {
+        static const size_t low = envSamples("PS2X_AUDIO_LOW_PRIME", 2048u);
+        return g_lowLatency.load(std::memory_order_relaxed) ? low : 4096u;
+    }
+    // Above this the buffer has built up (the sound chip catching up after a stall): trimmed back to the prime size.
+    // Normal keeps the old behaviour (only a full ring is trimmed).
+    size_t maxSamples()
+    {
+        static const size_t low = envSamples("PS2X_AUDIO_LOW_MAX", 4096u);
+        return g_lowLatency.load(std::memory_order_relaxed) ? low : 16384u;
+    }
+}
+
+void PS2AudioBackend::setLowLatency(bool on) { g_lowLatency.store(on, std::memory_order_relaxed); }
+bool PS2AudioBackend::lowLatency() { return g_lowLatency.load(std::memory_order_relaxed); }
+
 struct PS2AudioBackend::Impl
 {
     struct TrackedSound
@@ -87,7 +117,6 @@ struct PS2AudioBackend::Impl
     std::array<int16_t, kRingSamples> ring{};
     size_t read = 0u;
     size_t queued = 0u;
-    static constexpr size_t kPrimeSamples = 4096u;
     static constexpr int32_t kFadeFrames = 128;
     bool primed = false;
     int32_t fadePosition = 0;
@@ -120,7 +149,7 @@ struct PS2AudioBackend::Impl
             return;
         std::lock_guard<std::mutex> lock(owner->pcmMutex);
         owner->requestedFrames += frames;
-        if (!owner->primed && owner->queued >= kPrimeSamples)
+        if (!owner->primed && owner->queued >= primeSamples())
         {
             owner->primed = true;
             owner->everPrimed = true;
@@ -282,10 +311,15 @@ void PS2AudioBackend::submitPcm(std::span<const int16_t> samples)
     m_impl->producedFrames += samples.size() / 2u;
     if (samples.size() > Impl::kRingSamples)
         samples = samples.last(Impl::kRingSamples);
-    if (m_impl->queued + samples.size() > Impl::kRingSamples)
+    const size_t limit = std::min(maxSamples(), Impl::kRingSamples);
+    if (m_impl->queued + samples.size() > limit)
     {
-        const size_t drop = std::min(m_impl->queued, std::max(m_impl->queued + samples.size() - Impl::kRingSamples,
-                                                          m_impl->queued > 4096u ? m_impl->queued - 4096u : 0u));
+        // Back to the prime size (a full ring, or in low latency a build-up past its limit), faded in.
+        const size_t keep = primeSamples();
+        const size_t drop = std::min(m_impl->queued, std::max(m_impl->queued + samples.size() > Impl::kRingSamples
+                                                                  ? m_impl->queued + samples.size() - Impl::kRingSamples
+                                                                  : size_t{0},
+                                                              m_impl->queued > keep ? m_impl->queued - keep : 0u));
         m_impl->read = (m_impl->read + drop) % Impl::kRingSamples;
         m_impl->queued -= drop;
         m_impl->droppedFrames += drop / 2u;

@@ -2327,6 +2327,27 @@ Checked (USA, fresh card, virtual pad walk): the page with five rows Off; Every 
 then lists all eight cups (Bronze to Platinum Reverse) on a fresh card; Mirror mode on and Every championship off
 logged. Not seen: the cup list after switching off, the mirror and reversed tracks in track select, Europe in play.
 
+### Low-latency audio (2026-12-07)
+
+The Steam Controller speaker plays sounds straight from SfxPlay, so they came out ahead of the game's own audio. The
+game's sound waits in the emulation path: the IOP SPU2 emulation hands 512-frame chunks (10.7 ms) to
+`PS2AudioBackend::submitPcm`, which queues them in a ring played by a raylib stream (512-frame buffer, 48 kHz stereo).
+Normal primes 4096 samples (42.7 ms) and lets the queue grow to 16384 before dropping back; Windows' mixer adds its
+own 10 to 30 ms on top.
+
+Setting: Audio latency Normal / Low, a row at the end of the front end's Audio options and of the pause menu's Audio
+Setup; settings.ini `audio_latency=low|normal`, `RC_AUDIO_LATENCY=low|normal` for a run. Low primes 2048 samples
+(21.3 ms) and, past 4096 queued, drops back to 2048 (faded in). Test overrides: `PS2X_AUDIO_LOW_PRIME`,
+`PS2X_AUDIO_LOW_MAX` (samples, 256 to 12288). `PS2AudioBackend::setLowLatency` switches it live.
+
+Measured (USA, `PS2X_AUDIO_STATS=1`, 98 s, 8-car autopilot race on level 1, after boot): 2048 clean (0 underruns);
+1536 gave 4 underruns, 1024 gave 11; the boot itself shows 2 to 7 underruns at every size, Normal included. Side
+effect: less slack for a slow frame, so a long hitch may click where Normal would not. The emulated path stays for
+0.3; replacing it (OpenAL) is planned for 0.4 or 0.5.
+
+Checked: the front-end row (Normal, then Low with right; `audio_latency=low` saved); the pause menu's Audio options row
+(Low, from `RC_AUDIO_LATENCY=low`). Not seen: Europe in play, a listening test.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

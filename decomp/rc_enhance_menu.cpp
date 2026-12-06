@@ -186,7 +186,7 @@ bool &cheatOf(settings::Settings &s, int i)
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
@@ -462,6 +462,13 @@ bool makeDefs()
     snd.title = g.copied[CopiedAudioTitle];
     snd.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedMusic});
     snd.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedSfx});
+    // Audio latency: here (the pause menu's Audio Setup, item 2) and, in the front end, chained onto the end of the
+    // game's own Audio options page (PageAudio's one item; its page itself is never shown).
+    const uint32_t latencyText = textGroup("Audio latency: %s"), latencyChoices = textGroup("Normal*Low");
+    snd.items.push_back({latencyText, latencyChoices, 2, -1});
+    PageDef &au = g.defs[PageAudio];
+    au.title = textGroup("Audio latency");
+    au.items.push_back({latencyText, latencyChoices, 2, -1});
     PageDef &c = g.defs[PageControls];
     c.title = g.copied[CopiedControlsTitle];
     c.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedVibration1});
@@ -516,6 +523,8 @@ bool makeDefs()
         for (int i = 0; i < kCheatCount; ++i)
             feedback(u, i) = u.last[static_cast<size_t>(i)] = cheatOf(copy, i) ? 1 : 0;
     }
+    feedback(g.defs[PageAudio], 0) = g.defs[PageAudio].last[0] = now.lowLatencyAudio ? 1 : 0;
+    feedback(g.defs[PageSound], 2) = g.defs[PageSound].last[2] = now.lowLatencyAudio ? 1 : 0;
     showPadValues(now);
     g.made = true;
     refreshControlTexts();
@@ -873,6 +882,8 @@ void install(ptr32<sUIgroup> pUIGroup)
         settings::Settings copy = now;
         for (int i = 0; i < kCheatCount; ++i)
             feedback(u, i) = u.last[static_cast<size_t>(i)] = cheatOf(copy, i) ? 1 : 0;
+        feedback(g.defs[PageAudio], 0) = g.defs[PageAudio].last[0] = now.lowLatencyAudio ? 1 : 0;
+        feedback(g.defs[PageSound], 2) = g.defs[PageSound].last[2] = now.lowLatencyAudio ? 1 : 0;
         showPadValues(now);
         refreshControlTexts();
     }
@@ -954,6 +965,27 @@ void install(ptr32<sUIgroup> pUIGroup)
                 last->pNext = ptr32<sMenuItemStd>(g.frontFallbackLink);
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
+        }
+        // Audio latency, the last row of the game's own Audio options page (the page holding the music volume).
+        for (ptr32<sMenuItemStd> p = menu->pMenuStart; p; p = p->pNext)
+        {
+            const ptr32<sAMenuHeader> page = p->pLinkMenu;
+            if (!page || page.address >= 0x2000000u)
+                continue;
+            bool audio = false;
+            for (ptr32<sMenuItemStd> q = page->pMenuStart; q && !audio; q = q->pNext)
+                audio = q->pMenuVar && q->pMenuVar->tagMVar == 0x1000001f;
+            if (!audio)
+                continue;
+            fill(set, PageAudio, model, choiceItem, linkItem, page);
+            const uint32_t row = set[PageAudio].items[0];
+            if (const ptr32<sMenuItemStd> last = lastItem(page); last && last.address != row)
+            {
+                last->pNext = ptr32<sMenuItemStd>(row);
+                ptr32<sMenuItemStd>(row)->pNext = nullptr;
+                page->menuItems = static_cast<uint8>(page->menuItems + 1);
+            }
+            break;
         }
         // Cheats..., the last item of Game Options (front end only: the cars, tracks and cups are chosen there).
         fill(set, PageCheats, model, choiceItem, linkItem, menu);
@@ -1050,6 +1082,20 @@ void poll()
         changed = true;
         hapticsChanged = hapticsChanged || k == 0;
         speakerChanged = speakerChanged || k == 3;
+    }
+    // Audio latency (the front end's Audio options, the pause menu's Audio Setup).
+    for (const auto &[page, item] : {std::pair{PageAudio, 0}, std::pair{PageSound, 2}})
+    {
+        PageDef &d = g.defs[page];
+        const int v = feedback(d, item);
+        if (v == d.last[static_cast<size_t>(item)] || (v != 0 && v != 1))
+            continue;
+        s.lowLatencyAudio = v != 0;
+        changed = true;
+        for (const auto &[otherPage, otherItem] : {std::pair{PageAudio, 0}, std::pair{PageSound, 2}})
+            feedback(g.defs[otherPage], otherItem) = g.defs[otherPage].last[static_cast<size_t>(otherItem)] = v;
+        std::fprintf(stderr, "[enhance] audio latency %s\n", v ? "low" : "normal");
+        break;
     }
     // Cheats (front end's Game Options > Cheats...).
     PageDef &u = g.defs[PageCheats];
