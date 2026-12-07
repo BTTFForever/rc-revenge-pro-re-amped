@@ -100,6 +100,11 @@ load(a.TexSubImage2D, "glTexSubImage2D", missing);
     load(a.GetTextureHandleARB, "glGetTextureHandleARB", bindlessMissing);
     load(a.MakeTextureHandleResidentARB, "glMakeTextureHandleResidentARB", bindlessMissing);
     load(a.MakeTextureHandleNonResidentARB, "glMakeTextureHandleNonResidentARB", bindlessMissing);
+    {
+        std::string resizeMissing; // RC: window-based render resolution
+        load(a.BlitFramebuffer, "glBlitFramebuffer", resizeMissing);
+        load(a.GetIntegerv, "glGetIntegerv", resizeMissing);
+    }
     std::string parallelMissing;
     load(a.MaxShaderCompilerThreads, "glMaxShaderCompilerThreadsARB", parallelMissing);
     if (!a.MaxShaderCompilerThreads)

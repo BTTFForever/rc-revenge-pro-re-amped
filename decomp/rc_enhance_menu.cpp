@@ -2,7 +2,7 @@
 // the game's own menus.
 //
 // Front end: Game Options > Screen Adjust (the PS2's picture position, not needed on a PC) becomes Display (the
-// screen settings: aspect ratio, HUD and menus, screen mode, resolution, frame rate, smooth motion, V-Sync,
+// screen settings: aspect ratio, HUD and menus, screen mode, anti-aliasing, frame rate, smooth motion, V-Sync,
 // variable refresh, HUD scale, menu scale, button prompts, split screen); the game's own Controller configuration page (Game
 // Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
 // (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
@@ -76,7 +76,7 @@ constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9", 4},
     {"HUD and menus: %s", "Corrected*Stretched", 2},
     {"Screen mode: %s", "Window*Fullscreen", 2},
-    {"Resolution (restart): %s", "1x*2x*3x*4x*5x*6x", 6},
+    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4}, // the render resolution follows the window (settings key antialias)
     {"Frame rate: %s", "60*90*120*144*165*240", 6}, // races, and the menus with Smooth motion (settings key race_fps)
     {"Smooth motion: %s", "Off*On", 2},
     {"V-Sync: %s", "Off*On*Adaptive", 3},
@@ -96,7 +96,7 @@ int value(const settings::Settings &s, int i)
     case 0: return s.aspect;
     case 1: return s.hudCorrected ? 0 : 1;
     case 2: return s.fullscreen ? 1 : 0;
-    case 3: return s.scale - 1;
+    case 3: return s.antiAlias;
     case 4: return s.raceFps;
     case 5: return s.smoothMotion ? 1 : 0;
     case 6: return s.vsync;
@@ -116,7 +116,7 @@ void apply(settings::Settings &s, int i, int v)
     case 0: s.aspect = v; break;
     case 1: s.hudCorrected = v == 0; break;
     case 2: s.fullscreen = v != 0; break;
-    case 3: s.scale = v + 1; break;
+    case 3: s.antiAlias = v; break;
     case 4: s.raceFps = v; break;
     case 5: s.smoothMotion = v != 0; break;
     case 6: s.vsync = v; break;

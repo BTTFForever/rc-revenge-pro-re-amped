@@ -568,6 +568,15 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
   (2026-12-07, batch 5): `g_hostSound` replaces modules and serves SIDs on the host (`[SIF module] load-host`),
   `g_spu2Silent` stops IopSpu2's rendering, `PS2AudioBackend::setHostOutput` keeps raylib's audio device and stream
   closed. All off unless `RC_AUDIO=native`. See "Native sound batch 5".
+- `gs_hw_backend.cpp`, `gs_gl.h`, `gs_gl_api_load.inl` (glBlitFramebuffer and glGetIntegerv, optional loads),
+  `include/runtime/ps2_display_options.h`, `ps2_runtime.cpp` (2026-12-07): the render-target renderer draws at the size
+  of the picture in the window: a scale per axis, not a whole number, from the window loop's render request
+  (`renderRequest`: the picture's place in window pixels plus the overscan crop, `PS2X_GS_HW_TARGET` as a test aid),
+  followed at a present by resampling the targets; every use of the old integer scale (vertices, lines, the track
+  batch, scissors, render targets sampled as textures, reinterpretation, the 16-bit shuffle, the present) takes the two
+  factors; anti-aliasing (`setAntiAliasing`: FXAA, or supersampling resolved by an area filter); the window draws the
+  composed picture one to one when it has the requested size. `PS2X_GS_HW_SCALE=<n>` is now a fixed scale (a test
+  aid). See "Window-based render resolution and anti-aliasing".
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
@@ -3211,6 +3220,115 @@ camera). Fix: `RcInterpEndDraw` keeps the position or matrix when they differ fr
 during the draw) and stops blending that camera until the next physics step. `RC_INTERP_LOG=1` logs each kept cut
 (`[interp] camera k cut during a blended frame`). Checked: USA level 1 autopilot race to the results at 120 fps, 653
 kept cuts (mostly in the tracking modes 3 and 8), the post-race cameras move point to point; the user confirmed by eye.
+
+## Window-based render resolution and anti-aliasing (2026-12-07)
+
+User request: no more 1x-6x; the game drawn at the size of the window or the monitor, with anti-aliasing options that
+work from that size, not from the PS2's 640 x 448.
+
+**What it is now.** Display page: "Anti-aliasing: Off / FXAA / 2x / 4x" (the Resolution row is gone). settings.ini:
+`antialias=off|fxaa|2x|4x` (default off); an older file's `scale=` line is ignored (logged once: `[settings] scale=2
+ignored`). `RC_ANTIALIAS` overrides it for one run. Test aids: `PS2X_GS_HW_SCALE=<n>` (a fixed scale as before, no
+window following, no resolve), `PS2X_GS_HW_TARGET=<w>x<h>` (render for a picture of that size whatever the window's;
+the window shows it scaled: measures 1440p and 4K on a 1080p monitor), `PS2X_WINDOW_SIZE=<w>x<h>` (the window's first
+size, for repeatable tests).
+
+**The scale.** The window loop (`ps2_runtime.cpp`, `layoutPicture` / `publishWindowLayout`) lays the picture out in
+the window's real pixels (`GetRenderWidth`, so a DPI-scaled window counts its pixels, not its points): the largest
+rectangle of the aspect ratio that fits, centred, in whole pixels, plus the overscan crop rounded up to whole pixels on
+each side (`ceil(shown * crop / (1 - 2 crop))`, crop 0.0125 with `RC_OVERSCAN` on). That full size (picture plus crop)
+is published as the render request (`ps2_host_display::renderRequest`). The renderer (`gs_hw_backend.cpp`) turns it
+into a scale per axis:
+
+    scaleX = requestW * k / displayW      scaleY = requestH * k / displayH
+
+where displayW x displayH is the PS2 picture being presented (DISPLAY's size: 640 x 240 in the USA version, 640 x 256 in
+Europe's; read at every present, so a mode change follows) and k the supersampling factor (1, 1.41421 for 2x, 2 for
+4x). Neither needs to be a whole number, and the two differ: the game draws half-height field frames (640 x 224 /
+256 lines drawn, shown stretched to the whole height), so a 1080p 16:9 picture (1920 x 1080 inside the window) is
+scale 3.08 x 4.62. Each render target becomes `ceil(pxW * scaleX - 0.001)` x `ceil(pxH * scaleY - 0.001)` host pixels.
+Clamps: at least 1 per axis (a window smaller than the PS2 picture is drawn at the PS2's size and scaled down when
+shown), and every target within the GPU's largest texture and viewport (GL_MAX_TEXTURE_SIZE, GL_MAX_VIEWPORT_DIMS),
+capped at 16384: the 640 x 512 targets allow 25.6 x 32. 4K with 4x (7880 x 9455 targets, 300 MB each for colour and
+depth, about 1.3 GB for the two targets the game uses) is inside the limits on the RTX 2070 SUPER (32768); a GPU with
+a 16384 limit gets the same; one with 8192 would get scale 12.8 x 16 at most (4K 4x then falls back to about 2x).
+
+**When it is recomputed.** At every present the renderer compares the wanted scale with its own: a change of window
+size, fullscreen, monitor (a different size or DPI), aspect ratio, overscan or anti-aliasing changes the request. A
+new scale is applied once the same one has been asked for at 3 presents running (dragging a window edge does not
+resample every frame), at a present, so between frames. `rescaleTargets` makes each target's new textures and copies
+the old picture and depth into them (glBlitFramebuffer, colour bilinear, depth nearest), so what the game keeps in its
+buffers from frame to frame (the front end's background, the pause menu's frozen picture) survives the change. Logged:
+`[gs-hw] render scale 3.0781 x 4.6167 (start): picture 1970x1108 for 640x240 PS2 pixels, anti-aliasing 0, targets
+1970x2364` and `... (window changed, targets resampled)`.
+
+**Everything that knew the scale was one integer** now takes the two factors (all marked `RC:` in the backend):
+vertex placement (the half-pixel offset is 0.5 / scale per axis, so a PS2 pixel edge at x lands on host pixel
+`ceil(x * scale)`), lines, the track batch's offsets, scissors (`hostEdge`: whole host pixels covering the PS2 pixels),
+render targets read as textures (their texture size is their host size over the scale; point sampling picks a host
+pixel inside the PS2 texel's host pixels: `hostPixelOf` in the shaders, so a non-integer scale never reads the next
+texel's pixels), the reinterpretation shader (format views of a target), the 16-bit shuffle, the debug overlay and the
+present (composition at `w * scaleX` by `h * scaleY`; `locPresentEdge`, the fix for the composed picture's last line,
+is the rounded `2 * scale` per axis).
+
+**Anti-aliasing.**
+- *FXAA*: a post filter on the composed picture at the window's size (FXAA 3.11 quality-style, luma from the
+  colour, sub-pixel 0.5). Cheap (well under 1 ms at 1080p); softens edges and a little of the text.
+- *2x / 4x*: supersampling (SSAA): drawn at 1.41 or 2 times the picture's size per axis (2 or 4 times the pixels),
+  then resolved to the window's size with an area filter (each output pixel the mean of the input pixels it covers,
+  weighted by coverage, at most 6 taps per axis) in linear light (gamma 2.2 decode and encode), so thin bright edges
+  are not darkened. It smooths every edge, the alpha-tested foliage and fences and the textures' shimmer, which FXAA
+  cannot. The composed picture is published to the window at the window's size, so the window draws it 1 to 1.
+- *Why no MSAA*: the GS emulation reads the frame buffer while drawing (destination alpha tests, the shader's blending
+  for the GS's blend equations, depth read as colour, the game's copies of screen regions for its post effects, the
+  16-bit shuffles), and draws into render targets that are later sampled as textures. A multisampled target would need
+  every such read to resolve first (a full resolve per feedback draw, hundreds a frame) or a per-sample shader that
+  reproduces the GS's per-pixel order, which would cost as much as supersampling and break the exact blend paths.
+  Supersampling keeps every pixel a plain pixel of a bigger PS2 frame buffer, which the backend already handles.
+
+**Performance** (level 18 race on autopilot, 18 s of steady racing, window 1280 x 720 with `PS2X_GS_HW_TARGET` for the
+picture size; RTX 2070 SUPER 8 GB, `nvidia-smi` every 0.5 s; GPU time per frame = utilisation x frame time; the
+game runs at 60 frames per second in every case, the pictures are presented in step with it):
+
+| Picture (render request) | Off | FXAA | 2x | 4x |
+|---|---|---|---|---|
+| 1080p (1970 x 1108) | 5.1 ms (31%), 1365 MB | 5.3 ms, 1379 MB | 5.3 ms, 1457 MB | 5.7 ms, 1632 MB |
+| 1440p (2626 x 1478) | 5.4 ms, 1479 MB | | 5.7 ms, 1654 MB | 7.1 ms, 1974 MB |
+| 4K (3940 x 2216) | 5.6 ms, 1836 MB | | 8.0 ms, 2158 MB | 11.0 ms (65%), 2789 MB |
+
+(GPU memory is the whole GPU's, desktop included.) The old default, fixed scale 2 at 1280 x 720: 4.6 ms (27%), 1253
+MB. Every case held 59.8 frames per second with the 99th-percentile frame interval at 16.7-16.9 ms, except 4K with
+4x: 59.0 per second, 99th percentile 22.5 ms (an occasional late frame). Up to 1440p 4x the cost is mostly the fixed
+part (draw submission, the game's own GPU work at any size); pixels only start to count at 4K. A slower GPU will feel
+4x at 1440p and above first.
+
+**Correctness checks** (USA build, 2026-12-07):
+- Level 1 race, window 1280 x 720 at 16:9 (scale 2.05 x 3.08): picture, HUD, cars, effects.
+- Front end at 1280 x 960, 4:3: Anti-aliasing changed live Off, FXAA, 2x (2.90 x 5.80, targets 1856 x 2969), 4x (4.1
+  x 8.2, targets 2624 x 4199): each change resampled the targets at a present (logged), `antialias=4x` saved.
+- At an exact multiple: `PS2X_GS_HW_TARGET=1280x480 RC_OVERSCAN=0` (scale exactly 2 x 2) against the previous build at
+  `PS2X_GS_HW_SCALE=2`: the menu panel matches (PSNR 36.7 dB; the differences are the animated objects), the HUD's
+  layout is identical.
+- Level 18 at 1600 x 900 (2.57 x 3.85): HUD, fonts and sprites without seams or bleeding (sprite edges land on
+  `hostEdge`), the speedometer's dial, bar and needle mask, the position digit, the map; the long horizontal lines in
+  the zoomed HUD are the game's geometry (the same at fixed scale 2).
+- Two-player split screen on level 4 at 16:10 in a 1500 x 900 window: both halves, the pillarbox, the shared map
+  across the halves.
+- The picture's edges: after the overscan crop was rounded up to whole pixels, the first and last rows and columns
+  match their neighbours at 1280 x 720 and 1600 x 900. (Rounded to nearest, the crop let the PS2's unpainted top row
+  show as a dark line at 1280 x 720.)
+- FXAA, 2x and 4x in level 18 races (no artefacts; 4x smooths the balusters and the deck's planks).
+- The intro at 1600 x 900, 16:9: the Acclaim movie, the loading picture and the Dolby screen (4:3, pillarboxed, scaled
+  to the picture's height), the attract demo and the front end. Movies are uploaded frames and keep their own path.
+- Level 1 race on autopilot with 2x to its end: the post-race cameras and the "Press A to continue" panel (the results
+  table itself needs a press and was not reached).
+- Screenshots (`shot`, `PS2X_SCREENSHOT_DIR`) save the window as shown, at its size.
+- Not checked here: the Europe build's 256 lines (checked at the end of the texture filter work, below).
+
+**Notes for later.** The old `scale=N` had the same factor on both axes, so the field frames (224 lines drawn, shown
+over the whole height) got half the vertical detail of the horizontal: scale 3 was 1920 x 672 lines shown on 1080
+lines. That is why 720p already looked crisper than its pixel count suggested, and why 1080p now (scale 3.08 x 4.62)
+is crisper vertically than the old scale 4.
 
 ## Where to resume (2026-11-12)
 

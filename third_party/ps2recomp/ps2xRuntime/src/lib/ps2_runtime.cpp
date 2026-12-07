@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <fstream>
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -154,6 +155,89 @@ namespace ps2_host_display
     int monitorRefreshHz()
     {
         return monitorHz.load(std::memory_order_acquire);
+    }
+
+    // RC: window-based render resolution and anti-aliasing (ps2_display_options.h).
+    std::atomic<int> antiAliasingMode{AntiAliasingOff};
+    std::atomic<uint64_t> renderSize{0u}; // bit 63: set; width in bits 0-19, height in bits 20-39
+
+    void setAntiAliasing(int mode)
+    {
+        antiAliasingMode.store(std::clamp(mode, 0, static_cast<int>(AntiAliasingCount) - 1), std::memory_order_relaxed);
+    }
+
+    int antiAliasing()
+    {
+        return antiAliasingMode.load(std::memory_order_relaxed);
+    }
+
+    bool renderRequest(uint32_t &width, uint32_t &height)
+    {
+        static const uint64_t forced = []
+        {
+            unsigned w = 0u, h = 0u;
+            const char *v = std::getenv("PS2X_GS_HW_TARGET");
+            return v && std::sscanf(v, "%ux%u", &w, &h) == 2 && w > 0u && h > 0u && w < (1u << 20) && h < (1u << 20)
+                       ? (1ull << 63) | w | (static_cast<uint64_t>(h) << 20)
+                       : 0ull;
+        }();
+        const uint64_t v = forced ? forced : renderSize.load(std::memory_order_acquire);
+        if (!(v >> 63))
+            return false;
+        width = static_cast<uint32_t>(v & 0xFFFFFu);
+        height = static_cast<uint32_t>((v >> 20) & 0xFFFFFu);
+        return true;
+    }
+
+    // Where the picture goes in a window of screenWidth x screenHeight (its units; pixelsPerUnit window pixels each):
+    // the aspect setting's rectangle (the whole window with fit-to-window), in whole units and centred, and the
+    // composed picture's size that shows it one to one: the rectangle in pixels plus the overscan crop on each side.
+    struct PictureLayout
+    {
+        float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // window units
+        int cropX = 0, cropY = 0, showWidth = 0, showHeight = 0, fullWidth = 0, fullHeight = 0; // pixels
+    };
+
+    PictureLayout layoutPicture(float screenWidth, float screenHeight, float pixelsPerUnit)
+    {
+        PictureLayout layout;
+        float width = screenWidth, height = screenHeight;
+        if (!fitWindow.load(std::memory_order_relaxed) || keepFourThree.load(std::memory_order_relaxed))
+        {
+            const float displayAspect = aspect();
+            height = screenWidth / displayAspect;
+            if (height > screenHeight)
+            {
+                height = screenHeight;
+                width = screenHeight * displayAspect;
+            }
+        }
+        layout.width = std::max(1.0f, std::round(width));
+        layout.height = std::max(1.0f, std::round(height));
+        layout.x = std::floor((screenWidth - layout.width) * 0.5f);
+        layout.y = std::floor((screenHeight - layout.height) * 0.5f);
+        layout.showWidth = std::max(1, static_cast<int>(std::lround(layout.width * pixelsPerUnit)));
+        layout.showHeight = std::max(1, static_cast<int>(std::lround(layout.height * pixelsPerUnit)));
+        const float crop = std::clamp(overscanCrop.load(std::memory_order_relaxed), 0.0f, 0.25f);
+        // rounded up: at least the fraction asked for, so no row or column of the unpainted border shows
+        layout.cropX = static_cast<int>(std::ceil(layout.showWidth * crop / (1.0f - 2.0f * crop) - 0.001f));
+        layout.cropY = static_cast<int>(std::ceil(layout.showHeight * crop / (1.0f - 2.0f * crop) - 0.001f));
+        layout.fullWidth = layout.showWidth + 2 * layout.cropX;
+        layout.fullHeight = layout.showHeight + 2 * layout.cropY;
+        return layout;
+    }
+
+    // The raylib window's layout now, published for the renderer.
+    PictureLayout publishWindowLayout()
+    {
+        const float screenWidth = static_cast<float>(std::max(1, GetScreenWidth()));
+        const float screenHeight = static_cast<float>(std::max(1, GetScreenHeight()));
+        const float pixelsPerUnit = std::max(1, GetRenderWidth()) / screenWidth;
+        const PictureLayout layout = layoutPicture(screenWidth, screenHeight, pixelsPerUnit);
+        renderSize.store((1ull << 63) | static_cast<uint64_t>(std::min(layout.fullWidth, 0xFFFFF)) |
+                             (static_cast<uint64_t>(std::min(layout.fullHeight, 0xFFFFF)) << 20),
+                         std::memory_order_release);
+        return layout;
     }
 }
 
@@ -2943,6 +3027,8 @@ void PS2Runtime::run()
 
     Texture2D frameTex{};
     ps2_host_display::updateWindowAspect();
+    if (!ps2_host_platform::hooks())
+        ps2_host_display::publishWindowLayout(); // RC: the renderer's first targets at the window's size
 
     std::atomic<bool> gameThreadFinished{false};
     ps2_host_input::setFieldCounter(&m_memory.gs().vsyncTick);
@@ -3165,28 +3251,26 @@ void PS2Runtime::run()
         ClearBackground(BLACK);
         if (displayTex.id != 0 && presentWidth != 0u && presentHeight != 0u)
         {
-            const float screenWidth = static_cast<float>(GetScreenWidth());
-            const float screenHeight = static_cast<float>(GetScreenHeight());
-            const float displayAspect = ps2_host_display::aspect();
-            float dstWidth = screenWidth;
-            float dstHeight = screenHeight;
-            if (!ps2_host_display::fitWindow.load(std::memory_order_relaxed) ||
-                ps2_host_display::keepFourThree.load(std::memory_order_relaxed))
+            // RC: the picture's place in whole pixels (layoutPicture). A picture composed at the size asked for
+            // (renderRequest: window-based render resolution) is shown one to one, its overscan crop in whole pixels;
+            // any other (a movie, a frame from before a resize, a fixed PS2X_GS_HW_SCALE) is scaled as before.
+            const ps2_host_display::PictureLayout layout = ps2_host_display::publishWindowLayout();
+            Rectangle srcRect{0.0f, 0.0f, 0.0f, 0.0f};
+            if (presentWidth == static_cast<uint32_t>(layout.fullWidth) && presentHeight == static_cast<uint32_t>(layout.fullHeight))
+                srcRect = Rectangle{static_cast<float>(layout.cropX), static_cast<float>(layout.cropY),
+                                    static_cast<float>(layout.showWidth), static_cast<float>(layout.showHeight)};
+            else
             {
-                dstHeight = screenWidth / displayAspect;
-                if (dstHeight > screenHeight)
-                {
-                    dstHeight = screenHeight;
-                    dstWidth = screenHeight * displayAspect;
-                }
+                // The game's unpainted border, cropped as the game asks (setOverscanCrop): the same fraction from each edge.
+                const float crop = ps2_host_display::overscanCrop.load(std::memory_order_relaxed);
+                const float w = static_cast<float>(presentWidth), h = static_cast<float>(presentHeight);
+                srcRect = Rectangle{w * crop, h * crop, w * (1.0f - 2.0f * crop), h * (1.0f - 2.0f * crop)};
             }
-            // The game's unpainted border, cropped as the game asks (setOverscanCrop): the same fraction from each edge.
-            const float crop = ps2_host_display::overscanCrop.load(std::memory_order_relaxed);
-            const float w = static_cast<float>(presentWidth), h = static_cast<float>(presentHeight);
-            const Rectangle srcRect{w * crop, h * crop, w * (1.0f - 2.0f * crop), h * (1.0f - 2.0f * crop)};
-            const Rectangle dstRect{(screenWidth - dstWidth) * 0.5f, (screenHeight - dstHeight) * 0.5f, dstWidth, dstHeight};
+            const Rectangle dstRect{layout.x, layout.y, layout.width, layout.height};
             DrawTexturePro(displayTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
         }
+        else
+            ps2_host_display::publishWindowLayout();
         if (m_debugUiInitialized && m_debugUiDrawCallback)
         {
             m_debugUiDrawCallback(*this, m_debugUiUserData);

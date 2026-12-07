@@ -2,7 +2,11 @@
 // Game Options > Display page (rc_enhance_menu.cpp) and read live by the code they affect.
 //
 // File: $XDG_CONFIG_HOME/rc-revenge-pro/settings.ini (else ~/.config/...), lines of key=value:
-//   aspect=4:3|16:9|16:10|21:9   hud=corrected|stretched   fullscreen=0|1   scale=1..6
+//   aspect=4:3|16:9|16:10|21:9   hud=corrected|stretched   fullscreen=0|1
+//   antialias=off|fxaa|2x|4x (the GS renderer draws at the picture's size in the window or fullscreen, inside the
+//   aspect's black bars, recomputed when that changes; fxaa: a post filter at that size; 2x, 4x: supersampling, drawn
+//   at 1.41x or 2x that size per axis and filtered down; runtime/ps2_display_options.h. An older file's scale=1..6, a
+//   multiple of the PS2's resolution, is ignored)
 //   race_fps=60|90|120|144|165|240   smooth_motion=0|1   vsync=off|on|adaptive   vrr=0|1
 //   hud_scale=50..100   menu_scale=50..100 (percent, steps of 10)   button_prompts=ps2|match|off
 //   split=horizontal|vertical (two-player races: player 1 above player 2, or left and right; rc_split.h)
@@ -22,9 +26,12 @@
 //   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
 //   the first four.
 // An environment variable, where one exists, wins over the file for that run (RC_ASPECT / RC_WIDESCREEN,
-// RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, PS2X_GS_HW_SCALE, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
+// RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, RC_ANTIALIAS, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
 // PS2X_PAD1_DEVICE, PS2X_PAD2_DEVICE, PS2X_BIND_<button>, RC_MENU_HAPTICS, RC_LIGHT_BAR, RC_TRIGGER_EFFECTS,
 // RC_SPEAKER, RC_AUDIO_LATENCY=low|normal, RC_AUDIO=emu|native, RC_LOADING_SCREENS=2s|original, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
+// Test aids with no setting: PS2X_GS_HW_SCALE=<n> (a fixed render scale, a multiple of the PS2's resolution, instead of
+// the window's), PS2X_GS_HW_TARGET=<width>x<height> (render for a picture of that size whatever the window's),
+// PS2X_WINDOW_SIZE=<width>x<height> (the window's first size).
 #pragma once
 
 #include <cstdint>
@@ -33,6 +40,8 @@ namespace rc::settings {
 
 enum Vsync : int { VsyncOff = 0, VsyncOn, VsyncAdaptive };
 enum Aspect : int { Aspect4x3 = 0, Aspect16x9, Aspect16x10, Aspect21x9, AspectCount };
+// Anti-aliasing (ps2_host_display::AntiAliasing): off, FXAA, supersampling 2x and 4x.
+enum AntiAlias : int { AntiAliasOff = 0, AntiAliasFxaa, AntiAlias2x, AntiAlias4x, AntiAliasCount };
 inline constexpr int kRaceFps[] = {60, 90, 120, 144, 165, 240};
 inline constexpr int kRaceFpsCount = 6;
 // HUD and menu scale steps (percent): the 2D shrunk toward its anchors, for big high-resolution screens.
@@ -48,7 +57,7 @@ struct Settings
     int aspect = Aspect4x3;
     bool hudCorrected = true; // HUD corners pinned and menus pillarboxed in widescreen (else stretched)
     bool fullscreen = false;
-    int scale = 2;            // internal resolution (applies at the next start)
+    int antiAlias = AntiAliasOff; // anti-aliasing (the render resolution itself follows the window)
     int raceFps = 0;          // index into kRaceFps
     bool smoothMotion = true; // cars and cameras drawn between physics steps
     int vsync = VsyncOff;     // the window's swap interval

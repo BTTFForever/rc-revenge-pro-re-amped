@@ -26,15 +26,14 @@ end's: **Audio Setup** (the music and effects volume bars, applied at once, and 
 buffered instead of 43, also in the front end's Audio options), **Display**, **Controls** (vibration,
 Player 1/2 PC Controls) and **Debug Menus**. Not in the pause version: Game Setup (laps, weapons, number of cars: set
 before a race), Sound Mode (applied by the front end only), the controller layouts ("Define Player n Controls", pages
-of the front end), Load/Save Game, Load Track and Credits. Changes apply at once, mid-race too (resolution at the next
-start), and are saved to `~/.config/rc-revenge-pro/settings.ini`:
+of the front end), Load/Save Game, Load Track and Credits. Changes apply at once, mid-race too, and are saved to `~/.config/rc-revenge-pro/settings.ini`:
 
 | Setting | Choices | What it does |
 |---|---|---|
 | Aspect ratio | 4:3, 16:9, 16:10, 21:9 | Hor+ widescreen: the 3D view widens, nothing is stretched |
 | HUD and menus | Corrected, Stretched | In widescreen: HUD pinned to the screen's corners and menus kept in shape (pillarboxed), or the original layout stretched |
 | Screen mode | Window, Fullscreen | Fullscreen on the current monitor (F11 toggles too); on Windows borderless (no display mode switch, so the monitor does not re-sync) |
-| Resolution (restart) | 1x to 6x | Internal resolution (3x-4x for 1080p-1440p) |
+| Anti-aliasing | Off, FXAA, 2x, 4x | The game is drawn at the size of its picture in the window or on the monitor (inside the black bars, recomputed when the window, fullscreen, monitor or aspect ratio changes). FXAA smooths edges after drawing (cheap); 2x and 4x draw at 1.41 and 2 times that size per axis and filter down (sharper edges and textures, more GPU time: 4x is four times the pixels). Saved as `antialias` (off, fxaa, 2x, 4x) |
 | Frame rate | 60, 90, 120, 144, 165, 240 | Races run up to this rate (match your screen), and with Smooth motion on the menus too; game speed and timing unchanged (the game's logic keeps its 60 Hz ticks, 50 in Europe; the extra pictures are drawn between them). Saved as `race_fps` |
 | Smooth motion | On, Off | Cars, wheels and camera drawn between the game's 50 Hz physics steps: even motion at any frame rate (also at 60). In the menus (above 60/50 Hz): the fly-by camera, the turntable and podium cars and the animated scenery drawn between the menus' 60 Hz ticks (the 2D menus themselves step at 60, as on the PS2). Off: the menus keep the original rate |
 | V-Sync | Off, On, Adaptive | The window's swap interval. Adaptive (late frames tear instead of waiting) needs `GLX_EXT_swap_control_tear` from the X server; under XWayland with PRIME offload it is not offered, so it acts as On |
@@ -180,7 +179,7 @@ on the left trigger`) and the ground under player 1's car (`[padfx] port 1 surfa
 sends that carry a menu tick are logged with the game's part and the tick's (`[gamepad] slot 2 rumble low ... game
 small 0 large 0, extra port 1 ...`).
 
-For one run, an environment variable overrides the file: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `PS2X_GS_HW_SCALE=<n>`,
+For one run, an environment variable overrides the file: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`,
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
 `PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).
@@ -348,7 +347,8 @@ uses another); `RC_FRESH_CARD=1` starts from empty cards for one run. The game's
 (`decomp/recordings/`). On a hybrid-graphics laptop with an NVIDIA GPU, `play.sh` runs the game on it through PRIME
 render offload.
 
-Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` sets the internal resolution multiple (default 2);
+Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the internal resolution at a
+multiple of the PS2's instead of the window's size (a test aid);
 `RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
 

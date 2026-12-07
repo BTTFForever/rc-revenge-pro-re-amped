@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace ps2_host_display
 {
     void setAspect(float aspect);
@@ -26,4 +28,18 @@ namespace ps2_host_display
     void setVariableRefresh(bool enabled);
     // The current monitor's refresh rate as the window loop last saw it (0 until then).
     int monitorRefreshHz();
+
+    // RC: window-based render resolution (NOTES "Window-based render resolution and anti-aliasing"). The GS renderer
+    // draws at the size the picture has in the window (or fullscreen), not at a multiple of the PS2's.
+    // Anti-aliasing: off, FXAA (a post filter at the window's size), or supersampling (the picture rendered at 2x or 4x
+    // the window's pixels, 1.41 or 2 per axis, and filtered down to it). From any thread; the renderer follows a change
+    // at its next presents.
+    enum AntiAliasing : int { AntiAliasingOff = 0, AntiAliasingFxaa, AntiAliasing2x, AntiAliasing4x, AntiAliasingCount };
+    void setAntiAliasing(int mode);
+    int antiAliasing();
+    // The size the composed GS picture should have: the picture's place in the window, in the window's pixels, plus the
+    // overscan crop (setOverscanCrop) around it, so that the part shown lands one to one on the window's pixels. False
+    // until the window loop has laid a picture out (no window: the renderer keeps its default scale). A test aid,
+    // PS2X_GS_HW_TARGET=<width>x<height>, asks for that size instead (to measure a resolution the monitor lacks).
+    bool renderRequest(uint32_t &width, uint32_t &height);
 }

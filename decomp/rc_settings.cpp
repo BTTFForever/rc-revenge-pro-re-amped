@@ -22,6 +22,7 @@ namespace {
 
 constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f};
 constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9"};
+constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
 
 std::mutex g_mutex;
 Settings g_settings;
@@ -49,6 +50,14 @@ int aspectFromText(const std::string &text)
         return best;
     }
     return Aspect4x3;
+}
+
+int antiAliasFromText(const std::string &text)
+{
+    for (int i = 0; i < AntiAliasCount; ++i)
+        if (text == kAntiAliasNames[i])
+            return i;
+    return AntiAliasOff;
 }
 
 int fpsIndex(int hz)
@@ -260,8 +269,10 @@ void readFile(Settings &s)
             s.hudCorrected = value != "stretched";
         else if (key == "fullscreen")
             s.fullscreen = number != 0;
-        else if (key == "scale")
-            s.scale = std::clamp(number, 1, 6);
+        else if (key == "antialias")
+            s.antiAlias = antiAliasFromText(value);
+        else if (key == "scale") // before the window-based render resolution (2026-12-07): the size follows the window
+            std::fprintf(stderr, "[settings] scale=%s ignored: the render resolution follows the window (antialias= for more)\n", value.c_str());
         else if (key == "race_fps")
             s.raceFps = fpsIndex(number);
         else if (key == "smooth_motion")
@@ -349,7 +360,8 @@ void writeFile(const Settings &s)
         << "aspect=" << kAspectNames[s.aspect] << "\n"
         << "hud=" << (s.hudCorrected ? "corrected" : "stretched") << "\n"
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
-        << "scale=" << s.scale << "\n"
+        << "# Anti-aliasing: off, fxaa, 2x or 4x (supersampling); the render resolution follows the window\n"
+        << "antialias=" << kAntiAliasNames[s.antiAlias] << "\n"
         << "race_fps=" << kRaceFps[s.raceFps] << "\n"
         << "smooth_motion=" << (s.smoothMotion ? 1 : 0) << "\n"
         << "vsync=" << kVsyncNames[s.vsync] << "\n"
@@ -388,6 +400,8 @@ void applyLive(const Settings &before, const Settings &s, bool first)
 {
     if (first || before.aspect != s.aspect)
         ps2_host_display::setAspect(kAspects[s.aspect]);
+    if (first || before.antiAlias != s.antiAlias)
+        ps2_host_display::setAntiAliasing(s.antiAlias);
     if (!first && before.fullscreen != s.fullscreen)
         ps2_host_display::requestFullscreen(s.fullscreen);
     if (first || before.vsync != s.vsync)
@@ -458,8 +472,8 @@ __attribute__((constructor(101))) void load()
         s.cheatCars = s.cheatTracks = s.cheatReversed = s.cheatMirror = *v != '0';
     if (envSet("PS2X_FULLSCREEN", v))
         s.fullscreen = *v != '0';
-    if (envSet("PS2X_GS_HW_SCALE", v))
-        s.scale = std::clamp(std::atoi(v), 1, 6);
+    if (envSet("RC_ANTIALIAS", v))
+        s.antiAlias = antiAliasFromText(v);
     if (envSet("PS2X_REFRESH_HZ", v))
         s.raceFps = fpsIndex(std::atoi(v));
     if (envSet("RC_INTERP", v))
@@ -492,20 +506,23 @@ __attribute__((constructor(101))) void load()
     g_settings = s;
     // The PS2's unpainted border: cropped from the window's picture, the 3D shrunk to fit inside it (rc_decomp.h).
     ps2_host_display::setOverscanCrop((1.0f - rc::overscanZoom()) * 0.5f);
-    // The runtime reads these itself.
-    setenv("PS2X_GS_HW_SCALE", std::to_string(s.scale).c_str(), 1);
+    // The runtime reads these itself. (PS2X_GS_HW_SCALE, if set, is a fixed render scale instead of the window's: a
+    // test override, read by the renderer.)
     if (s.fullscreen)
         setenv("PS2X_FULLSCREEN", "1", 1);
     if (kRaceFps[s.raceFps] > 60)
         setenv("PS2X_REFRESH_HZ", std::to_string(kRaceFps[s.raceFps]).c_str(), 1);
     if (s.aspect != Aspect4x3)
         ps2_host_display::setInitialWindowSize(static_cast<int>(720 * kAspects[s.aspect] + 0.5f), 720);
+    // A test aid: PS2X_WINDOW_SIZE=<width>x<height>, the window's first size.
+    if (int w = 0, h = 0; envSet("PS2X_WINDOW_SIZE", v) && std::sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
+        ps2_host_display::setInitialWindowSize(w, h);
     applyLive(s, s, true);
     // The sound engine is chosen once, before the runtime opens its audio (the native path has its own output).
     PS2AudioBackend::setHostOutput(s.nativeAudio);
     std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");
-    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, scale %d, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
-                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, s.scale, kRaceFps[s.raceFps], s.smoothMotion,
+    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, anti-aliasing %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
+                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
                  s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
 }

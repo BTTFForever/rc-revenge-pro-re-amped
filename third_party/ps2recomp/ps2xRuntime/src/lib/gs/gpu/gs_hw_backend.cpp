@@ -8,6 +8,7 @@
 #include "gs_gl.h"
 #include "../gs_gpu_helpers.h"
 #include "runtime/gs/gs_shared_present.h"
+#include "runtime/ps2_display_options.h" // RC: window-based render resolution, anti-aliasing
 
 #include <array>
 #include <map>
@@ -141,7 +142,17 @@ uniform ivec4 uTexFmt2;  // bitOffset, texelBits, tableOffset, kind (0 CT32, 1 C
 uniform ivec4 uRtFmt;    // pageShiftX, pageShiftY, pixelsPerPageShift, bits per pixel
 uniform ivec4 uRtFmt2;   // inverseTableOffset, fbp (pages), fbw (64 px), Z bits when the owner is a depth buffer (else 0)
 uniform ivec4 uTex0;     // tbp, tbw, width, height
-uniform vec2 uRtPx;      // render target size in PS2 pixels
+uniform vec2 uRtScale;   // RC: host pixels per PS2 pixel of the render target (window-based: any number from 1 up)
+
+// RC: the host pixel of a render target drawn at sc host pixels per PS2 pixel that stands for PS2 pixel p: the middle
+// one of the host pixels p covers ([ceil(p * sc), ceil((p + 1) * sc)), the half-pixel offset of addVertex), kept inside
+// them, so a scale that is not a whole number never reads a neighbouring pixel's (at 2x: host pixel 2p + 1, as before).
+vec2 hostPixelOf(vec2 p, vec2 sc, vec2 at)
+{
+    vec2 first = ceil(p * sc - 0.001);
+    vec2 last = max(first, ceil((p + 1.0) * sc - 0.001) - 1.0);
+    return clamp(floor(at + 0.001), first, last);
+}
 
 uint tab(uint i) { return texelFetch(uTables, ivec2(int(i & 2047u), int(i >> 11)), 0).r; }
 
@@ -171,13 +182,15 @@ vec4 reinterpretTexel(ivec2 p)
     if (uRtFmt2.w != 0)
     {
         // GOW-Port: the owner is a depth buffer (uRtColor holds its depth texture): its word is the Z value
-        float zf = clamp(texture(uRtColor, (vec2(float(px), float(py)) + 0.5) / uRtPx).r, 0.0, 1.0);
+        vec2 pp = vec2(float(px), float(py));
+        float zf = clamp(texelFetch(uRtColor, ivec2(hostPixelOf(pp, uRtScale, (pp + 0.5) * uRtScale)), 0).r, 0.0, 1.0);
         float zmax = uRtFmt2.w == 16 ? 65535.0 : uRtFmt2.w == 24 ? 16777215.0 : 4294967295.0;
         word = uint(zf * zmax + 0.5);
     }
     else
     {
-        vec4 c = texture(uRtColor, (vec2(float(px), float(py)) + 0.5) / uRtPx) * 255.0;
+        vec2 pp = vec2(float(px), float(py));
+        vec4 c = texelFetch(uRtColor, ivec2(hostPixelOf(pp, uRtScale, (pp + 0.5) * uRtScale)), 0) * 255.0;
         c = floor(c + 0.5);
         if (B == 32u)
             word = uint(c.r) | (uint(c.g) << 8) | (uint(c.b) << 16) | (uint(c.a) << 24);
@@ -299,6 +312,7 @@ void main()
         // at the internal scale a pixel samples between the GS's sample points: keep it inside the range the GS samples
         // (sprites), so filtering never reaches the texel beyond the primitive's last one
         uv = clamp(uv, vUVClamp.xy, vUVClamp.zw);
+        vec2 uvRaw = uv; // RC: the position inside the texel, for a render target's host pixels
         // point sampling picks texel floor(u) of the GS's 1/16 texel coordinate: truncate like the GS (the 1/64 step
         // absorbs float interpolation error, a 1:1 copy lands exactly on texel edges)
         if (uLinear == 0)
@@ -326,7 +340,7 @@ void main()
         else if (uZTex != 0)
         {
             vec2 zhost = vec2(textureSize(uTex, 0)); // depth is always point sampled: the host texel's centre
-            float zf = texture(uTex, (floor(uv * zhost / uTexSize + 0.001) + 0.5) / zhost).r;
+            float zf = texture(uTex, (hostPixelOf(floor(uv), zhost / uTexSize, uvRaw * zhost / uTexSize) + 0.5) / zhost).r;
             uint zi = uint(clamp(zf, 0.0, 1.0) * uZMax + 0.5);
             if (uZTex == 16)
             {
@@ -338,9 +352,10 @@ void main()
         }
         else if (uLinear == 0)
         {
-            // the centre of the host texel (render targets are scaled) inside texel floor(u): never on a texel edge
+            // the centre of the host texel (render targets are scaled) inside texel floor(u): never on a texel edge, and
+            // (RC: any scale) never one of the next texel's host pixels
             vec2 host = vec2(textureSize(uTex, 0));
-            t = texture(uTex, (floor(uv * host / uTexSize + 0.001) + 0.5) / host) * 255.0;
+            t = texture(uTex, (hostPixelOf(floor(uv), host / uTexSize, uvRaw * host / uTexSize) + 0.5) / host) * 255.0;
         }
         else
             t = texture(uTex, uv / uTexSize) * 255.0;
@@ -418,11 +433,17 @@ uniform sampler2D uSrc;
 uniform int uSrcZ;     // source is a depth buffer (Z words)
 uniform float uZMax;
 uniform int uHs, uHd;  // source / destination halfword (0 low = R,G; 1 high = B,A)
-uniform float uScale;
+uniform vec2 uScale;   // RC: host pixels per PS2 pixel, per axis (window-based render resolution)
 uniform ivec4 uTexa;   // TA0 >> 7, TA1 >> 7, AEM: what the 16 bit texel's alpha bit becomes after expansion and re-packing
 void main()
 {
-    ivec2 p = ivec2(gl_FragCoord.xy) + ivec2(round(vOff * uScale));
+    // RC: the host pixel at the same place in the source owner pixel, kept inside that pixel's host pixels (at a whole
+    // number scale: this pixel moved by vOff * scale, as before)
+    vec2 here = floor(gl_FragCoord.xy);
+    vec2 src = floor((here + 0.001) / uScale) + vOff;
+    vec2 first = ceil(src * uScale - 0.001);
+    vec2 last = max(first, ceil((src + 1.0) * uScale - 0.001) - 1.0);
+    ivec2 p = ivec2(clamp(floor(here + vOff * uScale + 0.5), first, last));
     vec4 c;
     if (uSrcZ != 0)
     {
@@ -459,7 +480,7 @@ void main()
 out vec4 oColor;
 uniform sampler2D uSrc;
 uniform ivec4 uSrcOffset; // x, y: source pixel of output pixel 0; z: 1 = CT24 (alpha 0x80); w: 1 = alpha x2 as blend factor
-uniform int uSrcEdge; // first source row/column shown; the ones before it repeat it
+uniform vec2 uSrcEdge; // first source column, row shown; the ones before it repeat it (RC: per axis)
 void main()
 {
     ivec2 p = max(ivec2(gl_FragCoord.xy) + uSrcOffset.xy, ivec2(uSrcEdge));
@@ -467,6 +488,107 @@ void main()
     vec4 c = (p.x < size.x && p.y < size.y) ? texelFetch(uSrc, p, 0) : vec4(0.0);
     float a = (uSrcOffset.z != 0) ? 128.0 / 255.0 : c.a;
     oColor = vec4(c.rgb, (uSrcOffset.w != 0) ? min(1.0, a * 2.0) : a);
+}
+)";
+
+    // RC: window-based render resolution and anti-aliasing (NOTES "Window-based render resolution and anti-aliasing").
+    // Supersampling resolve: the composed picture (rendered at up to 2x the window's pixels per axis) to the window's
+    // size, each output pixel the area-weighted mean of the source pixels under it (a box filter as wide as the ratio,
+    // exact for any ratio: 2x2 pixels at 2x per axis), averaged in linear light so edges are not darkened.
+    const char *kResolveFs = R"(#version 430 core
+out vec4 oColor;
+uniform sampler2D uSrc;
+uniform vec2 uRatio; // source pixels per output pixel, per axis (1 or more)
+vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
+void main()
+{
+    vec2 a = floor(gl_FragCoord.xy) * uRatio, b = a + uRatio;
+    ivec2 size = textureSize(uSrc, 0);
+    ivec2 i0 = ivec2(floor(a)), i1 = min(ivec2(ceil(b)) - 1, size - 1);
+    i1 = min(i1, i0 + 5); // at most 6 source pixels a side (a ratio up to 5)
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (int y = i0.y; y <= i1.y; ++y)
+    {
+        float wy = min(b.y, float(y + 1)) - max(a.y, float(y));
+        for (int x = i0.x; x <= i1.x; ++x)
+        {
+            float w = wy * (min(b.x, float(x + 1)) - max(a.x, float(x)));
+            sum += toLinear(texelFetch(uSrc, ivec2(x, y), 0).rgb) * w;
+            weight += w;
+        }
+    }
+    oColor = vec4(pow(sum / max(weight, 1e-6), vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+    // RC: FXAA (after Timothy Lottes' FXAA 3.11, quality version: luma edge detection, a search along the edge up to
+    // 12 steps, a blend across it, and a sub-pixel blend kept low so the 2D (fonts, HUD) stays sharp), on the picture
+    // at the window's size.
+    const char *kFxaaFs = R"(#version 430 core
+out vec4 oColor;
+uniform sampler2D uSrc;
+float luma(vec2 uv) { return dot(texture(uSrc, uv).rgb, vec3(0.299, 0.587, 0.114)); }
+void main()
+{
+    vec2 rcp = 1.0 / vec2(textureSize(uSrc, 0));
+    vec2 uv = gl_FragCoord.xy * rcp;
+    vec3 colour = texture(uSrc, uv).rgb;
+    float lM = dot(colour, vec3(0.299, 0.587, 0.114));
+    float lS = luma(uv + vec2(0.0, -rcp.y)), lN = luma(uv + vec2(0.0, rcp.y));
+    float lW = luma(uv + vec2(-rcp.x, 0.0)), lE = luma(uv + vec2(rcp.x, 0.0));
+    float lMin = min(lM, min(min(lS, lN), min(lW, lE))), lMax = max(lM, max(max(lS, lN), max(lW, lE)));
+    float range = lMax - lMin;
+    if (range < max(0.0312, lMax * 0.125))
+    {
+        oColor = vec4(colour, 1.0);
+        return;
+    }
+    float lSW = luma(uv - rcp), lNE = luma(uv + rcp);
+    float lNW = luma(uv + vec2(-rcp.x, rcp.y)), lSE = luma(uv + vec2(rcp.x, -rcp.y));
+    float lNS = lN + lS, lWE = lW + lE;
+    float edgeH = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lNS - 2.0 * lM) + abs(lNE + lSE - 2.0 * lE);
+    float edgeV = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lWE - 2.0 * lM) + abs(lSW + lSE - 2.0 * lS);
+    bool horizontal = edgeH >= edgeV;
+    float l1 = horizontal ? lS : lW, l2 = horizontal ? lN : lE;
+    float g1 = l1 - lM, g2 = l2 - lM;
+    bool steepest1 = abs(g1) >= abs(g2);
+    float gradient = 0.25 * max(abs(g1), abs(g2));
+    float stepLength = horizontal ? rcp.y : rcp.x;
+    float localAverage;
+    if (steepest1)
+    {
+        stepLength = -stepLength;
+        localAverage = 0.5 * (l1 + lM);
+    }
+    else
+        localAverage = 0.5 * (l2 + lM);
+    vec2 centre = uv;
+    if (horizontal) centre.y += stepLength * 0.5; else centre.x += stepLength * 0.5;
+    vec2 offset = horizontal ? vec2(rcp.x, 0.0) : vec2(0.0, rcp.y);
+    vec2 uv1 = centre - offset, uv2 = centre + offset;
+    float e1 = luma(uv1) - localAverage, e2 = luma(uv2) - localAverage;
+    bool done1 = abs(e1) >= gradient, done2 = abs(e2) >= gradient;
+    const float kSteps[11] = float[](1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0, 8.0, 8.0, 8.0, 8.0);
+    for (int i = 0; i < 11 && !(done1 && done2); ++i)
+    {
+        if (!done1) { uv1 -= offset * kSteps[i]; e1 = luma(uv1) - localAverage; done1 = abs(e1) >= gradient; }
+        if (!done2) { uv2 += offset * kSteps[i]; e2 = luma(uv2) - localAverage; done2 = abs(e2) >= gradient; }
+    }
+    float d1 = horizontal ? uv.x - uv1.x : uv.y - uv1.y, d2 = horizontal ? uv2.x - uv.x : uv2.y - uv.y;
+    bool nearer1 = d1 < d2;
+    float edgeLength = d1 + d2;
+    float pixelOffset = -min(d1, d2) / edgeLength + 0.5;
+    bool centreSmaller = lM < localAverage;
+    bool rightVariation = ((nearer1 ? e1 : e2) < 0.0) != centreSmaller;
+    float finalOffset = rightVariation ? pixelOffset : 0.0;
+    float average = (2.0 * (lNS + lWE) + (lNW + lNE + lSW + lSE)) / 12.0;
+    float sub1 = clamp(abs(average - lM) / range, 0.0, 1.0);
+    float sub2 = (-2.0 * sub1 + 3.0) * sub1 * sub1;
+    finalOffset = max(finalOffset, sub2 * sub2 * 0.5); // sub-pixel quality 0.5 (FXAA's default is 0.75)
+    vec2 at = uv;
+    if (horizontal) at.y += finalOffset * stepLength; else at.x += finalOffset * stepLength;
+    oColor = vec4(texture(uSrc, at).rgb, 1.0);
 }
 )";
 
@@ -546,11 +668,27 @@ struct GSHwBackend::Impl
     uint8_t *vram = nullptr;
     uint32_t vramSize = 0;
 
-    float scale = 2.0f;
+    // RC: host pixels per PS2 pixel, per axis (window-based render resolution, NOTES "Window-based render resolution and
+    // anti-aliasing"): the window's picture size (times the supersampling factor) over the displayed PS2 picture's, so
+    // neither needs to be a whole number. Applied at a present (rescaleTargets). PS2X_GS_HW_SCALE=<n>: a fixed scale.
+    float scaleX = 2.0f, scaleY = 2.0f;
+    bool fixedScale = false;
+    uint32_t displayW = 640u, displayH = 240u; // the PS2 picture last composed from render targets (the game's: 640x240)
+    float pendingX = 0.0f, pendingY = 0.0f;    // a new scale waiting to be the same for a few presents
+    int pendingPresents = 0;
+    GLint maxTextureSize = 16384;
+    GLuint blitFbo = 0;
+    GLuint resolveProgram = 0, fxaaProgram = 0;
+    GLint locResolveSrc = -1, locResolveRatio = -1, locFxaaSrc = -1;
+    GLuint resolveFbo = 0, resolveTex = 0, fxaaFbo = 0, fxaaTex = 0;
+    uint32_t resolveW = 0, resolveH = 0, fxaaW = 0, fxaaH = 0;
+    // a host pixel edge: PS2 coordinate v at scale sc lands on host pixel ceil(v * sc) (the half-pixel offset of
+    // addVertex); the small margin keeps a product that should be whole from rounding up
+    static GLint hostEdge(float v, float sc) { return static_cast<GLint>(std::ceil(v * sc - 0.001f)); }
     GLuint program = 0, vao = 0, vbo = 0;
     GLint locInvSize = -1, locTex = -1, locTexSize = -1, locTexDim = -1, locTme = -1, locFst = -1, locTfx = -1, locTcc = -1, locIip = -1,
           locAte = -1, locFailTint = -1, locAtst = -1, locAref = -1, locPass = -1, locBlendScale = -1, locRtTex24 = -1, locTa0 = -1, locTa1 = -1, locReinterp = -1, locDate = -1, locDatm = -1, locDest = -1, locZTex = -1, locZMax = -1, locTables = -1, locRtColor = -1, locPalette = -1, locTexFmt = -1, locTexFmt2 = -1,
-          locRtFmt = -1, locRtFmt2 = -1, locTex0 = -1, locRtPx = -1, locAem = -1;
+          locRtFmt = -1, locRtFmt2 = -1, locTex0 = -1, locRtScale = -1, locAem = -1;
     GLint locIndexed = -1, locLinear = -1, locWrap = -1, locIdxPalette = -1;
     GLint locPabe = -1, locPabeF = -1;
     GLint locSwBlend = -1, locColClamp = -1, locAbcd = -1, locFix = -1, locZAlias = -1, locZAliasWrite = -1, locZAliasMax = -1;
@@ -766,7 +904,7 @@ struct GSHwBackend::Impl
         locAtst = loc("uAtst"); locFailTint = loc("uFailTint"); locAref = loc("uAref"); locPass = loc("uPass"); locBlendScale = loc("uBlendScale"); locPabe = loc("uPabe"); locPabeF = loc("uPabeF");
         locReinterp = loc("uReinterp"); locDate = loc("uDate"); locDatm = loc("uDatm"); locDest = loc("uDest"); locZTex = loc("uZTex"); locZMax = loc("uZMax"); locTables = loc("uTables"); locRtColor = loc("uRtColor"); locPalette = loc("uPalette");
         locTexFmt = loc("uTexFmt"); locTexFmt2 = loc("uTexFmt2"); locRtFmt = loc("uRtFmt"); locRtFmt2 = loc("uRtFmt2");
-        locTex0 = loc("uTex0"); locRtPx = loc("uRtPx");
+        locTex0 = loc("uTex0"); locRtScale = loc("uRtScale");
         locIndexed = loc("uIndexed"); locLinear = loc("uLinear"); locWrap = loc("uWrap"); locIdxPalette = loc("uIdxPalette");
         locSwBlend = loc("uSwBlend"); locColClamp = loc("uColClamp"); locAbcd = loc("uAbcd"); locFix = loc("uFix");
         locZAlias = loc("uZAlias"); locZAliasWrite = loc("uZAliasWrite"); locZAliasMax = loc("uZAliasMax");
@@ -825,9 +963,49 @@ struct GSHwBackend::Impl
                 g.BindVertexArray(vao);
             }
         }
-        if (const char *s = std::getenv("PS2X_GS_HW_SCALE"))
-            scale = std::max(1.0f, static_cast<float>(std::atof(s)));
-        std::fprintf(stderr, "[gs-hw] render-target renderer ready, scale %.2f (%s)\n", scale,
+        if (const char *s = std::getenv("PS2X_GS_HW_SCALE"); s && *s)
+        {
+            scaleX = scaleY = std::max(1.0f, static_cast<float>(std::atof(s)));
+            fixedScale = true;
+        }
+        if (g.GetIntegerv)
+        {
+            GLint maxSize = 0, viewport[2] = {0, 0};
+            g.GetIntegerv(0x0D33 /*MAX_TEXTURE_SIZE*/, &maxSize);
+            g.GetIntegerv(0x0D3A /*MAX_VIEWPORT_DIMS*/, viewport);
+            if (maxSize > 0)
+                maxTextureSize = std::min<GLint>(maxSize, viewport[0] > 0 ? std::min(viewport[0], viewport[1]) : maxSize);
+        }
+        {
+            const auto link = [&](const char *fs, GLuint &prog)
+            {
+                const GLuint pv = compile(GSGL::kVertexShader, kPresentVs), pf = compile(GSGL::kFragmentShader, fs);
+                if (!pv || !pf)
+                    return;
+                prog = g.CreateProgram();
+                g.AttachShader(prog, pv);
+                g.AttachShader(prog, pf);
+                g.LinkProgram(prog);
+                GLint linked = 0;
+                g.GetProgramiv(prog, kLinkStatus, &linked);
+                if (!linked)
+                {
+                    g.DeleteProgram(prog);
+                    prog = 0;
+                }
+            };
+            link(kResolveFs, resolveProgram);
+            link(kFxaaFs, fxaaProgram);
+            if (resolveProgram)
+            {
+                locResolveSrc = g.GetUniformLocation(resolveProgram, "uSrc");
+                locResolveRatio = g.GetUniformLocation(resolveProgram, "uRatio");
+            }
+            if (fxaaProgram)
+                locFxaaSrc = g.GetUniformLocation(fxaaProgram, "uSrc");
+        }
+        std::fprintf(stderr, "[gs-hw] render-target renderer ready, scale %s %.2f x %.2f, largest texture %d (%s)\n",
+                     fixedScale ? "fixed" : "from the window", scaleX, scaleY, maxTextureSize,
                      reinterpret_cast<const char *>(g.GetString(kRenderer)));
         initialized = true;
         return true;
@@ -934,8 +1112,8 @@ struct GSHwBackend::Impl
         t.fbw = std::max<uint32_t>(fbw, 1u);
         t.pxW = t.fbw * 64u;
         t.pxH = 512u;
-        t.glW = static_cast<uint32_t>(std::ceil(t.pxW * scale));
-        t.glH = static_cast<uint32_t>(std::ceil(t.pxH * scale));
+        t.glW = static_cast<uint32_t>(hostEdge(static_cast<float>(t.pxW), scaleX));
+        t.glH = static_cast<uint32_t>(hostEdge(static_cast<float>(t.pxH), scaleY));
         g.GenTextures(1, &t.color);
         g.BindTexture(kTexture2D, t.color);
         g.TexImage2D(kTexture2D, 0, static_cast<GLint>(kRgba8), t.glW, t.glH, 0, kRgba, kUnsignedByte, nullptr);
@@ -1353,7 +1531,7 @@ struct GSHwBackend::Impl
         setUniform4i(g, locRtFmt2, inv == inverseOffset.end() ? 0 : static_cast<GLint>(inv->second),
                     static_cast<GLint>(depthOwner ? rt.zbp : rt.fbp), static_cast<GLint>(rt.fbw), zbits);
         setUniform4i(g, locTex0, static_cast<GLint>(c.tex0.tbp0), c.tex0.tbw, s.textureWidth, s.textureHeight);
-        setUniform2f(g, locRtPx, static_cast<float>(rt.pxW), static_cast<float>(rt.pxH));
+        setUniform2f(g, locRtScale, scaleX, scaleY);
     }
 
     // ---- CLUT from a render target --------------------------------------------------------------------------------
@@ -1594,10 +1772,10 @@ struct GSHwBackend::Impl
         // pixel scale * x equal the PS2's at x. (Half a PS2 pixel moved every primitive one host pixel down and right at
         // 2x: host row/column 0 of every target stayed unpainted and each copy pass shifted the picture by a host pixel;
         // the filtered passes smeared that stale edge into the picture, the bright bar along the top and left.)
-        const float half = 0.5f / scale;
+        // RC: per axis, the window-based scales differing
         HwVertex h;
-        h.x = v.x - static_cast<float>(c.xyoffset.ofx) / 16.0f + half;
-        h.y = v.y - static_cast<float>(c.xyoffset.ofy) / 16.0f + half;
+        h.x = v.x - static_cast<float>(c.xyoffset.ofx) / 16.0f + 0.5f / scaleX;
+        h.y = v.y - static_cast<float>(c.xyoffset.ofy) / 16.0f + 0.5f / scaleY;
         // the Z buffer keeps only its low bits (Z24: 24, Z16: 16): a vertex Z of 1<<24 is stored as 0
         double zq = std::max(v.z, 0.0);
         if (zmax < 4294967295.0f)
@@ -1815,9 +1993,9 @@ struct GSHwBackend::Impl
         g.Uniform1i(locShSrc, 0);
         g.Uniform1i(locShSrcZ, shuffleSrcZ ? 1 : 0);
         g.Uniform1f(locShZMax, zMaxFor(c.zbuf.psm));
-        g.Uniform1f(locShScale, scale);
+        g.Uniform2f(locShScale, scaleX, scaleY);
         g.Uniform4i(locShTexa, shuffleState.texa.ta0 >> 7, shuffleState.texa.ta1 >> 7, shuffleState.texa.aem ? 1 : 0, 0);
-        g.Uniform2f(locShInvSize, 1.0f / dst.pxW, 1.0f / dst.pxH);
+        g.Uniform2f(locShInvSize, scaleX / static_cast<float>(dst.glW), scaleY / static_cast<float>(dst.glH)); // RC: PS2 px -> the target's host px
         if (&src == &dst)
             g.TextureBarrier();
         g.BindVertexArray(shuffleVao);
@@ -1944,12 +2122,12 @@ struct GSHwBackend::Impl
             const int order[6][2] = {{0, 1}, {1, 1}, {0, -1}, {1, 1}, {1, -1}, {0, -1}};
             // across the line the quad is centred on the PS2 pixel centre (sample + 0.5), so it covers every host pixel of
             // the pixels it crosses; along the line it covers [start, end) like a sprite edge
-            const float centre = 0.5f - 0.5f / scale;
+            const float centreX = 0.5f - 0.5f / scaleX, centreY = 0.5f - 0.5f / scaleY; // RC: per axis
             for (const auto &o : order)
             {
                 GSVertex v = e[o[0]];
-                v.x += nx * static_cast<float>(o[1]) + centre * std::fabs(dy);
-                v.y += ny * static_cast<float>(o[1]) + centre * std::fabs(dx);
+                v.x += nx * static_cast<float>(o[1]) + centreX * std::fabs(dy);
+                v.y += ny * static_cast<float>(o[1]) + centreY * std::fabs(dx);
                 float u, t;
                 texelUV(v, u, t);
                 addVertex(s, v, u, t, zmax);
@@ -2882,9 +3060,10 @@ struct GSHwBackend::Impl
             std::vector<HwVertex> extent(3);
             extent[1].x = static_cast<float>(c.scissor.x1) + 1.0f;
             extent[2].y = static_cast<float>(c.scissor.y1) + 1.0f;
-            batch->draw[36] = static_cast<float>(c.xyoffset.ofx) / 16.0f;
-            batch->draw[37] = static_cast<float>(c.xyoffset.ofy) / 16.0f;
-            batch->draw[38] = 0.5f / scale;
+            // RC: the half-pixel sampling offset per axis, folded into the target offset (gsToClip.xy - gsToClip.z)
+            batch->draw[36] = static_cast<float>(c.xyoffset.ofx) / 16.0f - 0.5f / scaleX;
+            batch->draw[37] = static_cast<float>(c.xyoffset.ofy) / 16.0f - 0.5f / scaleY;
+            batch->draw[38] = 0.0f;
             batch->draw[40] = zMaxFor(c.zbuf.psm);
             trackDraw = batch;
             trackMultiDraw = trackMultiOk; // even with one slot: a CLUT load since its first block changed the current palette
@@ -2961,8 +3140,11 @@ struct GSHwBackend::Impl
         g.Enable(kScissorTest);
         const int sx0 = c.scissor.x0, sy0 = c.scissor.y0;
         const int sw = std::max(0, static_cast<int>(c.scissor.x1) - sx0 + 1), sh = std::max(0, static_cast<int>(c.scissor.y1) - sy0 + 1);
-        g.Scissor(static_cast<GLint>(std::floor(sx0 * scale)), static_cast<GLint>(std::floor(sy0 * scale)),
-                  static_cast<GLsizei>(std::ceil(sw * scale)), static_cast<GLsizei>(std::ceil(sh * scale)));
+        {
+            // RC: host pixels [ceil(x0 * scale), ceil((x1 + 1) * scale)): what the half-pixel offset rasterises, at any scale
+            const GLint hx0 = hostEdge(static_cast<float>(sx0), scaleX), hy0 = hostEdge(static_cast<float>(sy0), scaleY);
+            g.Scissor(hx0, hy0, hostEdge(static_cast<float>(sx0 + sw), scaleX) - hx0, hostEdge(static_cast<float>(sy0 + sh), scaleY) - hy0);
+        }
         g.Disable(kCullFace);
 
         // depth
@@ -3095,7 +3277,7 @@ struct GSHwBackend::Impl
                 g.TextureBarrier();
             }
         }
-        setUniform2f(g, locInvSize, 1.0f / rt.pxW, 1.0f / rt.pxH);
+        setUniform2f(g, locInvSize, scaleX / static_cast<float>(rt.glW), scaleY / static_cast<float>(rt.glH)); // RC: PS2 px -> the target's host px
         setUniform1i(g, locTme, s.prim.tme ? 1 : 0);
         setUniform1i(g, locFst, s.prim.fst ? 1 : 0);
         setUniform1i(g, locIip, s.prim.iip ? 1 : 0);
@@ -3194,7 +3376,7 @@ struct GSHwBackend::Impl
             setUniform2f(g, locTexDim, static_cast<float>(std::max<uint16_t>(s.textureWidth, 1)), static_cast<float>(std::max<uint16_t>(s.textureHeight, 1)));
             if (zsrc)
             {
-                setUniform2f(g, locTexSize, static_cast<float>(zsrc->pxW), static_cast<float>(zsrc->pxH));
+                setUniform2f(g, locTexSize, static_cast<float>(zsrc->glW) / scaleX, static_cast<float>(zsrc->glH) / scaleY); // RC: the PS2 size its host pixels hold
                 if (!useSamplers)
                 {
                     g.TexParameteri(kTexture2D, kTextureMinFilter, kNearest);
@@ -3202,7 +3384,7 @@ struct GSHwBackend::Impl
                 }
             }
             else if (src)
-                setUniform2f(g, locTexSize, static_cast<float>(src->pxW), static_cast<float>(src->pxH));
+                setUniform2f(g, locTexSize, static_cast<float>(src->glW) / scaleX, static_cast<float>(src->glH) / scaleY);
             else
                 setUniform2f(g, locTexSize, static_cast<float>(tex.width), static_cast<float>(tex.height));
         }
@@ -3338,8 +3520,8 @@ struct GSHwBackend::Impl
             float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 2.0f, z1 = -1.0f;
             for (const HwVertex &v : dverts)
                 x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y), z0 = std::min(z0, v.z), z1 = std::max(z1, v.z);
-            const int bx0 = std::max(0, static_cast<int>(x0 * scale)), bx1 = std::min(static_cast<int>(rt.glW) - 1, static_cast<int>(x1 * scale));
-            const int by0 = std::max(0, static_cast<int>(y0 * scale)), by1 = std::min(static_cast<int>(rt.glH) - 1, static_cast<int>(y1 * scale));
+            const int bx0 = std::max(0, static_cast<int>(x0 * scaleX)), bx1 = std::min(static_cast<int>(rt.glW) - 1, static_cast<int>(x1 * scaleX));
+            const int by0 = std::max(0, static_cast<int>(y0 * scaleY)), by1 = std::min(static_cast<int>(rt.glH) - 1, static_cast<int>(y1 * scaleY));
             volBox[0] = bx0, volBox[1] = bx1, volBox[2] = by0, volBox[3] = by1;
             size_t trisDown = 0, trisUp = 0;
             for (size_t i = 2; i < dverts.size(); i += 3)
@@ -3537,6 +3719,189 @@ struct GSHwBackend::Impl
         stats.shuffles = stats.draws = stats.batches = stats.texDecodes = stats.texHits = stats.skippedPsm = stats.skippedPrim = stats.unsupportedBlend = 0;
     }
 
+    // ---- RC: window-based render resolution and anti-aliasing ----------------------------------------------------
+    bool scaleStarted = false;
+
+    // The supersampling factor per axis: Anti-aliasing 2x renders twice the pixels (1.41 per axis), 4x four times (2).
+    static float supersampling()
+    {
+        switch (ps2_host_display::antiAliasing())
+        {
+        case ps2_host_display::AntiAliasing2x: return 1.41421356f;
+        case ps2_host_display::AntiAliasing4x: return 2.0f;
+        default: return 1.0f;
+        }
+    }
+
+    // The scale that makes a w x h PS2 picture the window's picture (times the supersampling factor): false with a fixed
+    // scale or before the window has laid a picture out. At least 1 per axis (a smaller window is scaled down when
+    // shown), and every render target within the GPU's largest texture (16384 at most).
+    bool wantedScale(uint32_t w, uint32_t h, float &nx, float &ny) const
+    {
+        uint32_t rw = 0u, rh = 0u;
+        if (fixedScale || w == 0u || h == 0u || !ps2_host_display::renderRequest(rw, rh))
+            return false;
+        const float k = supersampling();
+        const float limit = static_cast<float>(std::min<GLint>(maxTextureSize, 16384) - 1);
+        uint32_t widest = 640u;
+        for (const RenderTarget &t : targets)
+            widest = std::max(widest, t.pxW);
+        nx = std::clamp(static_cast<float>(rw) * k / static_cast<float>(w), 1.0f, std::max(1.0f, limit / static_cast<float>(widest)));
+        ny = std::clamp(static_cast<float>(rh) * k / static_cast<float>(h), 1.0f, std::max(1.0f, limit / 512.0f));
+        return true;
+    }
+
+    void logScale(const char *why) const
+    {
+        uint32_t rw = 0u, rh = 0u;
+        ps2_host_display::renderRequest(rw, rh);
+        std::fprintf(stderr, "[gs-hw] render scale %.4f x %.4f (%s): picture %ux%u for %ux%u PS2 pixels, anti-aliasing %d, targets %ux%u\n",
+                     scaleX, scaleY, why, rw, rh, displayW, displayH, ps2_host_display::antiAliasing(),
+                     hostEdge(640.0f, scaleX), hostEdge(512.0f, scaleY));
+    }
+
+    // Before the first draw: the window's scale (the window loop lays its picture out before the game starts).
+    void startScale()
+    {
+        scaleStarted = true;
+        float nx = 0.0f, ny = 0.0f;
+        if (wantedScale(displayW, displayH, nx, ny))
+        {
+            scaleX = nx;
+            scaleY = ny;
+            logScale("start");
+        }
+    }
+
+    // At a present (pending draws flushed): a new window size, mode, aspect or anti-aliasing setting gives a new scale,
+    // applied once it has been asked for three presents running (a window being dragged to a new size is not resampled
+    // every frame).
+    void followWindow(uint32_t w, uint32_t h)
+    {
+        float nx = 0.0f, ny = 0.0f;
+        if (!wantedScale(w, h, nx, ny))
+            return;
+        displayW = w;
+        displayH = h;
+        if (std::fabs(nx - scaleX) < 1e-4f && std::fabs(ny - scaleY) < 1e-4f)
+        {
+            pendingPresents = 0;
+            return;
+        }
+        if (nx == pendingX && ny == pendingY)
+            ++pendingPresents;
+        else
+        {
+            pendingX = nx;
+            pendingY = ny;
+            pendingPresents = 1;
+        }
+        if (pendingPresents >= 3 || targets.empty())
+        {
+            pendingPresents = 0;
+            rescaleTargets(nx, ny);
+        }
+    }
+
+    // Every render target to the new scale, its picture and depth resampled (glBlitFramebuffer: colour bilinear, depth
+    // nearest), so what the game keeps in a buffer from frame to frame survives; without the blit they are cleared.
+    void rescaleTargets(float nx, float ny)
+    {
+        const Api &g = gl();
+        constexpr GLenum kReadFramebuffer = 0x8CA8, kDrawFramebuffer = 0x8CA9;
+        scaleX = nx;
+        scaleY = ny;
+        if (g.BlitFramebuffer && !blitFbo)
+            g.GenFramebuffers(1, &blitFbo);
+        g.Disable(kScissorTest);
+        g.ColorMask(kTrue, kTrue, kTrue, kTrue);
+        g.DepthMask(kTrue);
+        for (RenderTarget &t : targets)
+        {
+            const uint32_t w = static_cast<uint32_t>(std::min<GLint>(hostEdge(static_cast<float>(t.pxW), nx), maxTextureSize));
+            const uint32_t h = static_cast<uint32_t>(std::min<GLint>(hostEdge(static_cast<float>(t.pxH), ny), maxTextureSize));
+            GLuint color = 0, depth = 0;
+            g.GenTextures(1, &color);
+            g.BindTexture(kTexture2D, color);
+            g.TexImage2D(kTexture2D, 0, static_cast<GLint>(kRgba8), w, h, 0, kRgba, kUnsignedByte, nullptr);
+            g.TexParameteri(kTexture2D, kTextureMinFilter, kLinear);
+            g.TexParameteri(kTexture2D, kTextureMagFilter, kLinear);
+            if (t.depth)
+            {
+                g.GenTextures(1, &depth);
+                g.BindTexture(kTexture2D, depth);
+                g.TexImage2D(kTexture2D, 0, static_cast<GLint>(kDepthComponent32F), w, h, 0, kDepthComponent, kFloat, nullptr);
+                g.TexParameteri(kTexture2D, kTextureMinFilter, kNearest);
+                g.TexParameteri(kTexture2D, kTextureMagFilter, kNearest);
+            }
+            if (g.BlitFramebuffer)
+            {
+                g.BindFramebuffer(kDrawFramebuffer, blitFbo);
+                g.FramebufferTexture2D(kDrawFramebuffer, kColorAttachment0, kTexture2D, color, 0);
+                g.FramebufferTexture2D(kDrawFramebuffer, kDepthAttachment, kTexture2D, depth, 0);
+                g.BindFramebuffer(kReadFramebuffer, t.fbo);
+                const GLint ow = static_cast<GLint>(t.glW), oh = static_cast<GLint>(t.glH);
+                g.BlitFramebuffer(0, 0, ow, oh, 0, 0, static_cast<GLint>(w), static_cast<GLint>(h), kColorBufferBit, kLinear);
+                if (depth)
+                    g.BlitFramebuffer(0, 0, ow, oh, 0, 0, static_cast<GLint>(w), static_cast<GLint>(h), kDepthBufferBit, kNearest);
+                g.FramebufferTexture2D(kDrawFramebuffer, kColorAttachment0, kTexture2D, 0u, 0);
+                g.FramebufferTexture2D(kDrawFramebuffer, kDepthAttachment, kTexture2D, 0u, 0);
+            }
+            g.BindFramebuffer(kFramebuffer, t.fbo);
+            g.FramebufferTexture2D(kFramebuffer, kColorAttachment0, kTexture2D, color, 0);
+            g.FramebufferTexture2D(kFramebuffer, kDepthAttachment, kTexture2D, depth, 0);
+            if (!g.BlitFramebuffer)
+            {
+                g.ClearColor(0.f, 0.f, 0.f, 0.f);
+                g.ClearDepth(0.0);
+                g.Clear(kColorBufferBit | (depth ? kDepthBufferBit : 0u));
+            }
+            g.DeleteTextures(1, &t.color);
+            if (t.depth)
+                g.DeleteTextures(1, &t.depth);
+            t.color = color;
+            t.depth = depth;
+            t.glW = w;
+            t.glH = h;
+            ++t.version;
+        }
+        g.BindFramebuffer(kFramebuffer, 0u);
+        logScale(g.BlitFramebuffer ? "window changed, targets resampled" : "window changed, targets cleared");
+    }
+
+    // A full-screen pass from src (srcW x srcH) into a texture of its own (made or resized as needed): the resolve or FXAA.
+    void postPass(GLuint prog, GLuint src, GLuint &fbo, GLuint &tex, uint32_t &texW, uint32_t &texH, uint32_t w, uint32_t h)
+    {
+        const Api &g = gl();
+        if (!fbo || texW != w || texH != h)
+        {
+            if (tex)
+                g.DeleteTextures(1, &tex);
+            if (!fbo)
+                g.GenFramebuffers(1, &fbo);
+            g.GenTextures(1, &tex);
+            g.BindTexture(kTexture2D, tex);
+            g.TexImage2D(kTexture2D, 0, static_cast<GLint>(kRgba8), w, h, 0, kRgba, kUnsignedByte, nullptr);
+            g.TexParameteri(kTexture2D, kTextureMinFilter, kLinear);
+            g.TexParameteri(kTexture2D, kTextureMagFilter, kLinear);
+            g.BindFramebuffer(kFramebuffer, fbo);
+            g.FramebufferTexture2D(kFramebuffer, kColorAttachment0, kTexture2D, tex, 0);
+            texW = w;
+            texH = h;
+        }
+        g.BindFramebuffer(kFramebuffer, fbo);
+        g.Viewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
+        g.Disable(kScissorTest);
+        g.Disable(kBlend);
+        g.Disable(kDepthTest);
+        g.ColorMask(kTrue, kTrue, kTrue, kTrue);
+        g.UseProgram(prog);
+        g.BindVertexArray(presentVao);
+        g.ActiveTexture(kTexture0);
+        g.BindTexture(kTexture2D, src);
+        g.DrawArrays(kTriangles, 0, 3);
+    }
+
     RenderTarget *findTarget(uint32_t fbp)
     {
         for (RenderTarget &t : targets)
@@ -3579,6 +3944,8 @@ void GSHwBackend::Submit(const GSPrimitiveBatch &batch)
     if (batch.vertexCount == 0u)
         return;
     Impl &d = *m_impl;
+    if (!d.scaleStarted)
+        d.startScale();
     if (batch.vertexCount == kGSTrackBatchMarker)
     {
         d.drawTrack(batch);
@@ -3717,6 +4084,8 @@ bool GSHwBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
     Impl &d = *m_impl;
     if (!d.ensure() || context.frame.fbw == 0u)
         return false;
+    if (!d.scaleStarted)
+        d.startScale();
     d.noteBreak("clear");
     d.flushPending();
     const Api &g = d.gl();
@@ -3724,9 +4093,11 @@ bool GSHwBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
     g.BindFramebuffer(kFramebuffer, rt.fbo);
     g.Enable(kScissorTest);
     const int sx0 = context.scissor.x0, sy0 = context.scissor.y0;
-    g.Scissor(static_cast<GLint>(std::floor(sx0 * d.scale)), static_cast<GLint>(std::floor(sy0 * d.scale)),
-              static_cast<GLsizei>(std::ceil((context.scissor.x1 - sx0 + 1) * d.scale)),
-              static_cast<GLsizei>(std::ceil((context.scissor.y1 - sy0 + 1) * d.scale)));
+    {
+        const GLint hx0 = Impl::hostEdge(static_cast<float>(sx0), d.scaleX), hy0 = Impl::hostEdge(static_cast<float>(sy0), d.scaleY);
+        g.Scissor(hx0, hy0, Impl::hostEdge(static_cast<float>(context.scissor.x1 + 1), d.scaleX) - hx0,
+                  Impl::hostEdge(static_cast<float>(context.scissor.y1 + 1), d.scaleY) - hy0);
+    }
     g.ColorMask(kTrue, kTrue, kTrue, kTrue);
     g.ClearColor((rgba & 0xFF) / 255.0f, ((rgba >> 8) & 0xFF) / 255.0f, ((rgba >> 16) & 0xFF) / 255.0f, ((rgba >> 24) & 0xFF) / 255.0f);
     g.Clear(kColorBufferBit);
@@ -3909,11 +4280,25 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
                 }
             }
     }
-    const uint32_t outW = static_cast<uint32_t>(std::ceil(w * d.scale)), outH = static_cast<uint32_t>(std::ceil(h * d.scale));
-    frame.width = outW;
-    frame.height = outH;
+    // RC: the scale follows the window (pending draws were flushed above, so nothing is drawn at a mix of scales)
+    d.followWindow(w, h);
+    const uint32_t outW = static_cast<uint32_t>(std::max(1l, std::lround(w * d.scaleX))),
+                   outH = static_cast<uint32_t>(std::max(1l, std::lround(h * d.scaleY)));
+    // RC: what is shown: the composed picture, or its supersampling resolve to the window's size, or its FXAA pass
+    uint32_t finalW = outW, finalH = outH;
+    bool resolve = false;
+    if (uint32_t rw = 0u, rh = 0u; d.resolveProgram && !d.fixedScale && ps2_host_display::renderRequest(rw, rh) &&
+                                   outW >= rw && outH >= rh && (outW != rw || outH != rh))
+    {
+        resolve = true;
+        finalW = rw;
+        finalH = rh;
+    }
+    const bool fxaa = d.fxaaProgram && ps2_host_display::antiAliasing() == ps2_host_display::AntiAliasingFxaa;
+    frame.width = finalW;
+    frame.height = finalH;
     if (!shared && Impl::readbackKeepCopy())
-        frame.pixels.assign(static_cast<size_t>(outW) * outH * 4u, 0u); // readBackFrame sizes and fills it otherwise
+        frame.pixels.assign(static_cast<size_t>(finalW) * finalH * 4u, 0u); // readBackFrame sizes and fills it otherwise
     const Api &g = d.gl();
     g.PixelStorei(kPackAlignment, 1);
     static const int depthDumpAt = std::getenv("GOW_GS_HW_DEPTHDUMP") ? std::atoi(std::getenv("GOW_GS_HW_DEPTHDUMP")) : -1;
@@ -3964,7 +4349,7 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     // compose the read circuits on the GPU, then read the result back once
     if (!d.presentProgram)
     {
-        frame.pixels.assign(static_cast<size_t>(outW) * outH * 4u, 0u);
+        frame.pixels.assign(static_cast<size_t>(finalW) * finalH * 4u, 0u);
         return frame;
     }
     if (!d.presentFbo || d.presentW != outW || d.presentH != outH)
@@ -3998,7 +4383,7 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     // Row 0 of the displayed buffer is the game's black line (the 416 -> 448 stretch starts at y 0.5 and a line
     // primitive clears row 0), which a TV's overscan hides on the console: the first two PS2 rows and columns repeat
     // the next one so no dark line shows along the top and left edge.
-    g.Uniform1i(d.locPresentEdge, static_cast<GLint>(std::lround(2.0f * d.scale)));
+    g.Uniform2f(d.locPresentEdge, std::round(2.0f * d.scaleX), std::round(2.0f * d.scaleY)); // RC: per axis
     const bool mmod = ((request.pmode >> 5) & 1u) != 0u, slbg = ((request.pmode >> 7) & 1u) != 0u;
     const uint32_t alp = static_cast<uint32_t>((request.pmode >> 8) & 0xFFu);
     const auto drawCircuit = [&](uint32_t cfbp, uint64_t dispfb, uint32_t cdbx, uint32_t cdby, bool alphaFactor)
@@ -4009,7 +4394,7 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         g.BindTexture(kTexture2D, rt->color);
         g.TexParameteri(kTexture2D, kTextureMinFilter, kNearest);
         g.TexParameteri(kTexture2D, kTextureMagFilter, kNearest);
-        g.Uniform4i(d.locPresentOffset, static_cast<GLint>(cdbx * d.scale), static_cast<GLint>(cdby * d.scale),
+        g.Uniform4i(d.locPresentOffset, static_cast<GLint>(std::lround(cdbx * d.scaleX)), static_cast<GLint>(std::lround(cdby * d.scaleY)),
                     ((dispfb >> 15) & 0x1Fu) == GS_PSM_CT24 ? 1 : 0, alphaFactor ? 1 : 0);
         g.DrawArrays(kTriangles, 0, 3);
         g.TexParameteri(kTexture2D, kTextureMinFilter, kLinear);
@@ -4047,12 +4432,34 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     g.ClearColor(0.f, 0.f, 0.f, 1.f);
     g.Clear(kColorBufferBit);
     g.ColorMask(kTrue, kTrue, kTrue, kTrue);
+    // RC: supersampling resolve to the window's size, or FXAA, each a pass into a texture of its own
+    GLuint shownTex = d.presentTex;
+    if (resolve)
+    {
+        g.UseProgram(d.resolveProgram);
+        g.Uniform1i(d.locResolveSrc, 0);
+        g.Uniform2f(d.locResolveRatio, static_cast<float>(outW) / static_cast<float>(finalW), static_cast<float>(outH) / static_cast<float>(finalH));
+        d.postPass(d.resolveProgram, shownTex, d.resolveFbo, d.resolveTex, d.resolveW, d.resolveH, finalW, finalH);
+        shownTex = d.resolveTex;
+    }
+    if (fxaa)
+    {
+        g.UseProgram(d.fxaaProgram);
+        g.Uniform1i(d.locFxaaSrc, 0);
+        d.postPass(d.fxaaProgram, shownTex, d.fxaaFbo, d.fxaaTex, d.fxaaW, d.fxaaH, finalW, finalH);
+        shownTex = d.fxaaTex;
+    }
+    if (shownTex != d.presentTex)
+    {
+        g.BindVertexArray(d.vao);
+        g.BindFramebuffer(kFramebuffer, shownTex == d.fxaaTex ? d.fxaaFbo : d.resolveFbo);
+    }
     if (shared)
     {
-        GSGL::PublishSharedTexture(g, d.presentTex, outW, outH, ++d.sharedSequence);
+        GSGL::PublishSharedTexture(g, shownTex, finalW, finalH, ++d.sharedSequence);
         return PresentationFrame{};
     }
-    d.readBackFrame(g, outW, outH, frame.pixels);
+    d.readBackFrame(g, finalW, finalH, frame.pixels);
     // the frontend packs presentation rows with a fixed 640 pixel stride
     if (frame.width < 640u)
     {

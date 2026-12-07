@@ -175,6 +175,10 @@ namespace GSGL
         GLuint64 (*GetTextureHandleARB)(GLuint) = nullptr;
         void (*MakeTextureHandleResidentARB)(GLuint64) = nullptr;
         void (*MakeTextureHandleNonResidentARB)(GLuint64) = nullptr;
+        // RC: window-based render resolution (optional): render targets are resampled to a new size (glBlitFramebuffer)
+        // and the size is kept within GL_MAX_TEXTURE_SIZE (glGetIntegerv).
+        void (*BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum) = nullptr;
+        void (*GetIntegerv)(GLenum, GLint *) = nullptr;
         bool graphics = false;
     };
 
