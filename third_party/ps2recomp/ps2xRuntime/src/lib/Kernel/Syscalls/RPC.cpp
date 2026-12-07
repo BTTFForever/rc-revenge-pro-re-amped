@@ -553,6 +553,19 @@ namespace ps2_syscalls
             if (audioTrace)
             {
                 const uint8_t *send = sendSize ? getConstMemPtr(rdram, sendBuf) : nullptr;
+                // IOP RAM for the trace and the shadow check (batch 3). An sdrdrv ProcBatch (0x80b0: IOP address in
+                // word 1, count in word 3) names records the EE put there; they go into the trace before the call.
+                audioTrace->setIopReader(
+                    [](void *context, uint32_t address, void *destination, size_t size) {
+                        return static_cast<PS2Runtime *>(context)->readIopMemory(address, destination, size);
+                    },
+                    runtime);
+                if (sid == 0x80000701u && (rpcNum & 0xfff0u) == 0x80b0u && send && sendSize >= 16u)
+                {
+                    uint32_t batch[4];
+                    std::memcpy(batch, send, sizeof(batch));
+                    audioTrace->rpcMemory(batch[1], batch[3] <= 0x2000u ? batch[3] * 8u : 0u);
+                }
                 audioSeq = audioTrace->rpcCall(runtime->eeScheduler().currentCycle(), sid, rpcNum, mode, sendBuf,
                                                sendSize, receiveBuffer, receiveSize, send, send ? sendSize : 0u);
                 audioStarted = ps2x::iop::AudioTrace::nowNs();

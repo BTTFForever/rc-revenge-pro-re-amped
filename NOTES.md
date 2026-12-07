@@ -474,6 +474,9 @@ Debugging:
 - `RC_AUDIO_TRACE=<file>` (with `RC_AUDIO_TRACE_PCM=1` for `<file>.pcm`) records the emulated sound path: section
   "Native sound batch 1" below; read with `tools/audio_trace.py`; rendered again by `rc_audio_replay` ("Native sound
   batch 2").
+- `RC_AUDIO_SHADOW=1|<file>` (test aid): every sdrdrv RPC also runs through the host driver (`SdrdrvHost`) and its
+  SPU2 writes, transfers and reply are compared with the emulated path's; `[audioshadow]` lines, and the table in
+  `<file>`. "Native sound batch 3" below. The sound is the emulated path's either way.
 - `RC_SOUND_MODE=0|1|2` (test aid): the game's sound mode (mono, stereo, Dolby Surround) set at start-up, as a fresh
   card leaves it at stereo; a loaded save sets its own. For Dolby traces of `RC_BOOT_LEVEL` races.
 - `PS2X_PAD_SCRIPT` plays scripted input as comma-separated `start[v]:BTN+BTN[:hold]`, where `v` means fields rather than seconds.
@@ -552,6 +555,9 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
   IRQ, reset, PCM, render time), `iop_emulator.cpp` (`runEeCycles`, `handleRpc` time) and `Kernel/Syscalls/RPC.cpp`
   (the sound RPCs) (2026-12-07): `RC_AUDIO_TRACE`, a test aid; off, each hook is a test of a null pointer. See
   "Native sound batch 1".
+- The same files and `iop_spu2.cpp`'s `read16` (2026-12-07, batch 3): `AudioTap` (a listener on the trace hooks, used
+  by `RC_AUDIO_SHADOW`; a trace object without a file when only the shadow is on), the register-read hook, trace
+  record type 11 (IOP memory an RPC names: ProcBatch's records, from `RPC.cpp`). See "Native sound batch 3".
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
@@ -2609,6 +2615,170 @@ the stereo traces every key-on starts either on a VAG's leading zero block (312 
 
 Hangs: none (no Application Hang event, Id 1002, after batch 1's two). Not done: a Dolby split-screen race, Europe in
 Dolby, the destination buses (batch 10 adds them on top of the taps), the threading of 3.5 (batch 5).
+
+### Native sound batch 3: SdrdrvHost (2026-12-07)
+
+The third batch of `AUDIO_DESIGN.md`: the game's effects driver on the host, and the checks that it does what
+SDRDRV.IRX + LIBSD.IRX do. **The live game is unchanged**: the emulated path still makes the sound; `SdrdrvHost` only
+runs beside it under `RC_AUDIO_SHADOW`, or offline against traces. Batch 5 puts it in front of `Spu2Mixer`.
+
+**SdrdrvHost** (`audio/sdrdrv_host.h`, `.cpp`; library `rc_audio`). One call, `call(function, send, sendBytes)`,
+answers an RPC to SID 0x80000701 with sdrdrv's 16-byte reply. It is written from the two modules' R3000 code
+(SDRDRV.IRX's handler at 0x16c; LIBSD.IRX by export; the comments in the .cpp name the routines by module address),
+read with a small MIPS disassembler written for the purpose (not in the repository), not from the batch 1 tables:
+those are what it is checked against. It reaches the SPU2 through `Spu2Port` (write16, read16, dmaWrite) and the
+data the EE left in IOP RAM through `IopRam`. What it carries:
+
+- sdrdrv's dispatch (`fn & 0xfff0`; SetEffectAttr's core in the low bits, its attribute block being the send buffer
+  itself) and its **one static result word**. Init, GetParam, GetSwitch, GetAddr, ProcBatch, VoiceTrans,
+  VoiceTransStatus, SetEffectAttr and ClearEffectWorkArea store their result there; SetParam, SetSwitch, SetAddr and
+  SetCoreAttr store nothing and reply with what is in it, so the reply of a SetParam after an ENDX read is the ENDX
+  mask. Reply words 1-3 are zero.
+- libsd's register table and the entry arithmetic (core in bit 0, voice in bits 1-5, the register in the high byte):
+  SetParam/GetParam, SetSwitch/GetSwitch (two halves, low first; ENDX is a GetSwitch), SetAddr/GetAddr (the byte address
+  over two registers in halfwords, high half first, the low half with its low three bits cleared; NAX is a GetAddr
+  and comes back as a byte address), SetCoreAttr (reads ATTR, changes one field by a shift
+  table, writes it back; one entry sets the S/PDIF mode instead).
+- ProcBatch: the records are read from IOP RAM (8 bytes each: function, entry, value); functions 1-7 and
+  0x11-0x14; the result is the count, or -(index + 1) of a record it does not know. The game sends SetParam records
+  only, 1 to 56 a call.
+- VoiceTrans: the transfer address written twice (masked, then as given), ATTR read and its transfer bits set, then
+  the DMA in 64-byte blocks (size rounded up); or the data port for the PIO mode. The end of the DMA is libsd's
+  interrupt handler: it polls STATX, clears ATTR's transfer bits, polls ATTR and sets the flag VoiceTransStatus
+  waits for. Here that is `transferInterrupt(core)`; a status call runs it first if nobody has.
+- sceSdInit: the S/PDIF registers, the cold reset (core 1's PMON/NON twice, core 0's never; the writes at 0xB60 are
+  outside the register file and go nowhere, as in IopSpu2), the 16-halfword idle block at SPU2 0x5000 through the
+  data port, the voice registers written to core 1, read back and written to core 0, the mix set-up. The idle block
+  holds a pointer relocated with libsd's load address (0x41100 + 0x3d90, the same in both versions); the host writes
+  that value.
+- SetEffectAttr (the room preset and the effect area's start; depth and the other modes' delay/feedback are not
+  carried: the game uses mode off and room only) and ClearEffectWorkArea (0x26C0 bytes of zeros per core in 1 KB DMAs,
+  each waited for).
+- Not there, because the game calls none of it: block transfers and AutoDMA, callbacks, GetCoreAttr, GetEffectAttr,
+  pitch/note conversions, ProcBatchEx, DMA reads, the other reverb modes. Such a call is counted (`unsupported()`,
+  0 in every run) and answered with the stale result.
+
+**ENDX and NAX** are register reads through the port, like SetCoreAttr's read of ATTR: the host has no state of its
+own for them. What stands behind the port decides the answer: the emulated SPU2's own values in the shadow, a
+`Spu2Mixer` fed the trace in the offline check, the live mixer in batch 5.
+
+**Shadow mode**, `RC_AUDIO_SHADOW=1` (result in the log) or `=<file>` (the per-command table rewritten there every
+600 game frames; give the path with forward slashes). `audio/sdrdrv_shadow.*`, joined to the runtime by
+`overrides/rc_audio_shadow.cpp` through a tap on the `RC_AUDIO_TRACE` hooks (`ps2x::iop::AudioTap`; one hook is new,
+IopSpu2's register reads). The emulated path plays; every sdrdrv RPC is also given to an `SdrdrvHost` whose SPU2 is
+the shadow, at the reply, with the send bytes copied at the call. Compared per RPC:
+
+- the host's register writes and transfers in order (a DMA by core, length and a hash of its bytes, which the host
+  reads from IOP RAM itself) with what the IRX did on the emulated SPU2 between the call and its reply,
+- the 16 reply bytes with the IRX's (as many as the EE asked for),
+- the registers read, in order.
+
+The host's reads are answered with the values the IRX read in that RPC, in the same order (the "snapshot": a read of
+another register than the IRX's next is a difference and gets that register's last seen value). So the question put
+is: given the same register values at the same points, the same writes and the same reply? That takes the SPU2's
+clock out of the comparison; ENDX and NAX need nothing else. The host never writes IOP RAM in this mode (what it
+would store is compared). `[audioshadow]` lines: each of the first 40 differing RPCs in full, a count line every 600
+frames (RPCs after the last such line are still compared and reported, but not counted in a final line: the game is
+ended with `quit`).
+
+**Timing differences, how they are treated.**
+- *Where the DMA interrupt lands.* For the 1 KB pieces of ClearEffectWorkArea it is served inside the RPC that
+  started the DMA, for sample banks inside the following VoiceTransStatus(wait). The check gives the host its
+  interrupt where the IRX's events show the handler's ATTR write; otherwise the status call runs it. An interrupt
+  between two RPCs would be reported as a difference; none came.
+- *The music's interrupts* (the accepted difference). MUSICIRX feeds its rings through the same LIBSD.IRX (4 KB
+  DMAs on core 1), and the interrupt that ends one is sometimes served while an sdrdrv RPC runs: the handler's STATX
+  and ATTR reads and its ATTR write (the transfer bits cleared, 0xC0A1 to 0xC081) then sit inside an RPC that did
+  not cause them. Both checks recognise it (a DMA started outside the sdrdrv RPCs; ATTR rewritten with only the
+  transfer bits cleared), leave it out and count it: 0-2 a run, see the tables.
+- *Offline only:* a trace holds the sample of an RPC's call and reply, not of each read, so an ENDX or NAX reply
+  that does not match at the call's sample is tried at each later sample up to the reply's ("later" below).
+
+**Offline check**, `rc_sdrdrv_replay <trace> [--quiet] [--report n]` (`tools/rc_audio_replay/rc_sdrdrv_replay.cpp`;
+`cmake --build build-decomp --target rc_sdrdrv_replay rc_sdrdrv_replay_faults`): `SdrdrvHost` over a `Spu2Mixer` that
+is fed the trace itself, record by record; each host write is matched with the trace's next record, which moves the
+mixer to that record's sample, so the reads see what the IRX saw. Exit status 0 only when every RPC's writes,
+transfers and reply are identical, so the traces are a regression test for the host driver without a game. Traces
+now also hold each ProcBatch's records (record type 11, `kRecIopMem`, before the call record; `audio_trace.py dump`
+shows them as `mem`); for the batch 1 and 2 traces, which do not, the batch is rebuilt from the trace's own writes
+("inferred": only its count and reply are then checked).
+
+**Results.** Batch 1 and 2 traces, offline (every sdrdrv RPC identical in writes, transfers and reply; host: 0
+unsupported calls, 0 status timeouts):
+
+| trace | sdrdrv RPCs | identical | later | music interrupts |
+|---|---|---|---|---|
+| usa-boot | 12,718 | all | 0 | 1 |
+| usa-frontend | 9,108 | all | 0 | 0 |
+| usa-l1 | 21,518 | all | 0 | 0 |
+| usa-l4 | 17,310 | all | 0 | 0 |
+| usa-l18 | 20,777 | all | 0 | 0 |
+| usa-pause | 11,200 | all | 0 | 0 |
+| usa-split | 18,976 | all | 0 | 0 |
+| eu-l1 | 19,093 | all | 0 | 0 |
+| usa-dolby-l1 | 24,363 | all | 2 (NAX) | 0 |
+| usa-dolby-frontend | 33,328 | all | 0 | 1 |
+
+The same scenarios run again live with the shadow on, each also traced (`audio-traces\b3\`, outside the repository,
+with the batch records) and that trace replayed offline. Shadow: the last count line of the run; "differ" covers
+writes, replies and reads:
+
+| scenario | shadow RPCs | differ | music interrupts | new trace, offline RPCs | differ |
+|---|---|---|---|---|---|
+| boot with the intro, front end, attract demo | 12,861 | 0 | 0 | 13,017 | 0 |
+| front-end walk (menus, Audio options, volumes) | 8,839 | 0 | 0 | 8,973 | 0 |
+| level 1 race | 19,630 | 0 | 0 | 20,573 | 0 |
+| level 4 race | 16,997 | 0 | 0 | 17,218 | 0 |
+| level 18 race | 19,574 | 0 | 0 | 19,714 | 0 |
+| level 1, pause at 45 s for 10 s, resume | 8,709 | 0 | 0 | 9,603 | 0 |
+| level 1 split screen | 18,214 | 0 | 0 | 18,411 | 0 |
+| Europe, level 1 race | 17,152 | 0 | 0 | 17,804 | 0 |
+| Dolby, level 1 race | 21,999 | 0 | 0 | 22,935 | 0 (2 NAX later) |
+| Dolby front end (Sound Mode set to Dolby Surround, then the main menu idle and its attract demos) | 31,643 | 0 | 1 | 32,806 | 0 (1 NAX later, 1 music interrupt) |
+
+Per command in the level 1 race's shadow table: Init 1, SetParam, SetSwitch, GetSwitch (ENDX), SetAddr, SetCoreAttr 3,
+ProcBatch, VoiceTrans 3, VoiceTransStatus 3, SetEffectAttr 2, ClearEffectWorkArea 2, each with 0 differences;
+GetAddr (NAX) only in the Dolby runs. The new traces replay with 0 of 298-5,635 batches inferred, so ProcBatch is
+checked there on the real records.
+
+**Planted faults** (`rc_sdrdrv_replay_faults --fault <name>`, the host built with `RC_AUDIO_FAULTS`):
+
+| fault | the ten batch 1/2 traces | new traces (level 1, split screen, Dolby level 1) |
+|---|---|---|
+| `switch-order`: SetSwitch writes the high half first | fails all ten (25-976 RPCs) | fails (429, 689, 892) |
+| `drop-batch`: ProcBatch leaves out its last record | fails all ten (79-5,963) | fails (5,110, 5,361, 5,587) |
+| `endx-reply`: GetSwitch answers with the low half | fails all ten (8,982-25,550 replies) | fails (11,597, 11,560, 12,163) |
+| `stale-reply`: a call without a result answers 0 | fails all ten (65-5,507 replies) | fails (3,883, 1,643, 5,187) |
+| `addr-mask`: SetAddr keeps the low three address bits | fails on the two Dolby traces only (76, 89 RPCs) | fails on Dolby (77); passes on the two stereo ones |
+
+`addr-mask` is invisible in stereo because every address the game sets there is on a 16-byte block (sample starts);
+only a Dolby partner's start, taken from a NAX read, is not. `drop-batch` on the old traces is caught although their
+batches are inferred, because the inference comes from the trace's writes, not from the host's.
+
+The same faults in the running game's shadow (a test build, `cmake -DRC_AUDIO_SHADOW_FAULTS=ON build-decomp`, then
+`RC_AUDIO_SHADOW_FAULT=<name>`; a 37 s level 1 race each; the build was set back to OFF and rebuilt after):
+`switch-order` 128 of 5,203 RPCs differ in their writes (`host [18e=007f] 18c=ffff | IRX [18c=ffff] 18e=007f`),
+`drop-batch` 1,206 of 5,116, `endx-reply` 3,098 of 5,237 replies (`host 0000ffff, IRX 00ffffff`), `stale-reply` 840
+of 5,156 replies; with no fault chosen the same build reports 5,222 of 5,222 identical.
+
+**Cost with the switch off.** Nothing is created; `rcInstallAudioShadow` is one `getenv` at start-up. The hooks are
+the `RC_AUDIO_TRACE` ones (a test of one null pointer each); the new one is in `IopSpu2::read16`. The ProcBatch
+memory record is written inside the existing "a trace is open" branch of the RPC path. A level 1 race with the switch
+unset logs no `[audioshadow]` line and `PS2X_AUDIO_STATS` shows the usual 48,000 frames a second, 0 underruns; so
+does the same race with it set. No frame-time comparison was made.
+
+Hangs: none (no Application Hang event, Id 1002, in any run). Slips in testing: the Dolby front-end walk took four
+tries; with the batch 2 plan's 600 ms between presses the main menu took three of four Downs twice, so the walk
+went into another page and the run stayed in stereo (it passed all the same: 34,237 and 32,300 RPCs, 0 differences,
+the music's interrupt met in both; the report counted each one twice when the handler's ATTR polls followed its
+write, fixed before the last runs). One try did
+not start (launched from MSYS2's bash, which passes no LOCALAPPDATA to `tools/play.ps1`). With 1.2 s between presses
+it reached Sound Mode.
+
+Not done: the host is not in the sound path (batch 5: SIF hook, `Spu2Mixer` behind the port, `RC_AUDIO`); a Dolby
+split-screen race and Europe in Dolby; the reverb modes other than off and room; a transfer-done interrupt arriving
+between two RPCs (never seen; the shadow would report it); whether a music transfer and a sample-bank transfer can
+overlap on one core in libsd's shared state (`AUDIO_DESIGN.md` 3.2).
 
 ## Where to resume (2026-11-12)
 

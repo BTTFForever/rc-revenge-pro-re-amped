@@ -1,7 +1,8 @@
 # Audio design for 0.4: a native sound driver, mixer and output
 
-Status: study and design (2026-12-07, Opus). Batch 1 (reference traces) and batch 2 (Dolby traces, `Spu2Mixer`) are
-built; NOTES.md "Native sound batch 1" and "batch 2". Findings from them are marked "Batch 1" and "Batch 2" below.
+Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`) and
+batch 3 (`SdrdrvHost`, the shadow mode) are built; NOTES.md "Native sound batch 1", "batch 2" and "batch 3". Findings
+from them are marked "Batch 1", "Batch 2" and "Batch 3" below.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -242,6 +243,38 @@ Two places could take the calls:
 The check for this layer is exact: in "shadow" mode the emulated path runs and each RPC is also fed to `SdrdrvHost`;
 its register writes must equal, in order and value, the writes SDRDRV.IRX + LIBSD.IRX made for the same RPC.
 
+**Batch 3 (built, `audio/sdrdrv_host.*`, `audio/sdrdrv_shadow.*`, NOTES "Native sound batch 3"; not driving the game
+yet).** `SdrdrvHost` is written from the two modules' R3000 code, not from the batch 1 tables: every write is derived
+(libsd's register table, the per-export formulas, the reset and the room preset), and the tables are what it is
+checked against. It talks to an `Spu2Port` (write16, read16, dmaWrite) and an `IopRam`, so the mixer, a recorder or a
+replay can stand behind it. What differs from the list above, or was not known when it was written:
+
+- **Replies.** sdrdrv keeps one static result word. Commands with a result (Init, GetParam, GetSwitch, GetAddr,
+  ProcBatch, VoiceTrans, VoiceTransStatus, SetEffectAttr, ClearEffectWorkArea) store it; SetParam, SetSwitch, SetAddr
+  and SetCoreAttr do not, and their reply is whatever the last such command left (so after an ENDX read they "return"
+  the ENDX mask). The reply is 16 bytes, words 1-3 zero. The host keeps that word; the EE code does not use those
+  replies, but they are compared.
+- **Reads are part of the commands.** SetCoreAttr reads ATTR and rewrites it with one field changed; VoiceTrans reads
+  ATTR, sceSdInit reads back the voice registers it wrote to core 1 and copies them to core 0, the reset polls STATX.
+  So the port has read16, and 0x8040/0x8060 are register reads like the others: no separate "snapshot" interface.
+  ENDX and NAX come from whatever stands behind the port at the moment of the call (the mixer's state after its last
+  rendered block, in batch 5).
+- **0x80d0 is more than a copy.** VoiceTrans writes the transfer address twice (masked, then as given), sets ATTR's
+  transfer bits, and the DMA goes in 64-byte blocks (the size rounded up). The transfer ends in libsd's DMA interrupt
+  handler, which clears ATTR's transfer bits and sets the flag 0x80f0 waits for: on the IOP that lands inside the
+  same RPC (ClearEffectWorkArea's 1 KB pieces) or inside the following VoiceTransStatus (sample banks). The host has
+  `transferInterrupt(core)` for it and runs it in the status call if its owner has not.
+- **sceSdInit is not a fixed table.** It holds two things outside the SPU2 file: writes at 0xB60 (dropped by IopSpu2
+  and by the host's port), and the 16-halfword idle block at SPU2 0x5000, written through the data port, which
+  contains a pointer relocated with LIBSD.IRX's load address (0x41100 + 0x3d90 here). The host writes the value of
+  today's load; if the IRX set ever changes its order of loading, the emulated path's block changes and the shadow
+  shows it.
+- **libsd is shared.** MUSICIRX calls the same LIBSD.IRX for its ring transfers (core 1 for the DMA, 4 KB at a
+  time). libsd's per-core transfer state and its interrupt handler serve both drivers; an interrupt for the music's
+  DMA can be served inside an sdrdrv RPC (seen once in the boot and once in the Dolby front-end trace). In the native
+  path the music host (batch 4) has its own transfers, so the two no longer share that state. Whether anything leans
+  on the sharing (a music transfer and a sample-bank transfer overlapping on one core) was not looked for.
+
 ### 3.3 The mixer
 
 `Spu2Mixer` (a new host library, `rc_audio`, not in ps2xIOP): the voice, envelope, interpolation and mix model of
@@ -308,6 +341,10 @@ kept without having to rediscover them. The reference `IopSpu2` stays untouched 
 - Both paths keep `PS2X_AUDIO_DUMP` (the PCM as rendered) and `PS2X_AUDIO_STATS`; a new `RC_AUDIO_TRACE` logs every
   sound RPC with its frame and reply, and the SPU2 writes with their time (batch 1), on both paths.
 - shadow (test only): emu plays, and the host driver also receives every RPC and compares its register writes.
+  **Batch 3:** `RC_AUDIO_SHADOW=1` (or `=<report file>`): per RPC the writes and transfers in order, the reply bytes
+  and the registers read. The host's reads are answered with the values the IRX read in that RPC, in order, so the
+  comparison does not depend on the SPU2's clock. Off, the game is unchanged (the hooks are the `RC_AUDIO_TRACE` ones:
+  a null pointer test each).
 
 ### 3.7 Dolby, 5.1 and 7.1 later (on top, no game logic changes)
 
@@ -339,7 +376,7 @@ Headphone surround (HRTF) could later feed the 5.1 bed to OpenAL Soft's virtual-
 
 | level | how | pass |
 |---|---|---|
-| driver | shadow mode: per RPC, host register writes vs SDRDRV.IRX's, on a boot, a front-end walk and three races | identical sequences |
+| driver | shadow mode: per RPC, host register writes vs SDRDRV.IRX's, on a boot, a front-end walk and three races. **Batch 3:** done live (`RC_AUDIO_SHADOW`) and offline (`rc_sdrdrv_replay <trace>`: `SdrdrvHost` over a `Spu2Mixer` fed the trace, against the trace's own writes and replies; the traces are its regression test) | identical sequences, transfers and reply bytes |
 | mixer | offline replay: one register/transfer trace (from `RC_AUDIO_TRACE`) rendered by `IopSpu2` (reference, linked from ps2xIOP) and by `Spu2Mixer`, same write times | bit-identical PCM; per-voice outputs identical |
 | music | per scenario (front-end start and channel switches, race start, alternate switch, last lap, pause/resume, fades): native vs emu music-only dumps, aligned by cross-correlation | identical after alignment over 30 s, or at most 1 LSB |
 | whole game, live | `PS2X_AUDIO_DUMP` of both paths for the same `.pad` recording or `RC_BOOT_LEVEL` autopilot race (levels 1, 4, 18; split screen; pause), aligned per 1 s window | per-second RMS within 0.5 dB, spectra within 1 dB per band; no extra clicks (a click detector on sample steps); live timing differs, so not exact |
@@ -413,7 +450,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 |---|---|---|---|---|
 | 1 | Reference capture: `RC_AUDIO_TRACE` (sound RPCs with frame, args, reply; SPU2 writes and transfers with time) on the emulated path, `tools/audio_trace.py` summary; the sceSdInit/SetEffectAttr/ClearEffectWorkArea write tables; baseline EE time in IOP/SPU2 per frame | Opus | S | traces of a boot, a front-end walk, races on levels 1, 4, 18; summary matches this study |
 | 2 (done, NOTES "Native sound batch 2") | `Spu2Mixer` in `rc_audio`: IopSpu2's model copied, register/transfer queue, block render, idle-voice skip, voice taps; `rc_audio_replay`. First a **Dolby Surround trace** (user, 2026-12-07; batch 1 ran none): Sound Mode set to Dolby, a race and the front end, so the rear voices (SetDolbyVolume's out-of-phase pair, flag 0x40), NAX reads and anything else Dolby mode touches are in the reference before the mixer and the later 5.1/7.1 buses are built | Opus | M | the batch 1 traces and the Dolby trace render bit-identical to IopSpu2; render time per frame |
-| 3 | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Opus (Fable optional for the libsd semantics) | M | shadow: identical register writes for every RPC of the batch 1 scenarios |
+| 3 (done, NOTES "Native sound batch 3") | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Fable (user) | M | shadow and offline: identical register writes, transfers and replies for every RPC of the batch 1 and 2 scenarios |
 | 4 | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
 | 5 | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
 | 6 | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Opus | M | the table in 4.1 passes; the user's A/B |
@@ -434,6 +471,11 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
 - **NAX misreads (Batch 2).** The game asks for a partner's NAX with the wrong core or an index past 23 about 1 time in
   10 in Dolby mode; the host sdrdrv must answer from the whole register file as libsd + IopSpu2 do, or Dolby pairs
   start elsewhere than today.
+- **libsd state shared with the music (Batch 3).** MUSICIRX's transfers go through the same libsd as sdrdrv's; see
+  3.2. Batch 4's music host must not lean on `SdrdrvHost`'s transfer state, and batch 5 must give each its own
+  transfer path into the mixer.
+- **Stale replies (Batch 3).** Four sdrdrv commands answer with the last result of another command (3.2). Kept, since
+  it is free; if some caller did read them, a zero there would be a silent difference.
 - **ENDX/NAX timing.** The game reads voice state every frame. On the host the answers come from a mixer that runs on
   its own clock; a voice may be freed a frame earlier or later. Expected inaudible; batch 6 checks.
 - **IOP RAM stays in the data path** (sceSdTransToIOP) in 0.4. Harmless while the IOP still runs (it never ran pads or cards: PADS_CARD_DESIGN.md).

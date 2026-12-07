@@ -23,9 +23,9 @@ RATE = 48000
 SDR_SID = 0x80000701
 MUSIC_SID = 0x12345
 
-FRAME, RPC_CALL, RPC_REPLY, SPU_WRITE, SPU_PIO, SPU_DMA, SPU_DMA_START, SPU_RESET, SPU_IRQ, TEXT = range(1, 11)
+FRAME, RPC_CALL, RPC_REPLY, SPU_WRITE, SPU_PIO, SPU_DMA, SPU_DMA_START, SPU_RESET, SPU_IRQ, TEXT, IOP_MEM = range(1, 12)
 TYPE_NAMES = {FRAME: 'frame', RPC_CALL: 'rpc', RPC_REPLY: 'rpc', SPU_WRITE: 'write', SPU_PIO: 'pio', SPU_DMA: 'dma',
-              SPU_DMA_START: 'dma', SPU_RESET: 'write', SPU_IRQ: 'irq', TEXT: 'text'}
+              SPU_DMA_START: 'dma', SPU_RESET: 'write', SPU_IRQ: 'irq', TEXT: 'text', IOP_MEM: 'rpc'}
 
 SDR_COMMANDS = {
     0x8000: 'Init', 0x8010: 'SetParam', 0x8020: 'GetParam', 0x8030: 'SetSwitch', 0x8040: 'GetSwitch',
@@ -140,6 +140,9 @@ def read(path):
         elif rtype == TEXT:
             (s,) = struct.unpack_from('<Q', body)
             yield Record(rtype, s, dict(text=body[8:].decode('ascii', 'replace')), b'')
+        elif rtype == IOP_MEM:  # what an RPC names by address (ProcBatch's records), before its call record
+            s, addr, size = struct.unpack_from('<QII', body)
+            yield Record(rtype, s, dict(address=addr, bytes=size), body[16:])
 
 
 def words(data):
@@ -191,6 +194,8 @@ def fmt_record(r):
         return '%s irq info %x' % (t, f['irqinfo'])
     if r.type == TEXT:
         return '%s text %s' % (t, f['text'])
+    if r.type == IOP_MEM:
+        return '%s mem @%06x %d bytes [%s]' % (t, f['address'], f['bytes'], ' '.join('%x' % w for w in words(r.data[:64])))
     return '%s type %d' % (t, r.type)
 
 

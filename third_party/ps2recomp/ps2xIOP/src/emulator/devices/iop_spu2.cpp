@@ -145,6 +145,15 @@ namespace ps2x::iop::detail
     {
         advanceTo(cycle);
         const uint32_t offset = (physicalAddress - kBase) & 0x7FEu;
+        const uint16_t value = readRegister(offset);
+        // RC_AUDIO_SHADOW: what the IRX read, for the host driver's comparison.
+        if (auto *trace = g_audioTrace)
+            trace->spuRead(offset, value);
+        return value;
+    }
+
+    uint16_t IopSpu2::readRegister(uint32_t offset) const
+    {
         if (offset >= kSharedBase)
             return reg(offset);
         const uint32_t core = offset / kCoreStride;

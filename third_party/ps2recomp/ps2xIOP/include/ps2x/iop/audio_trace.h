@@ -5,6 +5,7 @@
 // transfer stamped in output samples, the SPU2's IRQs, and per game frame the host time spent in the IOP and in the
 // SPU2 render. RC_AUDIO_TRACE_PCM=1 also writes <file>.pcm, the SPU2's output (S16LE stereo, 48 kHz) from trace
 // sample 0, so sample n of the PCM is trace time n. Off (g_audioTrace null) the hooks cost a pointer test each.
+// RC_AUDIO_SHADOW (batch 3) uses the same hooks through an AudioTap, with or without a file.
 //
 // File: a 64-byte header, then records. Header: char magic[8] "RCAUDTR1", u32 version (1), u32 header size (64),
 // u32 sample rate (48000), u32 IOP cycles per sample (768), u64 host start time (ns, steady clock), then zero.
@@ -17,6 +18,22 @@
 
 namespace ps2x::iop
 {
+    // A listener on the same hooks (native sound batch 3: the game's SdrdrvShadow, RC_AUDIO_SHADOW). It also gets the
+    // SPU2 register reads, which the file does not hold.
+    class AudioTap
+    {
+    public:
+        virtual ~AudioTap() = default;
+        virtual void rpcCall(uint32_t sid, uint32_t function, const uint8_t *send, size_t sendBytes) = 0;
+        virtual void rpcReply(uint32_t sid, uint32_t function, const uint8_t *recv, size_t recvBytes) = 0;
+        virtual void spuWrite(uint32_t offset, uint16_t value) = 0; // the data port's halfwords included
+        virtual void spuRead(uint32_t offset, uint16_t value) = 0;
+        virtual void spuDmaStart(uint32_t core) = 0;
+        virtual void spuDma(uint32_t core, bool toSpu, const uint8_t *data, size_t bytes) = 0;
+        virtual void spuReset() = 0;
+        virtual void frame(uint32_t gameFrame) = 0;
+    };
+
     class AudioTrace
     {
     public:
@@ -40,14 +57,37 @@ namespace ps2x::iop
             kRecSpuReset = 8,  // u64 sample (the SPU2's clock restarts at 0 here; trace time goes on)
             kRecSpuIrq = 9,    // u64 sample (the end of the render batch it fell in), u16 irqInfo, u16 zero
             kRecText = 10,     // u64 sample, then text (a label)
+            kRecIopMem = 11,   // u64 sample, u32 address, u32 bytes, then the bytes: IOP RAM a sound RPC names (the
+                               // records of an sdrdrv ProcBatch), written before the call record (since batch 3)
         };
 
-        // Set once before the first game frame when RC_AUDIO_TRACE names a writable file.
+        // Set once before the first game frame when RC_AUDIO_TRACE names a writable file, or when RC_AUDIO_SHADOW is
+        // set (then without a file, for the tap alone).
         static AudioTrace *open();
+
+        void setTap(AudioTap *tap) noexcept { m_tap = tap; }
+        // IOP RAM for the trace and the tap: the runtime gives the reader with the first sound RPC.
+        using IopReader = bool (*)(void *context, uint32_t address, void *destination, size_t size);
+        void setIopReader(IopReader reader, void *context) noexcept
+        {
+            m_iopReader = reader;
+            m_iopContext = context;
+        }
+        bool readIop(uint32_t address, void *destination, size_t size) const
+        {
+            return m_iopReader && m_iopReader(m_iopContext, address, destination, size);
+        }
+        // Before rpcCall: the IOP RAM the call names (an sdrdrv ProcBatch: count records of 8 bytes at address).
+        void rpcMemory(uint32_t address, uint32_t bytes);
 
         // SPU2 side (IopSpu2): its own cycle count, converted to trace samples here.
         void spuReset(uint64_t cycle, const int16_t *pending, size_t frames);
         void spuWrite(uint64_t cycle, uint32_t offset, uint16_t value);
+        void spuRead(uint32_t offset, uint16_t value)
+        {
+            if (m_tap)
+                m_tap->spuRead(offset, value);
+        }
         void spuPio(uint64_t cycle, uint32_t core, uint32_t address, uint16_t value);
         void spuDmaStart(uint64_t cycle, uint32_t core, bool autoDma);
         void spuDma(uint64_t cycle, uint32_t core, bool toSpu, uint32_t address, const uint8_t *data, size_t bytes);
@@ -84,6 +124,9 @@ namespace ps2x::iop
         void record(uint8_t type, const void *head, size_t headBytes, const void *tail = nullptr, size_t tailBytes = 0u);
         void flushPio();
 
+        AudioTap *m_tap = nullptr;
+        IopReader m_iopReader = nullptr;
+        void *m_iopContext = nullptr;
         void *m_file = nullptr;
         void *m_pcm = nullptr;
         uint64_t m_sampleBase = 0u;

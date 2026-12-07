@@ -106,6 +106,7 @@ namespace ps2x::iop::detail
 
         [[nodiscard]] uint16_t &reg(uint32_t offset) noexcept { return m_regs[(offset & 0x7FEu) >> 1u]; }
         [[nodiscard]] uint16_t reg(uint32_t offset) const noexcept { return m_regs[(offset & 0x7FEu) >> 1u]; }
+        [[nodiscard]] uint16_t readRegister(uint32_t offset) const;
 
         void testIrqAddress(uint32_t first, uint32_t count);
         void keyOn(uint32_t core, uint32_t voice);

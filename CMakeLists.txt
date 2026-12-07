@@ -416,9 +416,32 @@ endif()
 # through it and compares the PCM with the emulated path's (NOTES.md "Native sound batch 2"); --ref also replays into
 # IopSpu2 itself. rc_audio_replay_faults is the same tool on a build of the mixer with planted faults (--fault), which
 # must make that comparison fail. cmake --build build-decomp --target rc_audio_replay rc_audio_replay_faults
-add_library(rc_audio STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp)
-add_library(rc_audio_faults STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp)
-target_compile_definitions(rc_audio_faults PUBLIC RC_AUDIO_FAULTS=1)
+#
+# Batch 3 (NOTES.md "Native sound batch 3"): SdrdrvHost, the host sdrdrv (SID 0x80000701), and SdrdrvShadow, which
+# the game runs beside the emulated path under RC_AUDIO_SHADOW (the only part of rc_audio the game links).
+# rc_sdrdrv_replay drives SdrdrvHost with a trace's RPCs and compares its writes, transfers and replies with the
+# trace's; rc_sdrdrv_replay_faults is the same on a host with planted faults (--fault).
+# cmake --build build-decomp --target rc_sdrdrv_replay rc_sdrdrv_replay_faults
+#
+# RC_AUDIO_SHADOW_FAULTS=ON (test builds only, never a release): the game's shadow uses the host with the planted
+# faults, chosen by RC_AUDIO_SHADOW_FAULT=<name>, to show that the live comparison fails on them too.
+option(RC_AUDIO_SHADOW_FAULTS "test only: the RC_AUDIO_SHADOW host can have planted faults" OFF)
+add_library(rc_audio STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp audio/sdrdrv_host.cpp audio/sdrdrv_shadow.cpp)
+add_library(rc_audio_faults STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp audio/sdrdrv_host.cpp audio/sdrdrv_shadow.cpp)
+# PRIVATE, and repeated on whatever includes its headers: PUBLIC would reach every source of the game when it links this.
+target_compile_definitions(rc_audio_faults PRIVATE RC_AUDIO_FAULTS=1)
+if(RC_AUDIO_SHADOW_FAULTS)
+    target_link_libraries(rc_revenge_pro PRIVATE rc_audio_faults)
+    set_property(SOURCE overrides/rc_audio_shadow.cpp APPEND PROPERTY COMPILE_DEFINITIONS RC_AUDIO_FAULTS=1)
+else()
+    target_link_libraries(rc_revenge_pro PRIVATE rc_audio)
+endif()
+target_link_libraries(rc_oracle PRIVATE rc_audio) # the overrides it shares with the game
+add_executable(rc_sdrdrv_replay EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_sdrdrv_replay.cpp)
+target_link_libraries(rc_sdrdrv_replay PRIVATE rc_audio)
+add_executable(rc_sdrdrv_replay_faults EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_sdrdrv_replay.cpp)
+target_link_libraries(rc_sdrdrv_replay_faults PRIVATE rc_audio_faults)
+target_compile_definitions(rc_sdrdrv_replay_faults PRIVATE RC_AUDIO_FAULTS=1)
 foreach(t rc_audio_replay rc_audio_replay_faults)
     add_executable(${t} EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_audio_replay.cpp)
     target_include_directories(${t} PRIVATE "${PS2RECOMP_DIR}/ps2xIOP/src")
@@ -426,3 +449,4 @@ foreach(t rc_audio_replay rc_audio_replay_faults)
 endforeach()
 target_link_libraries(rc_audio_replay PRIVATE rc_audio)
 target_link_libraries(rc_audio_replay_faults PRIVATE rc_audio_faults)
+target_compile_definitions(rc_audio_replay_faults PRIVATE RC_AUDIO_FAULTS=1)

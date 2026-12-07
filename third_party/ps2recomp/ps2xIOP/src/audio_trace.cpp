@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ps2x::iop
 {
@@ -29,7 +30,15 @@ namespace ps2x::iop
     {
         const char *path = std::getenv("RC_AUDIO_TRACE");
         if (!path || !*path)
-            return nullptr;
+        {
+            // The shadow check alone: the hooks feed its tap, nothing is written.
+            const char *shadow = std::getenv("RC_AUDIO_SHADOW");
+            if (!shadow || !*shadow || *shadow == '0')
+                return nullptr;
+            auto *trace = new AudioTrace();
+            trace->m_lastFrameNs = nowNs();
+            return trace;
+        }
         std::FILE *out = std::fopen(path, "wb");
         if (!out)
         {
@@ -97,6 +106,8 @@ namespace ps2x::iop
 
     void AudioTrace::spuReset(uint64_t cycle, const int16_t *pending, size_t frames)
     {
+        if (m_tap)
+            m_tap->spuReset();
         spuPcm(pending, frames);
         m_sampleBase += cycle / kCyclesPerSample;
         m_spuCycle = 0u;
@@ -108,6 +119,8 @@ namespace ps2x::iop
 
     void AudioTrace::spuWrite(uint64_t cycle, uint32_t offset, uint16_t value)
     {
+        if (m_tap)
+            m_tap->spuWrite(offset, value);
         uint8_t head[12];
         uint8_t *p = head;
         put<uint64_t>(p, sample(cycle));
@@ -118,6 +131,10 @@ namespace ps2x::iop
 
     void AudioTrace::spuPio(uint64_t cycle, uint32_t core, uint32_t address, uint16_t value)
     {
+        if (m_tap)
+            m_tap->spuWrite(core * 0x400u + 0x1ACu, value);
+        if (!m_file)
+            return;
         const uint64_t now = sample(cycle);
         if (m_pioCount != 0u &&
             (now != m_pioSample || core != m_pioCore || address != m_pioNext || m_pioCount == std::size(m_pioData)))
@@ -134,6 +151,8 @@ namespace ps2x::iop
 
     void AudioTrace::spuDmaStart(uint64_t cycle, uint32_t core, bool autoDma)
     {
+        if (m_tap)
+            m_tap->spuDmaStart(core);
         uint8_t head[16];
         uint8_t *p = head;
         put<uint64_t>(p, sample(cycle));
@@ -144,6 +163,8 @@ namespace ps2x::iop
 
     void AudioTrace::spuDma(uint64_t cycle, uint32_t core, bool toSpu, uint32_t address, const uint8_t *data, size_t bytes)
     {
+        if (m_tap)
+            m_tap->spuDma(core, toSpu, data, bytes);
         uint8_t head[24];
         uint8_t *p = head;
         put<uint64_t>(p, sample(cycle));
@@ -176,6 +197,8 @@ namespace ps2x::iop
                                  uint32_t sendSize, uint32_t recvAddr, uint32_t recvSize, const uint8_t *send,
                                  size_t sendBytes)
     {
+        if (m_tap)
+            m_tap->rpcCall(sid, function, send, sendBytes);
         const uint32_t seq = ++m_seq;
         uint8_t head[52];
         uint8_t *p = head;
@@ -209,12 +232,31 @@ namespace ps2x::iop
         put<uint32_t>(p, recvSize);
         put<uint64_t>(p, hostNs);
         record(kRecRpcReply, head, sizeof(head), recv, std::min(recvBytes, kRpcBytesMax));
+        if (m_tap)
+            m_tap->rpcReply(sid, function, recv, recvBytes);
         m_rpcNs += hostNs;
         ++m_soundRpcs;
     }
 
+    void AudioTrace::rpcMemory(uint32_t address, uint32_t bytes)
+    {
+        if (!m_file || bytes == 0u || bytes > 0x10000u)
+            return;
+        std::vector<uint8_t> data(bytes);
+        if (!readIop(address, data.data(), bytes))
+            return;
+        uint8_t head[16];
+        uint8_t *p = head;
+        put<uint64_t>(p, sample(m_spuCycle));
+        put<uint32_t>(p, address);
+        put<uint32_t>(p, bytes);
+        record(kRecIopMem, head, sizeof(head), data.data(), bytes);
+    }
+
     void AudioTrace::frame(uint32_t gameFrame, uint64_t eeCycle)
     {
+        if (m_tap)
+            m_tap->frame(gameFrame);
         const uint64_t now = nowNs();
         const uint64_t hostNs = now - m_lastFrameNs;
         m_lastFrameNs = now;
@@ -239,6 +281,11 @@ namespace ps2x::iop
         m_iopNs = m_spuNs = m_rpcNs = 0u;
         m_soundRpcs = 0u;
         // A line every 600 frames, and the file kept current for a run that ends without exit handlers.
+        if (!m_file) // the shadow check alone: no file, no totals line
+        {
+            m_sumFrames = m_sumHostNs = m_sumIopNs = m_sumSpuNs = m_sumRpcNs = m_sumRpcs = 0u;
+            return;
+        }
         if ((gameFrame % 60u) == 0u)
         {
             std::fflush(file(m_file));
