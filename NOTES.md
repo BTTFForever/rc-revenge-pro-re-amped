@@ -240,7 +240,7 @@ The goal is a full behaviour-matching decompilation in the style of ico-pc (`../
 |---|---|---|
 | Your disc image (`.iso`, or `.bin`/`.cue`), anywhere | The source of everything; `tools/setup.sh <image>` reads it | Yes |
 | `game/usa/`, `game/eu/` (ignored) | Per version: the disc image the game reads at run time (a link to your `.iso`, or one converted from a `.bin`, named `RC Revenge Pro (USA).iso` / `RC Revenge Pro (Europe).iso`) and `disc/`, every file extracted from it (the ELF `SLUS_201.53` / `SLES_500.77`) plus empty `mc0`/`mc1` | Required at run time |
-| `CMakeLists.txt`, `config.toml`, `config_eu.toml`, `overrides/`, `tools/`, `decomp/` (except `generated/`), `platform/`, `render/` | Hand-written project files, the decompiled code, the host platform and the native renderer's parts | Tracked in git |
+| `CMakeLists.txt`, `config.toml`, `config_eu.toml`, `overrides/`, `tools/`, `decomp/` (except `generated/`), `platform/`, `render/`, `audio/` | Hand-written project files, the decompiled code, the host platform, the native renderer's parts and the native sound's (`audio/`: Spu2Mixer, "Native sound batch 2") | Tracked in git |
 | `third_party/ps2recomp/` | The runtime and recompiler (PS2Recomp, SotC fork at d06a4ab, with the local changes); see its `VENDORED.md` | Tracked in git |
 | `functions_filtered.csv`, `functions_eu.csv` | The recompiler's function maps (name, start, end, size). The USA one came from the Ghidra export (`tools/filter_function_map.py`); the Europe one from `tools/function_map_from_elf.py` with the USA one as reference | Tracked in git |
 | `decomp/generated/eu/changed_functions.txt`, `lit4_map.txt` | Which functions differ in Europe (`tools/version_diff.py`) and the .lit4 alignment (`tools/gen_addrs.py --lit4-map`): the parts of the Europe headers that need the USA executable, kept so a Europe-only build needs only the Europe disc | Tracked in git |
@@ -472,7 +472,10 @@ Debugging:
 - `PS2X_VU1_VERIFY=1` runs each VU1 program natively and in the interpreter and compares them. It runs at 2-3 fps by design.
 - `PS2X_SCREENSHOT_DIR` and `PS2X_SCREENSHOT_FIELDS` save frames; `PS2X_AUDIO_STATS=1` prints audio rates.
 - `RC_AUDIO_TRACE=<file>` (with `RC_AUDIO_TRACE_PCM=1` for `<file>.pcm`) records the emulated sound path: section
-  "Native sound batch 1" below; read with `tools/audio_trace.py`.
+  "Native sound batch 1" below; read with `tools/audio_trace.py`; rendered again by `rc_audio_replay` ("Native sound
+  batch 2").
+- `RC_SOUND_MODE=0|1|2` (test aid): the game's sound mode (mono, stereo, Dolby Surround) set at start-up, as a fresh
+  card leaves it at stereo; a loaded save sets its own. For Dolby traces of `RC_BOOT_LEVEL` races.
 - `PS2X_PAD_SCRIPT` plays scripted input as comma-separated `start[v]:BTN+BTN[:hold]`, where `v` means fields rather than seconds.
 - `PS2X_DEBUG_PANEL=1` shows the debugger.
 - `RC_RENDERER=vk`: SDL3 window and input, Vulkan presentation, raylib audio only (section "RC_RENDERER=vk" below);
@@ -2494,6 +2497,118 @@ work (pipelines, texture decode, sound preparation), keeping the 2-second minimu
 started the results or first-entry tune before stopping the loading movie, so the menu music began under the loading
 screen (user report, after the attract demo); now the movie is stopped first and the tune starts after (the same
 calls, reordered). Not seen: the music change by ear, Europe in play (it builds), the pause menu's Display page.
+
+### Native sound batch 2: Dolby trace and Spu2Mixer (2026-12-07)
+
+The second batch of `AUDIO_DESIGN.md`: Dolby Surround reference traces (batch 1 had none), then `Spu2Mixer`, the
+emulated SPU2's model as a host library, checked sample for sample against every trace.
+
+**Setting Dolby.** The sound mode is `sfxVarG.mode` (0 mono, 1 stereo, 2 Dolby Surround). `MainInit` calls
+`SfxInit(1)`; the front end's Audio options row writes it when the menu is left with Select (Cross): Back (Triangle)
+leaves the mode as it was, whatever the row shows (a first walk found this: no Dolby writes at all). The save keeps it
+(`pGameSaveData + 0x4c`, LoadSaveCopySavedDataToGameData / LoadSaveMergeSavedDataWithGameData); `RC_FRESH_CARD`
+starts at stereo. `RevSfxDolby` and `RevSfxSetMode` are never called. So for races a test aid, `RC_SOUND_MODE=0|1|2`
+(`decomp/src/main.cpp`, after SfxInit; "Run-time switches"), presets it at start-up; the front end was walked with the
+virtual pad (Game Options, Audio Setup, right on Sound Mode, Select).
+
+| trace | scenario | trace s | trace MB | PCM MB |
+|---|---|---|---|---|
+| usa-dolby-l1.rcat | level 1 race, `RC_BOOT_LEVEL=1 RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1 RC_SOUND_MODE=2` (8 cars) | 110.0 | 20.1 | 21.1 |
+| usa-dolby-frontend.rcat | front end: Sound Mode set to Dolby Surround at about 30 s, then the main menu idle: the attract demo on level 10 (100-132 s) and on level 2 (162-194 s), both in Dolby | 222.5 | 37.1 | 43.0 |
+
+**What Dolby mode changes** (the race against the stereo level 1 race of batch 1; `tools/audio_trace.py summary`,
+the `.summary.txt` beside each trace):
+- Rear voices: 26 voices got a negative right volume, 13,268 of 30,774 VOLR writes (the front end: 11,415). SfxDoSfx
+  writes a negative right volume as `0x7FFF + value` (bit 15 clear, bit 14 set: a negative 15-bit fixed volume, values
+  0x78xx-0x7Exx here), which IopSpu2 reads as `int16(v << 1)`, so the rear voice plays at +a left and -(a+1) right:
+  out of phase, mono. VOLL is never negative. Nothing else marks a rear voice in the register stream; the left/right
+  split of the rear sound (the game's `pbRearLookup`) is folded away before the registers.
+- More voices and writes: key-ons 4.95 a second (stereo 3.15), key-offs 4.31 (2.10), voices core 0 0-22 and core 1
+  0-9 (stereo: core 0 0-18 only), SetAddr SSA 6.3 a second (3.7), PITCH writes 265 (189), VOLL/VOLR 280 each (183),
+  ProcBatch 14.9 writes on average, at most 56 (9.8, 36).
+- New RPCs, only in Dolby: GetAddr NAX 0.9 a second (race; 0.44 in the front end with its demos), each followed by
+  SetAddr SSA, SetParam VOLL/VOLR 0, SetSwitch KON, SetAddr LSAX, SetParam PITCH (sfx.cpp `startPartner`: the second
+  voice of a pair started where the first has got to, 0x36 bytes ahead for a front voice, 0x36 behind for a rear one).
+  NAX replies are byte addresses (the register pair << 1).
+- **NAX misreads (the game's own):** startPartner asks with the new voice's core and the partner's unreduced index
+  (0-46). Of 101 reads in the race, 93 were the partner itself; 3 read the same index on core 1 (another voice) and 5 an
+  "index" past 23, which libsd turns into a register beyond the voice table (replies 0x2d8, 0x9b0, 0x19a8; 0x1f80 in
+  the front end). The front end: 81 right, 9 and 7 wrong. A rear voice started from a wrong read falls back to the
+  sample's start (out of step with its front voice); a front voice starts at the bogus address + 0x36, inside libsd's
+  low area. The mixer answers these reads bit for bit (all 198 NAX replies match), so the host sdrdrv (batch 3) must
+  read through the whole register file, not a voice table.
+- Unchanged: ENDX reads (2 a game frame), reverb set-up and EVOL, ADSR (0 for all voices), the music, the core
+  attributes. RevSfxPlay3D computes the front/back pan only when not in split screen; RevSfxPlay3DCombine (split
+  screen) does in Dolby mode; no split-screen race was traced in Dolby (the front-end trace ends as a split-screen demo
+  starts).
+- The attack fault below shows in the Dolby traces only: partner voices are keyed on in the middle of a sample, the
+  only key-ons whose first samples are not a VAG's leading zero block.
+
+**Spu2Mixer** (`audio/spu2_mixer.h`, `.cpp`; library `rc_audio`, not linked into the game; the live game is unchanged
+but for `RC_SOUND_MODE`):
+- IopSpu2's voice, ADPCM decode, Gaussian table (built the same way), ADSR stepper, register writes, data port, DMA,
+  IRQ test and core mix, copied line for line (the comment at the top says to keep it so).
+- A queue: `queueWrite`, `queueDmaWrite`, `queueDmaRead`, `queueDmaStart`, `queueReset`, each stamped with the output
+  sample it comes after (as the trace stamps them) or `kNow` (the next render). `render(out, frames)` applies due
+  events and renders spans between them; per span each core's volumes and masks are read once. Reads (`read16`, as
+  IopSpu2::read16 answers; `endFlags`, `nextAddress`, `envelope`) first apply the events due at the position: a write
+  stamped at sample n came before a read at n (without this, 53 ENDX replies of the Dolby race differed: a partner's KON
+  and the ENDX read in the same sample).
+- Idle voices (phase off) are not run per sample. An off voice with a pitch still walks sound RAM in IopSpu2 (sceSdInit
+  sets PITCH 0x3FFF on all 48): it sets ENDX bits, also of voices the game never played (half the ENDX replies are
+  0xffffff), and picks up loop addresses. The mixer walks it in whole blocks (the counter arithmetic gives the step count exactly, then a block's
+  flags and seven address steps at a time) before every event, every read and at the end of each render call. Skipping
+  without that walk (a planted fault) leaves the PCM identical but changes 4,300-14,400 ENDX replies per trace.
+- Taps: `setTaps(true)`; after a render, `tap(core, voice)` holds each voice's left/right contribution (volume and VMIX
+  mask applied, before the core's saturation and master volume), for the surround buses.
+- `rc_audio_replay <trace> [--ref] [--no-skip] [--taps] [--block n] [--out f]` reads a batch 1 trace, queues its
+  writes, data-port runs, DMAs, DMA starts and resets at their samples, renders in blocks of 800 (1/60 s), and compares
+  with `<trace>.pcm`; it checks every GetSwitch ENDX and GetAddr NAX reply against the mixer's registers anywhere between
+  the call's sample and the reply's (1 in 12 replies is stamped later than its call: the SPU2's clock moves inside the
+  RPC), counts IRQs against the trace's, `--ref` replays into IopSpu2 itself (linked from ps2xIOP) and compares and times
+  it, `--taps` renders up to each event and rebuilds every output sample from the taps and the core registers.
+  `rc_audio_replay_faults` is the same tool on a build with `RC_AUDIO_FAULTS`, `--fault <name>`.
+
+**Check (all ten traces, batch 1's eight and the two Dolby):** mixer vs trace PCM identical from frame 0 over the
+whole PCM (no offset: PCM frame n is trace sample n; the trace's PCM lacks the last chunk, up to 511 frames, at a quit),
+also with `--no-skip`, with `--taps` (blocks of 256: every frame rebuilt from the taps exactly) and with IopSpu2's own
+replay (identical to the trace PCM too, so the trace is complete); every ENDX and NAX reply matches (8,938 to 25,563 per
+trace); IRQ counts equal (1,912 to 16,020). Render time per 1/60 s of audio (this machine, one thread, `-O3`):
+
+| trace | mixer | mixer, no idle skip | IopSpu2 (replayed) | mixer: 99th percentile / longest block |
+|---|---|---|---|---|
+| usa-boot | 0.154 ms | 0.369 | 0.318 | 0.27 / 0.44 |
+| usa-frontend | 0.151 | 0.385 | 0.326 | 0.17 / 0.44 |
+| usa-l1 | 0.235 | 0.422 | 0.372 | 0.32 / 0.44 |
+| usa-l4 | 0.207 | 0.403 | 0.356 | 0.30 / 0.73 |
+| usa-l18 | 0.240 | 0.438 | 0.381 | 0.30 / 0.44 |
+| usa-pause | 0.205 | 0.418 | 0.365 | 0.30 / 0.74 |
+| usa-split | 0.250 | 0.418 | 0.374 | 0.36 / 0.73 |
+| eu-l1 | 0.233 | 0.416 | 0.370 | 0.31 / 0.44 |
+| usa-dolby-frontend | 0.183 | 0.401 | 0.348 | 0.41 / 0.59 |
+| usa-dolby-l1 | 0.268 | 0.431 | 0.384 | 0.43 / 0.73 |
+
+The skip halves the time (races keep 10-20 voices on: engines loop); without it the mixer is about 13% slower than
+IopSpu2 (the per-span set-up and tap tests). The idle walk was first done only before events: the boot's 23 s without
+an SPU2 write (the intro screens) then cost one 143 ms block; walked at the end of each render call too, the longest
+block is 0.44 ms.
+
+**Planted faults** (`rc_audio_replay_faults`, each on all ten traces):
+
+| fault | result |
+|---|---|
+| interpolation phase one step late | fails everywhere: 68-88% of samples differ |
+| attack rate index one off | fails on the two Dolby traces only (7 and 10 samples); passes on the eight stereo ones |
+| release rate index 4 off | fails on 9 of 10 (12-752 samples); passes on the batch 1 front-end walk |
+| key-offs dropped | fails everywhere (15 to 7.4 million samples) |
+| idle voices skipped without their walk | PCM identical; fails on the ENDX replies (4,300-14,400 per trace) |
+
+Why the attack is nearly invisible: with ADSR 0 the attack takes 3 samples and the decay/sustain dip about 15, and in
+the stereo traces every key-on starts either on a VAG's leading zero block (312 of 362 in the level 1 race) or at volume
+0 (sceSdInit's, the music's), so the envelope's first samples multiply zeros. Only the Dolby partners start mid-sample.
+
+Hangs: none (no Application Hang event, Id 1002, after batch 1's two). Not done: a Dolby split-screen race, Europe in
+Dolby, the destination buses (batch 10 adds them on top of the taps), the threading of 3.5 (batch 5).
 
 ## Where to resume (2026-11-12)
 

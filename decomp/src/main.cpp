@@ -213,6 +213,10 @@ void MainInit()
     call(kDisplayEnable);
     call(kPhysicsInit);
     guest_call(kSfxInit, 1);
+    // Test aid: RC_SOUND_MODE=0|1|2 (mono, stereo, Dolby Surround) presets the mode a fresh card leaves at stereo, so an
+    // RC_BOOT_LEVEL race can be traced in Dolby mode (NOTES.md "Native sound batch 2"). A loaded save sets its own.
+    if (const char *mode = std::getenv("RC_SOUND_MODE"); mode && *mode >= '0' && *mode <= '2')
+        G(sfxVarG).mode = *mode - '0';
     call(kRevSfxInit);
     call(kSfxOn);
     guest_call(kRCMusicInit, 0x24);

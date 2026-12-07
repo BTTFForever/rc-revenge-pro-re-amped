@@ -1,7 +1,7 @@
 # Audio design for 0.4: a native sound driver, mixer and output
 
-Status: study and design (2026-12-07, Opus). Nothing here is built yet. The user decides the open points in
-"Decisions"; the batches follow from them.
+Status: study and design (2026-12-07, Opus). Batch 1 (reference traces) and batch 2 (Dolby traces, `Spu2Mixer`) are
+built; NOTES.md "Native sound batch 1" and "batch 2". Findings from them are marked "Batch 1" and "Batch 2" below.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -91,6 +91,12 @@ Rates, from the code and a traced 43 s race on level 4 (8 cars, autopilot; tempo
 So the 43 s survey's figures hold. **Changed:** split screen does use core 1's voices; ProcBatch carries 8-12 writes
 on average (at most 44).
 
+**Batch 2: Dolby Surround** (sound mode 2; `usa-dolby-l1` against the stereo level 1 race): key-ons 4.95 a second
+(3.15), key-offs 4.31 (2.10), voices core 0 0-22 and **core 1 0-9** in a single race, SSA 6.3 a second (3.7), PITCH 265
+(189), VOLL/VOLR 280 each (183), ProcBatch 14.9 writes on average, at most 56; GetAddr NAX and SetAddr LSAX 0.9 a second
+(stereo: no NAX reads, LSAX twice). ENDX reads, reverb, ADSR and music are as in stereo. The mode is `sfxVarG.mode`, saved with the game
+(`pGameSaveData + 0x4c`), set by the Audio options row only when it is left with Select.
+
 Voices: the game's own allocator (`GetFreeVoice`) hands out voices 0-46 lowest first and never 23 and 47 (voice 23
 of each core): those two are the music's. Effect sizes: `effectList` 140 entries, `playList` 48, `voiceList` 48.
 
@@ -150,10 +156,10 @@ From the code and the trace:
 | ADPCM voices, 47 for effects + 2 for music | yes; usually under 16 at once |
 | ADSR | registers set once by sceSdInit to ADSR1 = ADSR2 = 0 for all 48 voices and never changed; stops are the game's own 5-frame volume fade, then KOFF |
 | pitch | yes, every frame for engines (batch) |
-| volume | fixed levels (bit 15 clear), never sweeps; negative right volume for the Dolby rear voice (out of phase) |
+| volume | fixed levels (bit 15 clear), never sweeps; negative right volume for the Dolby rear voice (out of phase). **Batch 2:** written as `0x7FFF + value` (bit 14 set: a negative 15-bit volume, 0x78xx-0x7Exx), so the rear voice is +a left, -(a+1) right; VOLL is never negative |
 | loop addresses | SSA from the game; LSAX set by the game for Dolby partner voices; loop start otherwise from the block flags |
-| NAX read | yes (0x8060), to start a Dolby partner where its other voice has got to (not seen in batch 1: every trace was in stereo) |
-| ENDX read | yes, twice a frame, to free voices of ended one-shots |
+| NAX read | yes (0x8060), to start a Dolby partner where its other voice has got to; the reply is a byte address. **Batch 2:** 0.9 a second in a Dolby race; 8 of 101 (16 of 97 in the front end) read the wrong place, because startPartner passes the new voice's core with the partner's unreduced index: the same index on core 1, or past voice 23 into other registers (0x2d8, 0x9b0, 0x19a8, 0x1f80). The game then starts a rear voice at the sample's start, a front voice at a low address |
+| ENDX read | yes, twice a frame, to free voices of ended one-shots. **Batch 2:** voices that are off still walk sound RAM in the emulation (PITCH 0x3FFF from sceSdInit) and set ENDX bits; half the replies are 0xffffff, and skipping that walk changes thousands of replies a race |
 | PMON (pitch modulation), NON (noise) | no (written 0 at init; **batch 1:** sceSdInit writes core 1's PMON/NON twice and never core 0's, which stay 0 from reset) |
 | reverb | the game sets it up: room mode on both cores, all voices sent (VMIXEL/VMIXER), depth per level (levels 2, 4, 5 of each group of 12: EVOL 0x28/0x50/0x46 << 8, varied by RevSfxCalcReverb). **Batch 1 differs:** EVOL is written non-zero on levels 1, 4 and 18 (`RC_BOOT_LEVEL` numbering; up to 0x5000, 0x7800, 0x5000) several times a second, and stays 0 in split screen; the room preset (SetEffectAttr, ClearEffectWorkArea) is written once at start-up, in every trace (`tools/audio_ref/libsd_tables.txt`). **The emulated SPU2 has no reverb unit at all**, so today's sound is dry |
 | core 0 into core 1, MVOL | yes (AVOL 0x7FFF, MVOL 0x3FFF) |
@@ -248,6 +254,14 @@ today's `IopSpu2`, copied (both are GPL-3, like the project) so that it renders 
 - optional later: the SPU2 reverb (psx-spx's formula and the room preset, as ico-pc's `spu2.c`), off by default in
   0.4 so the sound stays as today (decision 4).
 
+**Batch 2 (built, `audio/spu2_mixer.*`, library `rc_audio`, not in the game yet):** as above, with: events stamped
+in output samples (the trace's clock) or "now"; reads (`read16`, ENDX, NAX) apply the events due at the position first;
+idle voices walked in whole blocks before every event and read and after each render call (exact: ENDX and NAX
+replies match); per-voice taps (each voice's left/right before the core's saturation); destination buses not yet (batch
+10). `rc_audio_replay` renders all ten traces (batch 1's and the two Dolby ones) bit-identical to IopSpu2's PCM from
+the first sample, every ENDX/NAX reply and IRQ count equal; 0.15-0.27 ms per 1/60 s of audio (IopSpu2 0.32-0.38,
+the mixer without the idle skip 0.37-0.44); planted faults fail it (NOTES "Native sound batch 2").
+
 Why copy rather than write clean-room as ico-pc did: "the same as today" is then provable sample for sample, and the
 model's quirks (ADSR 0 gives a 15-sample dip to 1/16 and back at every key-on; the kernel's own Gaussian table) are
 kept without having to rediscover them. The reference `IopSpu2` stays untouched in ps2xIOP for the emulated path.
@@ -304,6 +318,20 @@ phase. For 5.1/7.1 the host driver learns which voices are rear voices (a read-o
 routes front voices to FL/FR and rear voices to SL/SR (7.1: BL/BR too) with the game's own rear lookup; music to
 FL/FR; optional centre and LFE. A settings row: stereo / Dolby Surround (the game's matrix) / 5.1 / 7.1.
 Headphone surround (HRTF) could later feed the 5.1 bed to OpenAL Soft's virtual-speaker HRTF (decision 1).
+
+**Batch 2 (the Dolby traces):**
+- A rear voice can be told from the register stream alone: right volume negative (bit 14 set, bit 15 clear), left
+  positive and equal in size (+a / -(a+1)). Its level survives, its left/right split does not: SetDolbyVolume averages
+  the rear left and right before the registers. So a register-only router could send such voices to the rear pair as
+  mono; the read-only hook in SetDolbyVolume is still what gives a stereo rear (SL/SR, and BL/BR for 7.1).
+- Front voices of Dolby sounds are ordinary stereo volumes scaled by the front/back pan; a sound's two voices start
+  apart (front 0x36 bytes ahead, rear 0x36 behind, or at the sample's start after a wrong NAX read), so they are not
+  sample-aligned copies: route by voice, do not try to recombine pairs.
+- In Dolby mode a single race uses core 1's voices (0-9), so the buses need both cores' taps (the mixer has them).
+- The game itself must be in mode 2 for any rear information to exist; a 5.1 setting means "Dolby inside, routed by
+  voice outside", and the stereo fold must not reach the front speakers then (the rear voice's -(a+1) right side would
+  cancel in a downmix).
+- Not traced: Dolby in split screen (RevSfxPlay3DCombine computes the front/back pan there, RevSfxPlay3D does not).
 
 ## 4. The checks
 
@@ -384,7 +412,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | # | batch | model | size | check |
 |---|---|---|---|---|
 | 1 | Reference capture: `RC_AUDIO_TRACE` (sound RPCs with frame, args, reply; SPU2 writes and transfers with time) on the emulated path, `tools/audio_trace.py` summary; the sceSdInit/SetEffectAttr/ClearEffectWorkArea write tables; baseline EE time in IOP/SPU2 per frame | Opus | S | traces of a boot, a front-end walk, races on levels 1, 4, 18; summary matches this study |
-| 2 | `Spu2Mixer` in `rc_audio`: IopSpu2's model copied, register/transfer queue, block render, idle-voice skip, voice taps; `rc_audio_replay`. First a **Dolby Surround trace** (user, 2026-12-07; batch 1 ran none): Sound Mode set to Dolby, a race and the front end, so the rear voices (SetDolbyVolume's out-of-phase pair, flag 0x40), NAX reads and anything else Dolby mode touches are in the reference before the mixer and the later 5.1/7.1 buses are built | Opus | M | the batch 1 traces and the Dolby trace render bit-identical to IopSpu2; render time per frame |
+| 2 (done, NOTES "Native sound batch 2") | `Spu2Mixer` in `rc_audio`: IopSpu2's model copied, register/transfer queue, block render, idle-voice skip, voice taps; `rc_audio_replay`. First a **Dolby Surround trace** (user, 2026-12-07; batch 1 ran none): Sound Mode set to Dolby, a race and the front end, so the rear voices (SetDolbyVolume's out-of-phase pair, flag 0x40), NAX reads and anything else Dolby mode touches are in the reference before the mixer and the later 5.1/7.1 buses are built | Opus | M | the batch 1 traces and the Dolby trace render bit-identical to IopSpu2; render time per frame |
 | 3 | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Opus (Fable optional for the libsd semantics) | M | shadow: identical register writes for every RPC of the batch 1 scenarios |
 | 4 | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
 | 5 | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
@@ -403,6 +431,9 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   on those levels; decision 4.
 - **MUSICIRX is the unknown.** Its state machine (switch at the same place with a ratio, loops, the front end's 8
   pairs, pause positions) is only known from stabs and printf strings so far. Batch 4 is the largest and gets Fable.
+- **NAX misreads (Batch 2).** The game asks for a partner's NAX with the wrong core or an index past 23 about 1 time in
+  10 in Dolby mode; the host sdrdrv must answer from the whole register file as libsd + IopSpu2 do, or Dolby pairs
+  start elsewhere than today.
 - **ENDX/NAX timing.** The game reads voice state every frame. On the host the answers come from a mixer that runs on
   its own clock; a voice may be freed a frame earlier or later. Expected inaudible; batch 6 checks.
 - **IOP RAM stays in the data path** (sceSdTransToIOP) in 0.4. Harmless while the IOP still runs (it never ran pads or cards: PADS_CARD_DESIGN.md).
@@ -414,4 +445,5 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   fall back to the game's clock with silence or a WAV sink, never block the boot.
 - **The survey was one 43 s race on level 4** (plus code reading). Batch 1 widened it (boot, front end, levels 1, 4,
   18, pause, split screen, Europe; marked "Batch 1" above): the rates hold; reverb depth is set on more levels than
-  thought, split screen uses core 1, the music goes through core 0's port. Dolby mode was not traced.
+  thought, split screen uses core 1, the music goes through core 0's port. Batch 2 traced Dolby mode (a race and the
+front end with two attract demos); not yet Dolby in split screen.

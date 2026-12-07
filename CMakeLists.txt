@@ -410,3 +410,19 @@ set_source_files_properties("${RC_ORACLE_SOURCE}" PROPERTIES SKIP_UNITY_BUILD_IN
 if(TARGET rc_vu1_code)
     target_link_libraries(rc_oracle PRIVATE -Wl,--whole-archive rc_vu1_code -Wl,--no-whole-archive)
 endif()
+
+# rc_audio (audio/; AUDIO_DESIGN.md 3.3, native sound batch 2): Spu2Mixer, IopSpu2's SPU2 model driven by a queue of
+# register writes and transfers. Not in the game yet (batch 5 wires it in). rc_audio_replay renders an RC_AUDIO_TRACE
+# through it and compares the PCM with the emulated path's (NOTES.md "Native sound batch 2"); --ref also replays into
+# IopSpu2 itself. rc_audio_replay_faults is the same tool on a build of the mixer with planted faults (--fault), which
+# must make that comparison fail. cmake --build build-decomp --target rc_audio_replay rc_audio_replay_faults
+add_library(rc_audio STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp)
+add_library(rc_audio_faults STATIC EXCLUDE_FROM_ALL audio/spu2_mixer.cpp)
+target_compile_definitions(rc_audio_faults PUBLIC RC_AUDIO_FAULTS=1)
+foreach(t rc_audio_replay rc_audio_replay_faults)
+    add_executable(${t} EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_audio_replay.cpp)
+    target_include_directories(${t} PRIVATE "${PS2RECOMP_DIR}/ps2xIOP/src")
+    target_link_libraries(${t} PRIVATE ps2_iop)
+endforeach()
+target_link_libraries(rc_audio_replay PRIVATE rc_audio)
+target_link_libraries(rc_audio_replay_faults PRIVATE rc_audio_faults)
