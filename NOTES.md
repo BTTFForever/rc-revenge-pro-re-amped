@@ -477,6 +477,11 @@ Debugging:
 - `RC_AUDIO_SHADOW=1|<file>` (test aid): every sdrdrv RPC also runs through the host driver (`SdrdrvHost`) and its
   SPU2 writes, transfers and reply are compared with the emulated path's; `[audioshadow]` lines, and the table in
   `<file>`. "Native sound batch 3" below. The sound is the emulated path's either way.
+- `RC_AUDIO=emu|native` (or `audio_engine=` in settings.ini; `emu` the default): `native` plays the sound through
+  the host drivers, `Spu2Mixer` and an SDL3 output instead of the IOP interpreter's LIBSD, SDRDRV and MUSICIRX and
+  raylib's stream ("Native sound batch 5" below). Native only: `RC_AUDIO_DEVICE_TEST=<seconds>` closes the output
+  device at that time as if removed. `PS2X_AUDIO_DUMP=<file.wav>`, `PS2X_AUDIO_STATS=1` and `PS2X_AUDIO_MUTE=1` work
+  on both paths.
 - `RC_SOUND_MODE=0|1|2` (test aid): the game's sound mode (mono, stereo, Dolby Surround) set at start-up, as a fresh
   card leaves it at stereo; a loaded save sets its own. For Dolby traces of `RC_BOOT_LEVEL` races.
 - `PS2X_PAD_SCRIPT` plays scripted input as comma-separated `start[v]:BTN+BTN[:hold]`, where `v` means fields rather than seconds.
@@ -558,6 +563,11 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
 - The same files and `iop_spu2.cpp`'s `read16` (2026-12-07, batch 3): `AudioTap` (a listener on the trace hooks, used
   by `RC_AUDIO_SHADOW`; a trace object without a file when only the shadow is on), the register-read hook, trace
   record type 11 (IOP memory an RPC names: ProcBatch's records, from `RPC.cpp`). See "Native sound batch 3".
+- `ps2xIOP/include/ps2x/iop/host_sound.h`, `audio_trace.cpp` (the two globals), `iop_spu2.cpp` (`advanceTo`),
+  `Kernel/Syscalls/RPC.cpp` (`sceSifLoadModule`, `BindRpc`, `CallRpc`), `ps2_audio.*` and `ps2_runtime.cpp`
+  (2026-12-07, batch 5): `g_hostSound` replaces modules and serves SIDs on the host (`[SIF module] load-host`),
+  `g_spu2Silent` stops IopSpu2's rendering, `PS2AudioBackend::setHostOutput` keeps raylib's audio device and stream
+  closed. All off unless `RC_AUDIO=native`. See "Native sound batch 5".
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
@@ -3005,6 +3015,190 @@ A level 1 race with the switches unset logs no `[musicshadow]` line.
 
 Not done: the host is not in the sound path (batch 5). There is no live check of SwitchFront or the boat alternate.
 No frame-time comparison was made with the shadow on.
+
+### Native sound batch 5: live native path (2026-12-07)
+
+The fifth batch of `AUDIO_DESIGN.md`: the native sound path plays the game. `SdrdrvHost` (batch 3) and `MusicHost`
+(batch 4) answer the game's sound RPCs in place of the disc's IRX, in front of one `Spu2Mixer` (batch 2), which an
+SDL3 audio stream pulls on the device's clock. **The default stays the emulated path** (`emu`; native becomes the
+default in batch 8); with `RC_AUDIO=emu` nothing of this runs (the runtime's hooks are null pointer tests).
+
+**How to run it.** `RC_AUDIO=native` for a run, or `audio_engine=native` in settings.ini (`emu` the default; the
+environment wins; not in the menus, decision 6; read once at start-up). Everything else as usual, e.g. on Windows
+`$env:RC_AUDIO='native'; tools\play.ps1`. The log then shows `[settings] sound engine: native`, three
+`[SIF module] load-host` lines (LIBSD, SDRDRV, MUSICIRX) and `[audio] native output: SDL ... wasapi, device "..."`.
+Test aids, both paths: `PS2X_AUDIO_DUMP=<file.wav>` (native: the mixer's output as rendered, before the fades at
+gaps, 48 kHz stereo; like the emulated dump, a run ended with `quit` keeps a zero WAV header, the PCM starts at byte
+44), `PS2X_AUDIO_STATS=1` (native: a line every 2 s, below), `PS2X_AUDIO_MUTE=1`, `RC_AUDIO_TRACE` (on native it
+holds the RPCs and the per-frame times, no SPU2 writes). Native only: `RC_AUDIO_DEVICE_TEST=<seconds>` closes the
+output device at that time as if it had been removed (the device-change test). `RC_AUDIO_SHADOW`/`RC_MUSIC_SHADOW`
+are refused on native (nothing to compare with).
+
+**What was built.**
+- Runtime hooks (`ps2xIOP/include/ps2x/iop/host_sound.h`; NOTES "Local changes to the runtime"): `g_hostSound`, a
+  `HostSound` with `replacesModule`, `servesSid`, `rpc`. `Kernel/Syscalls/RPC.cpp`: `sceSifLoadModule` of a replaced
+  module returns a module id (0x7000 up) without loading it (`[SIF module] load-host`); `sceSifBindRpc` binds a served
+  SID; `sceSifCallRpc` to it calls `rpc()` with the EE's send and receive buffers and completes as the IOP bridge does.
+  `g_spu2Silent`: `IopSpu2::advanceTo` moves its clock without rendering. `PS2AudioBackend::setHostOutput`: no
+  raylib audio device or stream is opened (`InitAudioDevice` is skipped), submitted PCM is dropped.
+- `audio/native_sound.h`, `.cpp` (library `rc_audio_native`, with SDL3; the game and the oracle link it):
+  `NativeSound`. Two `MixerPort`s (one per driver: each driver's transfers go into the mixer through its own port, and
+  each keeps its own libsd transfer state, flags and pending interrupt; batch 3's "libsd shared" risk); the IOP RAM the
+  EE filled with `sceSdTransToIOP` read through the runtime; the music's disc through `MusicStreamCache` over the
+  runtime's ISO reader; the SDL3 output, the bound, the worker, the dump and the stats.
+- `overrides/rc_audio_native.cpp`: the switch, `SDL_InitSubSystem(SDL_INIT_AUDIO)` on the thread that loads the game
+  (before the window loop's gamepad set-up; two threads must not init SDL subsystems at once), the hooks.
+- `decomp/rc_settings.*`: `audio_engine=emu|native`, `RC_AUDIO`; `PS2AudioBackend::setHostOutput` set with the
+  settings, before the runtime opens its audio.
+
+The four other IRX (SIO2MAN, PADMAN, MCMAN, MCSERV) still load and run on the IOP interpreter (they sit idle: the
+pads and cards are host code, PADS_CARD_DESIGN.md). Movies have no sound of their own; the intro's sound is LEFT.VAG
+and RIGHT.VAG through sdrdrv, so it plays on native with nothing extra. The Dolby splash stays (batch 8).
+
+**The output** (AUDIO_DESIGN.md 3.5). One SDL3 audio stream, 48 kHz S16 stereo, on the default playback device
+(`SDL_OpenAudioDeviceStream` with a pull callback), the device period asked through `SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES`
+as 480 frames (Normal) or 240 (Audio latency Low, `audio_latency=low`/`RC_AUDIO_LATENCY=low`; a change in the menu
+reopens the device). The callback renders what the device asks for plus a lead, so a lead's worth stays queued: the
+lead is the period asked (10 or 5 ms), at most the device's period. Here (WASAPI shared mode, a USB S/PDIF adapter)
+the device period is 480 frames either way: Windows rounds 5 ms up; Low then only shortens the lead (5 ms queued
+against 10). The render goes in chunks of up to 240 frames; after each chunk `MusicHost` gets voice 23's positions
+and runs the stream iterations that are due (its ring refills, the disc cache copies).
+- *Lock misses.* The callback tries the audio lock for a quarter period. Without it, it hands the device only what it
+  needs beyond what is queued, as a ramp to silence, and the next render fades back in (128 frames); nothing the game
+  sent is lost, it plays later. Counted ("lock misses", "missing frames").
+- *The bound.* The mixer may run at most 120 ms past its position at the game's last vertical blank (the EE
+  scheduler's `vsyncTick`, which only moves when the game runs), so a stalled game does not let its sounds run on; the
+  device then gets silence ("frames held by the bound"). In play the mixer is one period plus the lead ahead of what
+  is heard, far inside it. Every run holds 9,120-9,600 frames (190-200 ms) at start-up, before the first vertical
+  blank (silence anyway), and none after.
+- *No device.* The worker thread opens the device (never the window's or the game's thread). Until it is open, when
+  it is lost (an `SDL_EVENT_AUDIO_DEVICE_REMOVED` for our logical device, seen by an event watch), or when the
+  callback has not run for 250 ms, the worker is the clock: it renders at wall-clock speed and drops the sound
+  ("clock frames"), so the game's RPCs never pile up and ENDX/NAX keep moving. A lost device is reopened on the
+  default a second later (retried every 2 s if that fails). SDL itself moves a stream opened on the default device to
+  a new default; format changes are converted by SDL.
+
+**Stats line** (`PS2X_AUDIO_STATS=1`, every 2 s): frames rendered and handed to the device a second, the queued time,
+period and lead, missing frames, lock misses, frames held by the bound, late pulls (a callback more than 2.5 periods
+after the one before), clock frames, RPCs a second and their host time, music iterations, the disc cache's hits and
+misses, the longest render; then the same counts since start-up ("in all"), device opens and losses.
+
+**Threading points** (for the threading review the design asks for; the top of `audio/native_sound.h` sums them up):
+1. Threads. The EE (game) thread: the RPCs. SDL's audio thread (WASAPI): `pull()`, which renders and services the
+   music. `NativeSound`'s worker: opening, closing and reopening the device, the latency setting, the clock when no
+   device pulls, the stats, the dump's flush. The stream cache's loader (`MusicStreamCache`): disc reads ahead of the
+   music. SDL's own threads call the event watch.
+2. One lock, the audio lock (`NativeSound::m_lock`, a `std::mutex`), around everything that touches the mixer,
+   `SdrdrvHost`, `MusicHost` and the dump file. Held by: the EE thread for a whole RPC (blocking; the longest is a
+   VoiceTrans of a sample bank: up to about 1 MB read from IOP RAM and copied into the mixer's queue); the audio
+   thread for one pull's render (0.1-0.26 ms longest per stats period seen) with the music's iterations (0.05 ms
+   longest); the worker while it is the clock (at most 100 ms of sound at once) and for the dump's flush.
+3. The audio thread never waits on the lock longer than a quarter period (try-lock and yield), and never holds it
+   while calling SDL (the data is put after unlocking). The worker never holds it while opening or closing the
+   device (`SDL_DestroyAudioStream` waits for a running callback, which itself only try-locks: no deadlock).
+4. The EE thread holds the lock only inside `rpc()`: no guest code runs and no fiber switch happens there (the
+   design's "never across a fiber switch").
+5. Ordering. Driver writes are queued as "now"; a read (ENDX, NAX, ATTR, STATX) applies every queued event first
+   (`Spu2Mixer::settle`), so a read after a write in the same or a later RPC sees it, as on the IOP. A render applies
+   the queued events at its start. The music is polled after each chunk, so a key-on it queued has taken effect before
+   its position is read (`MusicHost::poll`'s rule). Each RPC and each music iteration runs whole under the lock, so the
+   two drivers' register sequences (transfer address, data port, ATTR) never interleave.
+6. What the EE reads is the mixer's state at its rendered position, which is up to a period plus the lead ahead of
+   what is heard (and, in time, ahead of the EE's own position: the emulated SPU2 ran on EE cycles). ENDX can report a
+   one-shot ended a few ms earlier than on the emulated path; batch 6 measures what that changes.
+7. Shared registers. The two drivers share the mixer's registers as they shared the SPU2: core 1's ATTR transfer bits
+   are set by a sample-bank DMA (sdrdrv) and by the music's ring load at Start, each clearing them in its own
+   "interrupt"; both leave them clear. A music Start between an sdrdrv VoiceTrans and its VoiceTransStatus would rewrite
+   ATTR in between; the values written are the same either way. Not seen to matter; the review may want a look.
+8. Disc reads on the audio thread. A music read the cache does not hold yet (the first sectors after a track change,
+   2-4 per run) reads the ISO there and then, with the audio lock held, and the ISO reader has its own mutex, which the
+   game's own loads also take. A read that waits behind a large level load would delay that pull (a device underrun
+   SDL does not report). Not seen (0 late pulls, 0 misses in every run); moving the misses off the audio thread (the
+   iteration waiting for the loader) is an option.
+9. Atomics: the counters (relaxed), the last pull's time, the device id and "lost" flag, the period and lead, the last
+   frame handed over (for a miss's ramp). The event watch only sets the "lost" flag and logs.
+10. The game's quit ends the process without destructors (as on the emulated path); the device is not closed then.
+
+**Results** (USA, Windows 11, `PS2X_VRR=0 PS2X_VSYNC=off RC_FRESH_CARD=1`, virtual pads, scratch APPDATA and
+LOCALAPPDATA, 8-car autopilot races `RC_BOOT_LEVEL=n RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`, `PS2X_AUDIO_STATS=1`,
+`PS2X_AUDIO_DUMP`, `RC_SPEAKER_LOG=1`; each run ended with `quit`):
+
+| run | what | result |
+|---|---|---|
+| n-boot | boot with the intro, front end, attract demo (122 s) | intro VAGs (LEFT/RIGHT.VAG) and the front-end music play; 0 missing, 0 misses, 0 late |
+| n-l1 | level 1 race (100 s) | 0 missing, 0 misses, 0 late |
+| n-l18 | level 18 race | 0 / 0 / 0; RPCs 174/s taking 0.37 ms/s |
+| n-l5 | level 5 (boats) race | 0 / 0 / 0; RPCs 316/s |
+| n-pause | level 1, pause at 50 s, resume at 59 s | music and effects fade out and stay silent in the pause, then come back; 0 / 0 / 0 |
+| n-split | two-player split screen, level 1 | 0 / 0 / 0; 462 speaker plays routed to both pads |
+| n-dolby | `RC_SOUND_MODE=2`, level 1 | 0 / 0 / 0; side/mid ratio 0.631 against 0.413 in stereo (the rear voices' out-of-phase sound is there) |
+| n-low2 | `RC_AUDIO_LATENCY=low`, level 1 (60 s) | period 480 (240 asked), lead 240, 5.00 ms queued; 0 / 0 / 0 |
+| n-devtest | `RC_AUDIO_DEVICE_TEST=30`, level 1 | below |
+| n-5min | level 1, 330 s of autopilot play, with `RC_AUDIO_TRACE` | 0 missing frames, 0 lock misses, 0 held after start-up, 0 clock frames, 1 late pull (at about 80 s, with a "device 35 changed format" event from Windows for another device in the same 2 s; that period handed 46,677 frames instead of 48,000, nothing the game sent was lost) |
+| e-l1, e-l18, e-boot | the same on emu | 0 underruns in the races; e-boot: 960 missing frames (the emulated path's own, at start-up) |
+| eu-n-boot, eu-n-l1 | Europe build (`build-eu`), native: boot (60 s) and a level 1 race (90 s) | builds, boots, the three modules on the host; 0 missing, 0 misses, 0 late in both; 102 and 299 speaker plays. The boot's first 31 s are silent: the language screen, silent on emu too (eu-e-boot, same 31 s); then the attract demo, envelope correlation 0.9986 with the emu boot, 2.7 dB median per second (a different demo race) |
+
+Speaker hooks: `RC_SPEAKER_LOG` play lines in every native run (123-462 plays). Every native stats line holds 10.00 ms
+queued (5.00 with Low); the longest render 0.11-0.26 ms; music 24-25 iterations a second in races, longest 0.05 ms;
+disc cache 2-4 misses per run (each track's first reads).
+
+**EE time per frame** (`RC_AUDIO_TRACE` frame records, 100 s races at 120 game frames a second, the last 90 s):
+
+| race | emu: IOP (SPU2 render) | emu: sound RPCs | native: IOP | native: sound RPCs |
+|---|---|---|---|---|
+| level 1 | 0.287 ms (0.224) | 0.017 ms | 0.004 ms | 0.004 ms |
+| level 18 | 0.307 ms (0.237) | 0.019 ms | 0.006 ms | 0.004 ms |
+| level 1, 330 s (n-5min, frame 39,600) | | | 0.005 ms | 0.003 ms |
+
+The RPC time on the emulated path includes the IRX's run in the IOP time. So the EE thread spends about 0.3 ms a frame
+(3.6% of the 8.3 ms frame) on sound on the emulated path, and under 0.01 ms on native (the RPCs into the host drivers,
+and the IOP interpreter idling with the four other modules). The mixer's render (0.15-0.25 ms per 1/60 s, batch 2)
+now runs on SDL's audio thread.
+
+**Native against emulated dumps** (`b5/dumpcmp.py`, a scratch tool for now: 10 ms RMS envelopes aligned by cross-
+correlation, then per-second RMS over the overlap, and sample steps over 12,000 as "clicks"; batch 6 builds
+`tools/audio_compare.py` and the real study):
+
+| scenario | envelope correlation, lag | per-second RMS difference: median / 90th pct / max | clicks emu / native |
+|---|---|---|---|
+| level 1 race, 100 s | 0.9994, native 230 ms later | 0.72 / 2.56 / 5.55 dB | 0 / 0 |
+| level 18 race, 100 s | 0.9995, 250 ms | 0.64 / 2.17 / 4.02 dB | 56 / 53 |
+| boot with the intro, front end, attract demo | 0.9966, 350 ms | 0.33 / 2.86 / 17.1 dB (the last second: the quit) | |
+
+What the numbers say: where the two runs make the same sounds they match closely. The race's countdown (seconds 4-8,
+the music and the start) is within 0.05 dB; the boot's intro VAGs (seconds 0-8) within 0.9-3.3 dB (their start
+relative to the music differs with the load times) and the front-end music (seconds 25-53) within 0.45 dB. The races
+and the attract demo differ by 1-5 dB a second because the races are not the same race (autopilot timing differs from
+run to run, as two emulated runs differ). The lag is the dump's start (the device opening at a different moment of
+the boot). Not compared sample for sample: the native dump's timeline is the device's, not the EE's.
+
+**Device-change test** (`RC_AUDIO_DEVICE_TEST=30`, level 1 race): at 30 s the device was closed as if removed; the
+worker's clock took over (43,454 + 4,638 clock frames, about 1 s; rendered 48,085 and 47,388 frames a second in those
+two stats periods, so the game's sound went on unheard), the device was reopened on the default 1.0 s later ("2 device
+opens, 1 losses") and played on with 0 missing frames, 0 lock misses, 0 late pulls. The real-device paths (a removal
+event for our device, SDL moving a default stream to a new default) were not exercised: that needs the Windows sound
+settings or a device unplugged, which this run must not touch. What the code does then: SDL3 moves a stream opened
+on the default device to the new default by itself (its format converted); if the device goes away with no default to
+move to, the removal event for our logical device marks it lost, the worker's clock runs and a reopen on the default is
+tried every 2 s; a device that stops calling back for 250 ms gets the clock too.
+
+**Listening** (the user, by ear): nothing here was listened to. Worth listening for on native: the intro's VAG pair
+and the front-end music (should be the same as emu); engine pitch changes and key-ons in races (ENDX timing, item 6);
+the pause's fade and the resume; Dolby (mode 2) on a matrix decoder; clicks at loads (the bound's ramp and fade-in);
+the latency difference (native about 10 ms queued against the emulated 45-65 ms) against the Steam Controller
+speaker, which should now land closer to the speakers.
+
+**Hangs.** None: no Application Hang event (Id 1002) in any run; every run ended at its `quit` within the wait.
+
+**Open questions for the user** (also in AUDIO_DESIGN.md):
+1. *Low latency on Windows shared mode.* WASAPI gave a 480-frame period for the 240 asked, so Low cuts only the lead
+   (5 ms less queued). A smaller device period needs WASAPI's low-latency shared mode (IAudioClient3) or exclusive
+   mode, which SDL3 does not offer through its hint here. Batch 7 measures; the choice may be "Low = 5 ms lead only".
+2. *Disc misses on the audio thread* (threading point 8): keep, or make the music iteration wait for the loader.
+3. *ENDX/NAX timing* (threading point 6): the reads see the rendered position, ahead of the EE's; batch 6 checks
+   whether a voice is freed a frame earlier than on emu, and whether that is audible.
+4. *`RC_AUDIO_TRACE` on native* holds RPCs and frame times but not the mixer's writes; batch 6 may want them (the
+   mixer could feed the trace's SPU2 hooks with its own sample clock).
 
 ## Where to resume (2026-11-12)
 

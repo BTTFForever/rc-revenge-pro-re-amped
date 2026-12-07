@@ -1,8 +1,9 @@
 # Audio design for 0.4: a native sound driver, mixer and output
 
 Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`),
-batch 3 (`SdrdrvHost`, the shadow mode) and batch 4 (`MusicHost`, its shadow) are built; NOTES.md "Native sound
-batch 1" to "batch 4". Findings from them are marked "Batch 1" to "Batch 4" below.
+batch 3 (`SdrdrvHost`, the shadow mode), batch 4 (`MusicHost`, its shadow) and batch 5 (the live native path,
+`RC_AUDIO=native`; emu stays the default) are built; NOTES.md "Native sound batch 1" to "batch 5". Findings from them
+are marked "Batch 1" to "Batch 5" below.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -352,6 +353,22 @@ Open for the user:
   device open happens off the main thread (ico-pc issue 203).
 - **The old output.** In native mode the raylib stream is not opened and the emulated SPU2 has nothing to play
   (no sceSdInit, all PITCH 0), so its per-sample loop is near idle; it is also told not to submit PCM.
+- **Batch 5 (built, NOTES "Native sound batch 5").** As above, with these details:
+  - The lead is the period asked (480 or 240 frames), at most the device's period. WASAPI shared mode gave a
+    480-frame period for 240 asked, so Low only shortens the lead (5 ms queued against 10).
+  - The render goes in chunks of up to 240 frames, and the music is polled after each.
+  - The bound is anchored at the EE scheduler's `vsyncTick`. It holds only at start-up, before the first vblank.
+  - The worker thread does several jobs:
+    - opens the device;
+    - reopens it 1 s after a loss;
+    - reopens it on a latency change;
+    - is the clock when no callback has run for 250 ms, rendering and dropping the sound so ENDX/NAX keep moving;
+    - prints the stats.
+  - IopSpu2 is made silent (`g_spu2Silent`) rather than left idle.
+  - Ten threading points for the review are in NOTES (summed up at the top of `audio/native_sound.h`). The open ones:
+    - a disc read on the audio thread under the lock, on a cache miss;
+    - ENDX/NAX reads see the rendered position, up to 20 ms ahead;
+    - a music Start between an sdrdrv VoiceTrans and its status rewrites core 1's ATTR.
 
 ### 3.6 The switch and the reference path
 
@@ -365,6 +382,13 @@ Open for the user:
   and the registers read. The host's reads are answered with the values the IRX read in that RPC, in order, so the
   comparison does not depend on the SPU2's clock. Off, the game is unchanged (the hooks are the `RC_AUDIO_TRACE` ones:
   a null pointer test each).
+- **Batch 5:** done as above.
+  - The modules are replaced at `sceSifLoadModule` by leaf name (`[SIF module] load-host`), so the other four IRX
+    still load.
+  - The dump and stats lines exist on both paths. The native stats line has its own fields: misses, the bound,
+    late pulls, clock frames, RPC and music time.
+  - On native, `RC_AUDIO_TRACE` holds the RPCs and frame times but no SPU2 writes.
+  - `RC_AUDIO_SHADOW` and `RC_MUSIC_SHADOW` are not installed on native.
 
 ### 3.7 Dolby, 5.1 and 7.1 later (on top, no game logic changes)
 
@@ -472,7 +496,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | 2 (done, NOTES "Native sound batch 2") | `Spu2Mixer` in `rc_audio`: IopSpu2's model copied, register/transfer queue, block render, idle-voice skip, voice taps; `rc_audio_replay`. First a **Dolby Surround trace** (user, 2026-12-07; batch 1 ran none): Sound Mode set to Dolby, a race and the front end, so the rear voices (SetDolbyVolume's out-of-phase pair, flag 0x40), NAX reads and anything else Dolby mode touches are in the reference before the mixer and the later 5.1/7.1 buses are built | Opus | M | the batch 1 traces and the Dolby trace render bit-identical to IopSpu2; render time per frame |
 | 3 (done, NOTES "Native sound batch 3") | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Fable (user) | M | shadow and offline: identical register writes, transfers and replies for every RPC of the batch 1 and 2 scenarios |
 | 4 (done, NOTES "Native sound batch 4") | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
-| 5 | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
+| 5 (done, NOTES "Native sound batch 5") | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
 | 6 | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Opus | M | the table in 4.1 passes; the user's A/B |
 | 7 | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Opus | S | table emu Normal/Low vs native 10/5 ms in NOTES |
 | 8 | Release: native default, Europe run, NOTES/README, the 0.3 ring kept for emu only | Opus | S | both versions boot and race on native; emu still works |
@@ -501,6 +525,7 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
 - **libsd state shared with the music (Batch 3).** MUSICIRX's transfers go through the same libsd as sdrdrv's; see
   3.2. Batch 4's music host must not lean on `SdrdrvHost`'s transfer state, and batch 5 must give each its own
   transfer path into the mixer.
+  **Batch 5:** done; one `MixerPort` and one libsd transfer state per host.
 - **Stale replies (Batch 3).** Four sdrdrv commands answer with the last result of another command (3.2). Kept, since
   it is free; if some caller did read them, a zero there would be a silent difference.
 - **ENDX/NAX timing.** The game reads voice state every frame. On the host the answers come from a mixer that runs on
