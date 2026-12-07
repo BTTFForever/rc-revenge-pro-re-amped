@@ -2780,6 +2780,232 @@ split-screen race and Europe in Dolby; the reverb modes other than off and room;
 between two RPCs (never seen; the shadow would report it); whether a music transfer and a sample-bank transfer can
 overlap on one core in libsd's shared state (`AUDIO_DESIGN.md` 3.2).
 
+### Native sound batch 4: MusicHost (2026-12-07)
+
+The fourth batch of `AUDIO_DESIGN.md`: the game's music driver (MUSICIRX.IRX, SIF RPC server SID 0x12345) on the
+host, and the checks that it does what the IRX does. **The live game is unchanged**: the emulated path still plays
+the music; `MusicHost` only runs beside it under `RC_MUSIC_SHADOW`, or offline against traces. Batch 5 puts it in
+front of `Spu2Mixer`.
+
+**MusicHost** (`audio/music_host.h`, `.cpp`; library `rc_audio`). `call(function, send, sendBytes)` answers an RPC
+with the IRX's 64-byte reply (its result word, two zeros, the state struct's first 13 words). `poll(nax0, nax1)`
+takes voice 23's position on each core and `runPending()` runs the stream thread's iteration. It is written from
+the module's R3000 code (MUSICIRX.IRX's .mdebug names its routines and globals), read with the batch 3
+disassembler, not from the traces: those are what it is checked against. What it carries:
+
+- **Every command** the module's dispatcher (0x193c, `function & 0xfff0`) knows:
+  - Init 0x8000, OpenCD 0x8100 (select file: the header sector; the number of sources and their sizes), StreamMode
+    0x80e0 (a no-op in this module), Start 0x50;
+  - FileSize 0xc0 and LastSector 0xd0 (the next file);
+  - Switch 0x90 (with a ratio, `data >> 20`, at the matching place in the other track; without, from its start),
+    SwitchFront 0x7ff0, SwitchChannel 0x8060;
+  - Pause 0xa0 (0 pause, 1 resume, 2 resume from the start), SetVol 0xb0 (held while a seek's first chunk is
+    pending), Stop 0x8070 (nothing when already stopped), Close 0x30, Term 0x8040, Open 0x8020.
+- **The XA2 layout**: one header sector, then chunks of `bufferSize` bytes per source (4096 for the two-source race
+  tracks; 1024 for FRONTEND.XA2's 16 sources, 8 stereo pairs).
+- **The loop point**: at `fileSize - 2 * bufferSize` the stream seeks back to the file's start ("Loop, seeking to
+  sector").
+- **The CD stream** (module offsets 0x20-0x810): a 120-sector ring between the disc and the 72 KB chunk buffer,
+  read up to 8 sectors at a time, with the module's seek (the old ring plays out first).
+- **The rings**: voice 23 of core 1 (left) and of core 0 (right), pitch 0xE63, rings at 0x1E1000. Both are loaded
+  at Start by DMA on core 1, then refilled half by half through **core 0's transfer address and data port**, with
+  the IRQ address moved to the other half each time. This uses the host's own copy of the few libsd calls the
+  module makes (VoiceTrans, VoiceTransStatus, the DMA end, IRQ address and enable), with its own transfer state:
+  nothing of `SdrdrvHost` is used (`AUDIO_DESIGN.md` 3.2).
+- **The module's .data and .bss** kept as the bytes the IRX has in IOP RAM at its load address 0x46a00. Its pointer
+  arithmetic, its byte patches of the ADPCM loop flags and two slips in its code give the same bytes:
+  - CDStreamRead's second memcpy overwrites the start of its destination;
+  - DoubleBuffer patches byte -15 of a buffer, which is the previous source's last block.
+- **The refill trigger is the voice position, not an IRQ.** A crossing is the voice's current block, (NAX - 1) & ~7,
+  passing the block of an enabled IRQ address since the last poll (with the ring's wrap). One poll with any crossing
+  runs the IRQ callback (0x978) once, as libsd's handler does for all the cores whose IRQ came. The stream thread's
+  semaphore is the IOP kernel's (max 1): a signal while the thread runs leaves a count, so a second iteration follows
+  (a Start and a callback before the thread runs make two iterations, as on the IOP).
+- **RPCs return at once.** A command that signals the thread (Start) leaves the iteration to the next poll.
+- **The disc**: `audio/music_disc.h`. `MusicStreamCache` is filled by a loader thread from the runtime's ISO reader
+  by LBA (`PS2CdImage::readSectors`). A stream up to 16 MB (a race track) is loaded whole; a longer one (FRONTEND.XA2,
+  48 MB) 4 MB ahead of the reads, plus its first sectors, where it loops back to. A read that misses the cache reads
+  the disc there and then; it is counted, and the data are the same.
+- **The IRX's log**: the module's `IRXTrace(fmt, ...)` lines (a no-op on the IOP, the module imports no printf) are
+  made by the host with the same formats and arguments. They are compared with the IRX's own (below).
+
+Routine table (MUSICIRX.IRX module offsets; libsd's are LIBSD.IRX's, as in batch 3):
+
+| offset | routine | offset | routine |
+|---|---|---|---|
+| 0x20 | CDStreamStart | 0xf60 | MusicirxOpenCD |
+| 0x128 | CDStreamUpdate | 0x10f8 | MusicirxClose |
+| 0x554 | CDStreamRead | 0x116c | MusicirxDo (the stream thread) |
+| 0x664 | CDStreamSeek | 0x14d8 | MusicirxDoubleBuffer |
+| 0x820 | IRXTrace | 0x1860 | MusicirxSetVol |
+| 0x838 | MusicirxInit | 0x193c | the RPC dispatcher |
+| 0x978 | MusicirxCallbackHandler (SPU2 IRQ) | 0x1c2c | MusicirxStop |
+| 0xa28 | MusicirxSetupVoices | 0x1d18 | MusicirxPause |
+| 0xa94 | MusicirxStart | 0x1de0 | MusicirxSwitch |
+| 0xc94 | MusicirxStreamFromFile | 0x1fcc | MusicirxSwitchFront |
+| 0xf1c | MusicirxResetStreams | 0x20c4 | MusicirxFileSize |
+| | | 0x216c | MusicirxClearSramBuffers |
+
+**The IRX's log lines as a witness.** With `RC_MUSIC_SHADOW` set (or `RC_AUDIO_TRACE`), the IOP interpreter stops
+at IRXTrace's address, 0x47220 (module offset 0x820 at the boot's load address, the same in both versions). It
+checks that the code there is IRXTrace's (five stores and `jr ra`), and formats the format string from a0 with the
+arguments from a1-a3 and the stack. The line goes to the shadow and into the trace as a text record ("irx ...").
+With neither set the address is ~0 and the check costs one compare per interpreted instruction.
+
+**Shadow mode**, `RC_MUSIC_SHADOW=1` (result in the log) or `=<file>` (the per-command table rewritten every 600 frames).
+It is `audio/music_shadow.*`, joined by `overrides/rc_audio_shadow.cpp`, and runs together with `RC_AUDIO_SHADOW`.
+The emulated path plays. A `MusicHost` runs beside it on the same disc; its SPU2 is the shadow, which only records.
+The host never touches the emulated SPU2 or IOP RAM.
+
+How the host is driven:
+- **Positions.** At each SPU2 render batch (a new `AudioTap::clock` hook) the host is given the emulated voice 23's
+  NAX, read without side effects (a new `SpuReader` hook into `IopSpu2`). It is not polled inside a MUSICIRX RPC, or
+  before the emulated path has made the key-on the host made.
+- **RPCs** run on the host at the emulated reply, on the send bytes copied at the call.
+- **Register reads.** ATTR reads are answered with the emulated value, but with the transfer and IRQ bits from the
+  host's last write. STATX reads are answered as idle and DMA-ready.
+
+What is compared:
+- **per MUSICIRX RPC**: the writes and transfers (strict), and the reply (status words 3-5 counted apart);
+- **the stream thread**: each host iteration's writes and transfers against the IRX's SPU2 events outside the RPCs,
+  in order;
+- **the log**: in two streams. The RPCs' lines (between a call and its reply) are one; the stream thread's and the
+  callback's lines are the other. How the two interleave is timing.
+
+`[musicshadow]` lines: the first 40 differences in full, then a count line every 600 frames.
+
+**Offline check**, `rc_music_replay <trace> --iso <image> [--report n] [--no-align] [--no-pcm]`
+(`tools/rc_audio_replay/rc_music_replay.cpp`). `MusicHost` runs on the disc image, over a `Spu2Mixer` of its own,
+and the trace's own events go to a second mixer.
+
+- **Alignment** (the default). The host's events are stamped at the IRX's counterparts' samples, so the two mixers'
+  voice 23 can be compared **sample for sample (within 1)**.
+- **Holding an iteration.** The host's pending iteration waits behind the next RPC when the trace shows the IRX's
+  next stream event at or after that RPC's call.
+- **Exit status** 0 only when all of these hold:
+  - every RPC's writes, transfers and reply are identical (status words 3-5 accepted);
+  - every iteration is identical, or accepted;
+  - the PCM is within 1, or accepted;
+  - both log streams match, or are accepted.
+
+Build with `cmake --build build-decomp -j 6 --target rc_music_replay rc_music_replay_faults`.
+
+**Re-running the checks.**
+- **Offline, every trace:**
+  `for t in audio-traces/*.rcat audio-traces/b3/*.rcat audio-traces/b4/*.rcat; do ./fork/build-decomp/rc_music_replay.exe $t --iso "RC Revenge Pro (USA).iso" --report 0 | tail -1; done`
+  Run it from the folder that holds `fork`, and use the Europe image for the `eu-*` traces.
+- **Live**, with the virtual pad, a scratch APPDATA and LOCALAPPDATA, and `PS2X_VRR=0 PS2X_VSYNC=off RC_FRESH_CARD=1`:
+  `RC_AUDIO_SHADOW=1 RC_MUSIC_SHADOW=<file> RC_AUDIO_TRACE=<trace>`. Add the scenario's own settings:
+  - races: `RC_SKIP_INTRO=1 RC_BOOT_LEVEL=n RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`;
+  - Dolby: `RC_SOUND_MODE=2`.
+
+  Then read the last `[musicshadow] frame` line and the `<file>` table.
+
+**Accepted differences** (each counted in the report lines; none of them changes a byte the game reads):
+- *Status words 3-5 of a reply* (the state struct's status and ring states): they depend on whether the IRX's thread
+  had run its iteration when the RPC came. The game reads word 0 only.
+- *An iteration overtaken by an RPC.* An RPC that stops, holds or switches the stream (Stop, Pause, Close, Term,
+  Switch, SwitchFront, SwitchChannel) can come between the IRQ and the IRX's iteration, so the IRX runs that
+  iteration after the RPC (or not at all) where the host ran it before. This is accepted when the RPC came within
+  512 samples after the host's iteration, and the resync that follows is accepted too. Offline, aligned, the hold
+  above meets most of these.
+- *An RPC inside the IRX's iteration* (new in this batch). The RPC thread has the higher priority, so a
+  SwitchChannel can come between the IRX's right-ring refill and its left-ring refill. For one half, the IRX's left
+  ring then has the new channel and its right ring the old one. The host's iteration is one piece: both rings get
+  the old channel. Offline, voice 23's samples then differ for that half (1,255-2,321 frames in a walk). They are
+  accepted within 20,000 samples after such an iteration and counted ("frames after overtaken iterations").
+- *Split interrupts.* The emulated SPU2 raises the two cores' IRQs per render batch, so the pair of one ring step
+  sometimes comes as two interrupts. The IRX then logs "CALLBACK!!!" twice and runs an extra iteration that finds
+  nothing to read ("Output from n, input to n", "0 sectors behind, reading in 0"). The host takes the pair as one
+  callback (or the mirror case). These lines are accepted and counted ("split interrupts"). They write nothing, so the
+  stream data are unaffected.
+- *Play position only* (level 18). A split interrupt while the stream is catching up after a load (48 sectors
+  behind) makes the IRX's extra iteration read for real, one ring step before the host. The two then log a different
+  play position for up to six iterations, until an empty iteration of the IRX's lets the host catch up. The reads
+  (input position, sector, count), the stream data and the PCM are identical. Log groups that are equal with the
+  play position masked ("Output from #", "# sectors behind") are accepted and counted.
+
+**Results, live** (`audio-traces\b4\`, outside the repository; each run also traced and the trace replayed offline).
+In the "shadow" columns, "acc." counts accepted items. "Offline" is the new trace through `rc_music_replay`, aligned,
+with PCM.
+
+| scenario | MUSICIRX RPCs: identical / status only | iterations same / all (acc.) | log: RPC groups same; stream groups (acc. split / overtaken / position) | sdrdrv RPCs identical | shadow | offline |
+|---|---|---|---|---|---|---|
+| boot with the intro, front end, two attract demos and back (`m-boot`, 219 s) | 27 / 12 | 5,245 / 5,247 (2 overtaken by a Stop) | 32/32; 5,247 (0 / 2 / 0) | 30,280 / 30,280 | PASS | PASS (39 RPCs identical, 5,311/5,311, PCM within 1) |
+| front-end walk: Race, Single Race, car, worlds and tracks, back, attract demo (`m-walk`, 12 SwitchChannel) | 18 / 11 | 8,350 / 8,355 (3 overtaken, 2 resyncs) | 14/14; 8,355 (0 / 1 / 0) | 27,746 / 27,746 | PASS | PASS (8,570/8,574, 2,321 PCM frames after an RPC inside an iteration) |
+| Dolby front-end walk (`m-dolby-walk`, `RC_SOUND_MODE=2`, 12 SwitchChannel) | 22 / 7 | 8,559 / 8,562 (2 overtaken, 1 resync) | 14/14; 8,562 (77 / 1 / 0) | 30,537 / 30,537 | PASS | PASS (8,570/8,572, 1,255 PCM frames as above) |
+| level 1 full race, autopilot: last-lap Switch 0x90 with ratio 0x213, results Switch without, one track loop (`m-l1`, 308 s) | 17 / 0 | 3,563 / 3,563 | 3,575 groups the same (one stream then) | 58,725 / 58,725 | PASS | PASS (3,473 groups, PCM within 1) |
+| level 18 full race (`m-l18`, 337 s; first run) | 13 / 0 | 3,925 / 3,925 | 10/10; 3,925 (113 / 0 / -), 6 differ in the play position | 64,236 / 64,236 | FAIL (log) | PASS (113 split, 3 position) |
+| level 18 again, with "play position only" (`m-l18b`) | 12 / 1 | 3,970 / 3,970 | 10/10; 3,970 (0 / 0 / 0) | 65,319 / 65,319 | PASS | PASS (13 RPCs, 12 identical; 3,975/3,975; PCM within 1) |
+| level 1, pause at 40 s for 10 s, resume (`m-pause`; 3 Pause calls) | 41 / 2 | 1,032 / 1,032 | 41/41; 1,032 (18 / 0 / 0) | 17,244 / 17,244 | PASS | PASS |
+| Dolby level 1 full race (`m-dolby-l1`, 231 NAX reads in the trace confirm Dolby) | 17 / 0 | 3,563 / 3,563 | 12/12; 3,563 (0 / 0 / 0) | 62,743 / 62,743 | PASS | PASS (3,613/3,613, PCM within 1) |
+| Europe, level 1 full race (`eu-m-l1`) | 17 / 0 | 3,574 / 3,574 | 11/11; 3,574 (0 / 0 / 0) | 50,767 / 50,767 | PASS | PASS (3,611/3,611, PCM within 1) |
+| front end, interactive (`m-front`, 420 s: menus, 9 channel switches, a time trial, pauses) | shadow logic of the time | | | | (FAIL before the fixes) | PASS (137 RPCs, 131 identical, 6 status; 14,775/14,775; PCM within 1; 150 split) |
+| short level 1 race (`m-try`) | | | | | | PASS (10/10, 722/722, PCM within 1) |
+
+Offline, the twenty batch 1-3 traces (no IRX log lines in them) all PASS (31 traces in all, the eleven new ones
+included). Every RPC is identical but for status words: 17 of 99 in usa-frontend, 12 of 99 in s-frontend, 3 of 43
+in usa-pause, 1 of 35 in s-dolby-frontend. Every iteration is identical but one overtaken by an RPC in
+s-dolby-frontend. Voice 23 is within 1 (aligned) everywhere.
+
+Command coverage across the runs:
+- **Met:** Init, OpenCD, StreamMode, Start, SetVol, Stop, FileSize, LastSector, Switch with a ratio (the last lap of every full race) and without (the results), Pause 2 at
+  every race start, SwitchChannel (front-end world and track menus), Pause 0 and 1 (m-pause), and a track loop
+  (m-l1, m-front).
+- **Never met:** SwitchFront 0x7ff0, and Close/Term/Open, which the game never sends. The boat alternate-track
+  Switch 0x90 also stayed unmet: a front-end race with a boat sent none.
+
+These are carried from the code but unchecked.
+
+**Planted faults** (`rc_music_replay_faults --fault <name>`, the host built with `RC_AUDIO_FAULTS`):
+
+| fault | fails on | passes on (why) |
+|---|---|---|
+| `wrong-ratio`: a switch with a ratio divides by ratio + 1 | m-l1, m-l18, m-dolby-l1 (the last-lap 0x90: stream data, and the log's "Cur File Pos Resume from") | traces with no ratio switch (m-pause, m-walk, m-boot, m-front) |
+| `sector-off-by-one`: a seek reads from the next sector | m-l1, m-l18, m-pause, m-dolby-l1, m-front, s-l1, s-pause, m-try ("Seek request to 167773" against 167772, stream data) | front-end-only traces (m-walk, m-boot, s-frontend: no seek) |
+| `half-swap`: the right ring's refills go to the other half | every trace (from iteration 2) | none |
+| `ignore-pause`: pause mutes but keeps reading the disc | m-pause, m-front, s-pause | traces with no Pause(0) (a race's only Pause is Pause(2) at the start, resume from the file's start) |
+
+Live faults: a test build (`cmake -DRC_AUDIO_SHADOW_FAULTS=ON build-decomp`, then
+`RC_AUDIO_SHADOW_FAULT=<name>`; level 1 autopilot races; set back to OFF and rebuilt after), each FAIL:
+- `half-swap`, 50 s: 550 of 551 iterations differ, from iteration 2 (`host [1aa=1400] | IRX [1aa=1000]`).
+- `sector-off-by-one`, 50 s: 373 of 494 differ, from the race's seek at iteration 122, and 370 log groups differ.
+- `ignore-pause`, the pause plan: 303 of 794 differ, from the pause on, and 288 log groups differ.
+- `wrong-ratio`, 125 s, past the last lap: the stream data differ in two iterations at the switch only, and 217
+  log groups differ after it. The log is what keeps catching this one; why the stream data meet again was not looked
+  into.
+
+**Cost with the switches off.** Nothing is created: `rcInstallAudioShadow` is two `getenv`s at start-up. The new
+hooks are:
+- `AudioTap::clock`: one null-pointer test per render batch;
+- the reader in `IopSpu2`: registered only;
+- the IRXTrace stop: one compare per interpreted IOP instruction, against ~0.
+
+A level 1 race with the switches unset logs no `[musicshadow]` line.
+
+**Hangs.** None: no Application Hang event (Id 1002) in any run. Every run ended with the plan's `quit` and exited within the wait.
+
+**Open questions for the user** (also in `AUDIO_DESIGN.md` 3.4 and section 7):
+1. *Seek and start timing (decision 10).* The emulated CD the IRX runs on is instant (sceCdRead completes in the
+   call, sceCdStatus never reports a seek), so the host's instant reads match today exactly. A real PS2's seek delay
+   (the module's "still seeking!!" path, the SetVol hold) is not modelled, and no trace exercises it.
+   **Suggestion:** keep it instant (today's behaviour) unless the batch 6 A/B hears a difference.
+2. *RPC inside an iteration.* On the IOP a channel switch can reach the left ring a half before the right one (above).
+   The host is consistent: both rings switch at the next half. **Suggestion:** keep the host's order (it cannot
+   split, and the IRX's split is an accident of thread priority). The difference is one half-ring (about 50 ms) of
+   one channel, at a menu change.
+3. *Split interrupts and the extra read* are artefacts of the emulated SPU2's batch IRQs. Live, batch 5's mixer
+   decides where refills happen, so neither will occur there. Nothing to decide, but batch 6's comparison against the
+   emulated path will meet them again; this list explains them.
+4. *Unmet commands*: SwitchFront 0x7ff0 and the boat alternate-track 0x90 were never sent in any run. A test aid that
+   triggers them (or a scripted boat race on a level with an alternate track) would close that gap before batch 5
+   goes live. Close/Term/Open are never sent by the game.
+5. *State-machine edges not exercised*: a Switch while paused, a Pause during a seek's header skip, and a loop point
+   reached inside a Switch's pending chunk. The code follows the IRX, but no trace covers these.
+
+Not done: the host is not in the sound path (batch 5). There is no live check of SwitchFront or the boat alternate.
+No frame-time comparison was made with the shadow on.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

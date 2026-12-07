@@ -3,7 +3,7 @@
 // MusicHost (AUDIO_DESIGN.md 3.4, native sound batch 4): the game's music driver on the host. It answers the RPCs the
 // EE's MusicRPC sends to SID 0x12345 as the disc's MUSICIRX.IRX does, and does what the IRX's stream thread does: the
 // same SPU2 register writes in the same order with the same values, the same ring transfers, the same reply bytes.
-// Written from the module's R3000 code (the notes in the .cpp name the routines; the disassembly is in NOTES.md
+// Written from the module's R3000 code (the notes in the .cpp name the routines; a table of them is in NOTES.md
 // "Native sound batch 4") and checked against the emulated path: offline against RC_AUDIO_TRACE files
 // (tools/rc_audio_replay/rc_music_replay.cpp) and live in the shadow mode (music_shadow.h, RC_MUSIC_SHADOW).
 //

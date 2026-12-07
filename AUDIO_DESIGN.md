@@ -1,8 +1,8 @@
 # Audio design for 0.4: a native sound driver, mixer and output
 
-Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`) and
-batch 3 (`SdrdrvHost`, the shadow mode) are built; NOTES.md "Native sound batch 1", "batch 2" and "batch 3". Findings
-from them are marked "Batch 1", "Batch 2" and "Batch 3" below.
+Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`),
+batch 3 (`SdrdrvHost`, the shadow mode) and batch 4 (`MusicHost`, its shadow) are built; NOTES.md "Native sound
+batch 1" to "batch 4". Findings from them are marked "Batch 1" to "Batch 4" below.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -314,6 +314,26 @@ kept without having to rediscover them. The reference `IopSpu2` stays untouched 
 - Commands return at once; the module's own seek time on a disc is not imitated unless the comparison shows a
   difference that matters (decision 10).
 
+**Batch 4 (built, NOTES "Native sound batch 4").** `MusicHost` is written from the module's code and keeps its
+.data/.bss as the IRX's bytes. A poll of voice 23's NAX replaces the IRQ: a pass over an enabled IRQ address runs the
+callback once, and the stream thread's semaphore counts as the IOP kernel's. It is identical to the emulated path in
+every scenario run, live (`RC_MUSIC_SHADOW`) and offline sample for sample, with the IRX's own IRXTrace lines as the
+second witness. Accepted, counted differences:
+- status words 3-5 of replies;
+- iterations an RPC overtook;
+- split interrupts of the emulated SPU2;
+- log lines differing only in the play position.
+
+Open for the user:
+- **Seek timing.** The emulated CD is instant, so the host's instant reads match today; a real drive's seek delay
+  is not modelled (decision 10 stands: keep it instant).
+- **An RPC inside the IRX's iteration.** A channel switch can reach the IRX's left ring one half before its right
+  ring, because the RPC thread preempts the stream thread. The host's iteration is one piece, so it switches both
+  rings at the next half: about 50 ms of one channel differs at a menu change. Recommendation: keep the host's order.
+- **Unchecked.** SwitchFront 0x7ff0 and the boat alternate-track Switch were never sent in a run, so they are carried
+  from the code but unchecked. Also unchecked: a Switch while paused, a Pause during a seek's header skip, and a loop
+  reached inside a Switch's pending chunk.
+
 ### 3.5 Threading and the output
 
 - **Clock.** The mixer renders on the audio device's clock: SDL3's audio thread calls back for frames, the
@@ -451,7 +471,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | 1 | Reference capture: `RC_AUDIO_TRACE` (sound RPCs with frame, args, reply; SPU2 writes and transfers with time) on the emulated path, `tools/audio_trace.py` summary; the sceSdInit/SetEffectAttr/ClearEffectWorkArea write tables; baseline EE time in IOP/SPU2 per frame | Opus | S | traces of a boot, a front-end walk, races on levels 1, 4, 18; summary matches this study |
 | 2 (done, NOTES "Native sound batch 2") | `Spu2Mixer` in `rc_audio`: IopSpu2's model copied, register/transfer queue, block render, idle-voice skip, voice taps; `rc_audio_replay`. First a **Dolby Surround trace** (user, 2026-12-07; batch 1 ran none): Sound Mode set to Dolby, a race and the front end, so the rear voices (SetDolbyVolume's out-of-phase pair, flag 0x40), NAX reads and anything else Dolby mode touches are in the reference before the mixer and the later 5.1/7.1 buses are built | Opus | M | the batch 1 traces and the Dolby trace render bit-identical to IopSpu2; render time per frame |
 | 3 (done, NOTES "Native sound batch 3") | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Fable (user) | M | shadow and offline: identical register writes, transfers and replies for every RPC of the batch 1 and 2 scenarios |
-| 4 | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
+| 4 (done, NOTES "Native sound batch 4") | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
 | 5 | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
 | 6 | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Opus | M | the table in 4.1 passes; the user's A/B |
 | 7 | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Opus | S | table emu Normal/Low vs native 10/5 ms in NOTES |
@@ -468,6 +488,13 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   on those levels; decision 4.
 - **MUSICIRX is the unknown.** Its state machine (switch at the same place with a ratio, loops, the front end's 8
   pairs, pause positions) is only known from stabs and printf strings so far. Batch 4 is the largest and gets Fable.
+  **Batch 4:** read from the code and matched in every scenario run. Left open:
+  - SwitchFront and the boat alternate Switch are never met, so they are unchecked;
+  - seek timing (decision 10);
+  - a channel switch landing inside the IRX's iteration (3.4).
+
+  The emulated SPU2's split IRQ pairs make the IRX run extra iterations, sometimes with a real read one ring step
+  early. Batch 6's comparison against the emulated path will meet these again (NOTES lists them).
 - **NAX misreads (Batch 2).** The game asks for a partner's NAX with the wrong core or an index past 23 about 1 time in
   10 in Dolby mode; the host sdrdrv must answer from the whole register file as libsd + IopSpu2 do, or Dolby pairs
   start elsewhere than today.
