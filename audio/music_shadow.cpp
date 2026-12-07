@@ -58,6 +58,7 @@ namespace rc::audio
         m_stream.setExcuse([this](uint64_t sample) { return excused(sample); });
         m_lines.setExcuse([this](uint64_t sample) { return excused(sample); });
         m_lines.setSkipExcuse(splitInterruptLines);
+        m_lines.setLooseEqual(samePlayPositionAside);
     }
 
     bool MusicShadow::excused(uint64_t sample) const
@@ -306,7 +307,7 @@ namespace rc::audio
         const auto &s = m_stream.stats();
         // pass() of the matchers also wants nothing left over, which a running game always has: not asked here.
         const auto passing = [](const auto &x) {
-            return x.differ == x.excused + x.excusedResynced + x.split && x.unmatched == x.excused &&
+            return x.differ == x.excused + x.excusedResynced + x.split + x.loose && x.unmatched == x.excused &&
                    x.referenceSkipped == x.excusedSkipped;
         };
         return m_total.calls != 0u && m_total.writes == 0u && m_total.replies == 0u && passing(s) &&
@@ -325,7 +326,8 @@ namespace rc::audio
                       "status words differing (accepted when nothing else does); stream thread %llu iterations, %llu the same, %llu differ (%llu found "
                       "further on, %llu not found; accepted: %llu overtaken by an RPC, %llu resyncs after them), %llu of the IRX's skipped "
                       "(%llu accepted), %llu pending; log %s (%llu start-up lines not compared): RPCs %llu groups, %llu the same, %llu "
-                      "differ; stream thread %llu groups, %llu the same, %llu differ (accepted: %llu split interrupts, %llu overtaken), "
+                      "differ; stream thread %llu groups, %llu the same, %llu differ (accepted: %llu split interrupts, %llu overtaken, %llu "
+                      "play position only), "
                       "%llu skipped (%llu accepted); host: %llu sectors, %llu disc failures, %llu unsupported, %llu timeouts: %s",
                       m_frame, static_cast<unsigned long long>(m_total.calls), static_cast<unsigned long long>(m_total.same),
                       static_cast<unsigned long long>(m_total.writes), static_cast<unsigned long long>(m_total.replies),
@@ -340,7 +342,7 @@ namespace rc::audio
                       static_cast<unsigned long long>(r.same), static_cast<unsigned long long>(r.differ),
                       static_cast<unsigned long long>(l.groups), static_cast<unsigned long long>(l.same),
                       static_cast<unsigned long long>(l.differ), static_cast<unsigned long long>(l.split),
-                      static_cast<unsigned long long>(l.excused + l.excusedResynced),
+                      static_cast<unsigned long long>(l.excused + l.excusedResynced), static_cast<unsigned long long>(l.loose),
                       static_cast<unsigned long long>(l.referenceSkipped), static_cast<unsigned long long>(l.excusedSkipped),
                       static_cast<unsigned long long>(m_host.sectorsRead()), static_cast<unsigned long long>(m_host.discFailures()),
                       static_cast<unsigned long long>(m_host.unsupported()), static_cast<unsigned long long>(m_host.timeouts()),

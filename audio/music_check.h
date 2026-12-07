@@ -69,6 +69,33 @@ namespace rc::audio
         return !lines.empty();
     }
 
+    // The IRX's stream-thread lines with the play position it read masked: "Output from N, input to M" and "N sectors
+    // behind, reading in K now from S" keep M, K and S. A split interrupt while the stream is catching up (after a
+    // load) makes the IRX's second iteration read for real, one ring step before the host does, until an empty
+    // iteration of the IRX's lets the host catch up: the reads are the same (input position, sector, count), the play
+    // position the thread saw at the time is not.
+    inline std::string maskPlayPosition(const std::string &line)
+    {
+        int from = 0, to = 0, behind = 0, count = 0;
+        unsigned sector = 0u;
+        char out[96];
+        if (std::sscanf(line.c_str(), "Output from %d, input to %d", &from, &to) == 2)
+        {
+            std::snprintf(out, sizeof(out), "Output from #, input to %d", to);
+            return out;
+        }
+        if (std::sscanf(line.c_str(), "%d sectors behind, reading in %d now from %u", &behind, &count, &sector) == 3)
+        {
+            std::snprintf(out, sizeof(out), "# sectors behind, reading in %d now from %u", count, sector);
+            return out;
+        }
+        return line;
+    }
+    inline bool samePlayPositionAside(const std::string &a, const std::string &b)
+    {
+        return a == b || maskPlayPosition(a) == maskPlayPosition(b);
+    }
+
     // The IRX's lines and the host's are compared without their newlines and trailing spaces.
     inline std::string normalizeLine(std::string line)
     {
@@ -93,6 +120,7 @@ namespace rc::audio
             uint64_t excusedResynced = 0u; // the resync right after one of those
             uint64_t excusedSkipped = 0u;  // reference items skipped by those resyncs and by skipExcuse's
             uint64_t split = 0u;           // resyncs whose skipped items skipExcuse accepted
+            uint64_t loose = 0u;           // groups equal only by looseEqual (in place)
             uint64_t items = 0u, referenceSkipped = 0u, referenceLeft = 0u;
             int64_t latencyMin = 0, latencyMax = 0;
             double latencySum = 0.0;
@@ -125,7 +153,7 @@ namespace rc::audio
         [[nodiscard]] const Stats &stats() const noexcept { return m_stats; }
         [[nodiscard]] bool pass() const noexcept
         {
-            return m_stats.differ == m_stats.excused + m_stats.excusedResynced + m_stats.split &&
+            return m_stats.differ == m_stats.excused + m_stats.excusedResynced + m_stats.split + m_stats.loose &&
                    m_stats.unmatched == m_stats.excused && m_stats.referenceSkipped == m_stats.excusedSkipped &&
                    m_stats.referenceLeft == 0u;
         }
@@ -133,6 +161,8 @@ namespace rc::audio
         // says so: the owner knows when the IRX can have been kept from doing it (an RPC that stopped it first).
         void setExcuse(std::function<bool(uint64_t sample)> excuse) { m_excuse = std::move(excuse); }
         void setSkipExcuse(std::function<bool(const std::vector<T> &skipped)> excuse) { m_skipExcuse = std::move(excuse); }
+        // A group that differs from the reference in place but is equal by this (an accepted kind of difference).
+        void setLooseEqual(std::function<bool(const T &, const T &)> equal) { m_looseEqual = std::move(equal); }
         [[nodiscard]] size_t pendingHost() const noexcept { return m_host.size(); }
         [[nodiscard]] size_t pendingReference() const noexcept { return m_reference.size(); }
 
@@ -242,6 +272,21 @@ namespace rc::audio
                         }
                     }
                 }
+                if (m_looseEqual && group.items.size() <= m_reference.size())
+                {
+                    bool loose = true;
+                    for (size_t i = 0u; i < group.items.size() && loose; ++i)
+                        loose = m_looseEqual(group.items[i], m_reference[i].item);
+                    if (loose)
+                    {
+                        ++m_stats.differ;
+                        ++m_stats.loose;
+                        m_lastExcused = 0u;
+                        matched(group, 0u);
+                        m_host.pop_front();
+                        continue;
+                    }
+                }
                 if (m_skipExcuse && m_skipExcuse(group.items))
                 {
                     ++m_stats.differ;
@@ -312,6 +357,7 @@ namespace rc::audio
         std::function<void(const std::string &)> m_report;
         std::function<bool(uint64_t)> m_excuse;
         std::function<bool(const std::vector<T> &)> m_skipExcuse;
+        std::function<bool(const T &, const T &)> m_looseEqual;
         size_t m_lastExcused = 0u; // the size of the group just accepted by m_excuse (0: none)
         int m_reportMax;
         int m_reported = 0;

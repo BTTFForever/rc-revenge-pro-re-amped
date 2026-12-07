@@ -537,6 +537,7 @@ int main(int argc, char **argv)
     GroupMatcher<std::string> rpcLines("rpc log", report, reportMax);
     lines.setExcuse(overtaken);
     lines.setSkipExcuse(rc::audio::splitInterruptLines);
+    lines.setLooseEqual(rc::audio::samePlayPositionAside);
     std::vector<std::string> hostLines;
     host.setLog([&](const std::string &line) { hostLines.push_back(rc::audio::normalizeLine(line)); });
 
@@ -895,13 +896,13 @@ int main(int argc, char **argv)
         }
         if (irxLines)
             std::printf("log lines of the stream thread: %llu groups, %llu the same, %llu differ (%llu found further on, %llu not found; accepted: %llu "
-                        "overtaken, %llu resyncs after them, %llu split interrupts); %llu lines matched, %llu of the IRX's skipped (%llu "
+                        "overtaken, %llu resyncs after them, %llu split interrupts, %llu play position only); %llu lines matched, %llu of the IRX's skipped (%llu "
                         "of them accepted), %llu left; %llu start-up lines (before the first RPC) not compared\n",
                         static_cast<unsigned long long>(l.groups), static_cast<unsigned long long>(l.same),
                         static_cast<unsigned long long>(l.differ), static_cast<unsigned long long>(l.resynced),
                         static_cast<unsigned long long>(l.unmatched), static_cast<unsigned long long>(l.excused),
                         static_cast<unsigned long long>(l.excusedResynced), static_cast<unsigned long long>(l.split),
-                        static_cast<unsigned long long>(l.items), static_cast<unsigned long long>(l.referenceSkipped),
+                        static_cast<unsigned long long>(l.loose), static_cast<unsigned long long>(l.items), static_cast<unsigned long long>(l.referenceSkipped),
                         static_cast<unsigned long long>(l.excusedSkipped), static_cast<unsigned long long>(l.referenceLeft),
                         static_cast<unsigned long long>(startupLines));
         else
@@ -928,13 +929,14 @@ int main(int argc, char **argv)
     const bool pass = rpcPass && streamPass && pcmPass && linesPass && host.unsupported() == 0u && host.discFailures() == 0u;
     std::printf("%s: %llu MUSICIRX RPCs, %llu identical, %llu%s with only status words differing (accepted); stream thread %llu/%llu "
                 "iterations identical (%llu overtaken by an RPC, accepted); PCM %s; log %s (%llu split interrupts, %llu overtaken, "
-                "accepted): %s\n",
+                "%llu play position only, accepted): %s\n",
                 tracePath.c_str(), static_cast<unsigned long long>(total.calls), static_cast<unsigned long long>(total.same),
                 static_cast<unsigned long long>(rpcPass ? statusOnly : total.status), rpcPass ? "" : " at most",
                 static_cast<unsigned long long>(s.same), static_cast<unsigned long long>(s.groups),
                 static_cast<unsigned long long>(s.excused + s.excusedResynced),
                 !pcm ? "not compared" : !align ? "not aligned" : pcmPass ? "within 1" : "DIFFERS",
                 irxLines ? (linesPass ? "same" : "DIFFERS") : "absent", static_cast<unsigned long long>(lines.stats().split),
-                static_cast<unsigned long long>(lines.stats().excused + lines.stats().excusedResynced), pass ? "PASS" : "FAIL");
+                static_cast<unsigned long long>(lines.stats().excused + lines.stats().excusedResynced),
+                static_cast<unsigned long long>(lines.stats().loose), pass ? "PASS" : "FAIL");
     return pass ? 0 : 1;
 }
