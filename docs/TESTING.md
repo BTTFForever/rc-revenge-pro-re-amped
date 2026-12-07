@@ -1,0 +1,42 @@
+# Environment variables and test aids
+
+[Back to the README](../README.md)
+
+For one run, an environment variable overrides the settings file, and several switches exist for testing and comparing. `PERF_INVESTIGATION.md` records each performance change, how it was checked and what it gained.
+
+Overrides: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`, `RC_HUD_FILTER=original|sharp|nearest`, `RC_TEXTURE_FILTER=original|nearest|aniso2|aniso4|aniso8|aniso16`,
+`PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
+`PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
+`PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).
+`PS2X_PRESENT_LOG=<file>` writes the window's presentation once a second (presents and game fields per second, mean
+and longest gap, swap interval, VRR, monitor rate). With V-Sync off (and no variable refresh) the window presents once per game field,
+half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
+in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
+`<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)
+(0x0008 start, 0x4000 cross, 0x1000 triangle, 0x0010/0x0040/0x0080/0x0020 up/down/left/right); with
+`PS2X_SDL_VIRTUAL_PADS=<n>` the game also gets n virtual SDL gamepads, pressed by lines `pad<n> <SDL button or
++/-axis> <hold ms> <gap ms>` (`pad1 a 100 300`, `pad2 +righttrigger 2000 100`, `pad1 +righttrigger:40 500 100` for a
+trigger pulled or a stick pushed 40% of the way; `pad3 unplug` and `pad3 plug`
+disconnect and reconnect one; `key <name> <hold ms> <gap ms>`, a settings-file key name, holds a key inside the game
+only, nothing reaches the desktop), through the whole gamepad path (`PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|xbox` gives them a DualShock 4's
+or an Xbox 360 controller's ids, so SDL labels their buttons that way; `steam` a 2026 Steam Controller's, and logs the feature
+reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logged, `[gamepad] virtual pad 0 LED ...`; `RC_PROMPTS_LOG=1` logs what each button prompt shows); a line `quit` ends the game as the window's close
+button does; a line `shot <name>` saves the window's picture as
+`<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `PS2X_WATCH_RECT=<x0>,<y0>,<x1>,<y1>` (fractions of the
+window) with `PS2X_WATCH_LOG=<file>` logs that rectangle's mean colour at every present, to count a brief flash without
+watching (NOTES "Speedometer bar flashed to full"; `tools/watch_flashes.py`). `RC_MENU_DUMP=2` dumps the menus' texts in all
+four languages.
+`PS2X_RUMBLE_LOG=1` logs the game's motor values and what the virtual gamepads receive (with the time). Switches for comparing or bypassing the other enhancements
+(all on by default): `RC_FE_INTERP=0` (menus at the video rate), `RC_FRAME_TICK=0` (races above the video rate step
+their per-frame logic every picture, as before; `RC_TICK_LOG=1` logs passes, logic ticks and the rates of what they
+step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and their state per tick), `RC_WATER_SHADER=0` (water on the CPU), `PS2X_GS_DIRECT_PRESENT=0` (frames copied through RAM; much slower at high internal resolutions),
+`PS2X_GS_HW_TRACK_MULTITEX=0` and `..._DIRECT=0` (fewer draws), `PS2X_GS_HW_MULTIPASS=0`. `RC_BOOT_LEVEL=<n>` starts
+the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
+over a lap.
+
+## Running from the source tree
+
+Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the internal resolution at a
+multiple of the PS2's instead of the window's size (a test aid);
+`RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; `RC_SKIP_INTRO=1` skips the intro movies;
+`RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
