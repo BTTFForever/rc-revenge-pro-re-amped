@@ -1,6 +1,7 @@
 #include "Common.h"
 #include "RPC.h"
 #include "../../ps2_iop_transport.h"
+#include "ps2x/iop/audio_trace.h"
 
 namespace ps2_syscalls
 {
@@ -543,7 +544,29 @@ namespace ps2_syscalls
             request.endFunction = endFunction;
             request.endParameter = endParameter;
 
+            // RC_AUDIO_TRACE: the sound RPCs with their send and reply buffers (the reply may overwrite the send
+            // buffer, so it is read first).
+            ps2x::iop::AudioTrace *const audioTrace =
+                ps2x::iop::AudioTrace::soundSid(sid) ? ps2x::iop::g_audioTrace : nullptr;
+            uint32_t audioSeq = 0u;
+            uint64_t audioStarted = 0u;
+            if (audioTrace)
+            {
+                const uint8_t *send = sendSize ? getConstMemPtr(rdram, sendBuf) : nullptr;
+                audioSeq = audioTrace->rpcCall(runtime->eeScheduler().currentCycle(), sid, rpcNum, mode, sendBuf,
+                                               sendSize, receiveBuffer, receiveSize, send, send ? sendSize : 0u);
+                audioStarted = ps2x::iop::AudioTrace::nowNs();
+            }
+
             iopResult = PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
+
+            if (audioTrace)
+            {
+                const uint64_t took = ps2x::iop::AudioTrace::nowNs() - audioStarted;
+                const uint8_t *recv = receiveSize ? getConstMemPtr(rdram, receiveBuffer) : nullptr;
+                audioTrace->rpcReply(audioSeq, runtime->eeScheduler().currentCycle(), sid, rpcNum, iopResult.handled,
+                                     receiveSize, took, recv, recv ? receiveSize : 0u);
+            }
 
             if (iopResult.signalNowaitCompletion &&
                 (mode & kSifRpcModeNowait) != 0u)

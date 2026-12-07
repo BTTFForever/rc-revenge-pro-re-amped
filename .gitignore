@@ -28,6 +28,9 @@ dump_*.txt
 __pycache__/
 # Frame record dumps (RC_FRAME_RECORD, RENDERER_FRAME_RECORD.md): game data
 *.rcfr
+# Sound traces (RC_AUDIO_TRACE, NOTES.md "Native sound batch 1"): game data
+*.rcat
+*.rcat.pcm
 # Release builds (tools/release/build.sh): contain compiled game code, never commit
 /dist/
 

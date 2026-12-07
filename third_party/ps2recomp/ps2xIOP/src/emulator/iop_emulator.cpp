@@ -18,6 +18,7 @@
 #include "imports/iop_timrman.h"
 #include "imports/iop_vblank.h"
 #include "iop_emulator_const.h"
+#include "ps2x/iop/audio_trace.h"
 
 #include <algorithm>
 #include <cctype>
@@ -921,13 +922,23 @@ namespace ps2x::iop::detail
         m_impl->eeCycleCarry += static_cast<int64_t>(eeCycles);
         if (m_impl->eeCycleCarry < static_cast<int64_t>(kIopBatchCycles * 8u))
             return;
+        AudioTrace *const trace = g_audioTrace;
+        const uint64_t started = trace ? AudioTrace::nowNs() : 0u;
         m_impl->runCycles(static_cast<uint64_t>(m_impl->eeCycleCarry) / 8u);
         m_impl->accountEeCycles();
+        if (trace)
+            trace->addIopNs(AudioTrace::nowNs() - started);
     }
 
     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
     {
-        return m_impl->rpc.handleRpc(request, *m_impl);
+        AudioTrace *const trace = g_audioTrace;
+        if (!trace)
+            return m_impl->rpc.handleRpc(request, *m_impl);
+        const uint64_t started = AudioTrace::nowNs();
+        RpcResult result = m_impl->rpc.handleRpc(request, *m_impl);
+        trace->addIopNs(AudioTrace::nowNs() - started);
+        return result;
     }
 
     bool IopEmulator::hasRpcServer(uint32_t sid) const noexcept

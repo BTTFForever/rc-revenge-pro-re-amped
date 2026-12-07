@@ -1,4 +1,5 @@
 #include "iop_spu2.h"
+#include "ps2x/iop/audio_trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,8 @@ namespace ps2x::iop::detail
 
     void IopSpu2::reset()
     {
+        if (auto *trace = g_audioTrace)
+            trace->spuReset(m_cycle, m_audioBuffer.data(), m_audioFrames);
         m_regs.fill(0u);
         std::fill(m_ram.begin(), m_ram.end(), uint16_t{0});
         for (auto &core : m_voices)
@@ -191,6 +194,14 @@ namespace ps2x::iop::detail
     {
         advanceTo(cycle);
         const uint32_t offset = (physicalAddress - kBase) & 0x7FEu;
+        if (auto *trace = g_audioTrace)
+        {
+            // The data port's halfwords go into one record per run (the music rings are filled this way).
+            if (offset < kSharedBase && (offset % kCoreStride) == kTransferData)
+                trace->spuPio(m_cycle, offset / kCoreStride, m_transferAddress[offset / kCoreStride], value);
+            else
+                trace->spuWrite(m_cycle, offset, value);
+        }
         reg(offset) = value;
         if (offset >= kSharedBase)
         {
@@ -294,6 +305,8 @@ namespace ps2x::iop::detail
 
     void IopSpu2::dmaStarted(uint32_t core) noexcept
     {
+        if (auto *trace = g_audioTrace)
+            trace->spuDmaStart(m_cycle, core, autoDma(core));
         reg(core * kCoreStride + kStatus) |= kStatusDmaReady;
     }
 
@@ -301,6 +314,8 @@ namespace ps2x::iop::detail
     {
         advanceTo(cycle);
         uint32_t address = m_transferAddress[core];
+        if (auto *trace = g_audioTrace)
+            trace->spuDma(m_cycle, core, true, address, source, bytes);
         testIrqAddress(address, static_cast<uint32_t>(bytes / 2u));
         for (size_t i = 0; i + 2u <= bytes; i += 2u)
         {
@@ -314,6 +329,8 @@ namespace ps2x::iop::detail
     {
         advanceTo(cycle);
         uint32_t address = m_transferAddress[core];
+        if (auto *trace = g_audioTrace)
+            trace->spuDma(m_cycle, core, false, address, nullptr, bytes);
         testIrqAddress(address, static_cast<uint32_t>(bytes / 2u));
         for (size_t i = 0; i + 2u <= bytes; i += 2u)
         {
@@ -345,6 +362,9 @@ namespace ps2x::iop::detail
                 raised = true;
             }
         }
+        if (raised)
+            if (auto *trace = g_audioTrace)
+                trace->spuIrq(m_cycle, reg(kIrqInfo));
         if (raised && m_irqSink)
             m_irqSink();
     }
@@ -357,6 +377,8 @@ namespace ps2x::iop::detail
         if (samples == 0u)
             return;
         m_cycle += samples * kCyclesPerSample;
+        AudioTrace *const trace = g_audioTrace;
+        const uint64_t started = trace ? AudioTrace::nowNs() : 0u;
         for (uint64_t sample = 0; sample < samples; ++sample)
         {
             const auto core0 = mixCore(0u, {});
@@ -366,10 +388,17 @@ namespace ps2x::iop::detail
             if (++m_audioFrames == m_audioBuffer.size() / 2u)
                 flushAudio();
         }
+        if (trace)
+        {
+            trace->spuClock(m_cycle);
+            trace->addSpuNs(AudioTrace::nowNs() - started);
+        }
     }
 
     void IopSpu2::flushAudio()
     {
+        if (auto *trace = g_audioTrace)
+            trace->spuPcm(m_audioBuffer.data(), m_audioFrames);
         if (m_audioFrames != 0u && m_audioSink)
             m_audioSink(std::span<const int16_t>(m_audioBuffer.data(), m_audioFrames * 2u));
         m_audioFrames = 0u;

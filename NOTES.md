@@ -471,6 +471,8 @@ Debugging:
 - `RC_DEBUG_DUMP=<file>` writes threads, heap, GS registers and `gameframes` lines; `tools/fps.py <file>` turns them into fps.
 - `PS2X_VU1_VERIFY=1` runs each VU1 program natively and in the interpreter and compares them. It runs at 2-3 fps by design.
 - `PS2X_SCREENSHOT_DIR` and `PS2X_SCREENSHOT_FIELDS` save frames; `PS2X_AUDIO_STATS=1` prints audio rates.
+- `RC_AUDIO_TRACE=<file>` (with `RC_AUDIO_TRACE_PCM=1` for `<file>.pcm`) records the emulated sound path: section
+  "Native sound batch 1" below; read with `tools/audio_trace.py`.
 - `PS2X_PAD_SCRIPT` plays scripted input as comma-separated `start[v]:BTN+BTN[:hold]`, where `v` means fields rather than seconds.
 - `PS2X_DEBUG_PANEL=1` shows the debugger.
 - `RC_RENDERER=vk`: SDL3 window and input, Vulkan presentation, raylib audio only (section "RC_RENDERER=vk" below);
@@ -543,6 +545,10 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
   green and blue, ` jump` when a mean moved by `PS2X_WATCH_JUMP`, default 25, since the present before); a jump also
   saves the window as `watch-<present>.png` in `PS2X_SCREENSHOT_DIR`, at most `PS2X_WATCH_SHOTS` times (default 40; 0
   for none: saving stalls the window for a quarter of a second). Windows, the raylib window only. Off unless both are set.
+- `ps2xIOP/include/ps2x/iop/audio_trace.h`, `src/audio_trace.cpp`, hooks in `iop_spu2.cpp` (writes, data port, DMA,
+  IRQ, reset, PCM, render time), `iop_emulator.cpp` (`runEeCycles`, `handleRpc` time) and `Kernel/Syscalls/RPC.cpp`
+  (the sound RPCs) (2026-12-07): `RC_AUDIO_TRACE`, a test aid; off, each hook is a test of a null pointer. See
+  "Native sound batch 1".
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
@@ -2388,6 +2394,88 @@ on Linux), the validation layer.
 Meaning for 0.4/0.5: the native renderer works on Windows as it is. Before it can be the default it needs the reader
 under 8 ms on the heavy levels (or 120 fps races drawn from the 60 Hz ticks with smooth motion, as the emulated path
 does), the emulated GS off for real, and P3's PC features.
+
+### Native sound batch 1: reference traces (2026-12-07)
+
+The first batch of `AUDIO_DESIGN.md`: a record of what the emulated sound path does, for the mixer's bit-exact replay
+(batch 2), the host sdrdrv's register tables and shadow check (batch 3) and the music host (batch 4).
+
+`RC_AUDIO_TRACE=<file>` writes a binary trace (format in `ps2xIOP/include/ps2x/iop/audio_trace.h`: a 64-byte header,
+then records of type, length, payload). It holds every sound RPC the EE makes (sdrdrv 0x80000701 and MUSICIRX
+0x12345): a call record with game frame, EE cycle, SID, function, mode and the send buffer, and a reply record with
+the receive buffer and the call's host time; every SPU2 register write; the data port's halfwords (runs gathered into
+one record); every SPU2 DMA with its bytes; DMA starts, SPU2 resets and IRQs; a frame record per game frame (from
+`countGameFrame`) with the host time since the last, the time spent in the IOP (`runEeCycles` and `handleRpc`) and in
+IopSpu2's render loop; a text record at each scene change (the `RC_SCENE_LOG` id). Times are in SPU2 output samples
+(48 kHz) from the trace's start, continuing across SPU2 resets: a record at sample n comes after n samples were
+rendered, so a replay renders to n and applies it (IRQs are stamped at the end of the render batch they fell in).
+`RC_AUDIO_TRACE_PCM=1` also writes `<file>.pcm`, IopSpu2's output as rendered (S16LE stereo), whose frame n is trace
+sample n. `PS2X_AUDIO_DUMP` holds the same samples from the audio device's opening on: in the level 1 trace its frame
+0 is trace sample 40 and the next 4,776,671 frames are identical (`tools/audio_trace.py align`). A dump of a run
+ended with `quit` keeps a zero WAV header (the device is not closed); the PCM is still right after byte 44. Every
+600 frames the log gets a line `[audiotrace] frame N: ... ms a frame, IOP ... ms (SPU2 render ...)`. About 180 KB
+of trace and 192 KB of PCM a second.
+
+`tools/audio_trace.py`: `summary` (RPC counts per command and per second, sdrdrv entries, ProcBatch sizes, MUSICIRX
+data words, voices keyed, key-ons/offs per second, pitch and ADSR values, every core register written with its
+values, reverb/noise/pitch-modulation registers, DMA and data-port volumes by 2 KB half, IRQs, IOP and SPU2 time),
+`dump` (records as text, `--from/--to` seconds, `--types`), `tables` (the writes inside sceSdInit, SetCoreAttr,
+SetEffectAttr, ClearEffectWorkArea), `check` (replays the transfers into a 2 MB SPU2 RAM image against the transfer
+address, checks sizes and time order, the PCM's length), `align` (a `PS2X_AUDIO_DUMP` against the PCM).
+
+The tables are in `tools/audio_ref/libsd_tables.txt` (673 lines): identical in the boot, level 1, 4, 18 and split-screen
+traces. sceSdInit's writes include a 16-halfword block put at SPU2 0x5000 by the data port; ClearEffectWorkArea
+zeroes 0x26C0 bytes per core by DMA at 0x1DD940 and 0x1FD940; sceSdInit writes core 1's PMON/NON twice and never core
+0's.
+
+Traces (USA unless said; 8-car autopilot races; in `C:\Users\Charlton\Desktop\RC Revenge Pro\audio-traces\`, outside
+the repository, each with `.pcm` and a `.summary.txt`):
+
+| trace | scenario | trace s | trace MB | PCM MB |
+|---|---|---|---|---|
+| usa-boot.rcat | boot with the intro (`RC_SKIP_INTRO` unset) to the front end and its attract demo | 111.8 | 16.3 | 21.5 |
+| usa-frontend.rcat | front end, main menu, Game Options, Audio options (music and effect volume changed), back | 74.6 | 12.6 | 14.3 |
+| usa-l1.rcat (+ usa-l1.dump.wav) | level 1 race | 99.7 | 18.2 | 19.1 |
+| usa-l4.rcat | level 4 race | 86.5 | 15.4 | 16.6 |
+| usa-l18.rcat | level 18 race | 99.7 | 18.2 | 19.1 |
+| usa-pause.rcat | level 1 race (player not on autopilot), pause at about 45 s for 10 s, resume | 79.6 | 13.1 | 15.3 |
+| usa-split.rcat | level 1 split screen (`RC_BOOT_SPLIT=1`), both players on autopilot | 99.6 | 17.8 | 19.1 |
+| eu-l1.rcat | Europe, level 1 race | 99.5 | 17.5 | 19.1 |
+
+What they show (summary numbers; the table by level is in `AUDIO_DESIGN.md` section 1, marked "Batch 1"):
+- sdrdrv: 190-216 RPCs a second in races, of them GetSwitch ENDX 2 per game logic frame (120/s USA, 100/s Europe),
+  ProcBatch about 56 a second with 8-12 writes each, SetParam 18-37, SetSwitch (KON/KOFF) 4-7, SetAddr 3-5.
+  Each sdrdrv call costs 0.003-0.015 ms of host time.
+- Voices: core 0 voices 0-18 at most in single races; split screen 0-22 and core 1's 0-2. Key-ons 3.0-3.3 a second
+  (4.6 split). Effect pitches 0x418-0x3FFF, 400-760 distinct values; ADSR1 = ADSR2 = 0 for all 48 voices from
+  sceSdInit and never written again; PMON and NON 0.
+- Reverb: room preset written at start-up; EVOL written 4-8 times a second on levels 1, 4 and 18 (up to 0x7800 on
+  4), never in split screen. Emulated without reverb, as before.
+- Music: voice 23 of both cores at PITCH 0xE63; both 4 KB rings (0x1E1000-0x1E2FFF) filled through core 0's data
+  port, 49,200 bytes a second, in 32-halfword runs with an ATTR write between (about 800 ATTR writes a second); 24 IRQs
+  a second in races, 96 in the front end. Commands seen: init, select file, stream mode, play channel, volume (fades
+  as 0xb0 every game logic frame: the pause fades out over 16 frames, pause 0, then resume 1 and 16 frames back to
+  0x3100), stop. The front end changed track for its attract demo and back (stop, select file, play). Not seen: 0x90,
+  0x7ff0, 0x8060 (channel switch), 0xc0/0xd0; the walk reached no menu that switches channel.
+- Transfers: the generic and the level bank by DMA on core 1 (2.4-2.9 MB per race), the intro's two VAGs (211,520
+  bytes each) in the boot; sizes add up in every trace (`check`: 0 problems, every DMA and data-port run starts at the
+  transfer address the trace last set, the PCM covers the last record).
+- Time on the EE thread (frames counted at about 120 a second, the game's 120 Hz render rate): the IOP takes 0.26-0.32
+  ms a frame, 30-35 ms a second (3.1-3.5% of the thread); of that the SPU2 render 21-27 ms a second, the interpreter
+  7-11 ms; the sound RPCs 0.01-0.02 ms a frame. 99th percentile of the IOP a frame 0.5-0.9 ms; the longest frames
+  (25-40 ms, 224 ms in the boot) are loads.
+
+Checked: tracing off costs nothing measurable and the sound is unchanged: the hooks only read a null pointer when off
+(git diff), and 110 s level 1 races with `PS2X_AUDIO_STATS=1` give the same figures before and after the change
+(48,000-48,003 produced/s, 47,991-47,994 requested/s, 0 missing, 0 underruns, 0 dropped) and the same process CPU
+time (157.9 s before; 158.1 and 155.6 s after, of 110.8 s). Europe builds and traces the same way. Tracing on (with
+the PCM) cost about 4% more process CPU time on level 1 (148.1 s over 100.9 s), with the same audio figures and no underruns.
+
+Not seen: Dolby sound mode (GetAddr NAX, LSAX, the rear voices), a second level load in one run (whether the room
+preset is written again), a music channel switch, the last-lap and alternate-track switches. While the user typed in
+another window during the captures, the game window stopped answering Windows several times; Windows closed it twice
+("Application Hang", the boot and level 4 runs, which end early but are complete up to there) and pad presses sent in
+those moments were lost (the first pause and walk attempts were redone). Not looked into.
 
 ## Where to resume (2026-11-12)
 

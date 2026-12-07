@@ -16,6 +16,7 @@
 #include "runtime/ee_scheduler.h"
 #include "runtime/gs/gs_survey.h"
 #include "ps2_capture_hooks.h"
+#include "ps2x/iop/audio_trace.h"
 #include "ps2_stubs.h"
 #include "../render/gfx/tags.h"
 #include "../decomp/oracle/ram_dump.h"
@@ -528,6 +529,24 @@ namespace
             gsSurveyFrame(rdram);
         const uint64_t gameFrame = g_gameFrames.fetch_add(1u, std::memory_order_relaxed) + 1u;
         sceneLogFrame(rdram, runtime, gameFrame);
+        // RC_AUDIO_TRACE: a frame record (with the IOP and SPU2 time since the last) and a label at each scene change,
+        // the scene id as RC_SCENE_LOG's.
+        if (ps2x::iop::AudioTrace *const trace = ps2x::iop::g_audioTrace)
+        {
+            trace->frame(static_cast<uint32_t>(gameFrame), runtime->eeScheduler().currentCycle());
+            static uint32_t lastScene = 0xffffffffu;
+            uint32_t mode;
+            std::memcpy(&mode, rdram + ((sym::mainVarG + 8u) & PS2_RAM_MASK), 4u);
+            const uint32_t scene = (mode & 0xfu) << 12 | static_cast<uint32_t>(rdram[(sym::mainVarG + 0x34au) & PS2_RAM_MASK]) << 4 |
+                                   (rdram[(sym::mainVarG + 0x368u) & PS2_RAM_MASK] ? 2u : 0u);
+            if (scene != lastScene)
+            {
+                lastScene = scene;
+                char label[32];
+                std::snprintf(label, sizeof(label), "scene %04x", scene);
+                trace->text(label);
+            }
+        }
         static const char *dumpPath = std::getenv("RC_RAMDUMP");
         static const uint64_t dumpFrame = std::getenv("RC_RAMDUMP_FRAME") ? std::strtoull(std::getenv("RC_RAMDUMP_FRAME"), nullptr, 10) : 600u;
         const uint64_t levelFrame = g_levelFrames.fetch_add(1u, std::memory_order_relaxed) + 1u;

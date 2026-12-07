@@ -77,6 +77,20 @@ Rates, from the code and a traced 43 s race on level 4 (8 cars, autopilot; tempo
 | new start addresses (plays) | 4 per second |
 | reverb depth (EVOL) writes | 3.8 per second (RevSfxCalcReverb follows the camera) |
 
+**Batch 1 traces (2026-12-07, `RC_AUDIO_TRACE`, NOTES "Native sound batch 1"), 100 s autopilot races, per second:**
+
+| what | level 1 | level 4 | level 18 | split screen (level 1) | Europe level 1 |
+|---|---|---|---|---|---|
+| sdrdrv RPCs | 216 | 200 | 208 | 190 | 192 (ENDX at 50 Hz) |
+| pitch / volume writes (each side) | 189 / 183 | 152 / 154 | 187 / 186 | 208 / 238 | 162 / 164 |
+| key-ons | 3.2 | 3.0 | 3.3 | 4.6 | 3.1 |
+| new start addresses (SetAddr SSA) | 3.2 | 2.9 | 3.3 | 4.6 | 3.0 |
+| reverb depth (EVOL) writes | 7.2 | 3.7 | 5.2 | none (0 at the start) | 8.4 |
+| effect voices keyed | core 0 0-18 | core 0 0-18 | core 0 0-17 | core 0 0-22, **core 1 0-2** | core 0 0-18 |
+
+So the 43 s survey's figures hold. **Changed:** split screen does use core 1's voices; ProcBatch carries 8-12 writes
+on average (at most 44).
+
 Voices: the game's own allocator (`GetFreeVoice`) hands out voices 0-46 lowest first and never 23 and 47 (voice 23
 of each core): those two are the music's. Effect sizes: `effectList` 140 entries, `playList` 48, `voiceList` 48.
 
@@ -121,7 +135,10 @@ MUSICIRX (its stabs name CDStreamRead/Seek/Update, MusicirxSwitch, SwitchFront, 
 SetVol) reads sectors through the IOP's cdvdman into a CD buffer and copies them into two SPU2 rings, one per voice
 23, by the DATA port (PIO, 1 KB pieces). Each ring has two halves with an SPU2 IRQ address at each half; the IRQ
 tells the module which half to refill. Measured: 24,570 bytes/s per channel, both voices at PITCH 0xE63
-(43,160 Hz), refills about 12 times a second per channel. The module also runs a loop point per track and the
+(43,160 Hz), refills about 12 times a second per channel. **Batch 1:** both rings (byte addresses 0x1E1000-0x1E2FFF, a 4 KB ring per
+channel with an IRQ address at each 2 KB half) are written through **core 0's** transfer address and data port, in
+32-halfword runs with an ATTR write (DMA mode bits) between runs, about 800 ATTR writes a second; 49,200 bytes/s in
+all, 24 IRQs a second in races, 96 a second in the front end (FRONTEND.XA2). The module also runs a loop point per track and the
 "switch at the same place" arithmetic.
 
 ### What of the SPU2 the game uses
@@ -135,10 +152,10 @@ From the code and the trace:
 | pitch | yes, every frame for engines (batch) |
 | volume | fixed levels (bit 15 clear), never sweeps; negative right volume for the Dolby rear voice (out of phase) |
 | loop addresses | SSA from the game; LSAX set by the game for Dolby partner voices; loop start otherwise from the block flags |
-| NAX read | yes (0x8060), to start a Dolby partner where its other voice has got to |
+| NAX read | yes (0x8060), to start a Dolby partner where its other voice has got to (not seen in batch 1: every trace was in stereo) |
 | ENDX read | yes, twice a frame, to free voices of ended one-shots |
-| PMON (pitch modulation), NON (noise) | no (written 0 at init) |
-| reverb | the game sets it up: room mode on both cores, all voices sent (VMIXEL/VMIXER), depth per level (levels 2, 4, 5 of each group of 12: EVOL 0x28/0x50/0x46 << 8, varied by RevSfxCalcReverb). **The emulated SPU2 has no reverb unit at all**, so today's sound is dry |
+| PMON (pitch modulation), NON (noise) | no (written 0 at init; **batch 1:** sceSdInit writes core 1's PMON/NON twice and never core 0's, which stay 0 from reset) |
+| reverb | the game sets it up: room mode on both cores, all voices sent (VMIXEL/VMIXER), depth per level (levels 2, 4, 5 of each group of 12: EVOL 0x28/0x50/0x46 << 8, varied by RevSfxCalcReverb). **Batch 1 differs:** EVOL is written non-zero on levels 1, 4 and 18 (`RC_BOOT_LEVEL` numbering; up to 0x5000, 0x7800, 0x5000) several times a second, and stays 0 in split screen; the room preset (SetEffectAttr, ClearEffectWorkArea) is written once at start-up, in every trace (`tools/audio_ref/libsd_tables.txt`). **The emulated SPU2 has no reverb unit at all**, so today's sound is dry |
 | core 0 into core 1, MVOL | yes (AVOL 0x7FFF, MVOL 0x3FFF) |
 | IRQ | only MUSICIRX's ring halves |
 | AutoDMA input | no |
@@ -169,7 +186,7 @@ From NOTES "Low-latency audio" (2026-12-07) and the survey run (Normal):
 | stage | delay |
 |---|---|
 | the game's own key-on delay (`wDelay` 1: KON at the next SfxDoSfx) | 0-17 ms (the game's behaviour, kept) |
-| the RPC and the IOP serving it | small, in EE time; not measured |
+| the RPC and the IOP serving it | small: batch 1 measured 0.003-0.015 ms of host time per sdrdrv call |
 | SPU2 output handed over in 512-frame chunks | 0-10.7 ms |
 | ps2_audio ring | Normal: primed 4096 samples (42.7 ms), measured 45-58 ms queued; Low: primed 2048 (21.3 ms), trimmed past 4096 |
 | raylib/miniaudio stream, 512-frame buffer | about 10-21 ms |
@@ -391,5 +408,6 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   blocks (IopSpu2 has `serialize`); otherwise refuse states in native mode.
 - **Device trouble on Windows.** WASAPI opens can be slow or fail (ico-pc issue 203): open off the main thread and
   fall back to the game's clock with silence or a WAV sink, never block the boot.
-- **The survey was one 43 s race on level 4** (plus code reading). Batch 1 widens it (front end, split screen,
-  Europe) before the driver is written.
+- **The survey was one 43 s race on level 4** (plus code reading). Batch 1 widened it (boot, front end, levels 1, 4,
+  18, pause, split screen, Europe; marked "Batch 1" above): the rates hold; reverb depth is set on more levels than
+  thought, split screen uses core 1, the music goes through core 0's port. Dolby mode was not traced.

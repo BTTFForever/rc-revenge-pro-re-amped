@@ -1,0 +1,673 @@
+# The SPU2 writes LIBSD.IRX + SDRDRV.IRX make inside the sdrdrv calls of SfxInitFirst / SfxInitReverb: sceSdInit
+# (0x8000), sceSdSetCoreAttr (0x8070), sceSdSetEffectAttr (0x8130, 0x8131 = core 1) and sceSdClearEffectWorkArea
+# (0x8150), in order, from an RC_AUDIO_TRACE of the emulated path (tools/audio_trace.py tables, time columns
+# removed). Identical in the boot, level 1, 4, 18 and split-screen traces (USA, 2026-12-07). Register offsets are from
+# 0x1F900000; pio lines are halfwords written to the data port (0x1AC) from the transfer address; send buffers start
+# with a word sceSdRemote does not set. Reference for SdrdrvHost (AUDIO_DESIGN.md 3.2, batch 3) and the reverb (batch 9).
+
+# sdr 8000 Init args [4c2a40 0 31ff50 3 87809400 ff000000]
+write 7c6 R7C6 = 0900
+write 7c8 R7C8 = 0200
+write 7ca R7CA = 0008
+write 7c0 R7C0 = 0000
+write 7c0 R7C0 = 8000
+write 760 c0 MVOLL = 0000
+write 762 c0 MVOLR = 0000
+write 1b0 c0 ADMAS = 0000
+write 19a c0 ATTR = 0000
+write 19a c0 ATTR = 8000
+write 760 c0 MVOLL = 0000
+write 762 c0 MVOLR = 0000
+write 1a4 c0 KOFF.lo = ffff
+write 1a6 c0 KOFF.hi = ffff
+write 5b0 c1 ADMAS = 0000
+write 59a c1 ATTR = 0000
+write 59a c1 ATTR = 8000
+write 788 c1 MVOLL = 0000
+write 78a c1 MVOLR = 0000
+write 5a4 c1 KOFF.lo = ffff
+write 5a6 c1 KOFF.hi = ffff
+write 580 c1 PMON.lo = 0000
+write 582 c1 PMON.hi = 0000
+write 584 c1 NON.lo = 0000
+write 586 c1 NON.hi = 0000
+write 580 c1 PMON.lo = 0000
+write 582 c1 PMON.hi = 0000
+write 584 c1 NON.lo = 0000
+write 586 c1 NON.hi = 0000
+write 2e0 c0 ESA.hi = 0000
+write 2e2 c0 ESA.lo = fff8
+write 6e0 c1 ESA.hi = 0000
+write 6e2 c1 ESA.lo = fff8
+write 1a8 c0 TSA.hi = 0000
+write 1aa c0 TSA.lo = 2800
+pio c0 @02800 5 halfwords: 0707 0707 0707 0707 0707
+pio c0 @02805 11 halfwords: 0707 0707 0707 4e90 0004 0104 0000 0000 0000 0000 0000
+write 19a c0 ATTR = 8010
+write 19a c0 ATTR = 8000
+write 400 c1 v0  VOLL = 0000
+write 000 c0 v0  VOLL = 0000
+write 402 c1 v0  VOLR = 0000
+write 002 c0 v0  VOLR = 0000
+write 404 c1 v0  PITCH = 3fff
+write 004 c0 v0  PITCH = 3fff
+write 406 c1 v0  ADSR1 = 0000
+write 006 c0 v0  ADSR1 = 0000
+write 408 c1 v0  ADSR2 = 0000
+write 008 c0 v0  ADSR2 = 0000
+write 5c0 c1 v0  SSA.hi = 0000
+write 1c0 c0 v0  SSA.hi = 0000
+write 5c2 c1 v0  SSA.lo = 2800
+write 1c2 c0 v0  SSA.lo = 2800
+write 410 c1 v1  VOLL = 0000
+write 010 c0 v1  VOLL = 0000
+write 412 c1 v1  VOLR = 0000
+write 012 c0 v1  VOLR = 0000
+write 414 c1 v1  PITCH = 3fff
+write 014 c0 v1  PITCH = 3fff
+write 416 c1 v1  ADSR1 = 0000
+write 016 c0 v1  ADSR1 = 0000
+write 418 c1 v1  ADSR2 = 0000
+write 018 c0 v1  ADSR2 = 0000
+write 5cc c1 v1  SSA.hi = 0000
+write 1cc c0 v1  SSA.hi = 0000
+write 5ce c1 v1  SSA.lo = 2800
+write 1ce c0 v1  SSA.lo = 2800
+write 420 c1 v2  VOLL = 0000
+write 020 c0 v2  VOLL = 0000
+write 422 c1 v2  VOLR = 0000
+write 022 c0 v2  VOLR = 0000
+write 424 c1 v2  PITCH = 3fff
+write 024 c0 v2  PITCH = 3fff
+write 426 c1 v2  ADSR1 = 0000
+write 026 c0 v2  ADSR1 = 0000
+write 428 c1 v2  ADSR2 = 0000
+write 028 c0 v2  ADSR2 = 0000
+write 5d8 c1 v2  SSA.hi = 0000
+write 1d8 c0 v2  SSA.hi = 0000
+write 5da c1 v2  SSA.lo = 2800
+write 1da c0 v2  SSA.lo = 2800
+write 430 c1 v3  VOLL = 0000
+write 030 c0 v3  VOLL = 0000
+write 432 c1 v3  VOLR = 0000
+write 032 c0 v3  VOLR = 0000
+write 434 c1 v3  PITCH = 3fff
+write 034 c0 v3  PITCH = 3fff
+write 436 c1 v3  ADSR1 = 0000
+write 036 c0 v3  ADSR1 = 0000
+write 438 c1 v3  ADSR2 = 0000
+write 038 c0 v3  ADSR2 = 0000
+write 5e4 c1 v3  SSA.hi = 0000
+write 1e4 c0 v3  SSA.hi = 0000
+write 5e6 c1 v3  SSA.lo = 2800
+write 1e6 c0 v3  SSA.lo = 2800
+write 440 c1 v4  VOLL = 0000
+write 040 c0 v4  VOLL = 0000
+write 442 c1 v4  VOLR = 0000
+write 042 c0 v4  VOLR = 0000
+write 444 c1 v4  PITCH = 3fff
+write 044 c0 v4  PITCH = 3fff
+write 446 c1 v4  ADSR1 = 0000
+write 046 c0 v4  ADSR1 = 0000
+write 448 c1 v4  ADSR2 = 0000
+write 048 c0 v4  ADSR2 = 0000
+write 5f0 c1 v4  SSA.hi = 0000
+write 1f0 c0 v4  SSA.hi = 0000
+write 5f2 c1 v4  SSA.lo = 2800
+write 1f2 c0 v4  SSA.lo = 2800
+write 450 c1 v5  VOLL = 0000
+write 050 c0 v5  VOLL = 0000
+write 452 c1 v5  VOLR = 0000
+write 052 c0 v5  VOLR = 0000
+write 454 c1 v5  PITCH = 3fff
+write 054 c0 v5  PITCH = 3fff
+write 456 c1 v5  ADSR1 = 0000
+write 056 c0 v5  ADSR1 = 0000
+write 458 c1 v5  ADSR2 = 0000
+write 058 c0 v5  ADSR2 = 0000
+write 5fc c1 v5  SSA.hi = 0000
+write 1fc c0 v5  SSA.hi = 0000
+write 5fe c1 v5  SSA.lo = 2800
+write 1fe c0 v5  SSA.lo = 2800
+write 460 c1 v6  VOLL = 0000
+write 060 c0 v6  VOLL = 0000
+write 462 c1 v6  VOLR = 0000
+write 062 c0 v6  VOLR = 0000
+write 464 c1 v6  PITCH = 3fff
+write 064 c0 v6  PITCH = 3fff
+write 466 c1 v6  ADSR1 = 0000
+write 066 c0 v6  ADSR1 = 0000
+write 468 c1 v6  ADSR2 = 0000
+write 068 c0 v6  ADSR2 = 0000
+write 608 c1 v6  SSA.hi = 0000
+write 208 c0 v6  SSA.hi = 0000
+write 60a c1 v6  SSA.lo = 2800
+write 20a c0 v6  SSA.lo = 2800
+write 470 c1 v7  VOLL = 0000
+write 070 c0 v7  VOLL = 0000
+write 472 c1 v7  VOLR = 0000
+write 072 c0 v7  VOLR = 0000
+write 474 c1 v7  PITCH = 3fff
+write 074 c0 v7  PITCH = 3fff
+write 476 c1 v7  ADSR1 = 0000
+write 076 c0 v7  ADSR1 = 0000
+write 478 c1 v7  ADSR2 = 0000
+write 078 c0 v7  ADSR2 = 0000
+write 614 c1 v7  SSA.hi = 0000
+write 214 c0 v7  SSA.hi = 0000
+write 616 c1 v7  SSA.lo = 2800
+write 216 c0 v7  SSA.lo = 2800
+write 480 c1 v8  VOLL = 0000
+write 080 c0 v8  VOLL = 0000
+write 482 c1 v8  VOLR = 0000
+write 082 c0 v8  VOLR = 0000
+write 484 c1 v8  PITCH = 3fff
+write 084 c0 v8  PITCH = 3fff
+write 486 c1 v8  ADSR1 = 0000
+write 086 c0 v8  ADSR1 = 0000
+write 488 c1 v8  ADSR2 = 0000
+write 088 c0 v8  ADSR2 = 0000
+write 620 c1 v8  SSA.hi = 0000
+write 220 c0 v8  SSA.hi = 0000
+write 622 c1 v8  SSA.lo = 2800
+write 222 c0 v8  SSA.lo = 2800
+write 490 c1 v9  VOLL = 0000
+write 090 c0 v9  VOLL = 0000
+write 492 c1 v9  VOLR = 0000
+write 092 c0 v9  VOLR = 0000
+write 494 c1 v9  PITCH = 3fff
+write 094 c0 v9  PITCH = 3fff
+write 496 c1 v9  ADSR1 = 0000
+write 096 c0 v9  ADSR1 = 0000
+write 498 c1 v9  ADSR2 = 0000
+write 098 c0 v9  ADSR2 = 0000
+write 62c c1 v9  SSA.hi = 0000
+write 22c c0 v9  SSA.hi = 0000
+write 62e c1 v9  SSA.lo = 2800
+write 22e c0 v9  SSA.lo = 2800
+write 4a0 c1 v10 VOLL = 0000
+write 0a0 c0 v10 VOLL = 0000
+write 4a2 c1 v10 VOLR = 0000
+write 0a2 c0 v10 VOLR = 0000
+write 4a4 c1 v10 PITCH = 3fff
+write 0a4 c0 v10 PITCH = 3fff
+write 4a6 c1 v10 ADSR1 = 0000
+write 0a6 c0 v10 ADSR1 = 0000
+write 4a8 c1 v10 ADSR2 = 0000
+write 0a8 c0 v10 ADSR2 = 0000
+write 638 c1 v10 SSA.hi = 0000
+write 238 c0 v10 SSA.hi = 0000
+write 63a c1 v10 SSA.lo = 2800
+write 23a c0 v10 SSA.lo = 2800
+write 4b0 c1 v11 VOLL = 0000
+write 0b0 c0 v11 VOLL = 0000
+write 4b2 c1 v11 VOLR = 0000
+write 0b2 c0 v11 VOLR = 0000
+write 4b4 c1 v11 PITCH = 3fff
+write 0b4 c0 v11 PITCH = 3fff
+write 4b6 c1 v11 ADSR1 = 0000
+write 0b6 c0 v11 ADSR1 = 0000
+write 4b8 c1 v11 ADSR2 = 0000
+write 0b8 c0 v11 ADSR2 = 0000
+write 644 c1 v11 SSA.hi = 0000
+write 244 c0 v11 SSA.hi = 0000
+write 646 c1 v11 SSA.lo = 2800
+write 246 c0 v11 SSA.lo = 2800
+write 4c0 c1 v12 VOLL = 0000
+write 0c0 c0 v12 VOLL = 0000
+write 4c2 c1 v12 VOLR = 0000
+write 0c2 c0 v12 VOLR = 0000
+write 4c4 c1 v12 PITCH = 3fff
+write 0c4 c0 v12 PITCH = 3fff
+write 4c6 c1 v12 ADSR1 = 0000
+write 0c6 c0 v12 ADSR1 = 0000
+write 4c8 c1 v12 ADSR2 = 0000
+write 0c8 c0 v12 ADSR2 = 0000
+write 650 c1 v12 SSA.hi = 0000
+write 250 c0 v12 SSA.hi = 0000
+write 652 c1 v12 SSA.lo = 2800
+write 252 c0 v12 SSA.lo = 2800
+write 4d0 c1 v13 VOLL = 0000
+write 0d0 c0 v13 VOLL = 0000
+write 4d2 c1 v13 VOLR = 0000
+write 0d2 c0 v13 VOLR = 0000
+write 4d4 c1 v13 PITCH = 3fff
+write 0d4 c0 v13 PITCH = 3fff
+write 4d6 c1 v13 ADSR1 = 0000
+write 0d6 c0 v13 ADSR1 = 0000
+write 4d8 c1 v13 ADSR2 = 0000
+write 0d8 c0 v13 ADSR2 = 0000
+write 65c c1 v13 SSA.hi = 0000
+write 25c c0 v13 SSA.hi = 0000
+write 65e c1 v13 SSA.lo = 2800
+write 25e c0 v13 SSA.lo = 2800
+write 4e0 c1 v14 VOLL = 0000
+write 0e0 c0 v14 VOLL = 0000
+write 4e2 c1 v14 VOLR = 0000
+write 0e2 c0 v14 VOLR = 0000
+write 4e4 c1 v14 PITCH = 3fff
+write 0e4 c0 v14 PITCH = 3fff
+write 4e6 c1 v14 ADSR1 = 0000
+write 0e6 c0 v14 ADSR1 = 0000
+write 4e8 c1 v14 ADSR2 = 0000
+write 0e8 c0 v14 ADSR2 = 0000
+write 668 c1 v14 SSA.hi = 0000
+write 268 c0 v14 SSA.hi = 0000
+write 66a c1 v14 SSA.lo = 2800
+write 26a c0 v14 SSA.lo = 2800
+write 4f0 c1 v15 VOLL = 0000
+write 0f0 c0 v15 VOLL = 0000
+write 4f2 c1 v15 VOLR = 0000
+write 0f2 c0 v15 VOLR = 0000
+write 4f4 c1 v15 PITCH = 3fff
+write 0f4 c0 v15 PITCH = 3fff
+write 4f6 c1 v15 ADSR1 = 0000
+write 0f6 c0 v15 ADSR1 = 0000
+write 4f8 c1 v15 ADSR2 = 0000
+write 0f8 c0 v15 ADSR2 = 0000
+write 674 c1 v15 SSA.hi = 0000
+write 274 c0 v15 SSA.hi = 0000
+write 676 c1 v15 SSA.lo = 2800
+write 276 c0 v15 SSA.lo = 2800
+write 500 c1 v16 VOLL = 0000
+write 100 c0 v16 VOLL = 0000
+write 502 c1 v16 VOLR = 0000
+write 102 c0 v16 VOLR = 0000
+write 504 c1 v16 PITCH = 3fff
+write 104 c0 v16 PITCH = 3fff
+write 506 c1 v16 ADSR1 = 0000
+write 106 c0 v16 ADSR1 = 0000
+write 508 c1 v16 ADSR2 = 0000
+write 108 c0 v16 ADSR2 = 0000
+write 680 c1 v16 SSA.hi = 0000
+write 280 c0 v16 SSA.hi = 0000
+write 682 c1 v16 SSA.lo = 2800
+write 282 c0 v16 SSA.lo = 2800
+write 510 c1 v17 VOLL = 0000
+write 110 c0 v17 VOLL = 0000
+write 512 c1 v17 VOLR = 0000
+write 112 c0 v17 VOLR = 0000
+write 514 c1 v17 PITCH = 3fff
+write 114 c0 v17 PITCH = 3fff
+write 516 c1 v17 ADSR1 = 0000
+write 116 c0 v17 ADSR1 = 0000
+write 518 c1 v17 ADSR2 = 0000
+write 118 c0 v17 ADSR2 = 0000
+write 68c c1 v17 SSA.hi = 0000
+write 28c c0 v17 SSA.hi = 0000
+write 68e c1 v17 SSA.lo = 2800
+write 28e c0 v17 SSA.lo = 2800
+write 520 c1 v18 VOLL = 0000
+write 120 c0 v18 VOLL = 0000
+write 522 c1 v18 VOLR = 0000
+write 122 c0 v18 VOLR = 0000
+write 524 c1 v18 PITCH = 3fff
+write 124 c0 v18 PITCH = 3fff
+write 526 c1 v18 ADSR1 = 0000
+write 126 c0 v18 ADSR1 = 0000
+write 528 c1 v18 ADSR2 = 0000
+write 128 c0 v18 ADSR2 = 0000
+write 698 c1 v18 SSA.hi = 0000
+write 298 c0 v18 SSA.hi = 0000
+write 69a c1 v18 SSA.lo = 2800
+write 29a c0 v18 SSA.lo = 2800
+write 530 c1 v19 VOLL = 0000
+write 130 c0 v19 VOLL = 0000
+write 532 c1 v19 VOLR = 0000
+write 132 c0 v19 VOLR = 0000
+write 534 c1 v19 PITCH = 3fff
+write 134 c0 v19 PITCH = 3fff
+write 536 c1 v19 ADSR1 = 0000
+write 136 c0 v19 ADSR1 = 0000
+write 538 c1 v19 ADSR2 = 0000
+write 138 c0 v19 ADSR2 = 0000
+write 6a4 c1 v19 SSA.hi = 0000
+write 2a4 c0 v19 SSA.hi = 0000
+write 6a6 c1 v19 SSA.lo = 2800
+write 2a6 c0 v19 SSA.lo = 2800
+write 540 c1 v20 VOLL = 0000
+write 140 c0 v20 VOLL = 0000
+write 542 c1 v20 VOLR = 0000
+write 142 c0 v20 VOLR = 0000
+write 544 c1 v20 PITCH = 3fff
+write 144 c0 v20 PITCH = 3fff
+write 546 c1 v20 ADSR1 = 0000
+write 146 c0 v20 ADSR1 = 0000
+write 548 c1 v20 ADSR2 = 0000
+write 148 c0 v20 ADSR2 = 0000
+write 6b0 c1 v20 SSA.hi = 0000
+write 2b0 c0 v20 SSA.hi = 0000
+write 6b2 c1 v20 SSA.lo = 2800
+write 2b2 c0 v20 SSA.lo = 2800
+write 550 c1 v21 VOLL = 0000
+write 150 c0 v21 VOLL = 0000
+write 552 c1 v21 VOLR = 0000
+write 152 c0 v21 VOLR = 0000
+write 554 c1 v21 PITCH = 3fff
+write 154 c0 v21 PITCH = 3fff
+write 556 c1 v21 ADSR1 = 0000
+write 156 c0 v21 ADSR1 = 0000
+write 558 c1 v21 ADSR2 = 0000
+write 158 c0 v21 ADSR2 = 0000
+write 6bc c1 v21 SSA.hi = 0000
+write 2bc c0 v21 SSA.hi = 0000
+write 6be c1 v21 SSA.lo = 2800
+write 2be c0 v21 SSA.lo = 2800
+write 560 c1 v22 VOLL = 0000
+write 160 c0 v22 VOLL = 0000
+write 562 c1 v22 VOLR = 0000
+write 162 c0 v22 VOLR = 0000
+write 564 c1 v22 PITCH = 3fff
+write 164 c0 v22 PITCH = 3fff
+write 566 c1 v22 ADSR1 = 0000
+write 166 c0 v22 ADSR1 = 0000
+write 568 c1 v22 ADSR2 = 0000
+write 168 c0 v22 ADSR2 = 0000
+write 6c8 c1 v22 SSA.hi = 0000
+write 2c8 c0 v22 SSA.hi = 0000
+write 6ca c1 v22 SSA.lo = 2800
+write 2ca c0 v22 SSA.lo = 2800
+write 570 c1 v23 VOLL = 0000
+write 170 c0 v23 VOLL = 0000
+write 572 c1 v23 VOLR = 0000
+write 172 c0 v23 VOLR = 0000
+write 574 c1 v23 PITCH = 3fff
+write 174 c0 v23 PITCH = 3fff
+write 576 c1 v23 ADSR1 = 0000
+write 176 c0 v23 ADSR1 = 0000
+write 578 c1 v23 ADSR2 = 0000
+write 178 c0 v23 ADSR2 = 0000
+write 6d4 c1 v23 SSA.hi = 0000
+write 2d4 c0 v23 SSA.hi = 0000
+write 6d6 c1 v23 SSA.lo = 2800
+write 2d6 c0 v23 SSA.lo = 2800
+write 5a0 c1 KON.lo = ffff
+write 1a0 c0 KON.lo = ffff
+write 5a2 c1 KON.hi = 00ff
+write 1a2 c0 KON.hi = 00ff
+write 5a4 c1 KOFF.lo = ffff
+write 1a4 c0 KOFF.lo = ffff
+write 5a6 c1 KOFF.hi = 00ff
+write 1a6 c0 KOFF.hi = 00ff
+write 342 c0 ENDX.hi = 0000
+write 340 c0 ENDX.lo = 0000
+write 7c0 R7C0 = c032
+write 19a c0 ATTR = c000
+write 59a c1 ATTR = c001
+write 188 c0 VMIXL.lo = ffff
+write 18a c0 VMIXL.hi = 00ff
+write 190 c0 VMIXR.lo = ffff
+write 192 c0 VMIXR.hi = 00ff
+write 18c c0 VMIXEL.lo = ffff
+write 18e c0 VMIXEL.hi = 00ff
+write 194 c0 VMIXER.lo = ffff
+write 196 c0 VMIXER.hi = 00ff
+write 588 c1 VMIXL.lo = ffff
+write 58a c1 VMIXL.hi = 00ff
+write 590 c1 VMIXR.lo = ffff
+write 592 c1 VMIXR.hi = 00ff
+write 58c c1 VMIXEL.lo = ffff
+write 58e c1 VMIXEL.hi = 00ff
+write 594 c1 VMIXER.lo = ffff
+write 596 c1 VMIXER.hi = 00ff
+write 198 c0 MMIX = 0ff0
+write 598 c1 MMIX = 0ffc
+write 760 c0 MVOLL = 0000
+write 762 c0 MVOLR = 0000
+write 788 c1 MVOLL = 0000
+write 78a c1 MVOLR = 0000
+write 764 c0 EVOLL = 0000
+write 766 c0 EVOLR = 0000
+write 78c c1 EVOLL = 0000
+write 78e c1 EVOLR = 0000
+write 33c c0 EEA.hi = 000e
+write 73c c1 EEA.hi = 000f
+write 768 c0 AVOLL = 0000
+write 76a c0 AVOLR = 0000
+write 790 c1 AVOLL = 7fff
+write 792 c1 AVOLR = 7fff
+write 76c c0 BVOLL = 0000
+write 76e c0 BVOLR = 0000
+write 794 c1 BVOLL = 0000
+write 796 c1 BVOLR = 0000
+# end (reply [0 0])
+
+# sdr 8070 SetCoreAttr args [4c2a40 800 4c2a40 40 4c2a40 10]
+write 19a c0 ATTR = c000
+# end (reply [0 0])
+
+# sdr 8130 SetEffectAttr args [0 1 0 0 0 0]
+write 764 c0 EVOLL = 0000
+write 766 c0 EVOLR = 0000
+write 2e4 c0 FB_SRC_A.hi = 0000
+write 2e6 c0 FB_SRC_A.lo = 01f4
+write 2e8 c0 FB_SRC_B.hi = 0000
+write 2ea c0 FB_SRC_B.lo = 016c
+write 774 c0 IIR_ALPHA = 6d80
+write 776 c0 ACC_COEF_A = 54b8
+write 778 c0 ACC_COEF_B = bed0
+write 77a c0 ACC_COEF_C = 0000
+write 77c c0 ACC_COEF_D = 0000
+write 77e c0 IIR_COEF = ba80
+write 780 c0 FB_ALPHA = 5800
+write 782 c0 FB_X = 5300
+write 2ec c0 IIR_DEST_A0.hi = 0000
+write 2ee c0 IIR_DEST_A0.lo = 1358
+write 2f0 c0 IIR_DEST_A1.hi = 0000
+write 2f2 c0 IIR_DEST_A1.lo = 0ccc
+write 2f4 c0 ACC_SRC_A0.hi = 0000
+write 2f6 c0 ACC_SRC_A0.lo = 0fc0
+write 2f8 c0 ACC_SRC_A1.hi = 0000
+write 2fa c0 ACC_SRC_A1.lo = 089c
+write 2fc c0 ACC_SRC_B0.hi = 0000
+write 2fe c0 ACC_SRC_B0.lo = 0dd0
+write 300 c0 ACC_SRC_B1.hi = 0000
+write 302 c0 ACC_SRC_B1.lo = 07bc
+write 304 c0 IIR_SRC_A0.hi = 0000
+write 306 c0 IIR_SRC_A0.lo = 0cd8
+write 308 c0 IIR_SRC_A1.hi = 0000
+write 30a c0 IIR_SRC_A1.lo = 06dc
+write 30c c0 IIR_DEST_B0.hi = 0000
+write 30e c0 IIR_DEST_B0.lo = 0cd4
+write 310 c0 IIR_DEST_B1.hi = 0000
+write 312 c0 IIR_DEST_B1.lo = 06d8
+write 314 c0 ACC_SRC_C0.hi = 0000
+write 316 c0 ACC_SRC_C0.lo = 0cd0
+write 318 c0 ACC_SRC_C1.hi = 0000
+write 31a c0 ACC_SRC_C1.lo = 06d4
+write 31c c0 ACC_SRC_D0.hi = 0000
+write 31e c0 ACC_SRC_D0.lo = 0cd0
+write 320 c0 ACC_SRC_D1.hi = 0000
+write 322 c0 ACC_SRC_D1.lo = 06d4
+write 324 c0 IIR_SRC_B1.hi = 0000
+write 326 c0 IIR_SRC_B1.lo = 0cd0
+write 328 c0 IIR_SRC_B0.hi = 0000
+write 32a c0 IIR_SRC_B0.lo = 06d4
+write 32c c0 MIX_DEST_A0.hi = 0000
+write 32e c0 MIX_DEST_A0.lo = 06d0
+write 330 c0 MIX_DEST_A1.hi = 0000
+write 332 c0 MIX_DEST_A1.lo = 04d8
+write 334 c0 MIX_DEST_B0.hi = 0000
+write 336 c0 MIX_DEST_B0.lo = 02e0
+write 338 c0 MIX_DEST_B1.hi = 0000
+write 33a c0 MIX_DEST_B1.lo = 0170
+write 784 c0 IN_COEF_L = 8000
+write 786 c0 IN_COEF_R = 8000
+write 2e0 c0 ESA.hi = 000e
+write 2e2 c0 ESA.lo = eca0
+# end (reply [])
+
+# sdr 8150 ClearEffectWorkArea args [4c2a40 0 0 1 0 0]
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = eca0
+write 1aa c0 TSA.lo = eca0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @eeca0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = eea0
+write 1aa c0 TSA.lo = eea0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @eeea0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = f0a0
+write 1aa c0 TSA.lo = f0a0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ef0a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = f2a0
+write 1aa c0 TSA.lo = f2a0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ef2a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = f4a0
+write 1aa c0 TSA.lo = f4a0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ef4a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = f6a0
+write 1aa c0 TSA.lo = f6a0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ef6a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = f8a0
+write 1aa c0 TSA.lo = f8a0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ef8a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = faa0
+write 1aa c0 TSA.lo = faa0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @efaa0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = fca0
+write 1aa c0 TSA.lo = fca0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @efca0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000e
+write 1aa c0 TSA.lo = fea0
+write 1aa c0 TSA.lo = fea0
+write 1a8 c0 TSA.hi = 000e
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @efea0 704 bytes: all zero
+write 19a c0 ATTR = c000
+# end (reply [0 0])
+
+# sdr 8150 ClearEffectWorkArea args [4c2a40 1 0 1 4c2a40 10]
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = eca0
+write 1aa c0 TSA.lo = eca0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @feca0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = eea0
+write 1aa c0 TSA.lo = eea0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @feea0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = f0a0
+write 1aa c0 TSA.lo = f0a0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ff0a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = f2a0
+write 1aa c0 TSA.lo = f2a0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ff2a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = f4a0
+write 1aa c0 TSA.lo = f4a0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ff4a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = f6a0
+write 1aa c0 TSA.lo = f6a0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ff6a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = f8a0
+write 1aa c0 TSA.lo = f8a0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ff8a0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = faa0
+write 1aa c0 TSA.lo = faa0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ffaa0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = fca0
+write 1aa c0 TSA.lo = fca0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ffca0 1024 bytes: all zero
+write 19a c0 ATTR = c000
+write 1a8 c0 TSA.hi = 000f
+write 1aa c0 TSA.lo = fea0
+write 1aa c0 TSA.lo = fea0
+write 1a8 c0 TSA.hi = 000f
+write 19a c0 ATTR = c020
+dma start c0
+dma c0 to SPU2 @ffea0 704 bytes: all zero
+write 19a c0 ATTR = c000
+# end (reply [0 0])
+
+# sdr 8070 SetCoreAttr args [4c2a40 2 1 40 4c2a40 10]
+write 19a c0 ATTR = c080
+# end (reply [0 0])
+
+# sdr 8070 SetCoreAttr args [4c2a40 3 1 40 4c2a40 10]
+write 59a c1 ATTR = c081
+# end (reply [0 0])
+
