@@ -340,8 +340,21 @@ namespace
 
     struct Pcm
     {
-        uint64_t frames = 0u, music = 0u, differ = 0u, firstDiffer = ~0ull;
+        uint64_t frames = 0u, music = 0u, differ = 0u, firstDiffer = ~0ull, accepted = 0u;
         int32_t maxDiff = 0;
+        std::vector<std::pair<uint64_t, uint64_t>> runs; // differing frames: first sample, last sample, merged over gaps < 64
+        std::vector<uint64_t> runCounts;
+        void add(uint64_t sample)
+        {
+            if (!runs.empty() && sample <= runs.back().second + 64u)
+            {
+                runs.back().second = sample;
+                ++runCounts.back();
+                return;
+            }
+            runs.push_back({sample, sample});
+            runCounts.push_back(1u);
+        }
     };
 }
 
@@ -530,7 +543,19 @@ int main(int argc, char **argv)
                 return true;
         return false;
     };
-    stream.setExcuse(overtaken);
+    // An RPC can also come in the middle of the IRX's iteration (the RPC thread has the higher priority): a channel
+    // switch then takes effect between its right ring's refill and its left's, which the host, whose iteration is one
+    // piece, cannot do; the host's refill is all of the old channel. The voice 23 samples of that half then differ
+    // until it is refilled: accepted within kRingWindow samples (a race track's whole ring, the longest) after such
+    // an iteration, counted.
+    constexpr uint64_t kRingWindow = 20000u;
+    std::vector<uint64_t> overtakenAt;
+    stream.setExcuse([&overtaken, &overtakenAt](uint64_t sample) {
+        const bool excused = overtaken(sample);
+        if (excused)
+            overtakenAt.push_back(sample);
+        return excused;
+    });
     // The log in two: the stream thread's and the IRQ callback's lines, and the RPCs' (how the two interleave is timing:
     // a SetVol every frame during a fade comes between the iterations at a different point on the host).
     GroupMatcher<std::string> lines("log", report, reportMax);
@@ -621,6 +646,7 @@ int main(int argc, char **argv)
                         {
                             ++pcmStats.differ;
                             pcmStats.firstDiffer = std::min<uint64_t>(pcmStats.firstDiffer, from + f);
+                            pcmStats.add(from + f);
                         }
                     }
                 }
@@ -850,6 +876,13 @@ int main(int argc, char **argv)
     stream.finish();
     lines.finish();
     rpcLines.finish();
+    for (size_t i = 0u; i < pcmStats.runs.size(); ++i)
+        for (const uint64_t at : overtakenAt)
+            if (pcmStats.runs[i].first >= at && pcmStats.runs[i].second <= at + kRingWindow)
+            {
+                pcmStats.accepted += pcmStats.runCounts[i];
+                break;
+            }
 
     const auto &s = stream.stats();
     const auto &l = lines.stats();
@@ -880,10 +913,12 @@ int main(int argc, char **argv)
             std::printf(" %lld", static_cast<long long>(port.keyOnOffsets[i]));
         std::printf("%s (%s)\n", port.keyOnOffsets.size() > 12u ? " ..." : "", align ? "aligned to the IRX's" : "not aligned");
         if (pcm)
-            std::printf("voice 23 PCM: %llu frames, %llu with music, %llu differ by more than 1 (first at sample %lld), largest difference %d\n",
+            std::printf("voice 23 PCM: %llu frames, %llu with music, %llu differ by more than 1 (first at sample %lld), largest difference %d; %llu "
+                        "of them within %llu samples after an iteration an RPC overtook (accepted)\n",
                         static_cast<unsigned long long>(pcmStats.frames), static_cast<unsigned long long>(pcmStats.music),
                         static_cast<unsigned long long>(pcmStats.differ),
-                        pcmStats.firstDiffer == ~0ull ? -1LL : static_cast<long long>(pcmStats.firstDiffer), pcmStats.maxDiff);
+                        pcmStats.firstDiffer == ~0ull ? -1LL : static_cast<long long>(pcmStats.firstDiffer), pcmStats.maxDiff,
+                        static_cast<unsigned long long>(pcmStats.accepted), static_cast<unsigned long long>(kRingWindow));
         if (irxLines)
         {
             const auto &r = rpcLines.stats();
@@ -924,9 +959,11 @@ int main(int argc, char **argv)
     // word 0 (MusicRPC returns the reply's first word).
     const bool rpcPass = total.calls != 0u && total.writes == 0u && total.replies == 0u;
     const uint64_t statusOnly = total.calls - total.same;
-    const bool pcmPass = !pcm || !align || pcmStats.differ == 0u;
+    const bool pcmPass = !pcm || !align || pcmStats.differ == pcmStats.accepted;
     const bool linesPass = !irxLines || (lines.pass() && rpcLines.pass());
     const bool pass = rpcPass && streamPass && pcmPass && linesPass && host.unsupported() == 0u && host.discFailures() == 0u;
+    const std::string pcmText = !pcm ? "not compared" : !align ? "not aligned" : !pcmPass ? "DIFFERS" : pcmStats.accepted == 0u ? "within 1" :
+        "within 1 but for " + std::to_string(pcmStats.accepted) + " frames after overtaken iterations (accepted)";
     std::printf("%s: %llu MUSICIRX RPCs, %llu identical, %llu%s with only status words differing (accepted); stream thread %llu/%llu "
                 "iterations identical (%llu overtaken by an RPC, accepted); PCM %s; log %s (%llu split interrupts, %llu overtaken, "
                 "%llu play position only, accepted): %s\n",
@@ -934,7 +971,7 @@ int main(int argc, char **argv)
                 static_cast<unsigned long long>(rpcPass ? statusOnly : total.status), rpcPass ? "" : " at most",
                 static_cast<unsigned long long>(s.same), static_cast<unsigned long long>(s.groups),
                 static_cast<unsigned long long>(s.excused + s.excusedResynced),
-                !pcm ? "not compared" : !align ? "not aligned" : pcmPass ? "within 1" : "DIFFERS",
+                pcmText.c_str(),
                 irxLines ? (linesPass ? "same" : "DIFFERS") : "absent", static_cast<unsigned long long>(lines.stats().split),
                 static_cast<unsigned long long>(lines.stats().excused + lines.stats().excusedResynced),
                 static_cast<unsigned long long>(lines.stats().loose), pass ? "PASS" : "FAIL");
