@@ -20,6 +20,9 @@ namespace ps2x::iop::detail
         static constexpr uint32_t kVoices = 24u;
 
         IopSpu2();
+        ~IopSpu2();
+        IopSpu2(const IopSpu2 &) = delete;
+        IopSpu2 &operator=(const IopSpu2 &) = delete;
 
         void reset();
 

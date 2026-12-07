@@ -432,7 +432,8 @@ endif()
 # RC_AUDIO_SHADOW_FAULTS=ON (test builds only, never a release): the game's shadow uses the host with the planted
 # faults, chosen by RC_AUDIO_SHADOW_FAULT=<name>, to show that the live comparison fails on them too.
 option(RC_AUDIO_SHADOW_FAULTS "test only: the RC_AUDIO_SHADOW host can have planted faults" OFF)
-set(RC_AUDIO_SOURCES audio/spu2_mixer.cpp audio/sdrdrv_host.cpp audio/sdrdrv_shadow.cpp audio/music_host.cpp audio/music_disc.cpp)
+set(RC_AUDIO_SOURCES audio/spu2_mixer.cpp audio/sdrdrv_host.cpp audio/sdrdrv_shadow.cpp audio/music_host.cpp audio/music_disc.cpp
+    audio/music_shadow.cpp)
 add_library(rc_audio STATIC EXCLUDE_FROM_ALL ${RC_AUDIO_SOURCES})
 add_library(rc_audio_faults STATIC EXCLUDE_FROM_ALL ${RC_AUDIO_SOURCES})
 # PRIVATE, and repeated on whatever includes its headers: PUBLIC would reach every source of the game when it links this.

@@ -113,8 +113,8 @@ namespace rc::audio
         // first). Returns the IRX's 64-byte reply.
         std::array<uint8_t, kReplyBytes> call(uint32_t function, const uint8_t *send, size_t sendBytes);
 
-        // Voice 23's NAX on core 0 and core 1 now (halfword addresses). Runs the IRQ callback for each IRQ address
-        // passed since the last call, then the stream thread's iteration if its semaphore is signalled. Returns the
+        // Voice 23's NAX on core 0 and core 1 now (halfword addresses). Runs the IRQ callback (once, as libsd's
+        // interrupt handler does for the cores whose IRQ came) if an IRQ address was passed since the last call, then the stream thread's iteration if its semaphore is signalled. Returns the
         // number of iterations run (0 or 1).
         uint32_t service(uint32_t nax0, uint32_t nax1)
         {
@@ -127,7 +127,7 @@ namespace rc::audio
         // the jump to the ring's start would read as a pass over the IRQ address.
         void poll(uint32_t nax0, uint32_t nax1);
         uint32_t runPending();
-        [[nodiscard]] bool iterationPending() const noexcept { return m_threadStarted && m_semaphore != 0; }
+        [[nodiscard]] bool iterationPending() const noexcept { return m_threadStarted && m_woken; }
 
         // The IRX's IRXTrace lines, formatted as printf would (with their trailing spaces and newline).
         void setLog(std::function<void(const std::string &)> log) { m_log = std::move(log); }
@@ -187,6 +187,7 @@ namespace rc::audio
         void clearSramBuffers();
         void doubleBuffer();
         void irqCallback();
+        void signal();
         void iteration(); // MusicirxDo, once round its loop
         void cdStreamStart(int32_t first, int32_t last);
         void cdStreamUpdate();
@@ -198,8 +199,9 @@ namespace rc::audio
         std::vector<uint32_t> m_image;
         std::function<void(const std::string &)> m_log;
 
-        // The IOP kernel's side: the stream thread and its semaphore (max 1).
+        // The IOP kernel's side: the stream thread, whether it is past WaitSema (woken), and the semaphore's count (max 1).
         bool m_threadStarted = false;
+        bool m_woken = false;
         int32_t m_semaphore = 0;
 
         // libsd's transfer state for the module's calls.

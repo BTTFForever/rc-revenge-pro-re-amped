@@ -10,6 +10,7 @@
 namespace ps2x::iop
 {
     AudioTrace *g_audioTrace = AudioTrace::open();
+    uint32_t g_audioWitnessPc = g_audioTrace ? 0x47220u : ~0u;
 
     namespace
     {
@@ -31,9 +32,12 @@ namespace ps2x::iop
         const char *path = std::getenv("RC_AUDIO_TRACE");
         if (!path || !*path)
         {
-            // The shadow check alone: the hooks feed its tap, nothing is written.
-            const char *shadow = std::getenv("RC_AUDIO_SHADOW");
-            if (!shadow || !*shadow || *shadow == '0')
+            // The shadow checks alone: the hooks feed their tap, nothing is written.
+            const auto set = [](const char *name) {
+                const char *value = std::getenv(name);
+                return value && *value && *value != '0';
+            };
+            if (!set("RC_AUDIO_SHADOW") && !set("RC_MUSIC_SHADOW"))
                 return nullptr;
             auto *trace = new AudioTrace();
             trace->m_lastFrameNs = nowNs();
@@ -310,6 +314,19 @@ namespace ps2x::iop
         uint8_t *p = head;
         put<uint64_t>(p, sample(m_spuCycle));
         record(kRecText, head, sizeof(head), label, std::strlen(label));
+    }
+
+    void AudioTrace::witness(const char *line)
+    {
+        if (m_tap)
+            m_tap->witness(line);
+        if (!m_file)
+            return;
+        const std::string text = std::string("irx ") + line;
+        uint8_t head[8];
+        uint8_t *p = head;
+        put<uint64_t>(p, sample(m_spuCycle));
+        record(kRecText, head, sizeof(head), text.data(), text.size());
     }
 
     void AudioTrace::close()

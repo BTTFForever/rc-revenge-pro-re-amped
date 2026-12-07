@@ -22,6 +22,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <span>
@@ -402,6 +404,88 @@ namespace ps2x::iop::detail
             return ImportDisposition::Missing;
         }
 
+        // MUSICIRX.IRX's IRXTrace (RC_AUDIO_TRACE, RC_MUSIC_SHADOW): the stub prints nothing; its line is formatted
+        // here from a0 (the format) and a1-a3, then the caller's stack (the words after the 16 bytes it reserves for
+        // a0-a3), as printf would, for the audio trace (AudioTrace::witness). Only if the code there is IRXTrace's:
+        // sw a0-a3 to 0..12(sp), jr ra.
+        void audioWitness(const CpuState &cpu)
+        {
+            static constexpr uint32_t kCode[5] = {0xafa40000u, 0xafa50004u, 0xafa60008u, 0xafa7000cu, 0x03e00008u};
+            AudioTrace *const trace = g_audioTrace;
+            if (!trace)
+                return;
+            for (uint32_t i = 0u; i < 5u; ++i)
+                if (read32(cpu.pc + i * 4u) != kCode[i])
+                    return;
+            const auto readString = [this](uint32_t address, size_t max) {
+                std::string text;
+                for (; text.size() < max && physicalAddress(address) < kRamSize; ++address)
+                {
+                    const char c = static_cast<char>(read8(address));
+                    if (c == '\0')
+                        break;
+                    text += c;
+                }
+                return text;
+            };
+            const std::string format = readString(cpu.gpr[4], 512u);
+            uint32_t argument = 0u;
+            const auto next = [&]() -> uint32_t {
+                const uint32_t n = argument++;
+                return n < 3u ? cpu.gpr[5u + n] : read32(cpu.gpr[29] + 16u + (n - 3u) * 4u);
+            };
+            std::string line;
+            for (size_t i = 0u; i < format.size(); ++i)
+            {
+                if (format[i] != '%')
+                {
+                    line += format[i];
+                    continue;
+                }
+                std::string spec = "%";
+                while (++i < format.size() && std::strchr("-+ #0", format[i]))
+                    spec += format[i];
+                while (i < format.size() && (std::isdigit(static_cast<unsigned char>(format[i])) || format[i] == '.'))
+                    spec += format[i++];
+                while (i < format.size() && (format[i] == 'l' || format[i] == 'h'))
+                    ++i;
+                if (i >= format.size())
+                    break;
+                const char conversion = format[i];
+                char out[600];
+                switch (conversion)
+                {
+                case 'd':
+                case 'i':
+                    std::snprintf(out, sizeof(out), (spec + "d").c_str(), static_cast<int32_t>(next()));
+                    break;
+                case 'u':
+                case 'x':
+                case 'X':
+                case 'o':
+                    std::snprintf(out, sizeof(out), (spec + conversion).c_str(), next());
+                    break;
+                case 'c':
+                    std::snprintf(out, sizeof(out), (spec + "c").c_str(), static_cast<int>(next() & 0xffu));
+                    break;
+                case 's':
+                    std::snprintf(out, sizeof(out), (spec + "s").c_str(), readString(next(), 256u).c_str());
+                    break;
+                case 'p':
+                    std::snprintf(out, sizeof(out), "%x", next());
+                    break;
+                case '%':
+                    std::snprintf(out, sizeof(out), "%%");
+                    break;
+                default:
+                    std::snprintf(out, sizeof(out), "%s%c", spec.c_str(), conversion);
+                    break;
+                }
+                line += out;
+            }
+            trace->witness(line.c_str());
+        }
+
         bool step(CpuState &cpu)
         {
             if (cpu.stopped)
@@ -434,6 +518,8 @@ namespace ps2x::iop::detail
                 return !cpu.stopped;
             }
 
+            if (cpu.pc == g_audioWitnessPc) [[unlikely]]
+                audioWitness(cpu);
             const bool running = cpuCore.executeInstruction(cpu);
             schedulePendingDma();
             ++totalInstructions;

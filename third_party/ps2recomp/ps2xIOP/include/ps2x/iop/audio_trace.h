@@ -5,7 +5,10 @@
 // transfer stamped in output samples, the SPU2's IRQs, and per game frame the host time spent in the IOP and in the
 // SPU2 render. RC_AUDIO_TRACE_PCM=1 also writes <file>.pcm, the SPU2's output (S16LE stereo, 48 kHz) from trace
 // sample 0, so sample n of the PCM is trace time n. Off (g_audioTrace null) the hooks cost a pointer test each.
-// RC_AUDIO_SHADOW (batch 3) uses the same hooks through an AudioTap, with or without a file.
+// RC_AUDIO_SHADOW (batch 3) and RC_MUSIC_SHADOW (batch 4) use the same hooks through an AudioTap, with or without a
+// file. Since batch 4 the trace also holds MUSICIRX.IRX's IRXTrace lines (text records "irx ..."): the module's
+// IRXTrace is a stub that prints nothing, so the IOP interpreter formats its arguments when it is entered
+// (g_audioWitnessPc) and hands the line here.
 //
 // File: a 64-byte header, then records. Header: char magic[8] "RCAUDTR1", u32 version (1), u32 header size (64),
 // u32 sample rate (48000), u32 IOP cycles per sample (768), u64 host start time (ns, steady clock), then zero.
@@ -32,6 +35,10 @@ namespace ps2x::iop
         virtual void spuDma(uint32_t core, bool toSpu, const uint8_t *data, size_t bytes) = 0;
         virtual void spuReset() = 0;
         virtual void frame(uint32_t gameFrame) = 0;
+        // Batch 4. clock: the SPU2 has rendered up to this trace sample (once per render batch). witness: a line the
+        // IRX gave its IRXTrace, formatted (its newline kept).
+        virtual void clock(uint64_t sample) { (void)sample; }
+        virtual void witness(const char *line) { (void)line; }
     };
 
     class AudioTrace
@@ -61,8 +68,8 @@ namespace ps2x::iop
                                // records of an sdrdrv ProcBatch), written before the call record (since batch 3)
         };
 
-        // Set once before the first game frame when RC_AUDIO_TRACE names a writable file, or when RC_AUDIO_SHADOW is
-        // set (then without a file, for the tap alone).
+        // Set once before the first game frame when RC_AUDIO_TRACE names a writable file, or when RC_AUDIO_SHADOW or
+        // RC_MUSIC_SHADOW is set (then without a file, for the tap alone).
         static AudioTrace *open();
 
         void setTap(AudioTap *tap) noexcept { m_tap = tap; }
@@ -77,6 +84,14 @@ namespace ps2x::iop
         {
             return m_iopReader && m_iopReader(m_iopContext, address, destination, size);
         }
+        // The SPU2's registers as the IRX would read them, without the read's effects (IopSpu2 registers itself).
+        using SpuReader = uint16_t (*)(void *context, uint32_t offset);
+        void setSpuReader(SpuReader reader, void *context) noexcept
+        {
+            m_spuReader = reader;
+            m_spuContext = context;
+        }
+        uint16_t readSpu(uint32_t offset) const { return m_spuReader ? m_spuReader(m_spuContext, offset) : uint16_t{0}; }
         // Before rpcCall: the IOP RAM the call names (an sdrdrv ProcBatch: count records of 8 bytes at address).
         void rpcMemory(uint32_t address, uint32_t bytes);
 
@@ -93,7 +108,15 @@ namespace ps2x::iop
         void spuDma(uint64_t cycle, uint32_t core, bool toSpu, uint32_t address, const uint8_t *data, size_t bytes);
         void spuIrq(uint64_t cycle, uint16_t irqInfo);
         void spuPcm(const int16_t *samples, size_t frames);
-        void spuClock(uint64_t cycle) noexcept { m_spuCycle = cycle; }
+        void spuClock(uint64_t cycle)
+        {
+            m_spuCycle = cycle;
+            if (m_tap)
+                m_tap->clock(sample(cycle));
+        }
+        // An IRXTrace line (IOP side): a text record "irx <line>" at the SPU2's clock, and the tap's witness.
+        void witness(const char *line);
+        [[nodiscard]] uint64_t spuSample() const noexcept { return sample(m_spuCycle); }
 
         // EE side. rpcCall returns the sequence number for rpcReply.
         uint32_t rpcCall(uint64_t eeCycle, uint32_t sid, uint32_t function, uint32_t mode, uint32_t sendAddr,
@@ -127,6 +150,8 @@ namespace ps2x::iop
         AudioTap *m_tap = nullptr;
         IopReader m_iopReader = nullptr;
         void *m_iopContext = nullptr;
+        SpuReader m_spuReader = nullptr;
+        void *m_spuContext = nullptr;
         void *m_file = nullptr;
         void *m_pcm = nullptr;
         uint64_t m_sampleBase = 0u;
@@ -151,4 +176,8 @@ namespace ps2x::iop
 
     // Null unless RC_AUDIO_TRACE is set (set by the runtime at start-up).
     extern AudioTrace *g_audioTrace;
+
+    // The IOP address of MUSICIRX.IRX's IRXTrace where the game's boot loads it (module base 0x46a00 + 0x820), while
+    // g_audioTrace is set; ~0 (never executed) otherwise. The interpreter checks the code there before trusting it.
+    extern uint32_t g_audioWitnessPc;
 }

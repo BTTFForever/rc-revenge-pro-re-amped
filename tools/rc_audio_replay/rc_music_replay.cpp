@@ -146,7 +146,11 @@ namespace
         std::array<std::vector<uint64_t>, 2> irxKeyOns;
         std::array<size_t, 2> keyOns{};
         std::vector<int64_t> keyOnOffsets; // host (natural) - IRX, per key-on
-        uint64_t reads = 0u, aligned = 0u;
+        uint64_t reads = 0u, aligned = 0u, realigned = 0u;
+        // An iteration's events are held here while it runs and stamped at its end, once the whole group has been
+        // found in the IRX's stream (so that one differing iteration does not leave the rest unaligned).
+        bool deferring = false;
+        std::vector<Pending> deferred;
 
         static bool isKeyOn(const SpuEvent &event)
         {
@@ -221,7 +225,10 @@ namespace
                     keyOnOffsets.push_back(static_cast<int64_t>(mixer.position()) -
                                            static_cast<int64_t>(irxKeyOns[core][n]));
             }
-            enqueue({stamp(event), event, {}});
+            if (deferring)
+                deferred.push_back({0u, event, {}});
+            else
+                enqueue({stamp(event), event, {}});
             auto &reg = pendingRegisters[offset];
             reg.first = value;
             ++reg.second;
@@ -242,8 +249,43 @@ namespace
             const SpuEvent dma{SpuEvent::Dma, core, static_cast<uint32_t>(count), rc::audio::hashBytes(bytes, count)};
             record(start);
             record(dma);
+            if (deferring)
+            {
+                deferred.push_back({0u, start, {}});
+                deferred.push_back({0u, dma, std::vector<uint8_t>(bytes, bytes + count)});
+                return;
+            }
             enqueue({stamp(start), start, {}});
             enqueue({stamp(dma), dma, std::vector<uint8_t>(bytes, bytes + count)});
+        }
+
+        // The end of an iteration: where the IRX's stream has the same events, from there on.
+        void placeDeferred()
+        {
+            deferring = false;
+            if (align && irxStream && !deferred.empty())
+            {
+                const auto &irx = *irxStream;
+                const size_t n = deferred.size();
+                for (size_t k = streamCursor; k + n <= irx.size() && k < streamCursor + 400000u; ++k)
+                {
+                    size_t i = 0u;
+                    while (i < n && irx[k + i].first == deferred[i].event)
+                        ++i;
+                    if (i == n)
+                    {
+                        realigned += k != streamCursor ? 1u : 0u;
+                        streamCursor = k;
+                        break;
+                    }
+                }
+            }
+            for (Pending &p : deferred)
+            {
+                p.at = stamp(p.event);
+                enqueue(std::move(p));
+            }
+            deferred.clear();
         }
 
         // The host's events stamped up to sample, onto the mixer's queue.
@@ -475,20 +517,26 @@ int main(int argc, char **argv)
 #endif
     const auto report = [](const std::string &line) { std::printf("  %s\n", line.c_str()); };
     GroupMatcher<SpuEvent> stream("stream thread", report, reportMax);
-    // An iteration the IRX never did is accepted when an RPC that ends or holds the stream came within kPreempted
-    // samples after it: the IRX's IRQ was taken (its reply's ring states show it) but the RPC ran before its stream
-    // thread's iteration, which the stop then dropped. The trace's IRQ records come up to one render batch (about 400
-    // samples) late, so which came first is not known that closely; the host, polling every block, runs first.
+    // An iteration the IRX ran after an RPC that stops, holds or switches the stream (or never ran), where the host ran
+    // it before, is accepted when that RPC came within kPreempted samples after the host's: the IRX's IRQ was taken
+    // (its reply's ring states show it) but the RPC ran before its stream thread's iteration. The trace's IRQ records
+    // come up to one render batch (about 400 samples) late, so which came first is not known that closely. Aligned,
+    // the host's iteration is held behind such an RPC when the trace shows the IRX's after it (advance()), so these
+    // are met with --no-align or in the shadow.
     constexpr uint64_t kPreempted = 512u;
-    stream.setExcuse([&musicCallList](uint64_t sample) {
+    const auto overtaken = [&musicCallList](uint64_t sample) {
         for (const auto &[at, function] : musicCallList)
-            if (at >= sample && at <= sample + kPreempted &&
-                (function == MusicHost::kStop || function == MusicHost::kPause || function == MusicHost::kClose ||
-                 function == MusicHost::kTerm || function == MusicHost::kSwitchFront))
+            if (at >= sample && at <= sample + kPreempted && rc::audio::overtakesIteration(function))
                 return true;
         return false;
-    });
+    };
+    stream.setExcuse(overtaken);
+    // The log in two: the stream thread's and the IRQ callback's lines, and the RPCs' (how the two interleave is timing:
+    // a SetVol every frame during a fade comes between the iterations at a different point on the host).
     GroupMatcher<std::string> lines("log", report, reportMax);
+    GroupMatcher<std::string> rpcLines("rpc log", report, reportMax);
+    lines.setExcuse(overtaken);
+    lines.setSkipExcuse(rc::audio::splitInterruptLines);
     std::vector<std::string> hostLines;
     host.setLog([&](const std::string &line) { hostLines.push_back(rc::audio::normalizeLine(line)); });
 
@@ -504,6 +552,10 @@ int main(int argc, char **argv)
     uint32_t callFunction = 0u, callSeq = 0u;
     uint64_t callSample = 0u;
     size_t musicCalls = 0u;
+    uint64_t heldBehindRpc = 0u;
+    bool heldNow = false;
+    size_t heldFor = 0u;
+    uint64_t startupLines = 0u;
     std::vector<uint8_t> callSend;
     std::vector<SpuEvent> irxUnit, hostUnit;
     std::array<uint8_t, MusicHost::kReplyBytes> hostReply{};
@@ -515,8 +567,10 @@ int main(int argc, char **argv)
         std::vector<SpuEvent> events;
         port.unit = &events;
         port.streamUnit = true;
+        port.deferring = true;
         hostLines.clear();
         host.runPending();
+        port.placeDeferred();
         port.unit = nullptr;
         port.streamUnit = false;
         ++iterationsRun;
@@ -572,8 +626,27 @@ int main(int argc, char **argv)
             // Positions from before the host's last key-on took effect are not the host's voice (MusicHost::poll).
             if (!port.keyOnPending())
                 host.poll(hostMixer.nextAddress(0u, kMusicVoice), hostMixer.nextAddress(1u, kMusicVoice));
+            // The IRQ callback's lines are a group of their own: the IRX's RPC can log between them and the iteration.
+            if (irxLines && !hostLines.empty())
+                lines.host(std::move(hostLines), hostMixer.position(), "callback");
+            hostLines.clear();
+            // Aligned: the IRX's next iteration comes after the next MUSICIRX RPC in the trace, so it ran after that RPC
+            // (which may stop, hold or switch the stream); the host's waits for it too.
+            // Only behind that one RPC: once it is done the IRX's thread runs (a stop's iteration does nothing).
+            const bool behindRpc = align && musicCalls < musicCallList.size() && port.streamCursor < irxStream.size() &&
+                                   musicCallList[musicCalls].first <= irxStream[port.streamCursor].second &&
+                                   (!heldNow || musicCalls == heldFor);
             if (host.iterationPending() && hostMixer.position() > holdUntil)
-                runIteration();
+            {
+                if (!behindRpc)
+                    runIteration();
+                else if (!heldNow)
+                {
+                    ++heldBehindRpc;
+                    heldFor = musicCalls;
+                }
+                heldNow = behindRpc;
+            }
         }
     };
 
@@ -612,10 +685,17 @@ int main(int argc, char **argv)
             musicIrqs += inSdr || inMusic ? 0u : 1u;
             break;
         case kRecText:
-            if (size > 12u && std::memcmp(body + 8, "irx ", 4u) == 0)
+            // The module's start (its loader and RPC server thread) logs before the first RPC; the host has none.
+            if (size > 12u && std::memcmp(body + 8, "irx ", 4u) == 0 && musicCalls == 0u)
+                ++startupLines;
+            else if (size > 12u && std::memcmp(body + 8, "irx ", 4u) == 0)
             {
-                lines.reference(rc::audio::normalizeLine(std::string(reinterpret_cast<const char *>(body + 12), size - 12u)),
-                                get<uint64_t>(body));
+                // Inside a MUSICIRX RPC the lines are the RPC's (but an IRQ callback's, an interrupt, can come there too).
+                std::string line = rc::audio::normalizeLine(std::string(reinterpret_cast<const char *>(body + 12), size - 12u));
+                if (inMusic && !rc::audio::isCallbackLine(line))
+                    rpcLines.reference(std::move(line), get<uint64_t>(body));
+                else
+                    lines.reference(std::move(line), get<uint64_t>(body));
             }
             break;
         case kRecRpcCall:
@@ -648,7 +728,7 @@ int main(int argc, char **argv)
                 {
                     char label[48];
                     std::snprintf(label, sizeof(label), "rpc %u %04x", callSeq, callFunction);
-                    lines.host(std::move(hostLines), callSample, label);
+                    rpcLines.host(std::move(hostLines), callSample, label);
                 }
                 hostLines.clear();
                 if (host.iterationPending())
@@ -768,6 +848,7 @@ int main(int argc, char **argv)
     }
     stream.finish();
     lines.finish();
+    rpcLines.finish();
 
     const auto &s = stream.stats();
     const auto &l = lines.stats();
@@ -779,15 +860,19 @@ int main(int argc, char **argv)
                         static_cast<unsigned long long>(tally.calls), static_cast<unsigned long long>(tally.same),
                         static_cast<unsigned long long>(tally.writes), static_cast<unsigned long long>(tally.replies),
                         static_cast<unsigned long long>(tally.status));
-        std::printf("stream thread: %llu iterations, %llu the same, %llu differ (%llu found further on, %llu not found, %llu of those "
-                    "dropped by a stop within %llu samples: accepted); %llu SPU2 events matched, %llu of the IRX's skipped, %llu left at the end; host - IRX start: min %lld, max %lld, mean %.1f samples\n",
+        std::printf("stream thread: %llu iterations, %llu the same, %llu differ (%llu found further on, %llu not found; accepted: %llu "
+                    "overtaken by an RPC within %llu samples and %llu resyncs after them); %llu SPU2 events matched, %llu of the IRX's "
+                    "skipped (%llu of them accepted), %llu left at the end; host - IRX start: min %lld, max %lld, mean %.1f samples; "
+                    "%llu iterations held behind an RPC, %llu realigned\n",
                     static_cast<unsigned long long>(s.groups), static_cast<unsigned long long>(s.same),
                     static_cast<unsigned long long>(s.differ), static_cast<unsigned long long>(s.resynced),
                     static_cast<unsigned long long>(s.unmatched), static_cast<unsigned long long>(s.excused),
-                    static_cast<unsigned long long>(kPreempted), static_cast<unsigned long long>(s.items),
-                    static_cast<unsigned long long>(s.referenceSkipped), static_cast<unsigned long long>(s.referenceLeft),
+                    static_cast<unsigned long long>(kPreempted), static_cast<unsigned long long>(s.excusedResynced),
+                    static_cast<unsigned long long>(s.items), static_cast<unsigned long long>(s.referenceSkipped),
+                    static_cast<unsigned long long>(s.excusedSkipped), static_cast<unsigned long long>(s.referenceLeft),
                     static_cast<long long>(s.latencyMin), static_cast<long long>(s.latencyMax),
-                    s.latencyCount ? s.latencySum / static_cast<double>(s.latencyCount) : 0.0);
+                    s.latencyCount ? s.latencySum / static_cast<double>(s.latencyCount) : 0.0,
+                    static_cast<unsigned long long>(heldBehindRpc), static_cast<unsigned long long>(port.realigned));
         std::printf("key-ons of voice 23: host %zu/%zu, IRX %zu/%zu (core 0/1); host - IRX:", port.keyOns[0], port.keyOns[1],
                     irxKeyOns[0].size(), irxKeyOns[1].size());
         for (size_t i = 0u; i < port.keyOnOffsets.size() && i < 12u; ++i)
@@ -799,12 +884,26 @@ int main(int argc, char **argv)
                         static_cast<unsigned long long>(pcmStats.differ),
                         pcmStats.firstDiffer == ~0ull ? -1LL : static_cast<long long>(pcmStats.firstDiffer), pcmStats.maxDiff);
         if (irxLines)
-            std::printf("log lines: %llu groups, %llu the same, %llu differ (%llu found further on, %llu not found); %llu lines matched, "
-                        "%llu of the IRX's skipped, %llu left\n",
+        {
+            const auto &r = rpcLines.stats();
+            std::printf("log lines of the RPCs: %llu groups, %llu the same, %llu differ (%llu found further on, %llu not found); %llu lines "
+                        "matched, %llu of the IRX's skipped, %llu left\n",
+                        static_cast<unsigned long long>(r.groups), static_cast<unsigned long long>(r.same),
+                        static_cast<unsigned long long>(r.differ), static_cast<unsigned long long>(r.resynced),
+                        static_cast<unsigned long long>(r.unmatched), static_cast<unsigned long long>(r.items),
+                        static_cast<unsigned long long>(r.referenceSkipped), static_cast<unsigned long long>(r.referenceLeft));
+        }
+        if (irxLines)
+            std::printf("log lines of the stream thread: %llu groups, %llu the same, %llu differ (%llu found further on, %llu not found; accepted: %llu "
+                        "overtaken, %llu resyncs after them, %llu split interrupts); %llu lines matched, %llu of the IRX's skipped (%llu "
+                        "of them accepted), %llu left; %llu start-up lines (before the first RPC) not compared\n",
                         static_cast<unsigned long long>(l.groups), static_cast<unsigned long long>(l.same),
                         static_cast<unsigned long long>(l.differ), static_cast<unsigned long long>(l.resynced),
-                        static_cast<unsigned long long>(l.unmatched), static_cast<unsigned long long>(l.items),
-                        static_cast<unsigned long long>(l.referenceSkipped), static_cast<unsigned long long>(l.referenceLeft));
+                        static_cast<unsigned long long>(l.unmatched), static_cast<unsigned long long>(l.excused),
+                        static_cast<unsigned long long>(l.excusedResynced), static_cast<unsigned long long>(l.split),
+                        static_cast<unsigned long long>(l.items), static_cast<unsigned long long>(l.referenceSkipped),
+                        static_cast<unsigned long long>(l.excusedSkipped), static_cast<unsigned long long>(l.referenceLeft),
+                        static_cast<unsigned long long>(startupLines));
         else
             std::printf("log lines: none in this trace (RC_MUSIC_SHADOW's witness writes them)\n");
         std::printf("host: %llu IRQ callbacks, %llu iterations, %llu sectors read (cache %llu hits, %llu misses), %llu disc failures, "
@@ -817,21 +916,25 @@ int main(int argc, char **argv)
     }
     // The trace's last iteration can be cut off by the end of the run: what is left after the last host iteration
     // is not a failure if it is less than one iteration's worth (reported above as "left at the end").
-    const bool streamPass = s.differ == s.excused && s.unmatched == s.excused && s.referenceSkipped == 0u && s.referenceLeft < 2400u;
+    const bool streamPass = s.differ == s.excused + s.excusedResynced + s.split && s.unmatched == s.excused &&
+                            s.referenceSkipped == s.excusedSkipped && s.referenceLeft < 2400u;
     // Status words 3-5 of a reply (the state struct's status and ring states) depend on whether the IRX's stream
     // thread had run its iteration when the RPC came: a timing difference, accepted and counted. The game reads only
     // word 0 (MusicRPC returns the reply's first word).
     const bool rpcPass = total.calls != 0u && total.writes == 0u && total.replies == 0u;
     const uint64_t statusOnly = total.calls - total.same;
     const bool pcmPass = !pcm || !align || pcmStats.differ == 0u;
-    const bool linesPass = !irxLines || lines.pass();
+    const bool linesPass = !irxLines || (lines.pass() && rpcLines.pass());
     const bool pass = rpcPass && streamPass && pcmPass && linesPass && host.unsupported() == 0u && host.discFailures() == 0u;
-    std::printf("%s: %llu MUSICIRX RPCs, %llu identical, %llu%s with only status words differing (accepted); stream thread %llu/%llu iterations identical (%llu dropped by a stop, accepted); PCM %s; log %s: %s\n",
+    std::printf("%s: %llu MUSICIRX RPCs, %llu identical, %llu%s with only status words differing (accepted); stream thread %llu/%llu "
+                "iterations identical (%llu overtaken by an RPC, accepted); PCM %s; log %s (%llu split interrupts, %llu overtaken, "
+                "accepted): %s\n",
                 tracePath.c_str(), static_cast<unsigned long long>(total.calls), static_cast<unsigned long long>(total.same),
                 static_cast<unsigned long long>(rpcPass ? statusOnly : total.status), rpcPass ? "" : " at most",
                 static_cast<unsigned long long>(s.same), static_cast<unsigned long long>(s.groups),
-                static_cast<unsigned long long>(s.excused),
+                static_cast<unsigned long long>(s.excused + s.excusedResynced),
                 !pcm ? "not compared" : !align ? "not aligned" : pcmPass ? "within 1" : "DIFFERS",
-                irxLines ? (linesPass ? "same" : "DIFFERS") : "absent", pass ? "PASS" : "FAIL");
+                irxLines ? (linesPass ? "same" : "DIFFERS") : "absent", static_cast<unsigned long long>(lines.stats().split),
+                static_cast<unsigned long long>(lines.stats().excused + lines.stats().excusedResynced), pass ? "PASS" : "FAIL");
     return pass ? 0 : 1;
 }

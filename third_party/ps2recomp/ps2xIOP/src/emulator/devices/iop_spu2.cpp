@@ -122,6 +122,18 @@ namespace ps2x::iop::detail
         : m_ram(kRamHalfwords)
     {
         reset();
+        // RC_MUSIC_SHADOW: the host music driver's comparison reads voice 23's position (and the registers the IRX
+        // reads) as they are, without a read's effects.
+        if (auto *trace = g_audioTrace)
+            trace->setSpuReader([](void *context, uint32_t offset) {
+                return static_cast<const IopSpu2 *>(context)->readRegister(offset & 0x7FEu);
+            }, this);
+    }
+
+    IopSpu2::~IopSpu2()
+    {
+        if (auto *trace = g_audioTrace)
+            trace->setSpuReader(nullptr, nullptr);
     }
 
     void IopSpu2::reset()

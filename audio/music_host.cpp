@@ -369,6 +369,8 @@ namespace rc::audio
             word(kThreadIdG) = static_cast<int32_t>(kThreadId);
             log("Musicirx: create thread ID= 0x%x\n", static_cast<int32_t>(kThreadId));
             m_threadStarted = true; // StartThread: it waits on the semaphore straight away
+            m_woken = m_semaphore > 0;
+            m_semaphore = 0;
         }
         mv(kStartBufferAddr) = static_cast<int32_t>(kModuleBase + kMainBuf);
         mv(kXa2Buffer) = static_cast<int32_t>(kModuleBase + kMainBuf + 0x800u);
@@ -474,7 +476,7 @@ namespace rc::audio
         mv(kCurrentSector) = mv(kInputSector) + mv(kSectorsToRead);
         mv(kCurFilePos) = mv(kBufferSize);
         setupVoices();
-        m_semaphore = 1; // SignalSema
+        signal(); // SignalSema
     }
 
     // 0xa28 MusicirxSetupVoices: left on core 1, right on core 0, both voice 23, pitch 0xe63 (37.8 kHz).
@@ -632,7 +634,7 @@ namespace rc::audio
     void MusicHost::irqCallback()
     {
         ++m_callbacks;
-        m_semaphore = 1; // iSignalSema (max 1)
+        signal(); // iSignalSema
         const int32_t left = mv(kDbStatus);
         if (left == 4)
             mv(kDbStatus) = 0;
@@ -653,7 +655,11 @@ namespace rc::audio
     {
         // Each core's IRQ address is in its own voice's ring (left: core 1, right: core 0), so each is tested against
         // that voice only; the test's wrap rule (a smaller block is the ring's wrap) holds only inside the ring.
+        // libsd's SPU2 interrupt handler calls the module's callback once per interrupt, with both cores' IRQ bits
+        // (IRQINFO & 0xc): the two voices pass their IRQ addresses together, so one callback for the cores passed
+        // since the last call (a second one would find the ring states moved on and log "CALLBACK!!!").
         const uint32_t nax[2] = {nax0, nax1};
+        bool interrupt = false;
         for (uint32_t core = 0u; core < 2u; ++core)
         {
             const uint32_t block = (nax[core] - 1u) & ~7u & kAddressMask;
@@ -664,26 +670,44 @@ namespace rc::audio
                 if (passed)
                 {
                     m_irqLatched[core] = true;
-                    irqCallback();
+                    interrupt = true;
                 }
             }
             m_lastBlock[core] = block;
             m_lastValid[core] = true;
         }
+        if (interrupt)
+            irqCallback();
+    }
+
+    // The IOP kernel's semaphore (max 1): a signal while the thread waits wakes it (the count stays 0); a signal while
+    // it is awake (or not yet waiting) raises the count to 1, so its next WaitSema returns at once. Two signals before
+    // the thread runs (two IRQ callbacks, or Start's and a callback) are therefore two iterations, as on the IOP.
+    void MusicHost::signal()
+    {
+        if (m_threadStarted && !m_woken)
+            m_woken = true;
+        else
+            m_semaphore = 1;
     }
 
     uint32_t MusicHost::runPending()
     {
         if (!iterationPending())
             return 0u;
+        m_woken = false;
         iteration();
+        if (m_semaphore > 0) // back at WaitSema: a signal that came while it ran lets it straight through
+        {
+            m_semaphore = 0;
+            m_woken = true;
+        }
         return 1u;
     }
 
     // 0x116c MusicirxDo, once round: WaitSema, then by status (2 start, 5 playing; anything else nothing).
     void MusicHost::iteration()
     {
-        m_semaphore = 0;
         ++m_iterations;
         const int32_t status = mv(kStatus);
         if (status == 5)
