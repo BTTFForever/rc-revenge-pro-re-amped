@@ -94,6 +94,7 @@ uint32_t hudRes() { return at<uint32_t>(at<uint32_t>(kLevelPtr) + 0x40u); }
 // GIF packed data.
 constexpr uint64_t kST01 = 0x3f80000000000000ull, kST11 = 0x3f8000003f800000ull, kST00 = 0, kST10 = 0x3f800000ull;
 constexpr uint64_t kOne = 0x3f800000u, kAdc = 0x800000000000ull, kFarZ = 0xffffffu;
+constexpr uint64_t kOverlayQ = 0x3f800001u; // enhanced recomp: marks the overlay (rc_settings.h markOverlay)
 
 // Appends vertices to the open GIF tag of the GS packet buffer, opening one (ST, RGBAQ, XYZ2) if there is none.
 class Strip
@@ -116,7 +117,7 @@ public:
         count = n;
         uint64_t *q = quadword(m_gfx.buffIdx);
         q[0] = st;
-        q[1] = kOne;
+        q[1] = settings::markOverlay() ? kOverlayQ : kOne; // enhanced recomp: texture filter options
         q[2] = rgbaLow;
         q[3] = rgbaHigh;
         q[4] = xy;

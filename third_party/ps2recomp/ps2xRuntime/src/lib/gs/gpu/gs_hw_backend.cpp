@@ -285,6 +285,56 @@ bool alphaPasses(float a)
 
 vec3 blendSel(int sel, vec3 cs, vec3 cd) { return sel == 0 ? cs : sel == 1 ? cd : vec3(0.0); }
 
+// RC: texture filter options (ps2_display_options.h). uFilterMode 1: sharp bilinear, 2: footprint sampling with up to
+// uFootprintTaps bilinear taps. Both only on the bilinear paths (uLinear set), for textures from GS memory.
+uniform int uFilterMode, uFootprintTaps;
+uniform int uOverlayTint; // a test aid (PS2X_GS_HW_OVERLAY_TINT=1): draws marked as overlay are tinted green
+vec4 bilinearAt(vec2 uv) // uv in texels
+{
+    if (uIndexed != 0)
+    {
+        vec2 f = uv - 0.5;
+        ivec2 i0 = ivec2(floor(f));
+        vec2 w = f - floor(f);
+        return mix(mix(indexedTexel(i0), indexedTexel(i0 + ivec2(1, 0)), w.x),
+                   mix(indexedTexel(i0 + ivec2(0, 1)), indexedTexel(i0 + ivec2(1, 1)), w.x), w.y);
+    }
+    return textureLod(uTex, uv / uTexSize, 0.0);
+}
+// Sharp bilinear: inside a texel the coordinate is held at the texel's centre, and only the last screen pixel before a
+// texel edge blends the two texels, so at any (non-integer) magnification every texel keeps an even width and its edges
+// stay one pixel soft. Minified, plain bilinear.
+vec2 sharpBilinear(vec2 uv, vec2 dx, vec2 dy)
+{
+    vec2 texelsPerPixel = max(abs(dx) + abs(dy), vec2(1e-6));
+    vec2 pixelsPerTexel = max(1.0 / texelsPerPixel, vec2(1.0));
+    vec2 f = uv - 0.5;
+    vec2 i = floor(f);
+    vec2 w = clamp((f - i - 0.5) * pixelsPerTexel + 0.5, 0.0, 1.0);
+    return i + w + 0.5;
+}
+// Footprint sampling: the pixel's footprint in the texture (its two derivative vectors) is covered by a grid of
+// bilinear taps, up to uFootprintTaps of them, more along the longer axis: what anisotropic filtering does on a mip
+// level, here on the one level the game's textures have. A footprint longer than the taps still aliases, less.
+vec4 footprintSample(vec2 uv, vec2 dx, vec2 dy)
+{
+    float lx = length(dx), ly = length(dy);
+    vec2 major = lx >= ly ? dx : dy, minor = lx >= ly ? dy : dx;
+    float taps = float(uFootprintTaps);
+    float n = clamp(ceil(max(lx, ly) - 0.01), 1.0, taps);
+    float m = clamp(ceil(min(lx, ly) - 0.01), 1.0, max(1.0, floor(taps / n)));
+    if (n * m <= 1.0)
+        return bilinearAt(uv);
+    vec4 sum = vec4(0.0);
+    for (float j = 0.0; j < m; j += 1.0)
+        for (float i = 0.0; i < n; i += 1.0)
+        {
+            vec2 at = uv + major * ((i + 0.5) / n - 0.5) + minor * ((j + 0.5) / m - 0.5);
+            sum += bilinearAt(clamp(at, vUVClamp.xy, vUVClamp.zw));
+        }
+    return sum / (n * m);
+}
+
 void main()
 {
     uint zFrag = uint(clamp(gl_FragCoord.z, 0.0, 1.0) * uZAliasMax + 0.5);
@@ -309,10 +359,13 @@ void main()
         // U = S/Q with the sign of Q: a negative Q flips both coordinates (the menu Kratos has one)
         float q = (abs(vSTQ.z) < 1e-30) ? 1e-30 : vSTQ.z;
         vec2 uv = (uFst != 0) ? vUV : (vSTQ.xy / q) * texDim();
+        vec2 uvDx = dFdx(uv), uvDy = dFdy(uv); // RC: the pixel's footprint in texels (texture filter options)
         // at the internal scale a pixel samples between the GS's sample points: keep it inside the range the GS samples
         // (sprites), so filtering never reaches the texel beyond the primitive's last one
         uv = clamp(uv, vUVClamp.xy, vUVClamp.zw);
         vec2 uvRaw = uv; // RC: the position inside the texel, for a render target's host pixels
+        if (uFilterMode == 1)
+            uv = sharpBilinear(uv, uvDx, uvDy);
         // point sampling picks texel floor(u) of the GS's 1/16 texel coordinate: truncate like the GS (the 1/64 step
         // absorbs float interpolation error, a 1:1 copy lands exactly on texel edges)
         if (uLinear == 0)
@@ -324,6 +377,8 @@ void main()
             ip = ivec2(clamp(ip.x, 0, uTex0.z - 1), clamp(ip.y, 0, uTex0.w - 1));
             t = reinterpretTexel(ip) * 255.0;
         }
+        else if (uFilterMode == 2)
+            t = footprintSample(uv, uvDx, uvDy) * 255.0;
         else if (uIndexed != 0)
         {
             if (uLinear != 0)
@@ -386,6 +441,8 @@ void main()
             a = ta;
         }
     }
+    if (uOverlayTint != 0)
+        rgb = vec3(rgb.r * 0.4, 255.0, rgb.b * 0.4);
     if (uPass != 0)
     {
         bool pass = (uAte == 0) || alphaPasses(a);
@@ -690,6 +747,7 @@ struct GSHwBackend::Impl
           locAte = -1, locFailTint = -1, locAtst = -1, locAref = -1, locPass = -1, locBlendScale = -1, locRtTex24 = -1, locTa0 = -1, locTa1 = -1, locReinterp = -1, locDate = -1, locDatm = -1, locDest = -1, locZTex = -1, locZMax = -1, locTables = -1, locRtColor = -1, locPalette = -1, locTexFmt = -1, locTexFmt2 = -1,
           locRtFmt = -1, locRtFmt2 = -1, locTex0 = -1, locRtScale = -1, locAem = -1;
     GLint locIndexed = -1, locLinear = -1, locWrap = -1, locIdxPalette = -1;
+    GLint locFilterMode = -1, locFootprintTaps = -1, locOverlayTint = -1; // RC: texture filter options
     GLint locPabe = -1, locPabeF = -1;
     GLint locSwBlend = -1, locColClamp = -1, locAbcd = -1, locFix = -1, locZAlias = -1, locZAliasWrite = -1, locZAliasMax = -1;
 
@@ -906,6 +964,7 @@ struct GSHwBackend::Impl
         locTexFmt = loc("uTexFmt"); locTexFmt2 = loc("uTexFmt2"); locRtFmt = loc("uRtFmt"); locRtFmt2 = loc("uRtFmt2");
         locTex0 = loc("uTex0"); locRtScale = loc("uRtScale");
         locIndexed = loc("uIndexed"); locLinear = loc("uLinear"); locWrap = loc("uWrap"); locIdxPalette = loc("uIdxPalette");
+        locFilterMode = loc("uFilterMode"); locFootprintTaps = loc("uFootprintTaps"); locOverlayTint = loc("uOverlayTint");
         locSwBlend = loc("uSwBlend"); locColClamp = loc("uColClamp"); locAbcd = loc("uAbcd"); locFix = loc("uFix");
         locZAlias = loc("uZAlias"); locZAliasWrite = loc("uZAliasWrite"); locZAliasMax = loc("uZAliasMax");
         locRtTex24 = loc("uRtTex24"); locTa0 = loc("uTa0"); locTa1 = loc("uTa1"); locAem = loc("uAem");
@@ -1648,6 +1707,12 @@ struct GSHwBackend::Impl
 
     // PS2X_GS_HW_BREAKS=1 (diagnostic): why each GL draw's batch ended, counted per reason (for a state change, the
     // first GSDrawState field that differs), printed every 300 presents as a share of the draws.
+    // RC: PS2X_GS_HW_OVERLAY_TINT=1 (test aid): draws the game marked as its 2D overlay are tinted green.
+    static bool overlayTint()
+    {
+        static const bool on = [] { const char *v = std::getenv("PS2X_GS_HW_OVERLAY_TINT"); return v && *v == '1'; }();
+        return on;
+    }
     static bool breakDiagEnabled()
     {
         static const bool on = [] { const char *v = std::getenv("PS2X_GS_HW_BREAKS"); return v && (*v == '1' || *v == '2'); }();
@@ -1736,6 +1801,7 @@ struct GSHwBackend::Impl
         RC_FIELD(textureWidth, "state: texture size")
         RC_FIELD(textureHeight, "state: texture size")
         RC_FIELD(linearFilter, "state: filter")
+        RC_FIELD(overlay, "state: overlay")
 #undef RC_FIELD
         return "state: padding bytes";
     }
@@ -3284,6 +3350,7 @@ struct GSHwBackend::Impl
         setUniform1i(g, locTfx, c.tex0.tfx);
         setUniform1i(g, locTcc, c.tex0.tcc);
         setUniform1f(g, locBlendScale, 1.0f / 128.0f);
+        setUniform1i(g, locOverlayTint, overlayTint() && s.overlay ? 1 : 0);
         if (s.prim.tme)
         {
             // a texture that lives in a render target of the same format is sampled straight from it
@@ -3320,7 +3387,32 @@ struct GSHwBackend::Impl
             // a multi-texture track batch reads its slots' textures (resolved as its blocks arrived)
             Texture &tex = (src || rsrc || zsrc || trackMultiDraw) ? dummy : indexed ? indexTextureFor(s) : textureFor(s);
             setUniform1i(g, locIndexed, indexed || trackMultiDraw ? 1 : 0); // a multi-texture batch reads its slots (both kinds)
-            setUniform1i(g, locLinear, s.linearFilter ? 1 : 0);
+            // RC: texture filter options (ps2_display_options.h), for textures from GS memory: the overlay's (text, HUD,
+            // menus) and the world's. A render target sampled as a texture (the game's screen copies) keeps its filter.
+            bool linearFilter = s.linearFilter;
+            int filterMode = 0, footprintTaps = 1;
+            if (!(src || rsrc || zsrc))
+            {
+                if (s.overlay)
+                {
+                    const int overlay = ps2_host_display::overlayFilter();
+                    if (overlay == ps2_host_display::OverlayFilterSharp)
+                        linearFilter = true, filterMode = 1;
+                    else if (overlay == ps2_host_display::OverlayFilterNearest)
+                        linearFilter = false;
+                }
+                else
+                {
+                    const int world = ps2_host_display::worldFilter();
+                    if (world == ps2_host_display::WorldFilterNearest)
+                        linearFilter = false;
+                    else if (world >= ps2_host_display::WorldFilterAniso2 && linearFilter)
+                        filterMode = 2, footprintTaps = 2 << (world - ps2_host_display::WorldFilterAniso2);
+                }
+            }
+            setUniform1i(g, locLinear, linearFilter ? 1 : 0);
+            setUniform1i(g, locFilterMode, filterMode);
+            setUniform1i(g, locFootprintTaps, footprintTaps);
             if (indexed && !trackMultiDraw)
             {
                 g.ActiveTexture(kTexture0 + 5);
@@ -3332,7 +3424,7 @@ struct GSHwBackend::Impl
             if (useSamplers)
             {
                 // indexed textures are read with texelFetch (the sampler does not matter); depth is always point sampled
-                const bool linear = s.linearFilter && !indexed && !zsrc;
+                const bool linear = linearFilter && !indexed && !zsrc;
                 const int key = (linear ? 1 : 0) | ((c.clamp & 3u) != 0u ? 2 : 0) | (((c.clamp >> 2) & 3u) != 0u ? 4 : 0);
                 if (key != boundDrawSampler)
                 {
@@ -3359,7 +3451,7 @@ struct GSHwBackend::Impl
             setUniform1i(g, locAem, s.texa.aem ? 1 : 0);
             if (!useSamplers)
             {
-                const GLint filter = s.linearFilter ? kLinear : kNearest;
+                const GLint filter = linearFilter ? kLinear : kNearest;
                 g.TexParameteri(kTexture2D, kTextureMinFilter, filter);
                 g.TexParameteri(kTexture2D, kTextureMagFilter, filter);
                 const uint64_t clamp = c.clamp;

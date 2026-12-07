@@ -17,6 +17,7 @@ namespace {
 
 const uint64_t kWhite = 0x7f0000007fu, kWhiteBA = 0x800000007fu; // RGBA 0x7f,0x7f,0x7f,0x80 as packed data
 const uint64_t kOne = 0x3f800000u;                               // Q = 1.0
+const uint64_t kOverlayQ = 0x3f800001u; // enhanced recomp: 1.0's next float, marks the overlay (rc_settings.h)
 const uint64_t kAdc = 0x800000000000u;                           // XYZ2's "don't draw" bit
 
 // Appends vertices to the open GIF tag of the GS packet buffer, opening one (ST, RGBAQ, XYZ2) if there is none.
@@ -40,7 +41,7 @@ public:
         count = n;
         uint64_t *q = quadword(m_gfx.buffIdx);
         q[0] = st;
-        q[1] = kOne;
+        q[1] = settings::markOverlay() ? kOverlayQ : kOne; // enhanced recomp: texture filter options
         q[2] = rgbaLow;
         q[3] = rgbaHigh;
         q[4] = xy;

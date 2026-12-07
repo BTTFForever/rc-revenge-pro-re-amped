@@ -247,6 +247,7 @@ struct GSDrawState
     uint16_t textureWidth = 1;
     uint16_t textureHeight = 1;
     bool linearFilter = false;
+    bool overlay = false; // RC: every vertex's Q is ps2_host_display::kOverlayQ (the game's 2D overlay; texture filter options)
 };
 
 struct GSPrimitiveBatch

@@ -23,6 +23,8 @@ namespace {
 constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f};
 constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9"};
 constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
+constexpr const char *kHudFilterNames[HudFilterCount] = {"original", "sharp", "nearest"};
+constexpr const char *kTextureFilterNames[TextureFilterCount] = {"original", "nearest", "aniso2", "aniso4", "aniso8", "aniso16"};
 
 std::mutex g_mutex;
 Settings g_settings;
@@ -50,6 +52,15 @@ int aspectFromText(const std::string &text)
         return best;
     }
     return Aspect4x3;
+}
+
+template <int N>
+int nameIndex(const char *const (&names)[N], const std::string &text)
+{
+    for (int i = 0; i < N; ++i)
+        if (text == names[i])
+            return i;
+    return 0;
 }
 
 int antiAliasFromText(const std::string &text)
@@ -271,6 +282,10 @@ void readFile(Settings &s)
             s.fullscreen = number != 0;
         else if (key == "antialias")
             s.antiAlias = antiAliasFromText(value);
+        else if (key == "hud_filter")
+            s.hudFilter = nameIndex(kHudFilterNames, value);
+        else if (key == "texture_filter")
+            s.textureFilter = nameIndex(kTextureFilterNames, value);
         else if (key == "scale") // before the window-based render resolution (2026-12-07): the size follows the window
             std::fprintf(stderr, "[settings] scale=%s ignored: the render resolution follows the window (antialias= for more)\n", value.c_str());
         else if (key == "race_fps")
@@ -362,6 +377,10 @@ void writeFile(const Settings &s)
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "# Anti-aliasing: off, fxaa, 2x or 4x (supersampling); the render resolution follows the window\n"
         << "antialias=" << kAntiAliasNames[s.antiAlias] << "\n"
+        << "# Texture filters: hud_filter (text, HUD, menus) original, sharp or nearest; texture_filter (the 3D world)\n"
+        << "# original, nearest, aniso2, aniso4, aniso8 or aniso16\n"
+        << "hud_filter=" << kHudFilterNames[s.hudFilter] << "\n"
+        << "texture_filter=" << kTextureFilterNames[s.textureFilter] << "\n"
         << "race_fps=" << kRaceFps[s.raceFps] << "\n"
         << "smooth_motion=" << (s.smoothMotion ? 1 : 0) << "\n"
         << "vsync=" << kVsyncNames[s.vsync] << "\n"
@@ -402,6 +421,8 @@ void applyLive(const Settings &before, const Settings &s, bool first)
         ps2_host_display::setAspect(kAspects[s.aspect]);
     if (first || before.antiAlias != s.antiAlias)
         ps2_host_display::setAntiAliasing(s.antiAlias);
+    if (first || before.hudFilter != s.hudFilter || before.textureFilter != s.textureFilter)
+        ps2_host_display::setTextureFilters(s.hudFilter, s.textureFilter);
     if (!first && before.fullscreen != s.fullscreen)
         ps2_host_display::requestFullscreen(s.fullscreen);
     if (first || before.vsync != s.vsync)
@@ -474,6 +495,10 @@ __attribute__((constructor(101))) void load()
         s.fullscreen = *v != '0';
     if (envSet("RC_ANTIALIAS", v))
         s.antiAlias = antiAliasFromText(v);
+    if (envSet("RC_HUD_FILTER", v))
+        s.hudFilter = nameIndex(kHudFilterNames, v);
+    if (envSet("RC_TEXTURE_FILTER", v))
+        s.textureFilter = nameIndex(kTextureFilterNames, v);
     if (envSet("PS2X_REFRESH_HZ", v))
         s.raceFps = fpsIndex(std::atoi(v));
     if (envSet("RC_INTERP", v))
@@ -521,8 +546,8 @@ __attribute__((constructor(101))) void load()
     // The sound engine is chosen once, before the runtime opens its audio (the native path has its own output).
     PS2AudioBackend::setHostOutput(s.nativeAudio);
     std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");
-    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, anti-aliasing %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
-                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kRaceFps[s.raceFps], s.smoothMotion,
+    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
+                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
                  s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
 }

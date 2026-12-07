@@ -7,6 +7,10 @@
 //   aspect's black bars, recomputed when that changes; fxaa: a post filter at that size; 2x, 4x: supersampling, drawn
 //   at 1.41x or 2x that size per axis and filtered down; runtime/ps2_display_options.h. An older file's scale=1..6, a
 //   multiple of the PS2's resolution, is ignored)
+//   hud_filter=original|sharp|nearest (the texture filter of text, HUD and menus: the game's, sharp bilinear or
+//   nearest)   texture_filter=original|nearest|aniso2|aniso4|aniso8|aniso16 (the 3D world's: the game's, nearest,
+//   or footprint sampling with up to 2..16 bilinear taps per pixel, an anisotropic filter without mip levels; NOTES
+//   "Texture filtering options")
 //   race_fps=60|90|120|144|165|240   smooth_motion=0|1   vsync=off|on|adaptive   vrr=0|1
 //   hud_scale=50..100   menu_scale=50..100 (percent, steps of 10)   button_prompts=ps2|match|off
 //   split=horizontal|vertical (two-player races: player 1 above player 2, or left and right; rc_split.h)
@@ -26,12 +30,13 @@
 //   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
 //   the first four.
 // An environment variable, where one exists, wins over the file for that run (RC_ASPECT / RC_WIDESCREEN,
-// RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, RC_ANTIALIAS, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
+// RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, RC_ANTIALIAS, RC_HUD_FILTER, RC_TEXTURE_FILTER, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
 // PS2X_PAD1_DEVICE, PS2X_PAD2_DEVICE, PS2X_BIND_<button>, RC_MENU_HAPTICS, RC_LIGHT_BAR, RC_TRIGGER_EFFECTS,
 // RC_SPEAKER, RC_AUDIO_LATENCY=low|normal, RC_AUDIO=emu|native, RC_LOADING_SCREENS=2s|original, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
 // Test aids with no setting: PS2X_GS_HW_SCALE=<n> (a fixed render scale, a multiple of the PS2's resolution, instead of
 // the window's), PS2X_GS_HW_TARGET=<width>x<height> (render for a picture of that size whatever the window's),
-// PS2X_WINDOW_SIZE=<width>x<height> (the window's first size).
+// PS2X_WINDOW_SIZE=<width>x<height> (the window's first size), PS2X_GS_HW_OVERLAY_TINT=1 (the draws marked as overlay
+// tinted green, to check the marking).
 #pragma once
 
 #include <cstdint>
@@ -42,6 +47,10 @@ enum Vsync : int { VsyncOff = 0, VsyncOn, VsyncAdaptive };
 enum Aspect : int { Aspect4x3 = 0, Aspect16x9, Aspect16x10, Aspect21x9, AspectCount };
 // Anti-aliasing (ps2_host_display::AntiAliasing): off, FXAA, supersampling 2x and 4x.
 enum AntiAlias : int { AntiAliasOff = 0, AntiAliasFxaa, AntiAlias2x, AntiAlias4x, AntiAliasCount };
+// Texture filters (ps2_host_display::OverlayFilter, WorldFilter): text, HUD and menus; the 3D world.
+enum HudFilter : int { HudFilterOriginal = 0, HudFilterSharp, HudFilterNearest, HudFilterCount };
+enum TextureFilter : int { TextureFilterOriginal = 0, TextureFilterNearest, TextureFilterAniso2, TextureFilterAniso4,
+                           TextureFilterAniso8, TextureFilterAniso16, TextureFilterCount };
 inline constexpr int kRaceFps[] = {60, 90, 120, 144, 165, 240};
 inline constexpr int kRaceFpsCount = 6;
 // HUD and menu scale steps (percent): the 2D shrunk toward its anchors, for big high-resolution screens.
@@ -58,6 +67,8 @@ struct Settings
     bool hudCorrected = true; // HUD corners pinned and menus pillarboxed in widescreen (else stretched)
     bool fullscreen = false;
     int antiAlias = AntiAliasOff; // anti-aliasing (the render resolution itself follows the window)
+    int hudFilter = HudFilterOriginal;         // texture filter of the 2D overlay: text, HUD, menus
+    int textureFilter = TextureFilterOriginal; // texture filter of the 3D world
     int raceFps = 0;          // index into kRaceFps
     bool smoothMotion = true; // cars and cameras drawn between physics steps
     int vsync = VsyncOff;     // the window's swap interval
@@ -98,6 +109,9 @@ inline bool smoothMotion() { return get().smoothMotion; }
 inline float hudScale() { return static_cast<float>(kUiScales[get().hudScale]) / 100.0f; }
 inline float menuScale() { return static_cast<float>(kUiScales[get().menuScale]) / 100.0f; }
 inline int prompts() { return get().prompts; }
+// The 2D sprite code marks its vertices (Q = 1.0's next float, ps2_host_display::kOverlayQ) when a texture filter
+// option is on, so the renderer can tell the overlay from the world; with both off, the packets are the original's.
+inline bool markOverlay() { return get().hudFilter != HudFilterOriginal || get().textureFilter != TextureFilterOriginal; }
 inline bool splitVertical() { return get().split == SplitVertical; }
 int raceRefreshHz();                      // races' frame rate (60: the original); with VRR, below the screen's rate
 

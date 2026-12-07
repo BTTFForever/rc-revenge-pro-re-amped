@@ -577,6 +577,12 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
   factors; anti-aliasing (`setAntiAliasing`: FXAA, or supersampling resolved by an area filter); the window draws the
   composed picture one to one when it has the requested size. `PS2X_GS_HW_SCALE=<n>` is now a fixed scale (a test
   aid). See "Window-based render resolution and anti-aliasing".
+- `include/runtime/gs/gs_types.h` (`GSDrawState::overlay`), `gs_frontend.cpp` (`buildDrawBatch`), `gs_hw_backend.cpp`,
+  `include/runtime/ps2_display_options.h`, `ps2_runtime.cpp` (2026-12-07): texture filter options. A primitive whose
+  vertices all have Q = 0x3f800001 (the game's 2D overlay marks itself so when an option is on) is flagged as overlay;
+  the renderer filters overlay and world textures from GS memory as `setTextureFilters` asks (sharp bilinear, nearest,
+  footprint sampling in the shader); `PS2X_GS_HW_OVERLAY_TINT=1` tints marked draws (a test aid). See "Texture
+  filtering options".
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
@@ -3226,7 +3232,8 @@ kept cuts (mostly in the tracking modes 3 and 8), the post-race cameras move poi
 User request: no more 1x-6x; the game drawn at the size of the window or the monitor, with anti-aliasing options that
 work from that size, not from the PS2's 640 x 448.
 
-**What it is now.** Display page: "Anti-aliasing: Off / FXAA / 2x / 4x" (the Resolution row is gone). settings.ini:
+**What it is now.** Display page: "Anti-aliasing: Off / FXAA / 2x / 4x" (the Resolution row is gone; since the
+texture filter options it is on the Display page's Graphics... page). settings.ini:
 `antialias=off|fxaa|2x|4x` (default off); an older file's `scale=` line is ignored (logged once: `[settings] scale=2
 ignored`). `RC_ANTIALIAS` overrides it for one run. Test aids: `PS2X_GS_HW_SCALE=<n>` (a fixed scale as before, no
 window following, no resolve), `PS2X_GS_HW_TARGET=<w>x<h>` (render for a picture of that size whatever the window's;
@@ -3329,6 +3336,73 @@ part (draw submission, the game's own GPU work at any size); pixels only start t
 over the whole height) got half the vertical detail of the horizontal: scale 3 was 1920 x 672 lines shown on 1080
 lines. That is why 720p already looked crisper than its pixel count suggested, and why 1080p now (scale 3.08 x 4.62)
 is crisper vertically than the old scale 4.
+
+## Texture filtering options (2026-12-07)
+
+User request: texture filter choices in the graphics menu, for text and HUD and for the 3D world.
+
+**Menu and settings.** Fifteen rows do not fit the Display page (the panel ran into the key hints), so its fourth row
+is now **Graphics...**, a page with Anti-aliasing (as before), **Text and HUD filter: Original / Sharp / Nearest** and
+**Texture filter: Original / Nearest / Anisotropic 2x / 4x / 8x / 16x** (front end and pause menu; changes apply at
+the next frame). settings.ini: `hud_filter=original|sharp|nearest`, `texture_filter=original|nearest|aniso2|aniso4|
+aniso8|aniso16` (defaults original); for one run `RC_HUD_FILTER`, `RC_TEXTURE_FILTER`. Runtime side:
+`ps2_host_display::setTextureFilters` (`ps2_display_options.h`).
+
+**Telling the 2D overlay from the 3D world.** All of the game's 2D (HUD, menus, fonts, button prompts, front-end
+panels, the map, the speedometer, the position digit, results and loading texts) is drawn by SPRITE's functions
+(`decomp/src/sprite.cpp`, `SpriteStrip`) and the HUD's (`decomp/src/hud.cpp`, `Strip`): native code that writes GIF
+packed ST / RGBAQ / XYZ2 triangles into GFX_P2's packet buffer with Q = 1.0. With either filter option on, both write
+Q = 0x3f800001 (1.0's next float) instead; the GS front end (`buildDrawBatch`) sets `GSDrawState::overlay` when every
+vertex of a primitive carries it, and the flag is part of the state the renderer batches on. S/Q and T/Q change by
+1.2e-7 of their value (under 1/8000 of a texel on a 1024-texel texture). With both options on Original nothing is
+marked, and the packets are the original's (the oracle and the frame record compare the same bytes). Ruled out: the GIF
+path (PATH3 2D, PATH1 3D) is not carried to the renderer (the arbiter, the async VIF thread and the native GIF fast
+paths drop it, and the native track renderer submits its own packets); unused TEX1 bits or a spare GS register would
+be state that leaks between interleaved PATH1 and PATH3 packets. Q is per vertex, so a marked draw cannot leak into
+the next one. `PS2X_GS_HW_OVERLAY_TINT=1` paints marked draws green: checked on the main menu, Options, Display and
+Graphics pages, a level 18 race (position digit, lap and time texts, map, speedometer dial, bar, needle mask and
+digits) and a split-screen race on level 4 (both players' HUDs, the shared map). Not marked, as intended: the 3D
+world, including the front end's signs, the globe and the butterflies, and the trackside dials.
+
+**What each choice does.**
+- Text and HUD, *Original*: the game's filter (bilinear for nearly all of the 2D, TEX1 0x60). *Sharp*: sharp
+  bilinear. Inside a texel the sample stays at the texel's centre, and only the last screen pixel before a texel edge
+  blends the two texels (the blend width comes from the on-screen texel size, `fwidth` of the texel coordinate), so at
+  the window's non-integer scales every texel keeps an even width and edges stay one pixel soft: crisp text without
+  nearest's uneven strokes. Minified, plain bilinear. *Nearest*: point sampling as the GS does it (blocky, strokes of
+  uneven width at a non-integer scale).
+- Texture filter (the world), *Original*: the game's (bilinear; the track list asks for trilinear, MMIN 5, with no mip
+  levels). *Nearest*: point sampling on every world texture. *Anisotropic Nx*: footprint sampling, only where the game
+  asks for bilinear: the pixel's footprint in the texture (its two derivative vectors) is covered by a grid of up to N
+  bilinear taps, more along the longer axis (n = min(ceil(major), N) along it, m = min(ceil(minor), N / n) across), and
+  averaged. That is what anisotropic filtering does on the right mip level; here it is done on the only level the
+  game's textures have. It removes the shimmer and moire of the ground, walls and checkerboards at a distance and at
+  grazing angles. Its limit: a footprint longer than N texels is still undersampled (less than with Original).
+- Render targets read as textures (the game's copies of the screen for its effects, depth read as colour) keep the
+  game's filter under every option: they are pictures, not art, and their point sampling is often exact on purpose.
+  So do the 16-bit shuffles and the reinterpretation paths.
+
+**Why no mipmaps and no "Trilinear" choice.** The game ships no mip levels for its world textures (the track list's
+TEX1 asks for LINEAR_MIPMAP_LINEAR with MXL 0; only two 32-bit textures have levels, MXL 3 and 4, and the renderer
+samples level 0 of every texture). Generated mips would need each texture in colour: most are paletted (4 and 8 bit,
+the palette looked up and filtered in the shader, `indexedTexel`), so a chain would be per texture and per palette
+(CLUT), rebuilt on each upload or palette change, and the multi-texture track batch reads its slots through bindless
+handles to index textures. Footprint sampling needs none of it and works the same on every path (direct, paletted, the
+track batch's slots). Trilinear blends two mip levels; with one level it is bilinear, and footprint sampling with 2x
+already covers what trilinear would smooth.
+
+**Cost.** The text and HUD filters cost nothing measurable (a few shader instructions on the 2D). Anisotropic 16x, measured
+as in "Window-based render resolution and anti-aliasing" (level 18 race, GPU time per frame): 1080p 5.4 ms (Original
+5.1), 4K 7.2 ms (5.6), 4K with 4x supersampling 16.1 ms (11.0): 48 frames per second with a 99th-percentile interval
+of 68 ms, too much for an RTX 2070 SUPER at that size (use 4x or 8x there, or 2x supersampling). The cost grows with
+the minified share of the picture: n x m taps where the footprint is long, each up to four palette lookups on a
+paletted texture.
+
+**Screenshots** (outside the repository, scratchpad `aa/`): `cmp2/world_filters.png` (level 18 at the start line, 1600 x 900: Original, Nearest, Anisotropic 2x to 16x),
+`cmp2/aa4x_vs_off.png` (Off, supersampling 4x, 4x with Anisotropic 16x), `cmp2/menu_hud_filters.png` (main menu,
+Original / Sharp / Nearest, 2x zoom), `cmp2/hud_lap_orig_sharp_nearest.png`, `cmp2/hud_speedo_orig_sharp_nearest.png`,
+`cmp2/hud_map_orig_sharp_nearest.png` (race HUD, 3x and 2x zoom), `ftint18/shots/r1.png` and `ftintsp/shots/r2.png`
+(the overlay marking, green), `gmenu/shots/gm.png` (Display and Graphics pages).
 
 ## Where to resume (2026-11-12)
 

@@ -2,8 +2,9 @@
 // the game's own menus.
 //
 // Front end: Game Options > Screen Adjust (the PS2's picture position, not needed on a PC) becomes Display (the
-// screen settings: aspect ratio, HUD and menus, screen mode, anti-aliasing, frame rate, smooth motion, V-Sync,
-// variable refresh, HUD scale, menu scale, button prompts, split screen); the game's own Controller configuration page (Game
+// screen settings: aspect ratio, HUD and menus, screen mode, Graphics... (a page: anti-aliasing, text and HUD filter,
+// texture filter), frame rate, smooth motion, V-Sync, variable refresh, HUD scale, menu scale, button prompts, split
+// screen, loading screens); the game's own Controller configuration page (Game
 // Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
 // (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
 // developers' hidden "Debug Menus" item is shown.
@@ -71,12 +72,15 @@ struct Choice
     const char *text;    // with %s for the value
     const char *choices; // '*' between them
     int count;
+    bool graphics = false; // on the Graphics... page (a link in the Display page's 4th row): fifteen rows do not fit one page
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9", 4},
     {"HUD and menus: %s", "Corrected*Stretched", 2},
     {"Screen mode: %s", "Window*Fullscreen", 2},
-    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4}, // the render resolution follows the window (settings key antialias)
+    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4, true}, // the render resolution follows the window (settings key antialias)
+    {"Text and HUD filter: %s", "Original*Sharp*Nearest", 3, true}, // settings key hud_filter
+    {"Texture filter: %s", "Original*Nearest*Anisotropic 2x*Anisotropic 4x*Anisotropic 8x*Anisotropic 16x", 6, true}, // texture_filter
     {"Frame rate: %s", "60*90*120*144*165*240", 6}, // races, and the menus with Smooth motion (settings key race_fps)
     {"Smooth motion: %s", "Off*On", 2},
     {"V-Sync: %s", "Off*On*Adaptive", 3},
@@ -97,14 +101,16 @@ int value(const settings::Settings &s, int i)
     case 1: return s.hudCorrected ? 0 : 1;
     case 2: return s.fullscreen ? 1 : 0;
     case 3: return s.antiAlias;
-    case 4: return s.raceFps;
-    case 5: return s.smoothMotion ? 1 : 0;
-    case 6: return s.vsync;
-    case 7: return s.vrr ? 1 : 0;
-    case 8: return s.hudScale;
-    case 9: return s.menuScale;
-    case 10: return s.prompts;
-    case 11: return s.split;
+    case 4: return s.hudFilter;
+    case 5: return s.textureFilter;
+    case 6: return s.raceFps;
+    case 7: return s.smoothMotion ? 1 : 0;
+    case 8: return s.vsync;
+    case 9: return s.vrr ? 1 : 0;
+    case 10: return s.hudScale;
+    case 11: return s.menuScale;
+    case 12: return s.prompts;
+    case 13: return s.split;
     default: return s.loadingHold ? 1 : 0;
     }
 }
@@ -117,14 +123,16 @@ void apply(settings::Settings &s, int i, int v)
     case 1: s.hudCorrected = v == 0; break;
     case 2: s.fullscreen = v != 0; break;
     case 3: s.antiAlias = v; break;
-    case 4: s.raceFps = v; break;
-    case 5: s.smoothMotion = v != 0; break;
-    case 6: s.vsync = v; break;
-    case 7: s.vrr = v != 0; break;
-    case 8: s.hudScale = v; break;
-    case 9: s.menuScale = v; break;
-    case 10: s.prompts = v; break;
-    case 11: s.split = v; break;
+    case 4: s.hudFilter = v; break;
+    case 5: s.textureFilter = v; break;
+    case 6: s.raceFps = v; break;
+    case 7: s.smoothMotion = v != 0; break;
+    case 8: s.vsync = v; break;
+    case 9: s.vrr = v != 0; break;
+    case 10: s.hudScale = v; break;
+    case 11: s.menuScale = v; break;
+    case 12: s.prompts = v; break;
+    case 13: s.split = v; break;
     default: s.loadingHold = v != 0; break;
     }
 }
@@ -189,7 +197,7 @@ bool &cheatOf(settings::Settings &s, int i)
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
@@ -236,6 +244,7 @@ struct Built
     uint32_t pauseLink = 0;                     // the pause menu's Game Options item
     uint32_t frontFallbackLink = 0;
     uint32_t frontCheatsLink = 0;               // Cheats... at the end of the front end's Game Options
+    int choicePage[kEnhanceCount]{}, choiceRow[kEnhanceCount]{}; // where each Display setting is (Display or Graphics)
     uint32_t cheatsText = 0;                    // "Cheats..."              // Display after the front end's last item, should Screen Adjust not be found
     uint32_t frontPlayerLinks[2]{};             // the player pages' links in the game's Controller configuration page
     uint32_t moved[MovedCount]{};               // the pause menu's moved items (this level's)
@@ -307,6 +316,16 @@ void setText(uint32_t group, const std::string &text, uint32_t capacity)
 }
 
 int32_t &feedback(const PageDef &d, int i) { return *static_cast<int32_t *>(guest_host(d.feedback + static_cast<uint32_t>(i) * 4u)); }
+
+// The Display settings' values into their rows (the Display page's and the Graphics page's).
+void showDisplayValues(const settings::Settings &now)
+{
+    for (int i = 0; i < kEnhanceCount; ++i)
+    {
+        PageDef &d = g.defs[g.choicePage[i]];
+        feedback(d, g.choiceRow[i]) = d.last[static_cast<size_t>(g.choiceRow[i])] = value(now, i);
+    }
+}
 
 // ---- Controls texts ----
 // What each DualShock 2 button does in the game's controller layouts (PlayerGetInput: the keys tables in
@@ -453,8 +472,18 @@ bool makeDefs()
             return false;
     PageDef &e = g.defs[PageDisplay];
     e.title = g.displayText;
-    for (const Choice &c : kChoices)
-        e.items.push_back({textGroup(c.text), textGroup(c.choices), c.count, -1});
+    PageDef &gr = g.defs[PageGraphics];
+    gr.title = textGroup("Graphics");
+    for (int i = 0; i < kEnhanceCount; ++i)
+    {
+        const Choice &c = kChoices[i];
+        PageDef &d = c.graphics ? gr : e;
+        if (&d == &e && e.items.size() == 3u) // the Graphics... link in the 4th row
+            e.items.push_back({textGroup("Graphics..."), 0, 0, PageGraphics});
+        g.choicePage[i] = c.graphics ? PageGraphics : PageDisplay;
+        g.choiceRow[i] = static_cast<int>(d.items.size());
+        d.items.push_back({textGroup(c.text), textGroup(c.choices), c.count, -1});
+    }
     PageDef &o = g.defs[PageOptions];
     o.title = g.copied[CopiedGameOptions];
     o.items.push_back({g.copied[CopiedAudioSetup], 0, 0, PageSound});
@@ -519,8 +548,7 @@ bool makeDefs()
     }
     // The values shown.
     const settings::Settings now = settings::get();
-    for (int i = 0; i < kEnhanceCount; ++i)
-        feedback(e, i) = e.last[i] = value(now, i);
+    showDisplayValues(now);
     {
         settings::Settings copy = now;
         for (int i = 0; i < kCheatCount; ++i)
@@ -878,9 +906,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     // What the pages show comes from the settings (the file may have been changed elsewhere).
     {
         const settings::Settings now = settings::get();
-        PageDef &e = g.defs[PageDisplay];
-        for (int i = 0; i < kEnhanceCount; ++i)
-            feedback(e, i) = e.last[i] = value(now, i);
+        showDisplayValues(now);
         PageDef &u = g.defs[PageCheats];
         settings::Settings copy = now;
         for (int i = 0; i < kCheatCount; ++i)
@@ -920,6 +946,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         const ptr32<sAMenuHeader> playersFrom = config ? config : ptr32<sAMenuHeader>(set[PageControls].header);
         std::fill(std::begin(g.moved), std::end(g.moved), 0u);
         fill(set, PageDisplay, model, choiceItem, linkItem, menu);
+        fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
         fill(set, PageControls, model, choiceItem, linkItem, menu);
         for (int player = 0; player < 2; ++player)
         {
@@ -1016,6 +1043,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     fill(set, PageOptions, model, choiceItem, linkItem, menu);
     fill(set, PageSound, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageDisplay, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
+    fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
     fill(set, PageControls, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     for (int player = 0; player < 2; ++player)
     {
@@ -1060,15 +1088,15 @@ void poll()
                 std::fprintf(stderr, "[enhance-debug]   item %08x flags %04x status %02x var %08x\n", p.address, p->flags, p->statusFlags, p->pMenuVar.address);
         }
     }
-    PageDef &e = g.defs[PageDisplay];
     settings::Settings s = settings::get();
     bool changed = false;
     for (int i = 0; i < kEnhanceCount; ++i)
     {
-        const int v = feedback(e, i);
-        if (v == e.last[i] || v < 0 || v >= kChoices[i].count)
+        PageDef &d = g.defs[g.choicePage[i]];
+        const int row = g.choiceRow[i], v = feedback(d, row);
+        if (v == d.last[static_cast<size_t>(row)] || v < 0 || v >= kChoices[i].count)
             continue;
-        e.last[i] = v;
+        d.last[static_cast<size_t>(row)] = v;
         apply(s, i, v);
         changed = true;
     }

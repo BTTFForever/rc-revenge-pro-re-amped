@@ -2050,6 +2050,15 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
     const uint8_t mmag = static_cast<uint8_t>((tex1 >> 5u) & 0x1u);
     const uint8_t mmin = static_cast<uint8_t>((tex1 >> 6u) & 0x7u);
     batch.state.linearFilter = mmag != 0u || mmin == 1u || (mmin & 0x4u) != 0u;
+    // RC: the game's 2D overlay marks its vertices with a Q of 1.0's next float when a texture filter option is on
+    // (decomp sprite.cpp, hud.cpp; ps2_display_options.h)
+    batch.state.overlay = batch.vertexCount != 0u;
+    for (int i = 0; i < batch.vertexCount; ++i)
+    {
+        uint32_t qBits;
+        std::memcpy(&qBits, &batch.vertices[static_cast<size_t>(i)].q, 4);
+        batch.state.overlay = batch.state.overlay && qBits == 0x3f800001u;
+    }
     return batch;
 }
 

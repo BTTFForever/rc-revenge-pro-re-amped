@@ -171,6 +171,25 @@ namespace ps2_host_display
         return antiAliasingMode.load(std::memory_order_relaxed);
     }
 
+    // RC: texture filtering (ps2_display_options.h).
+    std::atomic<int> overlayFilterMode{OverlayFilterOriginal}, worldFilterMode{WorldFilterOriginal};
+
+    void setTextureFilters(int overlay, int world)
+    {
+        overlayFilterMode.store(std::clamp(overlay, 0, static_cast<int>(OverlayFilterCount) - 1), std::memory_order_relaxed);
+        worldFilterMode.store(std::clamp(world, 0, static_cast<int>(WorldFilterCount) - 1), std::memory_order_relaxed);
+    }
+
+    int overlayFilter()
+    {
+        return overlayFilterMode.load(std::memory_order_relaxed);
+    }
+
+    int worldFilter()
+    {
+        return worldFilterMode.load(std::memory_order_relaxed);
+    }
+
     bool renderRequest(uint32_t &width, uint32_t &height)
     {
         static const uint64_t forced = []

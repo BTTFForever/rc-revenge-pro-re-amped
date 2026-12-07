@@ -42,4 +42,18 @@ namespace ps2_host_display
     // until the window loop has laid a picture out (no window: the renderer keeps its default scale). A test aid,
     // PS2X_GS_HW_TARGET=<width>x<height>, asks for that size instead (to measure a resolution the monitor lacks).
     bool renderRequest(uint32_t &width, uint32_t &height);
+
+    // RC: texture filtering (NOTES "Texture filtering options"). The overlay (text, HUD, menus: draws whose vertices
+    // carry kOverlayQ as Q, written by the game's 2D sprite code) and the rest (the 3D world) each have their own.
+    // Overlay: the game's filter, sharp bilinear (texel edges kept a screen pixel wide at any scale), or nearest.
+    // World: the game's filter, nearest, or footprint sampling with up to 2, 4, 8 or 16 bilinear taps per pixel spread
+    // over the pixel's footprint in the texture (an anisotropic filter without mip levels; only where the game asks
+    // for bilinear). Render-target textures (the game's copies of the screen) keep the game's filter. From any thread.
+    enum OverlayFilter : int { OverlayFilterOriginal = 0, OverlayFilterSharp, OverlayFilterNearest, OverlayFilterCount };
+    enum WorldFilter : int { WorldFilterOriginal = 0, WorldFilterNearest, WorldFilterAniso2, WorldFilterAniso4, WorldFilterAniso8,
+                             WorldFilterAniso16, WorldFilterCount };
+    inline constexpr uint32_t kOverlayQ = 0x3f800001u; // 1.0's next float: Q of a marked overlay vertex
+    void setTextureFilters(int overlay, int world);
+    int overlayFilter();
+    int worldFilter();
 }
