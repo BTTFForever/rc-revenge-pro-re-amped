@@ -3330,7 +3330,11 @@ part (draw submission, the game's own GPU work at any size); pixels only start t
 - Level 1 race on autopilot with 2x to its end: the post-race cameras and the "Press A to continue" panel (the results
   table itself needs a press and was not reached).
 - Screenshots (`shot`, `PS2X_SCREENSHOT_DIR`) save the window as shown, at its size.
-- Not checked here: the Europe build's 256 lines (checked at the end of the texture filter work, below).
+- Europe (built and run after the texture filter work, both parts in): the 256-line display is followed, scale
+  2.5625 x 3.6016 for a 1640 x 922 picture (922 / 256), 3.3941 x 4.7840 with 2x in a split-screen race. The renderer
+  starts at the 240-line default (`render scale ... (start)`) and resamples once at the first presents, when DISPLAY
+  gives 256 lines (logged as `window changed`). Level 18 at 1600 x 900: the HUD in its Europe places, edges clean;
+  level 4 split screen with 2x, Sharp and Anisotropic 8x.
 
 **Notes for later.** The old `scale=N` had the same factor on both axes, so the field frames (224 lines drawn, shown
 over the whole height) got half the vertical detail of the horizontal: scale 3 was 1920 x 672 lines shown on 1080
@@ -3402,7 +3406,8 @@ paletted texture.
 `cmp2/aa4x_vs_off.png` (Off, supersampling 4x, 4x with Anisotropic 16x), `cmp2/menu_hud_filters.png` (main menu,
 Original / Sharp / Nearest, 2x zoom), `cmp2/hud_lap_orig_sharp_nearest.png`, `cmp2/hud_speedo_orig_sharp_nearest.png`,
 `cmp2/hud_map_orig_sharp_nearest.png` (race HUD, 3x and 2x zoom), `ftint18/shots/r1.png` and `ftintsp/shots/r2.png`
-(the overlay marking, green), `gmenu/shots/gm.png` (Display and Graphics pages).
+(the overlay marking, green), `gmenu/shots/gm.png` (Display and Graphics pages). Europe: `eu18/shots/r1.png` (marking, green),
+`eusplit/shots/r2.png` (2x, Sharp, Anisotropic 8x).
 
 ## Where to resume (2026-11-12)
 
