@@ -2,6 +2,7 @@
 #include "RPC.h"
 #include "../../ps2_iop_transport.h"
 #include "ps2x/iop/audio_trace.h"
+#include "ps2x/iop/host_sound.h"
 
 namespace ps2_syscalls
 {
@@ -214,6 +215,17 @@ namespace ps2_syscalls
             return;
         }
 
+        // RC: the native sound path (ps2x/iop/host_sound.h) answers its modules as loaded without running them.
+        if (ps2x::iop::HostSound *const host = ps2x::iop::g_hostSound; host && host->replacesModule(modulePath))
+        {
+            static int32_t nextHostModuleId = 0x7000;
+            const int32_t id = nextHostModuleId++;
+            trackSifModuleLoadExternal(modulePath, id);
+            logSifModuleAction("load-host", id, modulePath, 1u);
+            setReturnS32(ctx, id);
+            return;
+        }
+
         const auto loaded = runtime->loadIopModule(modulePath, arguments.empty() ? nullptr : arguments.data(), static_cast<uint32_t>(arguments.size()));
         if (!loaded.handled || loaded.moduleId <= 0)
         {
@@ -296,7 +308,8 @@ namespace ps2_syscalls
             g_rpc_clients[clientPtr].sid = rpcId;
         }
 
-        if (!serverPtr && PS2IopTransport::canBindRpc(runtime, rpcId))
+        if (!serverPtr && (PS2IopTransport::canBindRpc(runtime, rpcId) ||
+                           (ps2x::iop::g_hostSound && ps2x::iop::g_hostSound->servesSid(rpcId))))
         {
             // EE-side servers and HLE routes need a descriptor in guest RAM.
             // With an emulated IOP, only publish it after the IRX has actually
@@ -571,7 +584,20 @@ namespace ps2_syscalls
                 audioStarted = ps2x::iop::AudioTrace::nowNs();
             }
 
-            iopResult = PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
+            if (ps2x::iop::HostSound *const host = ps2x::iop::g_hostSound; host && host->servesSid(sid))
+            {
+                // RC: the native sound path's server, in place of the IRX's (ps2x/iop/host_sound.h).
+                const uint8_t *send = sendSize ? getConstMemPtr(rdram, sendBuf) : nullptr;
+                uint8_t *recv = receiveSize ? getMemPtr(rdram, receiveBuffer) : nullptr;
+                host->rpc(sid, rpcNum, send, send ? sendSize : 0u, recv, recv ? receiveSize : 0u);
+                iopResult.handled = true;
+                iopResult.resultAddress = receiveBuffer;
+                iopResult.serverDispatchPolicy = ps2x::iop::ServerDispatchPolicy::Suppress;
+                iopResult.signalNowaitCompletion = true;
+                iopResult.signalCompletion = true;
+            }
+            else
+                iopResult = PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
 
             if (audioTrace)
             {

@@ -278,6 +278,8 @@ void readFile(Settings &s)
             s.prompts = promptsFromText(value);
         else if (key == "audio_latency")
             s.lowLatencyAudio = value == "low";
+        else if (key == "audio_engine")
+            s.nativeAudio = value == "native";
         else if (key == "loading_screens")
             s.loadingHold = value != "original";
         else if (key == "split")
@@ -358,6 +360,9 @@ void writeFile(const Settings &s)
         << "split=" << kSplitNames[s.split] << "\n"
         << "# Sound delay: normal (about 43 ms buffered) or low (much less; a stall may cut the sound briefly)\n"
         << "audio_latency=" << (s.lowLatencyAudio ? "low" : "normal") << "\n"
+        << "# Sound engine: emu (the disc's sound modules on the emulated IOP and SPU2) or native (host sound drivers,\n"
+        << "# mixer and SDL3 output; AUDIO_DESIGN.md). Applies at the next start\n"
+        << "audio_engine=" << (s.nativeAudio ? "native" : "emu") << "\n"
         << "# Loading screens: 2s (each loading movie shown at least 2 seconds) or original (gone as soon as the load is)\n"
         << "loading_screens=" << (s.loadingHold ? "2s" : "original") << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
@@ -431,6 +436,8 @@ __attribute__((constructor(101))) void load()
         s.prompts = promptsFromText(v);
     if (envSet("RC_AUDIO_LATENCY", v))
         s.lowLatencyAudio = std::strcmp(v, "low") == 0;
+    if (envSet("RC_AUDIO", v))
+        s.nativeAudio = std::strcmp(v, "native") == 0;
     if (envSet("RC_LOADING_SCREENS", v))
         s.loadingHold = std::strcmp(v, "original") != 0;
     if (envSet("RC_SPLIT", v))
@@ -494,6 +501,9 @@ __attribute__((constructor(101))) void load()
     if (s.aspect != Aspect4x3)
         ps2_host_display::setInitialWindowSize(static_cast<int>(720 * kAspects[s.aspect] + 0.5f), 720);
     applyLive(s, s, true);
+    // The sound engine is chosen once, before the runtime opens its audio (the native path has its own output).
+    PS2AudioBackend::setHostOutput(s.nativeAudio);
+    std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");
     std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, scale %d, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
                  kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, s.scale, kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,

@@ -1075,7 +1075,7 @@ bool PS2Runtime::initialize(const char *title)
             if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && *v == '1' && !ps2_host_display::headless)
                 ps2_host_display::requestFullscreen(true);
         }
-        if (ps2_host_display::headless)
+        if (ps2_host_display::headless || PS2AudioBackend::hostOutput()) // RC: the native sound path's own output
         {
             m_audioBackend.setAudioReady(false);
         }

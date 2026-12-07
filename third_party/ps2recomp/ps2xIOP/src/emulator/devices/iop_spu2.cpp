@@ -1,5 +1,6 @@
 #include "iop_spu2.h"
 #include "ps2x/iop/audio_trace.h"
+#include "ps2x/iop/host_sound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -398,6 +399,8 @@ namespace ps2x::iop::detail
         if (samples == 0u)
             return;
         m_cycle += samples * kCyclesPerSample;
+        if (g_spu2Silent) // RC: the native sound path plays; nothing drives this SPU2 (host_sound.h)
+            return;
         AudioTrace *const trace = g_audioTrace;
         const uint64_t started = trace ? AudioTrace::nowNs() : 0u;
         for (uint64_t sample = 0; sample < samples; ++sample)

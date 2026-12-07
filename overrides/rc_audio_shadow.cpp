@@ -13,6 +13,7 @@
 #include "../audio/music_disc.h"
 #include "../audio/music_shadow.h"
 #include "../audio/sdrdrv_shadow.h"
+#include "../decomp/rc_settings.h"
 
 #include "ps2x/iop/audio_trace.h"
 #include "runtime/ps2_cd_image.h"
@@ -149,6 +150,12 @@ void rcInstallAudioShadow()
     const char *musicReport = reportOf("RC_MUSIC_SHADOW");
     if (!trace || (!sdrReport && !musicReport))
         return;
+    if (rc::settings::get().nativeAudio)
+    {
+        // The shadows compare the host drivers with the IRX, which the native path does not run.
+        std::fprintf(stderr, "[audioshadow] not installed: the native sound path runs no IRX to compare with\n");
+        return;
+    }
     static std::unique_ptr<ShadowTap> tap;
     tap = std::make_unique<ShadowTap>(*trace, sdrReport, musicReport);
 #ifdef RC_AUDIO_FAULTS

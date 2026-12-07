@@ -31,6 +31,10 @@ public:
     // low latency for much less, and trims any build-up back to it. Applies at once.
     static void setLowLatency(bool on);
     static bool lowLatency();
+    // RC: another output plays the game's sound (the native sound path, ps2x/iop/host_sound.h). Set before the
+    // runtime initialises: then no audio device or stream is opened here and submitted PCM is dropped.
+    static void setHostOutput(bool on);
+    static bool hostOutput();
 
 private:
     struct DecodedSample

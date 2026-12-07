@@ -445,6 +445,24 @@ else()
     target_link_libraries(rc_revenge_pro PRIVATE rc_audio)
 endif()
 target_link_libraries(rc_oracle PRIVATE rc_audio) # the overrides it shares with the game
+# Batch 5 (NOTES.md "Native sound batch 5"): NativeSound, the native path live (RC_AUDIO=native, audio_engine=native):
+# SdrdrvHost and MusicHost in front of a Spu2Mixer pulled by an SDL3 audio stream. Its own library, as it needs SDL3
+# and the replay tools do not; the game and the oracle (which share overrides/rc_audio_native.cpp) link it.
+if(NOT TARGET SDL3::SDL3)
+    find_package(SDL3 CONFIG REQUIRED COMPONENTS SDL3-shared)
+endif()
+add_library(rc_audio_native STATIC EXCLUDE_FROM_ALL audio/native_sound.cpp)
+target_link_libraries(rc_audio_native PUBLIC SDL3::SDL3)
+if(RC_AUDIO_SHADOW_FAULTS)
+    # The hosts' layout has the fault member then: everything that holds one by value is built the same way.
+    target_link_libraries(rc_audio_native PUBLIC rc_audio_faults)
+    target_compile_definitions(rc_audio_native PRIVATE RC_AUDIO_FAULTS=1)
+    set_property(SOURCE overrides/rc_audio_native.cpp APPEND PROPERTY COMPILE_DEFINITIONS RC_AUDIO_FAULTS=1)
+else()
+    target_link_libraries(rc_audio_native PUBLIC rc_audio)
+endif()
+target_link_libraries(rc_revenge_pro PRIVATE rc_audio_native)
+target_link_libraries(rc_oracle PRIVATE rc_audio_native)
 add_executable(rc_sdrdrv_replay EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_sdrdrv_replay.cpp)
 target_link_libraries(rc_sdrdrv_replay PRIVATE rc_audio)
 add_executable(rc_sdrdrv_replay_faults EXCLUDE_FROM_ALL tools/rc_audio_replay/rc_sdrdrv_replay.cpp)

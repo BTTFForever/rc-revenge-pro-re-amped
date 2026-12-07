@@ -1,0 +1,181 @@
+#pragma once
+
+// NativeSound (AUDIO_DESIGN.md 3.5 and 3.6, native sound batch 5): the native sound path, live. The game's sound RPCs
+// go to the host drivers in place of the disc's IRX (SdrdrvHost for SID 0x80000701, MusicHost for SID 0x12345), both
+// in front of one Spu2Mixer, which an SDL3 audio stream pulls on the audio device's clock.
+//
+// Threads and the lock (NOTES.md "Native sound batch 5" lists them for the threading review):
+// - The EE thread calls rpc() inside the game's sceSifCallRpc. It takes the audio lock (blocking) for the call:
+//   the driver's register writes and transfers go into the mixer's queue (stamped "now": applied before the next
+//   rendered sample, and before any read), its reads (ENDX, NAX, ATTR, STATX) see the mixer as it is.
+// - SDL's audio thread calls pull() when the device wants data. It tries the lock for a quarter period; with it, it
+//   renders what the device asked for plus one period of lead, in chunks of at most kChunkFrames, and after each
+//   chunk gives MusicHost voice 23's positions and runs the music's stream iterations (ring refills, disc reads from
+//   the stream cache) that are due. Without the lock in time (a miss) it gives the device only what it needs now,
+//   as silence, and the next pull renders again from where the mixer stopped: nothing the game sent is lost.
+// - The worker thread opens and reopens the device (never the game's or the window's thread: an open may be slow),
+//   follows device loss and the period setting, prints the stats, and is the clock when no device pulls (not open
+//   yet, lost, or not pulling for kStallMs): then it renders at wall-clock speed and drops the sound.
+// - The stream cache's loader thread (music_disc.h) reads the music tracks from the disc ahead of the stream.
+// The mixer, SdrdrvHost, MusicHost and the dump file are touched only with the audio lock held; the counters are
+// atomics; the SDL stream pointer is the worker's (the callback gets it as its argument).
+//
+// The bound: the mixer may not run more than kBoundFrames (120 ms) past where it was when the game last stepped a
+// vertical blank (gameClock() changed), so a stalled game (a load, a hitch) does not let its sounds play on ahead of
+// it; the device then gets silence (counted) until the game steps again. In steady play the mixer runs about one
+// period plus the lead ahead of what is heard, far inside the bound.
+//
+// Each host keeps its own libsd transfer state (the music's ring refills and the effects' sample bank DMAs never share
+// a transfer flag or a pending interrupt) and talks to the mixer through a port of its own; as each RPC and each music
+// iteration runs whole under the lock, their register sequences (transfer address, data port, ATTR) never interleave.
+
+#include "music_host.h"
+#include "sdrdrv_host.h"
+#include "spu2_mixer.h"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+struct SDL_AudioStream;
+union SDL_Event;
+
+namespace rc::audio
+{
+    class MusicStreamCache;
+
+    struct NativeSoundConfig
+    {
+        std::function<bool(uint32_t address, void *destination, size_t bytes)> readIop;
+        std::function<bool(uint32_t address, const void *source, size_t bytes)> writeIop;
+        MusicDisc *disc = nullptr;                 // the disc image by sector (the stream cache sits on it)
+        std::function<uint64_t()> gameClock;       // a count the game steps: its vertical blanks
+        std::function<bool()> lowLatency;          // the period: 5 ms when true, else 10 ms; followed live
+        std::string dumpPath;                      // PS2X_AUDIO_DUMP: the mixer's output as rendered (WAV)
+        bool stats = false;                        // PS2X_AUDIO_STATS: a line every 2 s
+        bool mute = false;                         // PS2X_AUDIO_MUTE: silence to the device (the clock runs)
+        bool openDevice = true;                    // false: the worker's clock only (headless)
+        double deviceTestSeconds = 0.0;            // RC_AUDIO_DEVICE_TEST: act as if the device were removed then
+    };
+
+    class NativeSound
+    {
+    public:
+        static constexpr uint32_t kRate = 48000u;
+        static constexpr size_t kChunkFrames = 240u;    // 5 ms: the music is serviced between chunks
+        static constexpr uint64_t kBoundFrames = 5760u; // 120 ms
+        static constexpr uint32_t kStallMs = 250u;      // no pull for this long: the worker's clock takes over
+
+        explicit NativeSound(NativeSoundConfig config);
+        ~NativeSound();
+        NativeSound(const NativeSound &) = delete;
+        NativeSound &operator=(const NativeSound &) = delete;
+
+        // Starts the worker (which opens the device). Call once SDL's audio subsystem is initialised.
+        void start();
+        void stop();
+
+        // EE thread: one RPC to SID 0x80000701 or 0x12345.
+        void rpc(uint32_t sid, uint32_t function, const uint8_t *send, size_t sendBytes, uint8_t *reply, size_t replyBytes);
+
+    private:
+        // A driver's way into the mixer (one per driver: their own transfer path).
+        class MixerPort final : public Spu2Port
+        {
+        public:
+            explicit MixerPort(Spu2Mixer &mixer) : m_mixer(mixer) {}
+            void write16(uint32_t offset, uint16_t value) override;
+            uint16_t read16(uint32_t offset) override;
+            void dmaWrite(uint32_t core, const uint8_t *bytes, size_t count) override;
+            uint64_t dmaBytes = 0u;
+
+        private:
+            Spu2Mixer &m_mixer;
+        };
+
+        class Ram final : public IopRam
+        {
+        public:
+            explicit Ram(NativeSoundConfig &config) : m_config(config) {}
+            bool read(uint32_t address, void *destination, size_t bytes) override;
+            bool write(uint32_t address, const void *source, size_t bytes) override;
+
+        private:
+            NativeSoundConfig &m_config;
+        };
+
+        static void pullThunk(void *self, SDL_AudioStream *stream, int additional, int total);
+        static bool eventThunk(void *self, SDL_Event *event);
+        void pull(SDL_AudioStream *stream, int additional, int total);
+        void worker();
+        bool openDevice();
+        void closeDevice();
+        void printStats(double seconds);
+
+        // With the lock held: frames into out (interleaved S16 stereo). The mixer renders what the bound allows, the
+        // rest is silence. Returns the frames the mixer rendered.
+        size_t renderLocked(int16_t *out, size_t frames);
+        void serviceMusicLocked();
+        void silence(int16_t *out, size_t frames);
+        void openDump();
+        void finishDump();
+
+        NativeSoundConfig m_config;
+        std::mutex m_lock; // the audio lock
+        Spu2Mixer m_mixer;
+        MixerPort m_effectPort;
+        MixerPort m_musicPort;
+        Ram m_ram;
+        SdrdrvHost m_sdr;
+        std::unique_ptr<MusicStreamCache> m_cache;
+        std::unique_ptr<MusicHost> m_music;
+
+        // Render state (lock held).
+        uint64_t m_lastTick = ~0ull;
+        uint64_t m_anchor = 0u;
+        bool m_held = false;           // the last render ended in silence (bound or miss): fade the sound back in
+        uint32_t m_fadeIn = 0u;
+        std::array<int16_t, 2> m_last{};
+        std::FILE *m_dump = nullptr;
+        uint64_t m_dumpBytes = 0u;
+        std::vector<int16_t> m_pullBuffer; // the audio thread's
+        std::vector<int16_t> m_clockBuffer; // the worker's
+
+        // Output (worker; the callback reads the atomics).
+        SDL_AudioStream *m_stream = nullptr;
+        std::atomic<uint32_t> m_deviceId{0u};
+        std::atomic<bool> m_deviceLost{false};
+        std::atomic<uint32_t> m_periodFrames{480u};
+        std::atomic<uint32_t> m_leadFrames{480u};
+        std::atomic<int64_t> m_lastPullNs{0};
+        std::atomic<uint32_t> m_lastOut{0u};  // the last frame handed to the device (left | right << 16)
+        std::atomic<bool> m_missed{false};    // a pull missed the lock: the next render fades in
+        std::atomic<int64_t> m_startedNs{0};  // the worker's start: SDL's first device enumeration follows it
+        bool m_lowLatency = false;
+        bool m_watching = false;
+
+        std::thread m_worker;
+        std::mutex m_workerMutex;
+        std::condition_variable m_workerWake;
+        bool m_quit = false;
+        bool m_started = false;
+
+        // Counters (relaxed atomics): since the last stats line, and in all.
+        struct Counters
+        {
+            std::atomic<uint64_t> rendered{0u}, put{0u}, missing{0u}, misses{0u}, held{0u}, late{0u}, clock{0u},
+                rpcs{0u}, rpcNs{0u}, iterations{0u}, iterationNs{0u}, iterationMaxNs{0u}, renderMaxNs{0u}, pulls{0u};
+        };
+        Counters m_now;
+        Counters m_total;
+        std::atomic<uint64_t> m_deviceOpens{0u}, m_deviceLosses{0u};
+    };
+}

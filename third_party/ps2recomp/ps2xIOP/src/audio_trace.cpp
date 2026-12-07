@@ -1,4 +1,5 @@
 #include "ps2x/iop/audio_trace.h"
+#include "ps2x/iop/host_sound.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -11,6 +12,8 @@ namespace ps2x::iop
 {
     AudioTrace *g_audioTrace = AudioTrace::open();
     uint32_t g_audioWitnessPc = g_audioTrace ? 0x47220u : ~0u;
+    HostSound *g_hostSound = nullptr;
+    bool g_spu2Silent = false;
 
     namespace
     {

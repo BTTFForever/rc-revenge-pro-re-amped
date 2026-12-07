@@ -1,0 +1,553 @@
+#include "native_sound.h"
+
+#include "music_disc.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+
+namespace rc::audio
+{
+    namespace
+    {
+        constexpr uint32_t kMusicVoice = 23u;
+        constexpr uint32_t kFadeFrames = 128u; // as the emulated path's ring fades back in after a gap
+        constexpr uint32_t kMaxIterationsPerPoll = 4u;
+        constexpr uint64_t kClockMaxFrames = 4800u; // the worker's clock renders at most 100 ms at once
+
+        int64_t nowNs()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        }
+
+        void raiseMax(std::atomic<uint64_t> &max, uint64_t value)
+        {
+            uint64_t seen = max.load(std::memory_order_relaxed);
+            while (value > seen && !max.compare_exchange_weak(seen, value, std::memory_order_relaxed))
+                ;
+        }
+
+        void putLe(uint8_t *p, uint32_t value)
+        {
+            for (int i = 0; i < 4; ++i)
+                p[i] = static_cast<uint8_t>(value >> (8 * i));
+        }
+    }
+
+#define RC_COUNT(field, n)                                                                                             \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        const uint64_t count_ = (n);                                                                                   \
+        m_now.field.fetch_add(count_, std::memory_order_relaxed);                                                      \
+        m_total.field.fetch_add(count_, std::memory_order_relaxed);                                                    \
+    } while (0)
+
+    // ---- the ports
+
+    void NativeSound::MixerPort::write16(uint32_t offset, uint16_t value)
+    {
+        m_mixer.queueWrite(Spu2Mixer::kNow, offset, value);
+    }
+
+    uint16_t NativeSound::MixerPort::read16(uint32_t offset)
+    {
+        return m_mixer.read16(offset);
+    }
+
+    void NativeSound::MixerPort::dmaWrite(uint32_t core, const uint8_t *bytes, size_t count)
+    {
+        m_mixer.queueDmaStart(Spu2Mixer::kNow, core);
+        m_mixer.queueDmaWrite(Spu2Mixer::kNow, core, bytes, count);
+        dmaBytes += count;
+    }
+
+    bool NativeSound::Ram::read(uint32_t address, void *destination, size_t bytes)
+    {
+        return m_config.readIop && m_config.readIop(address, destination, bytes);
+    }
+
+    bool NativeSound::Ram::write(uint32_t address, const void *source, size_t bytes)
+    {
+        return m_config.writeIop && m_config.writeIop(address, source, bytes);
+    }
+
+    // ---- set-up
+
+    NativeSound::NativeSound(NativeSoundConfig config)
+        : m_config(std::move(config)), m_effectPort(m_mixer), m_musicPort(m_mixer), m_ram(m_config),
+          m_sdr(m_effectPort, m_ram)
+    {
+        m_cache = std::make_unique<MusicStreamCache>(*m_config.disc);
+        m_music = std::make_unique<MusicHost>(m_musicPort, *m_cache);
+        m_pullBuffer.resize(48000u * 2u);
+        m_clockBuffer.resize(kClockMaxFrames * 2u);
+        openDump();
+    }
+
+    NativeSound::~NativeSound()
+    {
+        stop();
+        std::lock_guard<std::mutex> lock(m_lock);
+        finishDump();
+    }
+
+    void NativeSound::start()
+    {
+        if (m_started)
+            return;
+        m_started = true;
+        m_worker = std::thread([this] { worker(); });
+    }
+
+    void NativeSound::stop()
+    {
+        if (!m_started)
+            return;
+        {
+            std::lock_guard<std::mutex> lock(m_workerMutex);
+            m_quit = true;
+        }
+        m_workerWake.notify_all();
+        if (m_worker.joinable())
+            m_worker.join();
+        m_started = false;
+    }
+
+    // ---- the EE side
+
+    void NativeSound::rpc(uint32_t sid, uint32_t function, const uint8_t *send, size_t sendBytes, uint8_t *reply,
+                          size_t replyBytes)
+    {
+        const int64_t started = nowNs();
+        static const uint8_t kNothing[64]{};
+        if (!send)
+        {
+            send = kNothing;
+            sendBytes = 0u;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            if (sid == SdrdrvHost::kSid)
+            {
+                const auto answer = m_sdr.call(function, send, sendBytes);
+                if (reply)
+                {
+                    const size_t n = std::min(replyBytes, answer.size());
+                    std::memcpy(reply, answer.data(), n);
+                    std::memset(reply + n, 0, replyBytes - n);
+                }
+            }
+            else if (sid == MusicHost::kSid)
+            {
+                const auto answer = m_music->call(function, send, sendBytes);
+                if (reply)
+                {
+                    const size_t n = std::min(replyBytes, answer.size());
+                    std::memcpy(reply, answer.data(), n);
+                    std::memset(reply + n, 0, replyBytes - n);
+                }
+            }
+            else if (reply)
+                std::memset(reply, 0, replyBytes);
+        }
+        RC_COUNT(rpcs, 1u);
+        RC_COUNT(rpcNs, static_cast<uint64_t>(nowNs() - started));
+    }
+
+    // ---- rendering (lock held)
+
+    void NativeSound::serviceMusicLocked()
+    {
+        // Positions after the render: any key-on the music host queued has taken effect (reads apply queued writes),
+        // so the jump to a ring's start is never mistaken for a pass over the IRQ address (music_host.h, poll()).
+        m_music->poll(m_mixer.nextAddress(0u, kMusicVoice), m_mixer.nextAddress(1u, kMusicVoice));
+        for (uint32_t i = 0u; i < kMaxIterationsPerPoll && m_music->iterationPending(); ++i)
+        {
+            const int64_t started = nowNs();
+            m_music->runPending();
+            const uint64_t took = static_cast<uint64_t>(nowNs() - started);
+            RC_COUNT(iterations, 1u);
+            RC_COUNT(iterationNs, took);
+            raiseMax(m_now.iterationMaxNs, took);
+            raiseMax(m_total.iterationMaxNs, took);
+        }
+    }
+
+    void NativeSound::silence(int16_t *out, size_t frames)
+    {
+        // From the last sample to zero over a short ramp, then zeros.
+        for (size_t f = 0u; f < frames; ++f)
+        {
+            const int32_t k = f < kFadeFrames ? static_cast<int32_t>(kFadeFrames - f) : 0;
+            out[f * 2u] = static_cast<int16_t>(m_last[0] * k / static_cast<int32_t>(kFadeFrames));
+            out[f * 2u + 1u] = static_cast<int16_t>(m_last[1] * k / static_cast<int32_t>(kFadeFrames));
+        }
+        m_last = {};
+        m_held = true;
+    }
+
+    size_t NativeSound::renderLocked(int16_t *out, size_t frames)
+    {
+        const int64_t started = nowNs();
+        // The bound: anchored to the mixer's position whenever the game steps a vertical blank.
+        const uint64_t tick = m_config.gameClock ? m_config.gameClock() : 0u;
+        if (tick != m_lastTick)
+        {
+            m_lastTick = tick;
+            m_anchor = m_mixer.position();
+        }
+        const uint64_t limit = m_anchor + kBoundFrames;
+        const uint64_t position = m_mixer.position();
+        const size_t allowed = position >= limit ? 0u : static_cast<size_t>(std::min<uint64_t>(frames, limit - position));
+        size_t done = 0u;
+        while (done < allowed)
+        {
+            const size_t n = std::min(allowed - done, kChunkFrames);
+            m_mixer.render(out + done * 2u, n);
+            done += n;
+            serviceMusicLocked();
+        }
+        if (m_dump && done != 0u)
+        {
+            std::fwrite(out, sizeof(int16_t) * 2u, done, m_dump);
+            m_dumpBytes += done * 4u;
+        }
+        if (m_missed.exchange(false, std::memory_order_relaxed))
+        {
+            m_held = true;
+            m_last = {};
+        }
+        if (done != 0u)
+        {
+            if (m_held)
+            {
+                m_held = false;
+                m_fadeIn = 0u;
+            }
+            for (size_t f = 0u; f < done && m_fadeIn < kFadeFrames; ++f, ++m_fadeIn)
+                for (size_t c = 0u; c < 2u; ++c)
+                    out[f * 2u + c] = static_cast<int16_t>(out[f * 2u + c] * static_cast<int32_t>(m_fadeIn) /
+                                                           static_cast<int32_t>(kFadeFrames));
+            m_last = {out[(done - 1u) * 2u], out[(done - 1u) * 2u + 1u]};
+        }
+        if (done < frames)
+        {
+            silence(out + done * 2u, frames - done);
+            RC_COUNT(held, frames - done);
+        }
+        RC_COUNT(rendered, done);
+        raiseMax(m_now.renderMaxNs, static_cast<uint64_t>(nowNs() - started));
+        raiseMax(m_total.renderMaxNs, static_cast<uint64_t>(nowNs() - started));
+        return done;
+    }
+
+    // ---- SDL's audio thread
+
+    void NativeSound::pullThunk(void *self, SDL_AudioStream *stream, int additional, int total)
+    {
+        static_cast<NativeSound *>(self)->pull(stream, additional, total);
+    }
+
+    void NativeSound::pull(SDL_AudioStream *stream, int additional, int total)
+    {
+        (void)additional;
+        const int64_t now = nowNs();
+        const int64_t last = m_lastPullNs.exchange(now, std::memory_order_relaxed);
+        const uint32_t period = m_periodFrames.load(std::memory_order_relaxed);
+        if (last != 0 && now - last > static_cast<int64_t>(period) * 1000000000ll / kRate * 5 / 2)
+            RC_COUNT(late, 1u);
+        RC_COUNT(pulls, 1u);
+        // Keep one lead's worth queued after the device takes what it asked for.
+        const int queued = SDL_GetAudioStreamQueued(stream);
+        const int lead = static_cast<int>(m_leadFrames.load(std::memory_order_relaxed)) * 4;
+        const int want = lead + total - std::max(queued, 0);
+        if (want <= 0)
+            return;
+        size_t frames = static_cast<size_t>(want + 3) / 4u;
+        frames = std::min(frames, m_pullBuffer.size() / 2u);
+        int16_t *const out = m_pullBuffer.data();
+
+        bool locked = m_lock.try_lock();
+        const int64_t deadline = now + static_cast<int64_t>(period) * 1000000000ll / kRate / 4;
+        while (!locked && nowNs() < deadline)
+        {
+            std::this_thread::yield();
+            locked = m_lock.try_lock();
+        }
+        if (locked)
+        {
+            renderLocked(out, frames);
+            m_lock.unlock();
+        }
+        else
+        {
+            // A miss: only what the device needs now, as silence; the lead already queued plays first.
+            RC_COUNT(misses, 1u);
+            const int need = total - std::max(queued, 0);
+            if (need <= 0)
+                return;
+            frames = std::min(frames, static_cast<size_t>(need + 3) / 4u);
+            // m_last and m_held are the render's (lock held): the ramp starts from the last sample handed over, and
+            // the next render fades back in.
+            const uint32_t packed = m_lastOut.load(std::memory_order_relaxed);
+            const int32_t last[2] = {static_cast<int16_t>(packed & 0xffffu), static_cast<int16_t>(packed >> 16)};
+            for (size_t f = 0u; f < frames; ++f)
+            {
+                const int32_t k = f < kFadeFrames ? static_cast<int32_t>(kFadeFrames - f) : 0;
+                out[f * 2u] = static_cast<int16_t>(last[0] * k / static_cast<int32_t>(kFadeFrames));
+                out[f * 2u + 1u] = static_cast<int16_t>(last[1] * k / static_cast<int32_t>(kFadeFrames));
+            }
+            m_lastOut.store(0u, std::memory_order_relaxed);
+            m_missed.store(true, std::memory_order_relaxed);
+            RC_COUNT(missing, frames);
+        }
+        if (locked && frames != 0u)
+            m_lastOut.store(static_cast<uint16_t>(out[(frames - 1u) * 2u]) |
+                                (static_cast<uint32_t>(static_cast<uint16_t>(out[(frames - 1u) * 2u + 1u])) << 16),
+                            std::memory_order_relaxed);
+        if (m_config.mute)
+            std::memset(out, 0, frames * 4u);
+        SDL_PutAudioStreamData(stream, out, static_cast<int>(frames * 4u));
+        RC_COUNT(put, frames);
+    }
+
+    bool NativeSound::eventThunk(void *self, SDL_Event *event)
+    {
+        auto *sound = static_cast<NativeSound *>(self);
+        if (event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !event->adevice.recording)
+        {
+            const uint32_t ours = sound->m_deviceId.load(std::memory_order_relaxed);
+            std::fprintf(stderr, "[audio] native: playback device %u removed%s\n", event->adevice.which,
+                         ours != 0u && event->adevice.which == ours ? " (ours: reopening on the default)" : "");
+            if (ours != 0u && event->adevice.which == ours)
+            {
+                sound->m_deviceLost.store(true, std::memory_order_relaxed);
+                sound->m_workerWake.notify_all();
+            }
+        }
+        else if (nowNs() - sound->m_startedNs.load(std::memory_order_relaxed) > 3000000000ll)
+        {
+            // Not SDL's first enumeration (every device is "added" when the subsystem starts).
+            if (event->type == SDL_EVENT_AUDIO_DEVICE_ADDED && !event->adevice.recording)
+                std::fprintf(stderr, "[audio] native: playback device %u added\n", event->adevice.which);
+            else if (event->type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED && !event->adevice.recording)
+                std::fprintf(stderr, "[audio] native: device %u changed format (SDL converts)\n", event->adevice.which);
+        }
+        return true;
+    }
+
+    // ---- the worker
+
+    bool NativeSound::openDevice()
+    {
+        m_lowLatency = m_config.lowLatency && m_config.lowLatency();
+        const uint32_t asked = m_lowLatency ? 240u : 480u;
+        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, m_lowLatency ? "240" : "480");
+        const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 2, static_cast<int>(kRate)};
+        const int64_t started = nowNs();
+        SDL_AudioStream *stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &pullThunk, this);
+        const double tookMs = (nowNs() - started) / 1e6;
+        if (!stream)
+        {
+            std::fprintf(stderr, "[audio] native: no output device (%s); the sound runs on its own clock, unheard\n",
+                         SDL_GetError());
+            return false;
+        }
+        const SDL_AudioDeviceID id = SDL_GetAudioStreamDevice(stream);
+        SDL_AudioSpec device{};
+        int frames = 0;
+        SDL_GetAudioDeviceFormat(id, &device, &frames);
+        const uint32_t period = frames > 0 ? static_cast<uint32_t>(frames) : asked;
+        m_periodFrames.store(period, std::memory_order_relaxed);
+        // The lead is the period asked (10 or 5 ms), not the device's: Windows' shared mode rounds 5 ms up to 10, and the
+        // Low setting should still cut what is queued.
+        m_leadFrames.store(std::min(period, asked), std::memory_order_relaxed);
+        m_deviceId.store(id, std::memory_order_relaxed);
+        m_deviceLost.store(false, std::memory_order_relaxed);
+        m_lastPullNs.store(0, std::memory_order_relaxed);
+        m_stream = stream;
+        SDL_ResumeAudioStreamDevice(stream);
+        m_deviceOpens.fetch_add(1u, std::memory_order_relaxed);
+        const char *name = SDL_GetAudioDeviceName(id);
+        std::fprintf(stderr,
+                     "[audio] native output: SDL %d.%d.%d %s, device \"%s\" (%u) %d Hz %d ch, period %d frames (asked "
+                     "%u, %s latency), lead %u frames; opened in %.1f ms\n",
+                     SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentAudioDriver(),
+                     name ? name : "?", id, device.freq, device.channels, frames, asked, m_lowLatency ? "low" : "normal",
+                     std::min(period, asked), tookMs);
+        return true;
+    }
+
+    void NativeSound::closeDevice()
+    {
+        if (!m_stream)
+            return;
+        SDL_DestroyAudioStream(m_stream); // returns once the callback is not running
+        m_stream = nullptr;
+        m_deviceId.store(0u, std::memory_order_relaxed);
+    }
+
+    void NativeSound::worker()
+    {
+        using namespace std::chrono;
+        const int64_t begun = nowNs();
+        m_startedNs.store(begun, std::memory_order_relaxed);
+        if (m_config.openDevice)
+        {
+            SDL_AddEventWatch(&eventThunk, this);
+            m_watching = true;
+            openDevice();
+        }
+        int64_t lastStats = nowNs();
+        int64_t lastClock = nowNs();
+        int64_t retryAt = 0;
+        bool testDone = m_config.deviceTestSeconds <= 0.0;
+        for (;;)
+        {
+            {
+                std::unique_lock<std::mutex> lock(m_workerMutex);
+                m_workerWake.wait_for(lock, milliseconds(5), [this] { return m_quit; });
+                if (m_quit)
+                    break;
+            }
+            const int64_t now = nowNs();
+            if (m_config.openDevice)
+            {
+                // RC_AUDIO_DEVICE_TEST: as if the device had been removed (the clock takes over, then a reopen).
+                if (!testDone && now - begun >= static_cast<int64_t>(m_config.deviceTestSeconds * 1e9))
+                {
+                    testDone = true;
+                    std::fprintf(stderr, "[audio] native: device test: closing the device as if it were removed\n");
+                    m_deviceLost.store(true, std::memory_order_relaxed);
+                }
+                if (m_deviceLost.load(std::memory_order_relaxed) && m_stream)
+                {
+                    closeDevice();
+                    m_deviceLosses.fetch_add(1u, std::memory_order_relaxed);
+                    retryAt = now + 1000000000ll;
+                }
+                const bool low = m_config.lowLatency && m_config.lowLatency();
+                if (m_stream && low != m_lowLatency)
+                {
+                    std::fprintf(stderr, "[audio] native: latency %s: reopening the device\n", low ? "low" : "normal");
+                    closeDevice();
+                    retryAt = now;
+                }
+                if (!m_stream && now >= retryAt)
+                {
+                    if (!openDevice())
+                        retryAt = now + 2000000000ll;
+                }
+            }
+            // The clock when nothing pulls: render at wall-clock speed and drop the sound.
+            const int64_t lastPull = m_lastPullNs.load(std::memory_order_relaxed);
+            const bool pulling = m_stream && lastPull != 0 && now - lastPull < static_cast<int64_t>(kStallMs) * 1000000ll;
+            const bool starting = m_stream && lastPull == 0 && now - lastClock < static_cast<int64_t>(kStallMs) * 1000000ll;
+            if (pulling || starting)
+                lastClock = now;
+            else
+            {
+                const uint64_t frames = std::min<uint64_t>(static_cast<uint64_t>(now - lastClock) * kRate / 1000000000ull,
+                                                           kClockMaxFrames);
+                if (frames != 0u)
+                {
+                    {
+                        std::lock_guard<std::mutex> lock(m_lock);
+                        renderLocked(m_clockBuffer.data(), static_cast<size_t>(frames));
+                    }
+                    RC_COUNT(clock, frames);
+                    lastClock += static_cast<int64_t>(frames * 1000000000ull / kRate);
+                    if (now - lastClock > 200000000ll)
+                        lastClock = now; // a long stall of this thread: do not catch up
+                }
+            }
+            if (now - lastStats >= 2000000000ll)
+            {
+                if (m_config.stats)
+                    printStats((now - lastStats) / 1e9);
+                lastStats = now;
+                {
+                    std::lock_guard<std::mutex> lock(m_lock);
+                    if (m_dump)
+                        std::fflush(m_dump);
+                }
+            }
+        }
+        closeDevice();
+        if (m_watching)
+        {
+            SDL_RemoveEventWatch(&eventThunk, this);
+            m_watching = false;
+        }
+    }
+
+    void NativeSound::printStats(double seconds)
+    {
+        const auto take = [](std::atomic<uint64_t> &a) { return a.exchange(0u, std::memory_order_relaxed); };
+        const auto get = [](const std::atomic<uint64_t> &a) { return a.load(std::memory_order_relaxed); };
+        const uint64_t rendered = take(m_now.rendered), put = take(m_now.put), missing = take(m_now.missing),
+                       misses = take(m_now.misses), held = take(m_now.held), late = take(m_now.late),
+                       clock = take(m_now.clock), rpcs = take(m_now.rpcs), rpcNs = take(m_now.rpcNs),
+                       iterations = take(m_now.iterations), iterationNs = take(m_now.iterationNs),
+                       iterationMax = take(m_now.iterationMaxNs), renderMax = take(m_now.renderMaxNs);
+        take(m_now.pulls);
+        SDL_AudioStream *stream = m_stream;
+        const int queued = stream ? SDL_GetAudioStreamQueued(stream) : 0;
+        std::fprintf(stderr,
+                     "[audio] native: %.0f rendered/s, %.0f to the device/s, %.2f ms queued (period %u, lead %u), %llu "
+                     "missing frames, %llu lock misses, %llu frames held by the bound, %llu late pulls, %llu clock "
+                     "frames; RPCs %.0f/s taking %.3f ms/s; music %llu iterations (%.3f ms, longest %.3f), disc cache "
+                     "%llu hits %llu misses; longest render %.3f ms | in all: %llu missing, %llu misses, %llu held, %llu "
+                     "late, %llu clock, %llu device opens, %llu losses\n",
+                     rendered / seconds, put / seconds, std::max(queued, 0) / 192.0,
+                     m_periodFrames.load(std::memory_order_relaxed), m_leadFrames.load(std::memory_order_relaxed),
+                     static_cast<unsigned long long>(missing), static_cast<unsigned long long>(misses),
+                     static_cast<unsigned long long>(held), static_cast<unsigned long long>(late),
+                     static_cast<unsigned long long>(clock), rpcs / seconds, rpcNs / seconds / 1e6,
+                     static_cast<unsigned long long>(iterations), iterationNs / 1e6, iterationMax / 1e6,
+                     static_cast<unsigned long long>(m_cache->hits()), static_cast<unsigned long long>(m_cache->misses()),
+                     renderMax / 1e6, static_cast<unsigned long long>(get(m_total.missing)),
+                     static_cast<unsigned long long>(get(m_total.misses)), static_cast<unsigned long long>(get(m_total.held)),
+                     static_cast<unsigned long long>(get(m_total.late)), static_cast<unsigned long long>(get(m_total.clock)),
+                     static_cast<unsigned long long>(m_deviceOpens.load()),
+                     static_cast<unsigned long long>(m_deviceLosses.load()));
+    }
+
+    // ---- the dump (PS2X_AUDIO_DUMP): the mixer's output as rendered, as the emulated path's dump is the SPU2's
+
+    void NativeSound::openDump()
+    {
+        if (m_config.dumpPath.empty())
+            return;
+        m_dump = std::fopen(m_config.dumpPath.c_str(), "wb");
+        if (!m_dump)
+            return;
+        std::setvbuf(m_dump, nullptr, _IOFBF, 1u << 20);
+        const uint8_t header[44]{};
+        std::fwrite(header, 1u, sizeof(header), m_dump);
+        m_dumpBytes = 0u;
+    }
+
+    void NativeSound::finishDump()
+    {
+        if (!m_dump)
+            return;
+        uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0};
+        const uint32_t data = static_cast<uint32_t>(std::min<uint64_t>(m_dumpBytes, 0xFFFFFF00u));
+        putLe(h + 4, data + 36u);
+        putLe(h + 24, kRate);
+        putLe(h + 28, kRate * 4u);
+        h[32] = 4;
+        h[34] = 16;
+        std::memcpy(h + 36, "data", 4);
+        putLe(h + 40, data);
+        std::fseek(m_dump, 0, SEEK_SET);
+        std::fwrite(h, 1u, sizeof(h), m_dump);
+        std::fclose(m_dump);
+        m_dump = nullptr;
+    }
+}

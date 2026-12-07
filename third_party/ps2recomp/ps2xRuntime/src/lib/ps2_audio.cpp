@@ -102,6 +102,14 @@ namespace
     }
 }
 
+namespace
+{
+    std::atomic<bool> g_hostOutput{false};
+}
+
+void PS2AudioBackend::setHostOutput(bool on) { g_hostOutput.store(on, std::memory_order_relaxed); }
+bool PS2AudioBackend::hostOutput() { return g_hostOutput.load(std::memory_order_relaxed); }
+
 void PS2AudioBackend::setLowLatency(bool on) { g_lowLatency.store(on, std::memory_order_relaxed); }
 bool PS2AudioBackend::lowLatency() { return g_lowLatency.load(std::memory_order_relaxed); }
 
@@ -234,6 +242,8 @@ void PS2AudioBackend::setAudioReady(bool ready)
         return;
     m_audioReady = ready;
 #if !defined(PLATFORM_VITA)
+    if (ready && hostOutput())
+        return; // RC: the native sound path has its own output, dump and stats
     if (ready)
     {
         const char *audioStats = std::getenv("PS2X_AUDIO_STATS");
@@ -300,6 +310,8 @@ void PS2AudioBackend::resetPcm()
 
 void PS2AudioBackend::submitPcm(std::span<const int16_t> samples)
 {
+    if (hostOutput())
+        return;
     std::lock_guard<std::mutex> lock(m_impl->pcmMutex);
     if (m_impl->dump && samples.size_bytes() <= 0xFFFFFF00u - m_impl->dumpBytes)
     {
