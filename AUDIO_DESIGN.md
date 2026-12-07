@@ -33,8 +33,8 @@ The IOP runs the disc's own modules. `ps2_main` (`decomp/src/main.cpp`) reboots 
 | module | size | role | sound? |
 |---|---|---|---|
 | SIO2MAN.IRX | 8 KB | serial bus for pads and cards | no |
-| PADMAN.IRX | 42 KB | pads (over the emulated SIO2 and `VirtualDualShock2`) | no |
-| MCMAN.IRX, MCSERV.IRX | 82 KB, 6 KB | memory card | no |
+| PADMAN.IRX | 42 KB | pads: loaded, then never called (libpad is replaced by the runtime's host code; PADS_CARD_DESIGN.md) | no |
+| MCMAN.IRX, MCSERV.IRX | 82 KB, 6 KB | memory card: loaded, then never called (libmc is host code) | no |
 | LIBSD.IRX | 25 KB | Sony's SPU2 library (register writes, transfers, effects) | yes |
 | SDRDRV.IRX | 7 KB | "sdr driver 1.4.0": the RPC server behind `sceSdRemote` (SID 0x80000701) | yes |
 | MUSICIRX.IRX | 395 KB (mostly stabs) | the game's music streamer (SID 0x12345): CD stream into SPU2 voices | yes |
@@ -213,7 +213,8 @@ Two places could take the calls:
   and the oracle/fuzz setups (which fake `sceSifCallRpc`/`sceSdRemote`) do not change; the boundary is the small,
   stable sdrdrv command set above; the emulated path stays the same code minus three module loads.
   Against: data still travels through IOP RAM (`sceSdTransToIOP`, `sceSifAllocIopHeap`), so the IOP emulator's
-  memory stays in use. That is fine while the IOP runs for pads and cards anyway (decision 3).
+  memory stays in use. That is fine while the IOP still runs (correction: not for pads and cards, which never used it; the host IOP
+  mode in PADS_CARD_DESIGN.md takes this up).
 - **B. At the game's wrappers in native code** (`sdRemote()` in sfx.cpp, `MusicRPC`, the direct `kSdRemote` calls in
   revsfx/bb/backdrop). Shorter path, no IOP RAM. But four files change, the recompiled libsdr would still be called
   by the oracle's originals, and every caller needs the switch. Better later, when the IOP goes (End state).
@@ -353,7 +354,10 @@ test program next to `Spu2Mixer` (`rc_audio_replay`).
    OpenAL Soft is worth adding later only as an optional HRTF headphone mode (item 8), fed the 5.1 bed.
 2. **Interception point.** Recommendation: **host RPC servers at the SIF layer** (3.1 A) for 0.4; the game-side
    wrappers (B) when the IOP itself goes.
-3. **Keep the IOP emulator for pads and cards in 0.4?** Recommendation: **yes.** PADMAN/SIO2MAN and MCMAN/MCSERV run
+3. **Correction (2026-12-07, PADS_CARD_DESIGN.md section 0):** pads and cards never go through the IOP: config.toml
+   replaces all of libpad and libmc with the runtime's host code, and PADMAN/SIO2MAN/MCMAN/MCSERV sit idle after loading.
+   The original question below is moot.
+   3. **Keep the IOP emulator for pads and cards in 0.4?** Recommendation: **yes.** PADMAN/SIO2MAN and MCMAN/MCSERV run
    on it and are cheap (no per-sample work). Only LIBSD, SDRDRV and MUSICIRX stop being run. Their replacement is
    its own project (End state rows "Memory card, pad").
 4. **Reverb.** The game asks for room reverb on some levels; today's emulation drops it, so today is dry.
@@ -401,7 +405,7 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   pairs, pause positions) is only known from stabs and printf strings so far. Batch 4 is the largest and gets Fable.
 - **ENDX/NAX timing.** The game reads voice state every frame. On the host the answers come from a mixer that runs on
   its own clock; a voice may be freed a frame earlier or later. Expected inaudible; batch 6 checks.
-- **IOP RAM stays in the data path** (sceSdTransToIOP) in 0.4. Harmless while the IOP runs for pads and cards.
+- **IOP RAM stays in the data path** (sceSdTransToIOP) in 0.4. Harmless while the IOP still runs (it never ran pads or cards: PADS_CARD_DESIGN.md).
 - **ADSR 0 quirk.** Today's envelope model gives a short dip at every key-on with ADSR 0; a clean-room model would
   differ there. Copying the model (decision 7) keeps it.
 - **Save states.** If the runtime's state save is used, the host driver, music host and mixer need their own state
