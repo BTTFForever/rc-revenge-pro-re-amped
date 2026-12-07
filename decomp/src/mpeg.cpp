@@ -14,7 +14,12 @@
 // before its wait loop), so playMpeg could only have played movies whose frame numbers never pass half that counter.
 
 #include "rc_decomp.h"
+#include "rc_settings.h"
+#include "rc_widescreen.h"
 #include "stream_fuzz.h"
+
+#include <chrono>
+#include <cstdio>
 
 // Europe variants (NOTES.md "Europe version"): mpegOnInterruptPLAY, MpegLoadFile and MpegSplashFrame upload the picture
 // 8 lines down in the 256-line PAL frame buffer (rows 8 and 0x108 instead of 0 and 0x100, kMovieTop); playMpeg keeps 0
@@ -44,6 +49,8 @@ void endDisplay();
 void syncDisplay(int32_t frame);
 
 namespace {
+
+std::chrono::steady_clock::time_point g_movieStarted; // the last mpegOnInterruptPLAY that started a movie
 
 constexpr uint32_t kMpegG = sym::mpegG, kSplashG = sym::mpegSplashG, kDisp = sym::disp, kDispFb = kDisp + 0x10u;
 constexpr uint32_t kMpegStore = sym::mpegStore, kRgb32 = sym::rgb32, kPath3tag = sym::path3tag, kBackTile = sym::backTile,
@@ -177,6 +184,9 @@ void mpegOnInterruptPLAY(int32 swatch, int32 looping)
         store<int32_t>(kVblankHandle, guest_call<int32_t>(kAddIntcHandler, 2, kVblankPlayer, 0));
     }
     guest_call(kEnableIntc, 2);
+    // Enhancement: a movie is a 4:3 picture (shown so at any aspect), and when it started (the loading screens' hold).
+    widescreen::fourThree(widescreen::Picture::Movie, true);
+    g_movieStarted = std::chrono::steady_clock::now();
 }
 
 void mpegOnInterruptTERM(int32 swatch)
@@ -186,6 +196,20 @@ void mpegOnInterruptTERM(int32 swatch)
         const uint32_t slot = bufferSlot(swatch);
         if (load<uint32_t>(slot) == 0u)
             return;
+        // Enhancement (Display > Loading screens, default 2 seconds): a loading movie (buffer 1) that has played less
+        // than two seconds keeps playing until it has, so a fast load is not a flash of a few frames. The player runs
+        // on the vertical blank, so waiting for vertical blanks plays it on. Never in the offline oracle.
+        if (swatch == 1 && !g_offline && settings::get().loadingHold && load<int32_t>(kVblankHandle) != 0)
+        {
+            using namespace std::chrono;
+            const auto played = steady_clock::now() - g_movieStarted;
+            for (int guard = 0; guard < 300 && steady_clock::now() - g_movieStarted < seconds(2); ++guard)
+                guest_call(kGsSyncV, 0);
+            if (played < seconds(2))
+                std::fprintf(stderr, "[loading] the loading movie had played %lld ms: held to %lld ms\n",
+                             static_cast<long long>(duration_cast<milliseconds>(played).count()),
+                             static_cast<long long>(duration_cast<milliseconds>(steady_clock::now() - g_movieStarted).count()));
+        }
         if (load<int32_t>(kVblankHandle) != 0)
         {
             guest_call(kDisableIntc, 2);
@@ -198,6 +222,7 @@ void mpegOnInterruptTERM(int32 swatch)
         MemBlockFree(ptr32<memHandle>(slot));
         store<uint32_t>(slot, 0u);
     }
+    widescreen::fourThree(widescreen::Picture::Movie, false);
     endDisplay();
 }
 

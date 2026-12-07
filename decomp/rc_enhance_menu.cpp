@@ -85,6 +85,7 @@ constexpr Choice kChoices[] = {
     {"Menu scale: %s", "1.0x*0.9x*0.8x*0.7x*0.6x*0.5x", 6},
     {"Button prompts: %s", "PS2*Match controls*Off", 3},
     {"Split screen: %s", "Horizontal*Vertical", 2}, // two-player races (rc_split.h)
+    {"Loading screens: %s", "Original*2 seconds", 2}, // the shortest a loading movie is shown (mpeg.cpp)
 };
 constexpr int kEnhanceCount = static_cast<int>(sizeof(kChoices) / sizeof(kChoices[0]));
 
@@ -103,7 +104,8 @@ int value(const settings::Settings &s, int i)
     case 8: return s.hudScale;
     case 9: return s.menuScale;
     case 10: return s.prompts;
-    default: return s.split;
+    case 11: return s.split;
+    default: return s.loadingHold ? 1 : 0;
     }
 }
 
@@ -122,7 +124,8 @@ void apply(settings::Settings &s, int i, int v)
     case 8: s.hudScale = v; break;
     case 9: s.menuScale = v; break;
     case 10: s.prompts = v; break;
-    default: s.split = v; break;
+    case 11: s.split = v; break;
+    default: s.loadingHold = v != 0; break;
     }
 }
 

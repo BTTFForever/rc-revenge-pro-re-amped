@@ -80,4 +80,10 @@ struct RaceMenuScope
     ~RaceMenuScope();
 };
 
+// Full-screen 4:3 pictures: the startup screens (BackdropDoInitialScreens) and any movie (mpegOnInterruptPLAY to
+// mpegOnInterruptTERM: the intro and the loading movies). While either is on, the window shows the picture at 4:3 with
+// black bars whatever the aspect setting: they are fixed pictures, not a view the game widens.
+enum class Picture { StartupScreens, Movie };
+void fourThree(Picture which, bool on);
+
 } // namespace rc::widescreen

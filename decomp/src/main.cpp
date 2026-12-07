@@ -262,6 +262,7 @@ void MainInit()
 void MainFrontInit()
 {
     cars::forgetCount();
+    int32_t tune = -1; // the tune to start once the loading movie is stopped (none: -1)
     {
         GuestFrame frame(0x30);
         guest_call(kLoadingInit, 1);
@@ -275,21 +276,24 @@ void MainFrontInit()
         if (status() == 0x40)
         {
             // Back from a race's results: the winner's or loser's tune.
-            int32_t tune;
             if (noHuman() == 2)
                 tune = at<uint16_t>(kAi + 0x64u) == 1 || at<uint16_t>(kAi + 0x66u) == 1 ? 0x65 : 0x64;
             else
                 tune = at<uint16_t>(kAi + 0x64u) == 1 ? 0x65 : 0x64;
-            guest_call(kRCMusicPlayLevel, tune);
-            guest_call(kRCMusicSetVol, at<uint32_t>(kMain + 0x3acu));
         }
         else if (at<uint32_t>(sym::firstEntryG) != 0 && at<uint32_t>(sym::memoryCardDontCareG) == 1) // firstEntryG, memoryCardDontCareG
-        {
-            guest_call(kRCMusicPlayLevel, 0x69);
-            guest_call(kRCMusicSetVol, at<uint32_t>(kMain + 0x3acu));
-        }
+            tune = 0x69;
     }
+    // Enhancement: the original starts the tune here, before stopping the loading movie, so the menu music began
+    // under the loading screen (the more so with the loading screens' 2-second hold). The movie is stopped first now,
+    // then the tune starts as the menus come up. The same calls, in another order.
     guest_call(kMpegOnInterruptTERM, 1);
+    if (tune >= 0)
+    {
+        GuestFrame frame(0x10);
+        guest_call(kRCMusicPlayLevel, tune);
+        guest_call(kRCMusicSetVol, at<uint32_t>(kMain + 0x3acu));
+    }
 }
 
 void MainFrontProcess() { call(kFrontEndProcess); }

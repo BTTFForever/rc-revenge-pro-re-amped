@@ -278,6 +278,8 @@ void readFile(Settings &s)
             s.prompts = promptsFromText(value);
         else if (key == "audio_latency")
             s.lowLatencyAudio = value == "low";
+        else if (key == "loading_screens")
+            s.loadingHold = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
         else if (key == "cars_single")
@@ -356,6 +358,8 @@ void writeFile(const Settings &s)
         << "split=" << kSplitNames[s.split] << "\n"
         << "# Sound delay: normal (about 43 ms buffered) or low (much less; a stall may cut the sound briefly)\n"
         << "audio_latency=" << (s.lowLatencyAudio ? "low" : "normal") << "\n"
+        << "# Loading screens: 2s (each loading movie shown at least 2 seconds) or original (gone as soon as the load is)\n"
+        << "loading_screens=" << (s.loadingHold ? "2s" : "original") << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
@@ -427,6 +431,8 @@ __attribute__((constructor(101))) void load()
         s.prompts = promptsFromText(v);
     if (envSet("RC_AUDIO_LATENCY", v))
         s.lowLatencyAudio = std::strcmp(v, "low") == 0;
+    if (envSet("RC_LOADING_SCREENS", v))
+        s.loadingHold = std::strcmp(v, "original") != 0;
     if (envSet("RC_SPLIT", v))
         s.split = splitFromText(v);
     if (envSet("RC_CARS_SINGLE", v))

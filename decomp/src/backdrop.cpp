@@ -8,6 +8,7 @@
 // BackdropThrowUpBuffer, BackdropFadeUpBuffer and BackdropFadeDown never.
 
 #include "rc_decomp.h"
+#include "rc_widescreen.h"
 
 // Europe variant (NOTES.md "Europe version"): BackdropDisplayBMP24 uploads the 240-line picture 8 lines down, centred
 // in the 256-line PAL frame buffer.
@@ -208,6 +209,13 @@ Wait waitScreen(bool anyKeyEnds)
 
 void BackdropDoInitialScreens()
 {
+    // Enhancement: the legal, Acclaim, Dolby and logo screens are 4:3 pictures, shown so at any aspect (the movies
+    // switch themselves; the car movie started at the end keeps it until it is stopped).
+    struct StartupScreens
+    {
+        StartupScreens() { widescreen::fourThree(widescreen::Picture::StartupScreens, true); }
+        ~StartupScreens() { widescreen::fourThree(widescreen::Picture::StartupScreens, false); }
+    } startupScreens;
     GuestFrame frame(0x50);
     const uint32_t pBuffer = frame.local<uint32_t>(0).address;
     guest_call(kDisplayInitHiRes);

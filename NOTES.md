@@ -2477,6 +2477,24 @@ another window during the captures, the game window stopped answering Windows se
 ("Application Hang", the boot and level 4 runs, which end early but are complete up to there) and pad presses sent in
 those moments were lost (the first pause and walk attempts were redone). Not looked into.
 
+### Movies and splash screens at 4:3; loading screens at least 2 seconds; menu music after the loading screen (2026-12-07)
+
+User requests for 0.4. **4:3 pictures:** the startup screens (legal, Acclaim, Dolby, logo: BackdropDoInitialScreens)
+and every movie (mpegOnInterruptPLAY to mpegOnInterruptTERM: the Acclaim intro and the loading movies) are fixed 4:3
+pictures, which the window stretched to the aspect setting. `rc::widescreen::fourThree` turns on
+`ps2_host_display::setKeepFourThree`, which makes `aspect()` 4:3 and overrides fit-to-window while either is on:
+black bars at 16:9, 16:10, 21:9; the Vulkan host takes the same `aspect()`. Checked (USA, 16:9 window 1280x720,
+PrintWindow captures): Acclaim screens and the loading movie pillarboxed, the front end wide again after it.
+**Loading screens** (Display > Loading screens: Original / 2 seconds, default 2 seconds; settings.ini
+`loading_screens=2s|original`; `RC_LOADING_SCREENS`): mpegOnInterruptTERM on the loading movie's buffer (1) waits
+for vertical blanks, the movie playing on, until it has shown 2 seconds; never in the offline oracle; logged as
+`[loading] the loading movie had played N ms: held to M ms`. Measured: the loading movies had played 73-155 ms (a few
+frames) before the load ended; now 2,003-2,012 ms. The 2 seconds are meant to be filled later by real native load
+work (pipelines, texture decode, sound preparation), keeping the 2-second minimum. **Menu music:** MainFrontInit
+started the results or first-entry tune before stopping the loading movie, so the menu music began under the loading
+screen (user report, after the attract demo); now the movie is stopped first and the tune starts after (the same
+calls, reordered). Not seen: the music change by ear, Europe in play (it builds), the pause menu's Display page.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

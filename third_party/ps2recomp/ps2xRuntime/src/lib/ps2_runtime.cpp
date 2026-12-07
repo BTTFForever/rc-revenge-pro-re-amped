@@ -57,6 +57,7 @@ namespace ps2_host_display
     std::atomic<float> displayAspect{4.0f / 3.0f};
     std::atomic<float> windowAspect{4.0f / 3.0f};
     std::atomic<bool> fitWindow{false};
+    std::atomic<bool> keepFourThree{false};
     bool startMaximized = false;
     bool headless = false;
 
@@ -65,8 +66,15 @@ namespace ps2_host_display
         displayAspect.store(aspect, std::memory_order_relaxed);
     }
 
+    void setKeepFourThree(bool enabled)
+    {
+        keepFourThree.store(enabled, std::memory_order_relaxed);
+    }
+
     float aspect()
     {
+        if (keepFourThree.load(std::memory_order_relaxed))
+            return 4.0f / 3.0f;
         return fitWindow.load(std::memory_order_relaxed)
                    ? windowAspect.load(std::memory_order_relaxed)
                    : displayAspect.load(std::memory_order_relaxed);
@@ -3162,7 +3170,8 @@ void PS2Runtime::run()
             const float displayAspect = ps2_host_display::aspect();
             float dstWidth = screenWidth;
             float dstHeight = screenHeight;
-            if (!ps2_host_display::fitWindow.load(std::memory_order_relaxed))
+            if (!ps2_host_display::fitWindow.load(std::memory_order_relaxed) ||
+                ps2_host_display::keepFourThree.load(std::memory_order_relaxed))
             {
                 dstHeight = screenWidth / displayAspect;
                 if (dstHeight > screenHeight)

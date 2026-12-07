@@ -3,6 +3,7 @@
 #include "rc_settings.h"
 #include "rc_widescreen.h"
 #include "rc_split.h"
+#include "runtime/ps2_display_options.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,13 @@ namespace {
 template <typename T>
 T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 } // namespace
+
+void fourThree(Picture which, bool on)
+{
+    static bool showing[2] = {};
+    showing[static_cast<int>(which)] = on;
+    ps2_host_display::setKeepFourThree(showing[0] || showing[1]);
+}
 
 float widenHalfAngle(float half)
 {

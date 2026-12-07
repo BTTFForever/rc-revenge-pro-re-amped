@@ -5,6 +5,9 @@ namespace ps2_host_display
     void setAspect(float aspect);
     float aspect();
     void setFitWindow(bool enabled);
+    // RC: a 4:3 picture on screen (the startup screens, a movie): shown at 4:3 with black bars whatever the aspect
+    // and the fit-to-window setting, until turned off. From any thread.
+    void setKeepFourThree(bool enabled);
     // The fraction of the picture's width and of its height cropped from each edge when it is shown (0: none): the
     // game's unpainted border (decomp/rc_decomp.h, overscanZoom). The same fraction on all sides keeps the aspect.
     void setOverscanCrop(float fraction);
