@@ -195,6 +195,7 @@ struct Cam
     bool havePrev = false;
     uint8_t prev[0x38]{}; // pos (0xc) .. matrix (0x24 + 0x20)
     uint8_t cur[0x38]{};
+    uint8_t drawn[0x38]{}; // what the blend wrote, to tell a camera cut made before the draw (trigger boxes) from it
 };
 // The drawn fields (offset, bytes) that are blended and, after drawing, put back: nothing else in the block is
 // touched, because the draw itself writes some of it (each wheel's ground material and shadow height).
@@ -447,6 +448,7 @@ void RcInterpBeginCamera(int32_t time)
         blendInts(base, cam.prev, cam.cur, 0u, 3, t);                  // pos
         blendShortMatrix(base, cam.prev, cam.cur, 0x24u - 0xcu, t);    // matrix
         blendInts(base, cam.prev, cam.cur, 0x24u - 0xcu + 0x14u, 3, t); // matrix translation
+        std::memcpy(cam.drawn, guest_host(base), sizeof(cam.drawn));
         camBlended[k] = true;
         camApplied = true;
     }
@@ -551,8 +553,23 @@ void RcInterpEndDraw()
         if (camBlended[k])
         {
             uint8_t *base = static_cast<uint8_t *>(guest_host(kCameras + k * kCameraBytes + 0xcu));
-            std::memcpy(base, cams[k].cur, 12u);                    // pos
-            std::memcpy(base + 0x18u, cams[k].cur + 0x18u, 0x20u); // matrix (camera +0x24)
+            // A trigger box's camera (TBoxCamCallback, run by TBoxProcess between the blend and here) moves the camera
+            // to its own point: that cut is real state and stays. Putting the step's position back over it left the
+            // post-race and trackside cameras where they were, turning to follow the car into walls.
+            const bool posCut = std::memcmp(base, cams[k].drawn, 12u) != 0;
+            const bool matCut = std::memcmp(base + 0x18u, cams[k].drawn + 0x18u, 0x20u) != 0;
+            if (!posCut)
+                std::memcpy(base, cams[k].cur, 12u);                    // pos
+            if (!matCut)
+                std::memcpy(base + 0x18u, cams[k].cur + 0x18u, 0x20u); // matrix (camera +0x24)
+            if (posCut || matCut)
+            {
+                cams[k].havePrev = false; // no blend from before the cut until the next step
+                static const bool log = std::getenv("RC_INTERP_LOG") != nullptr;
+                if (log)
+                    std::fprintf(stderr, "[interp] camera %u cut during a blended frame (pos %d, matrix %d), mode %d\n", k,
+                                 posCut ? 1 : 0, matCut ? 1 : 0, at<int32_t>(kCameras + k * kCameraBytes));
+            }
             camBlended[k] = false;
         }
     applied = false;

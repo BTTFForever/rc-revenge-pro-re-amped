@@ -3200,6 +3200,18 @@ speaker, which should now land closer to the speakers.
 4. *`RC_AUDIO_TRACE` on native* holds RPCs and frame times but not the mixer's writes; batch 6 may want them (the
    mixer could feed the trace's SPU2 hooks with its own sample clock).
 
+## Fix: trackside and post-race cameras stuck with Smooth motion (2026-12-07)
+
+User report: after a race the camera turned to follow the car but never moved to the next trackside point, ending up
+looking at a wall. Cause (ours, not the game's): with Smooth motion on, `RcInterpBeginCamera` (gametask.cpp) puts a
+blended camera in place, then the race loop runs `TBoxProcess`, whose `TBoxCamCallback` moves the camera to its box's
+point, and `RcInterpEndDraw` wrote the step's own position and matrix back over that cut. At 120 fps nearly every pass
+is blended, so nearly every cut was lost (also the in-race trackside cameras and the boxes that return to the follow
+camera). Fix: `RcInterpEndDraw` keeps the position or matrix when they differ from what the blend wrote (a cut made
+during the draw) and stops blending that camera until the next physics step. `RC_INTERP_LOG=1` logs each kept cut
+(`[interp] camera k cut during a blended frame`). Checked: USA level 1 autopilot race to the results at 120 fps, 653
+kept cuts (mostly in the tracking modes 3 and 8), the post-race cameras move point to point; the user confirmed by eye.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;
