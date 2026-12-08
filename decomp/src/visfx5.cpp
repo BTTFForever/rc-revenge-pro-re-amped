@@ -3,6 +3,7 @@
 // layout of a scenery effect (`_sVfx_TSFX`) and visfx3.cpp for the ring of particles the renderers walk.
 
 #include "ai_fuzz.h"
+#include "../rc_frame_tick.h"
 #include "ee_math.h"
 #include "vifpk.h"
 #include "visfx.h"
@@ -731,7 +732,8 @@ void Vfx2Renderer_RouteFinder(ptr32<_sVfx_Object> mem)
     const uint32_t car = at<uint32_t>(m + 0x40);
     if (G(cameraVarG).pCamera->pTarget.address != car)
         return;
-    const uint32_t counter = (at<uint32_t>(m + 0x48) + 1) & 0x3f;
+    // Enhancement: the lights move on once per logic tick (rc_frame_tick.h).
+    const uint32_t counter = frametick::logicPass() ? (at<uint32_t>(m + 0x48) + 1) & 0x3f : at<uint32_t>(m + 0x48);
     at<uint32_t>(m + 0x48) = counter;
     AINodeRouteFinder(ptr32<_sObject>(car), 0x80, 0);
     const uint32_t sp = vfx::sprite();
@@ -1110,7 +1112,7 @@ void Vfx3Renderer_RocketCar(ptr32<_sVfx_Object> mem)
         const ptr32<MATRIX> matrix = VfxCarMatrixPoi(car);
         const ptr32<ee_float> vuMatrix = VfxPSXToVUMatrix(matrix);
         const ee_float spread = at<float>(sym::lit4_327914), push = at<float>(sym::lit4_327918);
-        if (at<uint8_t>(m + kRing + 1) < at<uint8_t>(m + kRing))
+        if (at<uint8_t>(m + kRing + 1) < at<uint8_t>(m + kRing) && frametick::logicPass()) // enhancement: one puff a tick
         {
             const uint32_t p = m + 0x50 + static_cast<uint32_t>(at<uint8_t>(m + kRing + 3)) * 0x30u;
             at<float>(p) = 0.0f;

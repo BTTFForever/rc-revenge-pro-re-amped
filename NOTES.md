@@ -159,6 +159,27 @@ USA fullscreen 4x V-Sync 120: 119.7/s, 6.7% repeated, 2.0% skipped, sd 0.08 ms; 
 the intro movies present normally (shot right); read-back for comparison: 39.2/s, 62% skipped. Not checked: switching
 fullscreen with F11 (cannot be driven from PS2X_PAD_LIVE), other GPUs or drivers, the read-back fallback being chosen.
 
+## Draw-time animations at high frame rates (2026-12-08)
+
+The user saw the bouncy bomb spin faster as the frame rate went up. Above the video rate the race loop draws several
+passes per logic tick (rc_frame_tick.h), and some draw functions step state every call. An audit of the draw path
+(an Opus subagent, read-only) found them; each now steps only on a logic pass (`frametick::logicPass()`):
+`VfxRenderer_Bomb` (spin, drawn part of the way to the next step with `blend()` between ticks),
+`VfxRenderer_RocketSmoke` (rocket spin, the same), `Vfx2Renderer_LightGlow` (pulse), `VfxRenderer_HeatRayDamage`
+(flash countdown), `Vfx2Renderer_RouteFinder` (chase lights), `ObjectRenderLights` (brake/head-light blips),
+`PickupRenderAll` (respawn flicker), `WeaponRenderAll` (fake pickup flicker: between ticks drawn as the tick left it),
+`HudMiddle` (weapon icon fade), `holdPodiumCar` (hop roll), `Vfx3Renderer_RocketCar` (front-end exhaust puffs).
+The race loop also puts the game's `rand()` state back after the drawing on passes between ticks (main.cpp), so the
+effects' per-draw rolls no longer change the AI's random route choices with the frame rate. Outside the fast loops
+`logicPass()` is true, so the oracle and the 60 Hz game are unchanged. Checked: USA level 5 demo at 240 and 60, no
+errors, picture right at 240. Not checked: TaskProcess / TBoxProcess, which still run every pass (tasks reschedule by
+time; anything inside counting frames would also run fast).
+
+Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the session's first race the race loop managed
+80-110 passes/s for its first ~16 s with one thread at a full core and a second thread busy only then, plus one 46-57 ms
+gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
+once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

@@ -30,6 +30,7 @@ RC_VERSION_VARIANT(MainScreenGameInit)
 RC_VERSION_VARIANT(SetFrameWindow)
 
 namespace rc {
+uint32_t &randState(); // ai.cpp: the game's rand() state
 
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
@@ -559,6 +560,9 @@ void MainGameProcess()
         RcInterpBeginCamera(static_cast<int32_t>(time)); // enhancement: the frame's cameras between physics steps
         SetFrameWindow(0, static_cast<tTime>(gameTime()));
         call(kTBoxProcess);
+        // Enhancement: the drawing below rolls the game's rand() (effects' sparkle, podium hops); on the passes between
+        // logic ticks its state is put back afterwards, so the AI's random route choices do not depend on the frame rate.
+        const uint32_t randHeld = randState();
         if (logic)
             call(kRdrParticleProcess);
         call(kMeshInitFrame);
@@ -627,6 +631,8 @@ void MainGameProcess()
         else
             releaseTints();
         RcInterpEndDraw();
+        if (!logic)
+            randState() = randHeld;
         SetFrameWindow(2, static_cast<tTime>(gameTime()));
         if (logic)
         {

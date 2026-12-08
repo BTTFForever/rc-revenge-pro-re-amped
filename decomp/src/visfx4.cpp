@@ -4,6 +4,7 @@
 // and the particles from +0x44.
 
 #include "ai_fuzz.h"
+#include "../rc_frame_tick.h"
 #include "ee_math.h"
 #include "vifpk.h"
 #include "visfx.h"
@@ -505,7 +506,8 @@ void VfxRenderer_HeatRayDamage(ptr32<_sVfx_Object> mem)
         VfxPS2SpriteRotated3D(ee_float(0.0f));
         if (at<uint8_t>(p + 0x16) != 0)
         {
-            at<uint8_t>(p + 0x16) = static_cast<uint8_t>(at<uint8_t>(p + 0x16) - 1);
+            if (frametick::logicPass()) // enhancement: the flash counts down once per logic tick (rc_frame_tick.h)
+                at<uint8_t>(p + 0x16) = static_cast<uint8_t>(at<uint8_t>(p + 0x16) - 1);
             at<uint32_t>(sp + vfx::spr::kRgb) = 0x204060;
             at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(1);
             at<float>(sp + vfx::spr::kScale) = 25.0f;

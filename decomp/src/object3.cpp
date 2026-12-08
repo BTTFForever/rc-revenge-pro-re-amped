@@ -2,6 +2,7 @@
 // and their flares). See object.cpp.
 
 #include "object.h"
+#include "../rc_frame_tick.h"
 #include "object_fuzz.h"
 #include "visfx.h"
 
@@ -349,14 +350,17 @@ void ObjectRenderLights(ptr32<_sObject> pObject)
 {
     GuestFrame frame(0x190);
     const uint32_t obj = pObject.address;
+    const bool tick = frametick::logicPass(); // enhancement: the blips count down once per logic tick (rc_frame_tick.h)
     if (at<int8_t>(obj + 0x222u) != 0)
     {
-        at<uint8_t>(obj + 0x222u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x222u) - 1);
+        if (tick)
+            at<uint8_t>(obj + 0x222u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x222u) - 1);
         at<uint8_t>(obj + 0x220u) |= 1;
     }
     if (at<int8_t>(obj + 0x223u) != 0)
     {
-        at<uint8_t>(obj + 0x223u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x223u) - 1);
+        if (tick)
+            at<uint8_t>(obj + 0x223u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x223u) - 1);
         at<uint8_t>(obj + 0x220u) |= 2;
     }
     const uint32_t physics = pObject->pPhysics.address;

@@ -4,6 +4,7 @@
 // lights and the car shadows. See visfx2.cpp for the scenery effect layout and visfx5.cpp for the renderers' conventions.
 
 #include "ai_fuzz.h"
+#include "../rc_frame_tick.h"
 #include "ee_math.h"
 #include "vifpk.h"
 #include "visfx.h"
@@ -369,7 +370,8 @@ void Vfx2Renderer_LightGlow(ptr32<_sVfx_TSFX> mem)
     spritePosAtScenery(tob);
     const uint8_t phase = at<uint8_t>(m + 0x4b);
     const ee_float turn = ee_itof(static_cast<int32_t>((phase << 7) & 0xf80));
-    at<uint8_t>(m + 0x4b) = static_cast<uint8_t>(phase + 1);
+    if (frametick::logicPass()) // enhancement: the pulse steps once per logic tick (rc_frame_tick.h)
+        at<uint8_t>(m + 0x4b) = static_cast<uint8_t>(phase + 1);
     const ee_float sine = ee_sinf((turn + turn) * ee_float(at<float>(sym::lit4_32789c)));
     const int32_t pulse = ee_ftoi(sine * ee_float(4096.0f)) >> 9;
     const uint32_t rgb = lightColour(m, distance, pulse);

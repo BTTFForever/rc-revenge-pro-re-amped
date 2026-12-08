@@ -7,6 +7,7 @@
 // Written from the instructions (Ghidra's C was used for the sprite functions' vertex order, checked against them).
 
 #include "rc_settings.h" // enhanced recomp: widescreen
+#include "../rc_frame_tick.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
 #include "weapon.h"
@@ -706,7 +707,7 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
         const int32_t fade = at<int32_t>(splat);
         if (fade == -1)
             at<int32_t>(splat) = 0xff;
-        else if (fade >= 0x81)
+        else if (fade >= 0x81 && frametick::logicPass()) // enhancement: fades once per logic tick (rc_frame_tick.h)
             at<int32_t>(splat) = fade - 2;
         const uint32_t which = static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u;
         const int32_t py = at<int32_t>(kHud + 0x8cu + which), px = at<int32_t>(kHud + 0x84u + which);

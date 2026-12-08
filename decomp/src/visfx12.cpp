@@ -855,7 +855,7 @@ inline uint32_t placeSprite(uint32_t hud, uint32_t place) { return at<uint32_t>(
 void holdPodiumCar(uint32_t obj, uint32_t hop, bool spinToo)
 {
     const bool touching = VfxIsWheelTouching(ptr32<_sObject>(obj), 0) != 0;
-    if (touching)
+    if (touching && frametick::logicPass()) // enhancement: one roll per logic tick (rc_frame_tick.h)
     {
         const int32_t r = rand();
         const uint32_t physics = at<uint32_t>(obj + 0x20);

@@ -3,6 +3,7 @@
 // visfx8.cpp; see visfx5.cpp for the renderers' conventions.
 
 #include "ai_fuzz.h"
+#include "../rc_frame_tick.h"
 #include "rc_decomp.h"
 
 // Europe variant: VfxRenderer_DamageLightning computes in another order (the same body).
@@ -262,7 +263,12 @@ void VfxRenderer_Bomb(ptr32<_sVfx_Object> mem)
         if (!((d > 0 ? d : camera - where) < 0x1d4c))
             return;
     }
-    const int32_t angle = at<int16_t>(m + 0x2c4);
+    // Enhancement: the spin steps once per logic tick (rc_frame_tick.h); the passes between ticks draw it part of the
+    // way to the next step, so it turns at the game's rate and smoothly at any frame rate.
+    const bool tick = frametick::logicPass();
+    const int32_t angle = tick ? at<int16_t>(m + 0x2c4)
+                               : static_cast<int16_t>(at<int16_t>(m + 0x2c4) -
+                                                      static_cast<int32_t>(static_cast<float>(at<int16_t>(m + 0x2c6)) * (1.0f - frametick::blend())));
     const ee_float turn(at<float>(sym::lit4_32785c));
     const uint32_t rot = frame.local<float>(0x20).address, mat = frame.local<float>(0x80).address;
     at<uint32_t>(rot + 0xc) = 0;
@@ -271,7 +277,8 @@ void VfxRenderer_Bomb(ptr32<_sVfx_Object> mem)
     at<float>(rot + 8) = ee_itof(((angle >> 3) & 0xfff) - 0x800) * turn;
     guest_call(kUnitMatrix, ptr32<float>(mat));
     guest_call(kRotMatrix, ptr32<float>(mat), ptr32<float>(mat), ptr32<float>(rot));
-    add16(m + 0x2c4, at<uint16_t>(m + 0x2c6));
+    if (tick)
+        add16(m + 0x2c4, at<uint16_t>(m + 0x2c6));
     const ptr32<sRdrStateBlock> state = frame.local<sRdrStateBlock>(0xc0);
     RdrState_SetStateBlockToDefaults(state);
     RdrState_ForceApplyStateBlock(state);

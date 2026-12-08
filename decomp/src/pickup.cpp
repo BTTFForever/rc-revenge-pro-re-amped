@@ -8,6 +8,7 @@
 // entries are signed bytes, the players' unsigned.
 
 #include "pickup_fuzz.h"
+#include "../rc_frame_tick.h"
 #include "../rc_speaker.h"
 #include "weapon.h"
 #include "../rc_cars.h"
@@ -215,7 +216,8 @@ void PickupRenderAll(tTime time)
                 RendObjRender(ptr32<_sRendObj>(kRendObj), ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
             else if (state == 2 && (at<uint8_t>(p + 0xa9u) != 0 || at<uint16_t>(kMainPauseMenu) != 0))
                 RendObjRender(ptr32<_sRendObj>(kRendObj), ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
-            at<uint8_t>(p + 0xa9u) = static_cast<uint8_t>(at<uint8_t>(p + 0xa9u) ^ 1u);
+            if (frametick::logicPass()) // enhancement: the flicker toggles once per logic tick (rc_frame_tick.h)
+                at<uint8_t>(p + 0xa9u) = static_cast<uint8_t>(at<uint8_t>(p + 0xa9u) ^ 1u);
             count = at<uint32_t>(kNumPickups);
         }
     }

@@ -3,6 +3,7 @@
 // starts at +0x40 with the ring header (mask, count, head, tail) and the particles from +0x44 (or later).
 
 #include "rc_settings.h" // enhanced recomp: widescreen
+#include "../rc_frame_tick.h"
 #include "rc_decomp.h"
 
 // Europe variants (NOTES.md "Europe version"): VfxRenderer_SpinPickup (the pickup flies to the weapon icon from 0x80,
@@ -863,7 +864,12 @@ void VfxRenderer_RocketSmoke(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x140);
     const uint32_t m = mem.address;
     const uint32_t sp = vfx::sprite();
-    at<uint32_t>(m + 0x2d4) = at<uint32_t>(m + 0x2d4) + 0x20;
+    // Enhancement: the spin steps once per logic tick (rc_frame_tick.h), drawn part of the way to the next step between.
+    const bool tick = frametick::logicPass();
+    if (tick)
+        at<uint32_t>(m + 0x2d4) = at<uint32_t>(m + 0x2d4) + 0x20;
+    const uint16_t spin = tick ? at<uint16_t>(m + 0x2d4)
+                               : static_cast<uint16_t>(at<uint32_t>(m + 0x2d4) - static_cast<uint32_t>(32.0f * (1.0f - frametick::blend())));
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
     int32_t index = static_cast<int8_t>(at<uint8_t>(m + kRing + 2));
@@ -892,7 +898,7 @@ void VfxRenderer_RocketSmoke(ptr32<_sVfx_Object> mem)
     at<float>(s + vfx::spr::kPos) = ee_itof(at<int16_t>(m + 0x14));
     at<float>(s + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(m + 0x16));
     at<float>(s + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(m + 0x18));
-    at<uint16_t>(s + vfx::spr::kAngle) = at<uint16_t>(m + 0x2d4);
+    at<uint16_t>(s + vfx::spr::kAngle) = spin;
     VfxPS2SpriteRotated3D(ee_float(0.0f));
     // The rocket's axes: z along its direction, x across it (z's x and z swapped, one negated), y the cross product.
     const ptr32<float> xAxis = frame.local<float>(0), yAxis = frame.local<float>(0x10), zAxis = frame.local<float>(0x20);

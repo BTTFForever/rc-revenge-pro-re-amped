@@ -8,6 +8,7 @@
 // The big per-weapon updates are in weapon2.cpp; the random-test setups in weapon_fuzz.cpp.
 
 #include "weapon.h"
+#include "../rc_frame_tick.h"
 #include "weapon_fuzz.h"
 
 namespace rc {
@@ -646,7 +647,13 @@ void WeaponRenderAll(int32 split)
             RdrState_SetPixelAlphaBlendControlEnable(fakeBlock, 0);
             RdrState_SetZBufferWriteEnable(fakeBlock, 0);
             RdrState_ForceApplyStateBlock(fakeBlock);
-            if (w.oCol.type == 4)
+            if (w.oCol.type == 4 && !frametick::logicPass())
+            {
+                // Enhancement: between logic ticks (rc_frame_tick.h) the fake pickup keeps the tick's flicker state.
+                if (w.misc != 1 || G(mainVarG).pauseMenu != 0)
+                    RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
+            }
+            else if (w.oCol.type == 4)
             {
                 int16 misc = w.misc;
                 if (split != 0)
