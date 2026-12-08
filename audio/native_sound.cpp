@@ -465,16 +465,20 @@ namespace rc::audio
         m_deviceId.store(id, std::memory_order_relaxed);
         m_deviceLost.store(false, std::memory_order_relaxed);
         m_lastPullNs.store(0, std::memory_order_relaxed);
+        // The output level (config.outputGain): SDL scales what the callback puts, so the mixer's output, the dump
+        // and the fades stay at the SPU2's level. Set before the device runs: no pull has put anything yet.
+        if (m_config.outputGain != 1.0f && !SDL_SetAudioStreamGain(stream, m_config.outputGain))
+            std::fprintf(stderr, "[audio] native: the output gain could not be set (%s)\n", SDL_GetError());
         m_stream = stream;
         SDL_ResumeAudioStreamDevice(stream);
         m_deviceOpens.fetch_add(1u, std::memory_order_relaxed);
         const char *name = SDL_GetAudioDeviceName(id);
         std::fprintf(stderr,
                      "[audio] native output: SDL %d.%d.%d %s, device \"%s\" (%u) %d Hz %d ch, period %d frames (asked "
-                     "%u, %s latency), lead %u frames; opened in %.1f ms\n",
+                     "%u, %s latency), lead %u frames, gain %.4f; opened in %.1f ms\n",
                      SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentAudioDriver(),
                      name ? name : "?", id, device.freq, device.channels, frames, asked, m_lowLatency ? "low" : "normal",
-                     std::min(period, asked), tookMs);
+                     std::min(period, asked), static_cast<double>(SDL_GetAudioStreamGain(stream)), tookMs);
         return true;
     }
 

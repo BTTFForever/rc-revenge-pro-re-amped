@@ -35,3 +35,4 @@ Some antivirus programs flag new, unsigned programs like this one by heuristics.
 you can restore it and allow this folder.
 
 Licence: GPL-3.0 (LICENSE.txt). RC Revenge Pro is a trademark of its owners; this project is not affiliated with them.
+SDL3.dll is SDL (https://www.libsdl.org/, zlib licence): the sound output and the gamepads.

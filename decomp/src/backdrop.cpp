@@ -30,7 +30,8 @@ constexpr uint32_t kDisplayInitHiRes = sym::DisplayInitHiRes, kSwapBuffers = sym
 constexpr uint32_t kMpegLoad = sym::mpegOnInterruptLOAD, kMpegPlay = sym::mpegOnInterruptPLAY, kMpegTerm = sym::mpegOnInterruptTERM, kMpegFinished = sym::mpegOnInterruptFINISHED;
 constexpr uint32_t kSplashFolder = (sym::sec_rodata + 0x248u); // "\splash\"
 constexpr uint32_t kLegal = (sym::sec_rodata + 0x1c8u), kLeftVag = (sym::sec_rodata + 0x1d8u), kRightVag = (sym::sec_rodata + 0x1e8u), kAcclaimMovie = (sym::sec_rodata + 0x1f8u),
-                   kCarMovie = (sym::sec_rodata + 0x208u), kAscScreen = (sym::sec_rodata + 0x218u), kDbyScreen = (sym::sec_rodata + 0x228u), kLogoScreen = (sym::sec_rodata + 0x238u);
+                   kCarMovie = (sym::sec_rodata + 0x208u), kAscScreen = (sym::sec_rodata + 0x218u), kLogoScreen = (sym::sec_rodata + 0x238u);
+// sec_rodata + 0x228: the Dolby Surround screen's name, between kAscScreen and kLogoScreen; no longer shown (below).
 constexpr uint32_t kGsLoadImage = sym::gs_limage, kErrorFn = (sym::resVarG + 0x3d0u); // gs_limage, resVarG.pfLoadErrorFunction
 constexpr uint32_t kWidth = 640u, kHalfHeight = 0x80u;
 constexpr uint32_t kTop = RC_VERSION_EU ? 8u : 0u; // the picture's first line in the frame buffer
@@ -209,7 +210,7 @@ Wait waitScreen(bool anyKeyEnds)
 
 void BackdropDoInitialScreens()
 {
-    // Enhancement: the legal, Acclaim, Dolby and logo screens are 4:3 pictures, shown so at any aspect (the movies
+    // Enhancement: the legal, Acclaim and logo screens are 4:3 pictures, shown so at any aspect (the movies
     // switch themselves; the car movie started at the end keeps it until it is stopped).
     struct StartupScreens
     {
@@ -238,14 +239,13 @@ void BackdropDoInitialScreens()
     guest_call(kSwapBuffers);
     G(gRdr).frameNumber += 1;
     MemBlockFree(ptr32<memHandle>(pBuffer));
+    // Enhancement: the Dolby Surround screen the original shows here (up to 300 frames, between the Acclaim screen
+    // and the logo, with the same keys) is left out, with nothing in its place. The game's Dolby Surround Sound Mode
+    // option is unchanged. NOTES "Native sound batch 8 (release)".
     if (waitScreen(false) != Wait::Skip)
     {
-        showScreen(pBuffer, kDbyScreen);
-        if (waitScreen(false) != Wait::Skip)
-        {
-            showScreen(pBuffer, kLogoScreen);
-            waitScreen(true);
-        }
+        showScreen(pBuffer, kLogoScreen);
+        waitScreen(true);
     }
     guest_call(kMpegPlay, 1, 1);
 }

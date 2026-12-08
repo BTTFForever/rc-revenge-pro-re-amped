@@ -283,7 +283,7 @@ namespace
         ctx->pc = getRegU32(ctx, 31);
     }
 
-    // RC_SKIP_INTRO=1 goes straight to the front end: no legal screen, publisher movie or Dolby screen (about 90 s),
+    // RC_SKIP_INTRO=1 goes straight to the front end: no legal screen, publisher movie or logo screens (about 90 s),
     // for tests of the menus.
     void bootSkipIntro(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -790,7 +790,7 @@ namespace
     {
         registerGeneratedVu1Programs();
         rcInstallAudioShadow(); // RC_AUDIO_SHADOW only
-        rcInstallNativeAudio(runtime); // RC_AUDIO=native / audio_engine=native only
+        rcInstallNativeAudio(runtime); // unless RC_AUDIO=emu / audio_engine=emu
         rc::vu1::installChecks();
         rc::vu1::installTrackDraw();
         rc::installDecomp(runtime);

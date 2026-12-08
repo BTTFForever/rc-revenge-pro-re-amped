@@ -445,7 +445,7 @@ else()
     target_link_libraries(rc_revenge_pro PRIVATE rc_audio)
 endif()
 target_link_libraries(rc_oracle PRIVATE rc_audio) # the overrides it shares with the game
-# Batch 5 (NOTES.md "Native sound batch 5"): NativeSound, the native path live (RC_AUDIO=native, audio_engine=native):
+# Batch 5 (NOTES.md "Native sound batch 5"): NativeSound, the native path live (the default; not with RC_AUDIO=emu, audio_engine=emu):
 # SdrdrvHost and MusicHost in front of a Spu2Mixer pulled by an SDL3 audio stream. Its own library, as it needs SDL3
 # and the replay tools do not; the game and the oracle (which share overrides/rc_audio_native.cpp) link it.
 if(NOT TARGET SDL3::SDL3)

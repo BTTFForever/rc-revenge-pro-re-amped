@@ -5,13 +5,14 @@
 # Needs MSYS2 as for tools\setup.ps1 (plus make and diffutils: pacman -S --needed make diffutils), and tools\setup.ps1
 # run for each version to include (the recompiled code and generated headers come from your own disc; the release
 # contains the compiled game code, never the disc's files).
-#   tools\release\build.ps1 [-Versions usa,eu] [-NoZip]
+#   tools\release\build.ps1 [-Versions usa,eu] [-NoZip] [-Jobs <n>]   (-Jobs: at most n compile jobs; default: ninja's own)
 # FFmpeg: a static build with only the movies' decoder (tools/release/ffmpeg-windows.sh, signature-checked) in
 # C:\msys64\opt\rc-ffmpeg-7.1.1 ($env:RC_FFMPEG_PREFIX: another folder, with no spaces), made on the first run.
 # libstdc++ and libgcc are linked statically. Build folders: build-release-win-<usa|eu|launcher> (ignored by git).
 param(
     [string[]]$Versions = @(),
-    [switch]$NoZip
+    [switch]$NoZip,
+    [int]$Jobs = 0
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\version.ps1')
@@ -46,16 +47,17 @@ if (-not (Test-Path (Join-Path $ffmpegWin 'lib\pkgconfig\libavcodec.pc'))) {
 }
 $env:PKG_CONFIG_PATH = "$ffmpegWin\lib\pkgconfig"
 $static = '-static-libgcc -static-libstdc++'
+$jobArgs = if ($Jobs -gt 0) { @('-j', "$Jobs") } else { @() }
 
 Write-Host '== building the launcher'
 Run cmake @('-S', 'launcher', '-B', 'build-release-win-launcher', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_EXE_LINKER_FLAGS=$static")
-Run ninja @('-C', 'build-release-win-launcher')
+Run ninja (@('-C', 'build-release-win-launcher') + $jobArgs)
 foreach ($v in $Versions) {
     if ($v -notin 'usa', 'eu') { throw "usa or eu, not $v" }
     Write-Host "== building $v"
     # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static.
     Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', "-DCMAKE_EXE_LINKER_FLAGS=$static")
-    Run ninja @('-C', "build-release-win-$v", 'rc_revenge_pro')
+    Run ninja (@('-C', "build-release-win-$v", 'rc_revenge_pro') + $jobArgs)
 }
 
 $dist = Join-Path $root 'dist\rc-revenge-pro-windows'

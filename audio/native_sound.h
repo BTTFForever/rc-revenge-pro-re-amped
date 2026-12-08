@@ -58,6 +58,8 @@ namespace rc::audio
 {
     class MusicStreamCache;
 
+    inline constexpr float kEmulatedPathGain = 0.6875f; // -3.25 dB: raylib's centre pan law on the emulated path
+
     struct NativeSoundConfig
     {
         std::function<bool(uint32_t address, void *destination, size_t bytes)> readIop;
@@ -72,6 +74,11 @@ namespace rc::audio
         double deviceTestSeconds = 0.0;            // RC_AUDIO_DEVICE_TEST: act as if the device were removed then
         bool burstWait = true;                     // RC_AUDIO_BURST_WAIT=0 (a test aid): pulls may cut an RPC burst
         bool marks = false;                        // RC_AUDIO_MARK (a test aid): the mark voice is watched (armMark)
+        // The level at the device, as a gain on the SDL stream (RC_AUDIO_NATIVE_GAIN). The emulated path's raylib
+        // stream plays the SPU2's output through a centre pan law of 0.6875 (raudio.c MixAudioFrames:
+        // 0.5 * x * (3 - x * x) at x = 0.5), and so did 0.3; native plays at that same level (NOTES "Native sound
+        // batch 8"). After the mixer and the dump, which stay the SPU2's own level and comparable with emu's.
+        float outputGain = kEmulatedPathGain;
     };
 
     class NativeSound

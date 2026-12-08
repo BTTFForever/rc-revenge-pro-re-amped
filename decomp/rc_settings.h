@@ -14,9 +14,11 @@
 //   race_fps=60|90|120|144|165|240   smooth_motion=0|1   vsync=off|on|adaptive   vrr=0|1
 //   hud_scale=50..100   menu_scale=50..100 (percent, steps of 10)   button_prompts=ps2|match|off
 //   split=horizontal|vertical (two-player races: player 1 above player 2, or left and right; rc_split.h)
-//   audio_latency=normal|low (the sound's output buffer: about 43 ms, or much less with a risk of brief dropouts)
-//   audio_engine=emu|native (the sound: the disc's IRX on the emulated IOP and SPU2, or the host drivers, mixer and
-//   SDL3 output, AUDIO_DESIGN.md; not in the menus in 0.4; applies at the next start)
+//   audio_latency=normal|low (how much sound is queued ahead: native 10 ms or 5; the emulated path's ring about
+//   43 ms or 21, with a risk of brief dropouts at low)
+//   audio_engine=native|emu (the sound: the host drivers, mixer and SDL3 output, AUDIO_DESIGN.md, the default; or
+//   the disc's IRX on the emulated IOP and SPU2, kept as the reference; anything but emu is native; not in the
+//   menus; applies at the next start)
 //   loading_screens=2s|original (a loading movie stays at least 2 seconds, or ends as soon as the load does)
 //   cars_single=0|2..12, cars_multi=0|2..12 (cars in a race, Game Setup's Number of Cars; 0: the memory card's; rc_cars.h)
 //   p1_device=auto|keyboard|pad1..pad4|keyboard+pad1|keyboard+pad2|none, p1_key_cross=F, p1_pad_cross=a, ... (players 1
@@ -77,8 +79,8 @@ struct Settings
     int menuScale = 0;        // index into kUiScales: the menus (front end, pause menu, results)
     int prompts = PromptsPs2; // button prompts
     int split = SplitHorizontal; // two-player split screen
-    bool lowLatencyAudio = false; // audio_latency=low: a small output buffer (PS2AudioBackend::setLowLatency)
-    bool nativeAudio = false; // audio_engine=native: the native sound path (overrides/rc_audio_native.cpp), at start-up
+    bool lowLatencyAudio = false; // audio_latency=low: less sound queued (native: the lead; emu: PS2AudioBackend::setLowLatency)
+    bool nativeAudio = true;  // audio_engine: the native sound path (overrides/rc_audio_native.cpp) unless emu; at start-up
     bool loadingHold = true;  // loading_screens=2s: a loading movie shown at least 2 seconds (mpegOnInterruptTERM)
     int carsSingle = 0;       // cars in a single-player race, 2..12 (rc_cars.h); 0: the game's own (memory card) count
     int carsMulti = 0;        // cars in a two-player race, 2..12; 0: the game's own

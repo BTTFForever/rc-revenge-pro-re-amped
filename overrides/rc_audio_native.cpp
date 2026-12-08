@@ -1,5 +1,5 @@
-// The native sound path (AUDIO_DESIGN.md 3.5 and 3.6, NOTES.md "Native sound batch 5"): RC_AUDIO=native, or
-// settings.ini audio_engine=native. This file joins audio/native_sound.h (the host drivers, the mixer and the SDL3
+// The native sound path (AUDIO_DESIGN.md 3.5 and 3.6, NOTES.md "Native sound batch 5"): the default since batch 8;
+// RC_AUDIO=emu or settings.ini audio_engine=emu selects the emulated path instead. This file joins audio/native_sound.h (the host drivers, the mixer and the SDL3
 // output) to the runtime's host sound hooks (ps2x/iop/host_sound.h):
 // - LIBSD.IRX, SDRDRV.IRX and MUSICIRX.IRX are answered as loaded and not run on the IOP (the other four modules,
 //   SIO2MAN, PADMAN, MCMAN and MCSERV, load and run as before);
@@ -10,7 +10,8 @@
 // PS2X_AUDIO_MUTE sends silence. RC_AUDIO_DEVICE_TEST=<seconds> (a test aid) closes the output device at that time as
 // if it had been removed: the sound goes on on the worker's clock and the device is reopened a second later.
 // RC_AUDIO_MARK (decomp/rc_audio_mark.h): the latency marks; the pull that hands a mark's first sample to SDL logs it.
-// The default (emu) installs nothing: the hooks stay null.
+// RC_AUDIO_NATIVE_GAIN=<0..4> (a test aid): the output level, default 0.6875, the emulated path's (native_sound.h).
+// With emu nothing is installed: the hooks stay null.
 
 #include "../audio/music_disc.h"
 #include "../audio/native_sound.h"
@@ -105,6 +106,16 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     if (const char *wait = std::getenv("RC_AUDIO_BURST_WAIT"); wait && *wait == '0')
         config.burstWait = false; // a test aid: pulls may fall between the RPCs of one sound frame, as in batch 5
     config.marks = rc::audiomark::on(); // RC_AUDIO_MARK: the latency marks (decomp/rc_audio_mark.h)
+    if (const char *gain = std::getenv("RC_AUDIO_NATIVE_GAIN"); gain && *gain)
+    {
+        // A test aid: 1.0 is the mixer's own level (3.25 dB above the emulated path's and 0.3's).
+        char *end = nullptr;
+        const double value = std::strtod(gain, &end);
+        if (end != gain && value >= 0.0 && value <= 4.0)
+            config.outputGain = static_cast<float>(value);
+        else
+            std::fprintf(stderr, "[audio] native: RC_AUDIO_NATIVE_GAIN=%s ignored (0 to 4)\n", gain);
+    }
 
     // SDL's audio subsystem here, on the thread that starts the game, before the window loop's gamepad set-up runs
     // (SDL_InitSubSystem from two threads at once is not safe); the device itself is opened by NativeSound's worker.

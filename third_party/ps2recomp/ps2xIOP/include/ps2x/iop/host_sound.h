@@ -1,12 +1,12 @@
 #pragma once
 
 // The native sound path (RC, AUDIO_DESIGN.md 3.6, native sound batch 5): host code in place of the disc's sound IRX.
-// With g_hostSound set (RC_AUDIO=native or settings.ini audio_engine=native), the runtime
+// With g_hostSound set (the default since batch 8; not with RC_AUDIO=emu or settings.ini audio_engine=emu), the runtime
 // - answers sceSifLoadModule of the modules the host replaces as loaded, without running them on the IOP;
 // - lets sceSifBindRpc bind the SIDs the host serves, and sends their sceSifCallRpc calls to rpc() in place of the IOP
 //   (on the EE thread, inside the call, as the IRX's server ran inside it on the emulated path);
 // and g_spu2Silent stops the emulated SPU2's per-sample render (it would only render silence: nothing drives it).
-// Null and false (the default, RC_AUDIO=emu): nothing changes; the hooks are a null pointer test each.
+// Null and false (RC_AUDIO=emu): nothing changes; the hooks are a null pointer test each.
 
 #include <cstddef>
 #include <cstdint>

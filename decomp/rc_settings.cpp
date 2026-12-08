@@ -305,7 +305,7 @@ void readFile(Settings &s)
         else if (key == "audio_latency")
             s.lowLatencyAudio = value == "low";
         else if (key == "audio_engine")
-            s.nativeAudio = value == "native";
+            s.nativeAudio = value != "emu";
         else if (key == "loading_screens")
             s.loadingHold = value != "original";
         else if (key == "split")
@@ -389,10 +389,11 @@ void writeFile(const Settings &s)
         << "menu_scale=" << kUiScales[s.menuScale] << "\n"
         << "button_prompts=" << kPromptNames[s.prompts] << "\n"
         << "split=" << kSplitNames[s.split] << "\n"
-        << "# Sound delay: normal (about 43 ms buffered) or low (much less; a stall may cut the sound briefly)\n"
+        << "# Sound delay: normal or low (5 ms less queued; with audio_engine=emu about 21 ms buffered instead of 43,\n"
+        << "# where a stall may cut the sound briefly)\n"
         << "audio_latency=" << (s.lowLatencyAudio ? "low" : "normal") << "\n"
-        << "# Sound engine: emu (the disc's sound modules on the emulated IOP and SPU2) or native (host sound drivers,\n"
-        << "# mixer and SDL3 output; AUDIO_DESIGN.md). Applies at the next start\n"
+        << "# Sound engine: native (host sound drivers, mixer and SDL3 output; docs/AUDIO.md) or emu (the disc's sound\n"
+        << "# modules on the emulated PS2 sound chip, as in 0.3: the fallback). Applies at the next start\n"
         << "audio_engine=" << (s.nativeAudio ? "native" : "emu") << "\n"
         << "# Loading screens: 2s (each loading movie shown at least 2 seconds) or original (gone as soon as the load is)\n"
         << "loading_screens=" << (s.loadingHold ? "2s" : "original") << "\n"
@@ -472,7 +473,7 @@ __attribute__((constructor(101))) void load()
     if (envSet("RC_AUDIO_LATENCY", v))
         s.lowLatencyAudio = std::strcmp(v, "low") == 0;
     if (envSet("RC_AUDIO", v))
-        s.nativeAudio = std::strcmp(v, "native") == 0;
+        s.nativeAudio = std::strcmp(v, "emu") != 0;
     if (envSet("RC_LOADING_SCREENS", v))
         s.loadingHold = std::strcmp(v, "original") != 0;
     if (envSet("RC_SPLIT", v))
