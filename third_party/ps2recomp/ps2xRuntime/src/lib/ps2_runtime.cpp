@@ -3241,7 +3241,12 @@ void PS2Runtime::run()
             // it (PS2X_PRESENT_PHASE, default 0.5; "off": the fixed-rate cap as before). A window paced by its own
             // clock drifts against the game's (59.94 against 60, and both timers' jitter), and whenever the two line
             // up it shows one picture twice and skips the next, in bursts of a second or more every few seconds.
-            const bool lockToFields = !vrr && swapInterval == 0 && presentPhase >= 0.0;
+            // With variable refresh too (2026-12-08): the screen refreshes when a picture arrives, so presenting "as it
+            // comes" (polled in 250 us sleeps, which Windows stretches to a millisecond or more) gave intervals of 4-13
+            // ms around 8.55 at 117 fps and the screen's rate wandered with them; on the field grid they are even.
+            // PS2X_VRR_LOCK=0 restores the old wait.
+            static const bool vrrLock = [] { const char *v = std::getenv("PS2X_VRR_LOCK"); return !(v && *v == '0'); }();
+            const bool lockToFields = presentPhase >= 0.0 && (vrr ? vrrLock : swapInterval == 0);
             const int cap = vrr || lockToFields ? 0 : ps2_host_display::hostTargetFps;
             if (cap != appliedCap)
             {
@@ -3251,7 +3256,7 @@ void PS2Runtime::run()
             }
             if ((presentCount++ & 63u) == 0u)
                 ps2_host_display::monitorHz.store(GetMonitorRefreshRate(GetCurrentMonitor()), std::memory_order_release);
-            if (vrr)
+            if (vrr && !lockToFields)
             {
                 // Wait for the game's next vblank (its own rate: 50/60 in menus, the race frame rate in races) instead
                 // of presenting at a fixed rate, so a variable-refresh screen follows the game's pictures. A short wait

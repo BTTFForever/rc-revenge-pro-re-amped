@@ -269,6 +269,16 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Variable refresh on the field grid (2026-12-08)
+
+With DXGI presentation every picture reached the screen (117 shown a second, none dropped) but the user's monitor
+counter still dipped: the intervals were 4-13 ms around 8.55 (sd 1.33), because the variable-refresh path waited for the
+next field in 250 us sleeps that Windows stretches. Under variable refresh the screen refreshes when a picture comes,
+so its rate wandered with them. `lockToFields` (the V-Sync-off grid, PS2X_PRESENT_PHASE) now also applies under
+variable refresh (ps2_runtime.cpp; `PS2X_VRR_LOCK=0` for the old wait). Fullscreen VRR demo race, seconds 22-34:
+sd 1.28 -> 0.38 ms, longest 13.1 -> 11.7 ms, repeated pictures 10 -> 0. The user: "slightly better", good enough for
+now. DXGI's refresh counts under VRR are not meaningful (they fell to ~95/s with 117 shown).
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with
