@@ -25,6 +25,9 @@
 #include "ps2_host_platform.h"
 #include "ps2_capture_hooks.h"
 #include "ps2x/iop/iop_subsystem.h"
+#if defined(PS2X_DXGI_PRESENT)
+#include "ps2_dxgi_present.h"
+#endif
 
 #include <string_view>
 #include <iostream>
@@ -1192,6 +1195,12 @@ bool PS2Runtime::initialize(const char *title)
 #endif
         const bool coreReady = syncCoreSubsystems();
         GSSharedPresent::RestoreHostContext();
+#if defined(PS2X_DXGI_PRESENT)
+        // RC: the window's picture through a DXGI flip-model swap chain (independent flip and variable refresh in
+        // borderless fullscreen without the driver's present-method setting); OpenGL's SwapBuffers when unavailable.
+        if (!platform && !ps2_host_display::headless)
+            ps2_dxgi_present::initialize();
+#endif
         if (!coreReady)
         {
             std::cerr << "Failed to bind runtime core subsystems" << std::endl;
@@ -2898,11 +2907,14 @@ struct PresentLog
     Clock::time_point start = Clock::now(), windowStart = start, last = start;
     uint64_t presents = 0u, firstTick = 0u;
     double longest = 0.0, sum = 0.0;
+    bool hadStats = false;
+    uint64_t lastShown = 0u, lastSync = 0u, lastDxgiPresents = 0u;
     PresentLog()
     {
         if (const char *path = std::getenv("PS2X_PRESENT_LOG"); path && *path)
             if ((file = std::fopen(path, "w")) != nullptr)
-                std::fprintf(file, "seconds presents_per_s fields_per_s mean_ms longest_ms swap_interval vrr monitor_hz\n");
+                std::fprintf(file, "seconds presents_per_s fields_per_s mean_ms longest_ms swap_interval vrr monitor_hz path present_ms_max "
+                                   "shown_per_s refreshes_per_s stale_refreshes dropped composition\n");
     }
     ~PresentLog()
     {
@@ -2923,9 +2935,34 @@ struct PresentLog
         const double span = std::chrono::duration<double>(now - windowStart).count();
         if (span < 1.0)
             return;
-        std::fprintf(file, "%.1f %.1f %.1f %.2f %.2f %d %d %d\n", std::chrono::duration<double>(now - start).count(), presents / span,
+        std::fprintf(file, "%.1f %.1f %.1f %.2f %.2f %d %d %d", std::chrono::duration<double>(now - start).count(), presents / span,
                      static_cast<double>(tick - firstTick) / span, sum / static_cast<double>(presents), longest, interval, vrr ? 1 : 0,
                      ps2_host_display::monitorRefreshHz());
+#if defined(PS2X_DXGI_PRESENT)
+        // DXGI: the longest present (copy + Present), and from the swap chain's frame statistics over this second:
+        // pictures that reached the screen, the screen's refreshes, refreshes that showed no new picture (repeats; with
+        // variable refresh the screen waits for the next picture, so near 0) and presents never shown (replaced before
+        // a refresh). composition: 0 composed by the desktop, 1 overlay, 2 none (independent flip), -1 unknown.
+        if (const ps2_dxgi_present::Stats d = ps2_dxgi_present::takeStats(); d.active)
+        {
+            if (d.statsValid && hadStats && d.shown >= lastShown)
+            {
+                const double shownDelta = static_cast<double>(d.shown - lastShown);
+                const double refreshDelta = static_cast<double>(d.syncRefresh - lastSync);
+                const double presentDelta = static_cast<double>(d.presents - lastDxgiPresents);
+                std::fprintf(file, " dxgi %.2f %.1f %.1f %.0f %.0f %d\n", d.presentMsMax, shownDelta / span, refreshDelta / span,
+                             std::max(0.0, refreshDelta - shownDelta), std::max(0.0, presentDelta - shownDelta), d.composition);
+            }
+            else
+                std::fprintf(file, " dxgi %.2f - - - - %d\n", d.presentMsMax, d.composition);
+            hadStats = d.statsValid;
+            lastShown = d.shown;
+            lastSync = d.syncRefresh;
+            lastDxgiPresents = d.presents;
+        }
+        else
+#endif
+            std::fprintf(file, " gl - - - - - -\n");
         std::fflush(file);
         windowStart = now;
         presents = 0u;
@@ -3111,7 +3148,7 @@ void PS2Runtime::run()
     uint32_t lastHashWidth = 0u;
     uint32_t lastHashHeight = 0u;
     bool hadHash = false;
-    int swapInterval = 0, appliedCap = ps2_host_display::hostTargetFps;
+    int swapInterval = 0, requestedInterval = 0, appliedCap = ps2_host_display::hostTargetFps;
     uint64_t presentCount = 0u, vrrLastTick = 0u;
     PresentLog presentLog;
     const double presentPhase = []
@@ -3181,9 +3218,21 @@ void PS2Runtime::run()
             const int interval = ps2_host_display::swapIntervalRequest.exchange(0x7fff, std::memory_order_acq_rel);
             if (interval != 0x7fff)
             {
+                // GL's interval is set either way (DXGI may hand the window back to OpenGL mid-run).
                 const int applied = applySwapInterval(interval);
-                swapInterval = applied;
-                std::cerr << "[present] swap interval " << applied << (interval < 0 && applied > 0 ? " (adaptive not supported)" : "") << std::endl;
+                requestedInterval = interval;
+#if defined(PS2X_DXGI_PRESENT)
+                if (ps2_dxgi_present::active())
+                {
+                    swapInterval = interval; // DXGI does adaptive itself (ps2_dxgi_present.cpp)
+                    std::cerr << "[present] swap interval " << interval << " (DXGI)" << std::endl;
+                }
+                else
+#endif
+                {
+                    swapInterval = applied;
+                    std::cerr << "[present] swap interval " << applied << (interval < 0 && applied > 0 ? " (adaptive not supported)" : "") << std::endl;
+                }
             }
             if (const int fps = ps2_host_display::targetFpsRequest.exchange(0, std::memory_order_acq_rel); fps > 0)
                 ps2_host_display::hostTargetFps = fps;
@@ -3237,6 +3286,9 @@ void PS2Runtime::run()
                     lockedPresent = target;
                 }
             }
+#if defined(PS2X_DXGI_PRESENT)
+            ps2_dxgi_present::setMode(requestedInterval, vrr, ps2_host_display::monitorRefreshHz());
+#endif
             presentLog.frame(PresentClock::now(), swapInterval, vrr, eeScheduler().currentVSyncTick());
         }
 #endif
@@ -3318,6 +3370,7 @@ void PS2Runtime::run()
             }
             screenshotFields.pop_back();
         }
+        std::string dxgiShotName;
         if (std::string shotName; ps2_host_input::takeScreenshotRequest(shotName)) // PS2X_PAD_LIVE "shot <name>"
         {
             const char *directory = std::getenv("PS2X_SCREENSHOT_DIR");
@@ -3326,6 +3379,14 @@ void PS2Runtime::run()
             const Image screen = LoadImageFromScreen();
             ExportImage(screen, path.string().c_str());
             UnloadImage(screen);
+#if defined(PS2X_DXGI_PRESENT)
+            // With DXGI presenting, also what the swap chain was given (<name>.dxgi.png): the copy's orientation and colours.
+            if (ps2_dxgi_present::active())
+            {
+                ps2_dxgi_present::requestCapture();
+                dxgiShotName = (std::filesystem::path(directory && *directory ? directory : ".") / (shotName + ".dxgi.png")).string();
+            }
+#endif
         }
 #if defined(PS2X_HAS_WATCH_RECT)
         // Test aid: PS2X_WATCH_RECT=<x0>,<y0>,<x1>,<y1> (fractions of the window) with PS2X_WATCH_LOG=<file> writes,
@@ -3398,6 +3459,18 @@ void PS2Runtime::run()
 #endif
         const auto swapStart = tracingFrames ? PresentClock::now() : presentStart;
         EndDrawing();
+#if defined(PS2X_DXGI_PRESENT)
+        if (!dxgiShotName.empty())
+        {
+            std::vector<uint8_t> pixels;
+            int width = 0, height = 0;
+            if (ps2_dxgi_present::takeCapture(pixels, width, height))
+            {
+                Image image{pixels.data(), width, height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                ExportImage(image, dxgiShotName.c_str());
+            }
+        }
+#endif
         {
             const auto presented = PresentClock::now();
             presentedSequence = std::max(presentedSequence, sharedFrame.sequence);
@@ -3524,6 +3597,9 @@ void PS2Runtime::run()
     GSSharedPresent::ShutdownHost();
     ps2_host_input::releaseMouse();
     ps2_host_gamepad::shutdown(); // a Steam Controller's lizard mode back on before the window (and SDL) goes
+#if defined(PS2X_DXGI_PRESENT)
+    ps2_dxgi_present::shutdown();
+#endif
     if (platform)
         platform->close();
     else

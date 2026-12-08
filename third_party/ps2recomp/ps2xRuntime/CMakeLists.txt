@@ -598,6 +598,15 @@ endif()
 if(WIN32)
     target_link_libraries(ps2_runtime PRIVATE opengl32 gdi32)
 endif()
+# RC: the window's picture presented through a DXGI flip-model swap chain (ps2_dxgi_present.cpp; NOTES.md "DXGI
+# presentation"). raylib's swap (glfwSwapBuffers, called from its EndDrawing) is redirected there at link time.
+if(WIN32 AND MINGW)
+    target_sources(ps2_runtime PRIVATE src/lib/ps2_dxgi_present.cpp)
+    set_source_files_properties(src/lib/ps2_dxgi_present.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE) # windows.h vs raylib
+    target_compile_definitions(ps2_runtime PRIVATE PS2X_DXGI_PRESENT=1)
+    target_link_libraries(ps2_runtime PRIVATE d3d11 dxgi)
+    target_link_options(ps2_runtime INTERFACE "-Wl,--wrap=glfwSwapBuffers")
+endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     EnableFastReleaseMode(ps2_runtime)

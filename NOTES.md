@@ -159,6 +159,95 @@ USA fullscreen 4x V-Sync 120: 119.7/s, 6.7% repeated, 2.0% skipped, sd 0.08 ms; 
 the intro movies present normally (shot right); read-back for comparison: 39.2/s, 62% skipped. Not checked: switching
 fullscreen with F11 (cannot be driven from PS2X_PAD_LIVE), other GPUs or drivers, the read-back fallback being chosen.
 
+## DXGI presentation (2026-12-08)
+
+Why: on a 120 Hz FreeSync/G-SYNC Compatible screen in borderless fullscreen with variable refresh on, the monitor's
+own counter dipped from 120 to 107-115 every few seconds although the game hands its pictures over evenly
+(PS2X_FRAME_TIMES: 117/s, none over 13.3 ms). NVIDIA's "Vulkan/OpenGL present method = Prefer layered on DXGI
+swapchain" cures it: an OpenGL window's SwapBuffers is not a flip-model present, so the window does not get independent
+flip (the screen scanning out the game's buffer directly, which variable refresh needs) as reliably as a D3D game.
+Players should not have to change driver settings, so the game now does what that option does.
+
+How (`third_party/ps2recomp/ps2xRuntime/src/lib/ps2_dxgi_present.cpp`, `include/ps2_dxgi_present.h`; Windows MinGW
+builds only, `PS2X_DXGI_PRESENT` defined by the runtime's CMakeLists, with d3d11 and dxgi linked):
+- `ps2_dxgi_present::initialize()` runs in `PS2Runtime::initialize` after the window and its GL context exist (not
+  with a host platform or headless): a D3D11 device on the adapter OpenGL uses (matched by the GL device's LUID from
+  GL_EXT_memory_object_win32, else the high-performance adapter), a `DXGI_SWAP_EFFECT_FLIP_DISCARD` swap chain on the
+  window (3 buffers, R8G8B8A8, `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` when the system supports it, maximum frame
+  latency 2, Alt+Enter and window changes left to the game), and a D3D11 texture registered with OpenGL through
+  WGL_NV_DX_interop2 and attached to a GL framebuffer.
+- Everything is still drawn by OpenGL into the window's default framebuffer as before (the picture, the debug panel,
+  the F3 overlay, the save-state message); screenshots and PS2X_WATCH_RECT read it as before. Only the swap changes:
+  raylib's EndDrawing calls glfwSwapBuffers, which the runtime's link option `-Wl,--wrap=glfwSwapBuffers` (INTERFACE
+  on ps2_runtime) sends to `__wrap_glfwSwapBuffers`. With DXGI active that locks the shared texture, blits GL's back
+  buffer into it upside down (GL's rows run bottom up, D3D's top down), unlocks, copies it to the swap chain's back
+  buffer and calls Present; OpenGL never swaps the window. Otherwise it calls the real glfwSwapBuffers. raylib's own
+  frame timing (GetFrameTime, SetTargetFPS) is untouched, so nothing else in the loop changed.
+- Modes (`setMode` each loop from the settings): V-Sync on Present(1, 0); off Present(0, ALLOW_TEARING); variable
+  refresh with V-Sync off or adaptive Present(0, ALLOW_TEARING), with V-Sync on Present(1, 0), the loop's existing
+  pacing unchanged (each new game field presented as it comes, the race capped 3 below the screen's rate by
+  rc::settings::raceRefreshHz). Adaptive without variable refresh (DXGI has no such mode): Present(1, 0) when the
+  picture comes within 1.05 refreshes of the last present, Present(0, ALLOW_TEARING) when later, like
+  WGL_EXT_swap_control_tear. GL's swap interval is still set too, for a fall-back mid-run.
+- The window's client size is checked at every present; a change (F11, the Screen mode setting, a resize, a move to a
+  monitor of another size) unregisters the shared texture, calls ResizeBuffers and registers a new one (logged
+  `[present] DXGI swap chain resized to WxH`). Minimised: nothing is presented. Device lost (DEVICE_REMOVED/RESET/HUNG)
+  or any failed call: everything released and OpenGL's SwapBuffers used for the rest of the run, logged once
+  (`[present] DXGI presentation stopped: ...`). Released before the window closes.
+- Fallback at start, logged once as `[present] OpenGL SwapBuffers (DXGI flip model not used: <why>)`:
+  PS2X_PRESENT_DXGI=0, no WGL_NV_DX_interop2, missing functions, D3D11 device creation, swap chain creation (it fails
+  if the driver already presents the window through its own DXGI swap chain, for example with NVIDIA's "Prefer layered
+  on DXGI swapchain" set), wglDXOpenDeviceNV or the registration failing. Success: `[present] DXGI flip model (flip
+  discard, 3 buffers, tearing allowed) on <adapter> (<how it was picked>), WxH, OpenGL picture shared through
+  WGL_NV_DX_interop2`. This machine (RTX 2070 Super) takes the DXGI path, adapter by LUID.
+- PS2X_PRESENT_LOG gained columns (docs/TESTING.md): path, the longest present (ms), and from
+  IDXGISwapChain::GetFrameStatistics per second: pictures shown, the screen's refreshes, refreshes with no new
+  picture, presents never shown; and the composition mode from IDXGISwapChainMedia::GetFrameStatisticsMedia. With DXGI
+  a `shot` also writes `<name>.dxgi.png`, a read-back of the texture the swap chain was given.
+
+Measured (USA, RC_BOOT_LEVEL=5 demo, race_fps 120, the scratch runner: PS2X_GS_HW_SCALE=2, 21:9; one run each, seconds
+22-30 of the present log, the steady part of the race; RTX 2070 Super, 120 Hz VRR screen):
+
+| | presents/s | longest gap | longest swap/present | DXGI: shown/s, refreshes/s, composition |
+|---|---|---|---|---|
+| fullscreen VRR, GL | 115.7 (min 111) | 55.6 ms | 54.3 ms | |
+| fullscreen VRR, DXGI | 117.0 (min 116.9) | 11.5 ms | 3.3 ms | 117.0, 113.0, 1 |
+| fullscreen V-Sync on, GL | 119.7 | 9.1 ms | 8.6 ms | |
+| fullscreen V-Sync on, DXGI | 118.8 | 9.5 ms | 9.1 ms | 118.8, 123.1, 1 |
+| fullscreen V-Sync off, GL | 120.0 | 8.4 ms | 0.2 ms | |
+| fullscreen V-Sync off, DXGI | 120.0 | 8.6 ms | 3.4 ms | 120.0, 115.5, 1 |
+| windowed VRR, GL / DXGI | 117.0 / 117.0 | 12.0 / 11.5 ms | 3.1 / 3.3 ms | 117.0, 120.1, 0 |
+| windowed V-Sync on, GL / DXGI | 119.8 / 118.8 | 9.2 / 10.2 ms | 9.0 / 9.1 ms | 118.8, 120.0, 0 |
+| windowed V-Sync off, GL / DXGI | 120.0 / 120.0 | 8.5 / 8.4 ms | 0.2 / 3.2 ms | 120.0, 120.0, 0 |
+
+Over seconds 6-26 (which include the demo's first 15 s, where both paths present only 100-107 a second while the game
+makes 116 fields: field steps of 2 in the frame times, the window loop missing fields, not the presentation):
+fullscreen VRR GL longest gap 74.9 ms (swaps of 44, 70 ms), DXGI 15.0 ms (presents at most 3.2 ms).
+- The point: in fullscreen with variable refresh, OpenGL's SwapBuffers stalled now and then for 40-70 ms (one run:
+  swaps of 44, 54 and 70 ms in 25 s; windowed, and fullscreen without VRR, none over 9 ms), which fits the monitor's
+  counter dips; through DXGI no present took over 3.7 ms in any run (16 runs).
+- composition 1 (DXGI_FRAME_PRESENTATION_MODE_OVERLAY) in every fullscreen DXGI run and 0 (composed) windowed: the
+  fullscreen window's buffers go to the screen without the desktop composing them. In fullscreen the refreshes per
+  second follow the pictures (98-123, not a fixed 120): the screen is running variable refresh, also with V-Sync on
+  or off (the driver's G-SYNC applies to any independent-flip window); windowed it stays at 120.
+- The present costs about 0.6 ms a picture (median; the lock, blit, copy and Present), now and then 3 ms, where GL's
+  swap with V-Sync off took 0.1-0.4 ms.
+- `.dxgi.png` against the GL screenshot: pixel for pixel the same in every shot taken (the demo race windowed and
+  fullscreen 1920x1080, the intro movies and the main menu (run-usa-intro, 6 shots), a vertical split-screen race
+  with both HUDs and the map); so orientation, colours, the whole frame and the HUD reach the swap chain unchanged.
+- Adaptive without VRR, fullscreen: 118.2 presents/s, longest gap 11.3 ms, presents at most 3.3 ms.
+- Presents never shown (`dropped`): 0-6 in 20 s; SyncRefreshCount under variable refresh counts the screen's
+  actual refreshes, so "refreshes with no new picture" is only meaningful at a fixed rate (windowed: 120 against 117
+  shown at the VRR cap, about 3 a second, as expected).
+
+Not checked: AMD and Intel drivers (they expose WGL_NV_DX_interop2 but nothing here ran on them; the fallback is
+logged if they refuse), hybrid laptops (the adapter match by LUID), HDR and 10-bit output (the swap chain is 8-bit
+SDR, as the GL window was), multiple monitors and moving the window between monitors of different rates, F11 and
+the Screen mode setting mid-run (the resize path ran at start-up when PS2X_FULLSCREEN=1 resized the window from
+1680x720 to 1920x1080, logged), minimising, device loss (no way to cause one here), what the monitor's own counter
+shows (the user should look: VRR on, borderless fullscreen, without the NVIDIA present-method setting; the
+setting can now be left at Auto, and with "Prefer layered on DXGI" set the game falls back to GL, logged).
+
 ## Draw-time animations at high frame rates (2026-12-08)
 
 The user saw the bouncy bomb spin faster as the frame rate went up. Above the video rate the race loop draws several
@@ -183,7 +272,8 @@ once at start, so it is not shader compilation; a first-sight cost (textures?) i
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with
-  `ninja -j 6` first, then packed by `toolseleaseuild.ps1` (its own ninja calls then have nothing to do). Checked from
+  `ninja -j 6` first, then packed by `tools
+eleaseuild.ps1` (its own ninja calls then have nothing to do). Checked from
   the unzipped package with an empty profile: USA and Europe start through the launcher (`--disc`), titles
   "RC Revenge Pro: Re-Amped - USA (SLUS-20153)" / "... - Europe (SLES-50077)", intro movie, menus, Cheats page.
 - Next: 0.4/0.5 (native renderer, OpenAL audio). Still open: Xbox impulse triggers on a real Xbox pad. The v0.2.0

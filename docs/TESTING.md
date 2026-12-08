@@ -11,7 +11,14 @@ Overrides: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`
 `PS2X_PAD_TIMING=1` logs any gamepad update taking 2 ms or more and each Steam Controller lizard-mode send (frame
 dips); `PS2X_STEAM_LIZARD_REFRESH=<seconds>` resends the lizard-mode-off reports at that interval (default: once, on connect).
 `PS2X_PRESENT_LOG=<file>` writes the window's presentation once a second (presents and game fields per second, mean
-and longest gap, swap interval, VRR, monitor rate). With V-Sync off (and no variable refresh) the window presents once per game field,
+and longest gap, swap interval, VRR, monitor rate, then the path: `gl` or `dxgi`; with `dxgi` also the longest
+present in ms (the copy and `Present`) and, from the swap chain's frame statistics, pictures that reached the screen
+per second, the screen's refreshes per second, refreshes that showed no new picture (`stale_refreshes`: with
+variable refresh working, near 0), presents that were never shown (`dropped`) and `composition` (0 composed by the
+desktop, 1 overlay, 2 none, -1 unknown)). `PS2X_PRESENT_DXGI=0` presents with OpenGL's own SwapBuffers instead of the
+DXGI flip-model swap chain (the default on Windows when the driver has WGL_NV_DX_interop2; the session log's
+`[present] DXGI flip model ...` or `[present] OpenGL SwapBuffers (...)` line says which and why; NOTES "DXGI
+presentation"); with DXGI a `shot <name>` also saves what the swap chain was given as `<name>.dxgi.png`. With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)
