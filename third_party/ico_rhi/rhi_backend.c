@@ -818,6 +818,13 @@ void rhi_prefer_mailbox(bool on)
     be()->prefer_mailbox(on);
 }
 
+/* RC */
+void rhi_prefer_fifo_relaxed(bool on)
+{
+    RHI_GUARD();
+    be()->prefer_fifo_relaxed(on);
+}
+
 bool rhi_present_shown(void)
 {
     return be()->present_shown();

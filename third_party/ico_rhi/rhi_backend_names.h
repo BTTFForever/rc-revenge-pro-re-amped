@@ -101,6 +101,7 @@
 #define rhi_cmd_end_occlusion   RHI__NAME(cmd_end_occlusion)
 #define rhi_read_occlusion      RHI__NAME(read_occlusion)
 #define rhi_prefer_mailbox       RHI__NAME(prefer_mailbox)
+#define rhi_prefer_fifo_relaxed  RHI__NAME(prefer_fifo_relaxed) /* RC */
 #define rhi_present_mailbox      RHI__NAME(present_mailbox)
 #define rhi_present_fifo_fallback RHI__NAME(present_fifo_fallback)
 #define rhi_present_fifo_fallback_on RHI__NAME(present_fifo_fallback_on)

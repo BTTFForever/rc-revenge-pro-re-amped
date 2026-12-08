@@ -21,4 +21,7 @@ namespace ps2_host_input
     void setPadVibration(uint32_t port, uint8_t small, uint8_t large);
     // Test aid: a PS2X_PAD_LIVE line "shot <name>" asked for a screenshot (PS2X_SCREENSHOT_DIR/<name>.png).
     bool takeScreenshotRequest(std::string &name);
+    // Test aid (Vulkan R1): a window key (F11) pressed on the keyboard or by a PS2X_PAD_LIVE "key" line; the host
+    // platform's loop reads its F11 through this, so a test can switch fullscreen.
+    bool windowKeyPressed(int key);
 }

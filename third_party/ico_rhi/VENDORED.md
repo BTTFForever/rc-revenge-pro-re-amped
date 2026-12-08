@@ -34,6 +34,11 @@ under ico-pc's `tools/toolchain/deps`).
     from the features next to `vertexStores`, passed in `VkPhysicalDeviceFeatures2.features`, copied in
     `vkr_fill_limits`. Each line is marked `RC:`. Nothing else changes: a shader without 64-bit arithmetic is
     unaffected by the feature being on.
+  - **`rhi_prefer_fifo_relaxed` (2026-12-08, Vulkan R1: the game's adaptive V-Sync):** with vsync on, a swapchain
+    (re)creation presents `VK_PRESENT_MODE_FIFO_RELAXED_KHR` instead of FIFO where the surface offers it (not with the
+    FIFO fallback). `rhi.h` (the declaration after `rhi_present_mailbox`), `rhi_backend.h` (the table entry after
+    `prefer_mailbox`), `rhi_backend_names.h`, `rhi_backend.c` (the forwarder), `vk/vk_swapchain.c` (`s_preferRelaxed`,
+    the choice after `vkr_choose_present_mode`, the setter); each marked `RC`.
 - **`CMakeLists.txt`: written for RC** (not upstream's). Two static C libraries as upstream's `ico_rhi_vulkan` and
   `ico_rhi`: `rc_ico_rhi_vulkan` (the backend, compiled with `RHI_BACKEND_PREFIX=vk`, `VK_NO_PROTOTYPES`,
   `ICO_RHI_HAVE_SDL=1`, and `ICO_RHI_DEBUG_DEFAULT=1` in Debug builds, as upstream) and `rc_ico_rhi` (the dispatcher,

@@ -1748,6 +1748,11 @@ uint32_t rhi_read_occlusion(uint64_t *samples, uint32_t max);
  * not offered (false). */
 void rhi_prefer_mailbox(bool on);
 bool rhi_present_mailbox(void);
+/* RC: with vsync on, FIFO relaxed (a present later than a refresh is shown at
+ * once, tearing, instead of waiting for the next) where the surface offers
+ * it, else FIFO; the game's adaptive V-Sync.  Applies from the next swapchain
+ * (re)creation.  Vulkan only. */
+void rhi_prefer_fifo_relaxed(bool on);
 /* The FIFO fallback: every later swapchain (re)creation presents FIFO with
  * the surface's fewest images, whatever vsync and rhi_prefer_mailbox ask
  * for; set by the window when presents keep blocking in the driver under

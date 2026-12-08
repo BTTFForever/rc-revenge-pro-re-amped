@@ -42,6 +42,7 @@ namespace rc::live
     {
         RhiTexture texture{};
         uint32_t width = 0, height = 0, texHeight = 0; // rows [0, height) of a texHeight-row texture, 640 wide
+        uint64_t cycle = 0; // the display cycle of the picture (Vulkan R1: the host loop's repeated-picture count)
         bool valid = false;
     };
     // In the host's frame, after rhi_wait_frame: everything published since the last frame recorded into cl.

@@ -6,6 +6,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cstdio>
 #include <thread>
 
 #include "../decomp/rc_save_icon.h"
@@ -51,6 +52,15 @@ bool apply(const char *path)
         PostMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
     if (small)
         PostMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+    // Which window got it (GLFW's "GLFW30" or SDL's "SDL_app" with RC_RENDERER=vk), the first time.
+    static bool logged = false;
+    if (!logged && (big || small))
+    {
+        logged = true;
+        char cls[64] = {};
+        GetClassNameA(window, cls, sizeof cls);
+        std::fprintf(stderr, "[icon] window icon set (%s window)\n", cls);
+    }
     return true; // the window is there; no icon file is fine
 }
 

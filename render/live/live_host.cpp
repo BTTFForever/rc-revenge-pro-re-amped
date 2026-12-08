@@ -176,6 +176,7 @@ namespace rc::live
         out.width = v.width;
         out.height = v.height;
         out.texHeight = v.texHeight;
+        out.cycle = v.cycle;
         out.valid = v.valid;
         return out;
     }

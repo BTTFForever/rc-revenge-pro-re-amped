@@ -279,6 +279,72 @@ variable refresh (ps2_runtime.cpp; `PS2X_VRR_LOCK=0` for the old wait). Fullscre
 sd 1.28 -> 0.38 ms, longest 13.1 -> 11.7 ms, repeated pictures 10 -> 0. The user: "slightly better", good enough for
 now. DXGI's refresh counts under VRR are not meaningful (they fell to ~95/s with 117 shown).
 
+## Vulkan R1: the window at parity (2026-12-08)
+
+RENDERER_PLAN "Restart on Windows", R1: the `RC_RENDERER=vk` window (SDL3 + the vendored RHI's swapchain) now behaves
+like the default raylib/DXGI window. Nothing about the native picture itself changed (still 640x240/256 letterboxed
+at the aspect setting; the emulated GS still runs beside it, R2).
+- **Pacing shared with the raylib loop** (`ps2_runtime.cpp`): `PresentPacing` holds the field-grid lock
+  (`PS2X_PRESENT_PHASE`, `PS2X_VRR_LOCK`; the old VRR wait) and the cap rule (no cap on the field grid or under VRR,
+  else the frame-rate setting, `hostTargetFps`); `FrameTimesLog` writes `PS2X_FRAME_TIMES`; `PresentLog`
+  (`PS2X_PRESENT_LOG`) gained a `vk` path. The raylib loop uses the same three, its output unchanged. The host loop
+  (`runHostPlatformLoop`) no longer holds 60/s: it applies swap interval, VRR and target-fps requests, waits on the
+  field grid or caps at the race rate (sleep to 2 ms before, then yield), samples the monitor's rate every 64 frames
+  (so `raceRefreshHz`'s VRR cap 3 below the screen works: 117 on 120 Hz), takes fullscreen requests from the settings
+  / `PS2X_FULLSCREEN` and F11, and `shot <name>`. `PS2X_FULLSCREEN` and the raylib window's first size (the aspect at
+  720 lines, `PS2X_WINDOW_SIZE`) now reach the host too (`ps2_host_platform::g_initialWidth/Height`).
+- **New optional host hooks** (`ps2_host_platform.h`): `setPresentMode(swapInterval, vrr)`, `presentModeName`,
+  `monitorRefreshHz`, `fullscreen`, `pictureSequence` (the native picture's display cycle, for repeated-picture
+  counts), `requestCapture` / `takeCapture` (a window screenshot). `ps2_host_input::windowKeyPressed` lets a
+  `PS2X_PAD_LIVE` `key F11` line switch fullscreen on the vk path (a test aid; the key queue runs apart from port 0's
+  lines, so a `shot` does not wait for it).
+- **Present modes** (`platform/vk_host.cpp` `setPresentMode`, the same mapping as the DXGI path): V-Sync on FIFO (with
+  or without VRR); off IMMEDIATE (the RHI falls back to MAILBOX where there is none); adaptive FIFO_RELAXED (new in the
+  RHI: `rhi_prefer_fifo_relaxed`, VENDORED.md; FIFO where not offered); adaptive with VRR IMMEDIATE. A change makes the
+  swapchain again (`rhi_resize_swapchain`), logged `[vk-host] V-Sync ..., variable refresh ...: present mode ...`.
+  The RTX 2070 Super offers fifo, fifo_relaxed, mailbox, immediate and fifo latest ready. `RC_VK_VSYNC` is gone.
+- **Window:** borderless fullscreen (`SDL_SetWindowFullscreenMode(nullptr)`, synced), the size change logged and the
+  swapchain remade; monitor moves (`SDL_EVENT_WINDOW_DISPLAY_CHANGED`) logged with the new rate; minimised: nothing
+  presented (as before). The title is the raylib window's; with `RC_VK_PICTURE=native` a note is added only while F7
+  shows the emulated GS picture. The icon: `platform/win_icon.cpp` already finds the SDL window (`EnumWindows`,
+  logged now: `[icon] window icon set (SDL_app window)` / `(GLFW30 window)`).
+- **Screenshots:** `shot <name>` draws the frame a second time into a texture of the swapchain's size and format and
+  reads it back (BGRA swapped, alpha 255): the window as shown, black bars included. It costs a ~200 ms hitch (the
+  read-back, a wait-idle and the PNG), as the GL path's. `RC_VK_SHOT_*` unchanged.
+
+Measured (USA, `RC_BOOT_LEVEL=5` demo, `RC_VK_PICTURE=native RC_VK_READER=fast`, the scratch runner, 21:9; seconds
+10-24 of `PS2X_FRAME_TIMES`, one run each; RTX 2070 Super, 120 Hz VRR screen; repeated = presents whose native picture
+had no new list):
+
+| race fps, mode | windowed: presents/s, longest, sd, repeated | fullscreen: presents/s, longest, sd, repeated | present mode |
+|---|---|---|---|
+| 120, V-Sync on | 120.1, 14.5 ms, 2.26, 25.7% | 120.1, 16.6 ms, 2.28, 25.7% | fifo |
+| 120, off | 120.1, 14.4 ms, 2.22, 25.3% | 120.1, 14.2 ms, 2.26, 25.5% | immediate |
+| 120, adaptive | 120.1, 13.7 ms, 2.15, 22.7% | 120.0, 13.9 ms, 2.19, 23.9% | fifo_relaxed |
+| 120, VRR | 117.0, 13.7 ms, 2.28, 26.5% | 117.1, 13.6 ms, 2.14, 24.5% | immediate |
+| 60, V-Sync on | 60.1, 19.4 ms, 0.76, 0 | 60.1, 19.1 ms, 0.85, 0 | fifo |
+| 60, off | 60.1, 18.7 ms, 0.70, 0 | 60.1, 18.5 ms, 0.71, 0 | immediate |
+| 60, adaptive | 60.1, 19.4 ms, 0.97, 0 | 60.1, 18.6 ms, 0.73, 0 | fifo_relaxed |
+| 60, VRR | 60.1, 18.5 ms, 0.66, 0 | 60.1, 19.1 ms, 0.72, 0 | immediate |
+
+Fields/s equal presents/s in every run (117.0 under VRR: the cap). The repeats at 120 are the game's, not the
+window's: the demo's first ~25 s repeat on the GL path too (gl-def, the same window: 36.9% repeated, sd 3.66 ms;
+v0.3's w-dx-voff 39.3%), and later seconds (23-29) are 2.2% on vk against 0 on GL. On vk the reader holds them: the
+fast reader thread 7.9 ms a cycle on level 5 (the game made ~82 pictures a second over a 120 fps run), 11.9 ms on level
+18 (2,365 waits at a cycle close in 40 s; 36% repeated), split screen level 5 58% repeated: R3. Present calls take
+2-3 ms median, at most 6-10 ms (`rhi_wait_frame` and the native list's submission), where DXGI took 0.6; the interval
+sd in the steady seconds is 1.05 ms against GL's 0.44-0.58. Front end at 120 (smooth motion): 120.1/s, 0 repeated, sd
+1.13 ms. Screenshots looked right: front end (main menu), demo race windowed 1680x720 and fullscreen 1920x1080 (21:9
+letterboxed in 16:9), vertical split screen. The default path checked after the change: DXGI chosen, same log lines,
+120.1/s, frame times as before (above).
+
+Not checked: switching V-Sync / VRR from the Display menu mid-run (the same request path as at start, where the
+swapchain is remade fifo -> immediate), F11 by hand (driven by `key F11`, which went fullscreen and back), minimising,
+monitor moves, what the monitor's own VRR counter shows, the validation layer. Not done (R4 and later): the overscan
+crop ("no black border": the native picture still shows the PS2's 3-pixel edge), 4:3 movies, resolution, AA, filters.
+For R2: the host loop asks `wantsGsPicture` before reading the emulated picture back; with the GS off,
+`pictureSequence` already gives the repeated-picture count from the native cycle.
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with
@@ -795,7 +861,8 @@ SDL3 window with a Vulkan swapchain made by the RHI (`third_party/ico_rhi`) inst
   runtime's mouse capture) and up to 4 gamepads in raylib's slot order (lowest free slot at connection; SDL gamepad
   buttons for raylib's face/shoulder/middle/thumb buttons, triggers as buttons above raylib's 0.1 threshold on the
   -1..1 axis, sticks -1..1, no dead zone as raylib).
-- **Switches:** `RC_VK_VSYNC=0` (FIFO by default; the host loop is 60/s either way), the RHI's `ICO_VK_*` (e.g.
+- **Switches:** `RC_VK_VSYNC=0` (FIFO by default; the host loop is 60/s either way; gone since Vulkan R1, 2026-12-08: the
+  settings' V-Sync and frame rate apply), the RHI's `ICO_VK_*` (e.g.
   `ICO_VK_DEVICE`). `RC_VK_VALIDATION=1 [RC_VVL_LIB=<libVkLayer_khronos_validation.so>] tools/play.sh ...` loads the
   Khronos layer with synchronisation validation (play.sh writes the manifest as `tools/rhi_triangle/run.sh` does); on
   close the game logs `[vk-host] closed: N presents, N picture uploads, N skipped; N validation error(s)`.

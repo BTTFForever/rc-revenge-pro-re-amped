@@ -108,6 +108,7 @@
     X(cmd_end_occlusion)                                                                           \
     X(read_occlusion)                                                                              \
     X(prefer_mailbox)                                                                              \
+    X(prefer_fifo_relaxed) /* RC */                                                                \
     X(present_mailbox)                                                                             \
     X(present_fifo_fallback)                                                                       \
     X(present_fifo_fallback_on)                                                                    \

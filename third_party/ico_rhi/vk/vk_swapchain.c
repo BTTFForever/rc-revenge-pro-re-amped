@@ -525,6 +525,8 @@ void vkr_swapchain_destroy(void)
 
 /* rhi_prefer_mailbox: kept across rhi_init, which clears g_vkr */
 static bool s_preferMailbox;
+/* RC: rhi_prefer_fifo_relaxed: kept across rhi_init like s_preferMailbox */
+static bool s_preferRelaxed;
 /* rhi_present_fifo_fallback: every later swapchain presents FIFO with the
  * surface's fewest images; kept across rhi_init like s_preferMailbox */
 static bool s_fifoFallback;
@@ -900,6 +902,16 @@ bool vkr_swapchain_create(uint32_t w, uint32_t h, bool vsync)
         .clipped = VK_TRUE,
         .oldSwapchain = old,
     };
+    /* RC: rhi_prefer_fifo_relaxed (the game's adaptive V-Sync): FIFO relaxed
+     * where FIFO was chosen and the surface offers it */
+    if (s_preferRelaxed && ci.presentMode == VK_PRESENT_MODE_FIFO_KHR && !fifoNow) {
+        for (uint32_t i = 0; i < nModes; i++) {
+            if (modes[i] == VK_PRESENT_MODE_FIFO_RELAXED_KHR) {
+                ci.presentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+                break;
+            }
+        }
+    }
     if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)) {
         ci.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     }
@@ -1261,6 +1273,12 @@ bool rhi_resize_swapchain(uint32_t width, uint32_t height, bool vsync)
 void rhi_prefer_mailbox(bool on)
 {
     s_preferMailbox = on;
+}
+
+/* RC */
+void rhi_prefer_fifo_relaxed(bool on)
+{
+    s_preferRelaxed = on;
 }
 
 void rhi_present_fifo_fallback(bool on)

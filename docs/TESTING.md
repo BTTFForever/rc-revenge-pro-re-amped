@@ -18,7 +18,12 @@ variable refresh working, near 0), presents that were never shown (`dropped`) an
 desktop, 1 overlay, 2 none, -1 unknown)). `PS2X_PRESENT_DXGI=0` presents with OpenGL's own SwapBuffers instead of the
 DXGI flip-model swap chain (the default on Windows when the driver has WGL_NV_DX_interop2; the session log's
 `[present] DXGI flip model ...` or `[present] OpenGL SwapBuffers (...)` line says which and why; NOTES "DXGI
-presentation"); with DXGI a `shot <name>` also saves what the swap chain was given as `<name>.dxgi.png`. With V-Sync off (and no variable refresh) the window presents once per game field,
+presentation"); with DXGI a `shot <name>` also saves what the swap chain was given as `<name>.dxgi.png`. Under
+`RC_RENDERER=vk` (the Vulkan window, NOTES "Vulkan R1") the path column is `vk`, followed by the longest present call in
+ms (the frame's GPU submission and the swapchain's present), four `-` and, in the composition column, the swapchain's
+present mode (`fifo`, `fifo_relaxed`, `immediate`, `mailbox`); `PS2X_FRAME_TIMES` has the same columns there, with
+`source_sequence` the native picture's display cycle (the emulated GS picture's sequence when that is shown, F7),
+`new_source` 0 for a repeated picture, and `shared` 0; a `shot <name>` reads back the window as drawn. With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)

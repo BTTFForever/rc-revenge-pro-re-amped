@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 namespace ps2_host_platform
 {
@@ -43,11 +44,28 @@ namespace ps2_host_platform
         // with the native picture on screen): the host loop then skips the VU1/GIF drain, the GS latch and the read-back,
         // and calls present with no picture.
         bool (*wantsGsPicture)();
+
+        // RC (Vulkan R1, the window at parity with the raylib loop). Optional, each may be null (not offered).
+        // V-Sync as the settings give it (swapInterval 0 off, 1 on, -1 adaptive) and variable refresh: the host picks
+        // its present mode (and makes its swapchain again when it changes).
+        void (*setPresentMode)(int swapInterval, bool variableRefresh);
+        const char *(*presentModeName)(); // for the logs (PS2X_PRESENT_LOG)
+        int (*monitorRefreshHz)();        // the window's monitor's refresh rate (0: unknown)
+        bool (*fullscreen)();             // the window is fullscreen now
+        // The picture last handed to the screen, as a number that changes with each new picture (the native picture's
+        // display cycle); 0: the host does not know (the loop then uses the emulated GS picture's sequence).
+        uint64_t (*pictureSequence)();
+        // A screenshot of the window as presented (PS2X_PAD_LIVE "shot <name>"): requestCapture before present, then
+        // takeCapture after it gives the window's pixels (RGBA8, width * height * 4 bytes, rows top down).
+        void (*requestCapture)();
+        bool (*takeCapture)(std::vector<uint8_t> &rgba, int &width, int &height);
     };
 
     inline const Hooks *g_hooks = nullptr;
     // The host loop's last frame time in seconds (raylib's GetFrameTime while hooks are installed).
     inline std::atomic<float> g_frameSeconds{1.0f / 60.0f};
+    // The window's first size (ps2_host_display::setInitialWindowSize; 0: the host's default), set before open.
+    inline int g_initialWidth = 0, g_initialHeight = 0;
 
     inline void install(const Hooks *hooks) { g_hooks = hooks; }
     inline const Hooks *hooks() { return g_hooks; }

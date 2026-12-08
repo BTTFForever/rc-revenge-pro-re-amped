@@ -1168,6 +1168,8 @@ namespace ps2_host_input
         g_state = state;
     }
 
+    bool windowKeyPressed(int key) { return hostKeyPressed(key); }
+
     bool takeScreenshotRequest(std::string &name)
     {
         std::lock_guard<std::mutex> lock(g_shotMutex);

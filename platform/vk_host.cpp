@@ -9,8 +9,12 @@
 // renderer (P1) draws the frame itself. Keyboard, mouse and up to four gamepads are read from SDL3 and answered in
 // raylib's codes, so ps2_host_input.cpp's bindings (PS2X_BIND_*), pad scripts and recordings work unchanged.
 //
-// Switches: RC_VK_VSYNC=0 presents without vsync (default on; the host loop is held to 60 per second either way);
-// the RHI's own ICO_VK_* switches (ICO_VK_VALIDATION=1, ICO_VK_DEVICE=<index or name part>) apply.
+// Switches: the RHI's own ICO_VK_* switches (ICO_VK_VALIDATION=1, ICO_VK_DEVICE=<index or name part>) apply.
+//
+// (Vulkan R1, 2026-12-08) The window at parity with the raylib window: the runtime's host loop paces it as the raylib
+// loop (frame-rate setting, field grid, variable-refresh cap); the settings' V-Sync / adaptive / variable refresh are
+// present modes (setPresentMode; RC_VK_VSYNC is gone), fullscreen is borderless from the settings and F11, the first
+// size is the raylib window's, and "shot <name>" reads back the window as drawn (requestCapture / takeCapture).
 //
 // (Renderer plan P1 step 7 batch 5) RC_VK_PICTURE=native presents the native picture instead (render/live/live_host.h:
 // the frame reader on the EE thread, the cycle's list, 3D and 2D, drawn through Gs2dVk). F7 switches
@@ -36,6 +40,8 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -160,7 +166,17 @@ namespace
         bool showNative = false; // F7 toggles
         uint32_t f7Presses = 0;  // F7 key-down events (not repeats) since the last present
         bool nativeShown = false; // the last present showed the native picture
+        uint64_t nativeCycle = 0; // the display cycle of the native picture last shown (0: none)
         std::string title;
+
+        // (Vulkan R1) The settings' V-Sync and variable refresh as a present mode (setPresentMode).
+        int swapInterval = 1;
+        bool variableRefresh = false, fifoRelaxed = false;
+        // A screenshot of the window as presented (requestCapture / takeCapture).
+        bool captureWanted = false, captureReady = false;
+        std::vector<uint8_t> capture;
+        int captureWidth = 0, captureHeight = 0;
+        int displayId = 0;
     };
 
     Host g_host;
@@ -238,15 +254,20 @@ namespace
                 rhi_destroy_bind_group_layout(layout);
     }
 
-    // RC_VK_PICTURE=native: the title says which picture is shown.
+    // The title is the raylib window's; RC_VK_PICTURE=native adds a note while F7 shows the emulated GS picture instead.
     void updateTitle()
     {
         Host &h = g_host;
         if (!h.window || !rc::live::nativeEnabled())
             return;
-        const std::string t = h.title + (h.showNative ? " [native picture; F7: emulated GS]"
-                                                      : " [emulated GS picture; F7: native]");
+        const std::string t = h.title + (h.showNative ? "" : " [emulated GS picture; F7: native]");
         SDL_SetWindowTitle(h.window, t.c_str());
+    }
+
+    int refreshHzOf(SDL_DisplayID display)
+    {
+        const SDL_DisplayMode *mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+        return mode && mode->refresh_rate > 0.0f ? static_cast<int>(std::lround(mode->refresh_rate)) : 0;
     }
 
     bool open(const char *title)
@@ -257,15 +278,18 @@ namespace
             std::fprintf(stderr, "[vk-host] SDL_Init: %s\n", SDL_GetError());
             return false;
         }
-        h.window = SDL_CreateWindow(title ? title : "PS2", 640, 480, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+        // (Vulkan R1) The raylib window's first size (the settings' aspect at 720 lines, PS2X_WINDOW_SIZE, else 640x480).
+        const int width = ps2_host_platform::g_initialWidth > 0 ? ps2_host_platform::g_initialWidth : 640;
+        const int height = ps2_host_platform::g_initialHeight > 0 ? ps2_host_platform::g_initialHeight : 480;
+        h.window = SDL_CreateWindow(title ? title : "PS2", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
         if (!h.window)
         {
             std::fprintf(stderr, "[vk-host] SDL_CreateWindow: %s\n", SDL_GetError());
             SDL_Quit();
             return false;
         }
-        const char *vsync = std::getenv("RC_VK_VSYNC");
-        h.vsync = !(vsync && std::string_view(vsync) == "0");
+        // V-Sync on until the host loop hands over the settings' mode (setPresentMode, the loop's first frame).
+        h.vsync = true;
         RhiDeviceDesc device{};
         device.sdlWindow = h.window;
         device.vsync = h.vsync;
@@ -293,11 +317,12 @@ namespace
             h.presentNearest = filter && std::string_view(filter) == "nearest";
             updateTitle();
         }
-        std::fprintf(stderr, "[vk-host] SDL %d.%d.%d (%s), adapter \"%s\", swapchain format %d, present mode %s%s\n",
+        h.displayId = static_cast<int>(SDL_GetDisplayForWindow(h.window));
+        std::fprintf(stderr, "[vk-host] SDL %d.%d.%d (%s), adapter \"%s\", swapchain format %d, present mode %s, window %dx%d on display %d (%d Hz)%s\n",
                      SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()),
                      SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver(), rhi_adapter_name(),
-                     static_cast<int>(rhi_swapchain_format()), rhi_present_mode_name(),
-                     h.gpuReady ? "" : "; presentation objects failed, clearing only");
+                     static_cast<int>(rhi_swapchain_format()), rhi_present_mode_name(), width, height, h.displayId,
+                     refreshHzOf(static_cast<SDL_DisplayID>(h.displayId)), h.gpuReady ? "" : "; presentation objects failed, clearing only");
         return true;
     }
 
@@ -399,7 +424,21 @@ namespace
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 if (event.window.data1 > 0 && event.window.data2 > 0)
+                {
                     rhi_resize_swapchain(static_cast<uint32_t>(event.window.data1), static_cast<uint32_t>(event.window.data2), h.vsync);
+                    std::fprintf(stderr, "[vk-host] window %dx%d pixels: swapchain made again (%s)\n", event.window.data1,
+                                 event.window.data2, rhi_present_mode_name());
+                }
+                break;
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+                // (Vulkan R1) A move to another monitor: its rate reaches the loop's monitorRefreshHz (the VRR cap).
+                h.displayId = static_cast<int>(SDL_GetDisplayForWindow(h.window));
+                std::fprintf(stderr, "[vk-host] window moved to display %d (%d Hz)\n", h.displayId,
+                             refreshHzOf(static_cast<SDL_DisplayID>(h.displayId)));
+                break;
+            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                std::fprintf(stderr, "[vk-host] %s\n", event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ? "fullscreen (borderless)" : "windowed");
                 break;
             default:
                 break;
@@ -430,6 +469,125 @@ namespace
         const bool fullscreen = (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_FULLSCREEN) != 0;
         SDL_SetWindowFullscreenMode(g_host.window, nullptr); // borderless at the desktop's mode, as raylib's F11
         SDL_SetWindowFullscreen(g_host.window, !fullscreen);
+        SDL_SyncWindow(g_host.window); // the window's flags say the new state before the loop asks again
+    }
+
+    bool fullscreen() { return g_host.window && (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+    // (Vulkan R1) The settings' V-Sync and variable refresh as Vulkan present modes, as the DXGI path presents
+    // (ps2_dxgi_present.cpp): V-Sync on FIFO (with or without variable refresh: the screen still follows the pictures
+    // under VRR); off IMMEDIATE (MAILBOX where the surface lacks it); adaptive FIFO_RELAXED (a late picture tears instead
+    // of waiting a refresh; FIFO where not offered), and with variable refresh IMMEDIATE (the DXGI path's tearing present).
+    void setPresentMode(int swapInterval, bool variableRefresh)
+    {
+        Host &h = g_host;
+        const bool vsync = swapInterval > 0 || (swapInterval < 0 && !variableRefresh);
+        const bool relaxed = swapInterval < 0 && !variableRefresh;
+        const bool changed = vsync != h.vsync || relaxed != h.fifoRelaxed;
+        h.swapInterval = swapInterval;
+        h.variableRefresh = variableRefresh;
+        h.vsync = vsync;
+        h.fifoRelaxed = relaxed;
+        if (!h.window || !changed)
+            return;
+        rhi_prefer_fifo_relaxed(relaxed);
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(h.window, &pw, &ph);
+        if (pw > 0 && ph > 0)
+            rhi_resize_swapchain(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph), vsync);
+        std::fprintf(stderr, "[vk-host] V-Sync %s, variable refresh %s: present mode %s\n",
+                     swapInterval > 0 ? "on" : swapInterval < 0 ? "adaptive" : "off", variableRefresh ? "on" : "off", rhi_present_mode_name());
+    }
+
+    const char *presentModeName() { return rhi_present_mode_name(); }
+
+    int monitorRefreshHz() { return g_host.window ? refreshHzOf(SDL_GetDisplayForWindow(g_host.window)) : 0; }
+
+    uint64_t pictureSequence() { return g_host.nativeCycle; }
+
+    void requestCapture()
+    {
+        g_host.captureWanted = true;
+        g_host.captureReady = false;
+    }
+
+    bool takeCapture(std::vector<uint8_t> &rgba, int &width, int &height)
+    {
+        Host &h = g_host;
+        if (!h.captureReady)
+            return false;
+        h.captureReady = false;
+        rgba.swap(h.capture);
+        h.capture.clear();
+        width = h.captureWidth;
+        height = h.captureHeight;
+        return true;
+    }
+
+    // What a frame shows: the native picture (rows [0, height) of a texHeight-row texture) or the emulated GS picture;
+    // texture id 0: nothing (black).
+    struct Shown
+    {
+        RhiTexture texture{};
+        bool native = false;
+        uint32_t height = 0u, texHeight = 0u;
+        float aspect = 0.0f;
+    };
+
+    // Clears target (in RENDER_TARGET) to black and draws the picture letterboxed at its aspect: the raylib loop's
+    // window. Used for the swapchain's image and for a screenshot of it.
+    void drawPicture(RhiCommandList cl, RhiTexture target, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
+    {
+        Host &h = g_host;
+        RhiRenderPassDesc pass{};
+        pass.color[0].texture = target;
+        pass.color[0].load = RHI_LOAD_CLEAR;
+        pass.color[0].clear[3] = 1.0f; // black, as the raylib window's ClearBackground(BLACK)
+        pass.color[0].store = RHI_STORE_STORE;
+        pass.colorCount = 1u;
+        pass.width = targetWidth;
+        pass.height = targetHeight;
+        rhi_cmd_begin_render_pass(cl, &pass);
+        if (s.texture.id)
+        {
+            // The raylib loop's letterbox: the widest rectangle of the display's aspect, centred.
+            const float screenWidth = static_cast<float>(targetWidth), screenHeight = static_cast<float>(targetHeight);
+            const float shape = s.aspect > 0.0f ? s.aspect : 4.0f / 3.0f;
+            float drawWidth = screenWidth, drawHeight = screenWidth / shape;
+            if (drawHeight > screenHeight)
+            {
+                drawHeight = screenHeight;
+                drawWidth = screenHeight * shape;
+            }
+            const float x0 = (screenWidth - drawWidth) * 0.5f, y0 = (screenHeight - drawHeight) * 0.5f;
+            // The native target is 640 x 256 of which the picture is the top `height` rows: the viewport is stretched
+            // down by texHeight / height and the scissor keeps the letterbox.
+            const float stretch = s.native && s.height && s.texHeight > s.height ? static_cast<float>(s.texHeight) / s.height : 1.0f;
+            const RhiViewport viewport{x0, y0, drawWidth, drawHeight * stretch, 0.0f, 1.0f};
+            rhi_cmd_set_viewport(cl, &viewport);
+            const int32_t sx = static_cast<int32_t>(x0), sy = static_cast<int32_t>(y0);
+            const RhiRect scissor = s.native ? RhiRect{sx, sy, std::min<uint32_t>(targetWidth - static_cast<uint32_t>(sx), static_cast<uint32_t>(drawWidth + 0.5f)),
+                                                       std::min<uint32_t>(targetHeight - static_cast<uint32_t>(sy), static_cast<uint32_t>(drawHeight + 0.5f))}
+                                             : RhiRect{0, 0, targetWidth, targetHeight};
+            rhi_cmd_set_scissor(cl, &scissor);
+            RhiBinding bindings[2]{};
+            bindings[0].slot = 1u;
+            bindings[0].type = RHI_BIND_SAMPLED_TEXTURE;
+            bindings[0].texture = s.texture;
+            bindings[0].aspect = RHI_ASPECT_COLOR;
+            bindings[1].slot = 1u;
+            bindings[1].type = RHI_BIND_SAMPLER;
+            bindings[1].sampler = s.native && h.presentNearest && h.nearest.id ? h.nearest : h.sampler;
+            const RhiBindGroupDesc group0{h.layouts[0], nullptr, 0u};
+            const RhiBindGroupDesc group1{h.layouts[1], nullptr, 0u};
+            const RhiBindGroupDesc group2{h.layouts[2], bindings, 2u};
+            rhi_cmd_set_pipeline(cl, h.pipeline);
+            rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&group0));
+            rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&group1));
+            rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&group2));
+            rhi_cmd_draw(cl, 3u, 0u, 1u);
+        }
+        rhi_cmd_end_render_pass(cl);
     }
 
     void present(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect)
@@ -515,64 +673,70 @@ namespace
             ++h.skipped;
             return;
         }
+        Shown shown;
+        if (h.gpuReady && (showNative ? native.texture.id != 0u : h.picture.id != 0u && h.pictureFilled && width && height))
+        {
+            shown.texture = showNative ? native.texture : h.picture;
+            shown.native = showNative;
+            shown.height = native.height;
+            shown.texHeight = native.texHeight;
+        }
+        shown.aspect = aspect;
         RhiCommandList cl = rhi_begin_commands();
         const RhiTextureBarrier toTarget{backbuffer, RHI_STATE_UNDEFINED, RHI_STATE_RENDER_TARGET};
         rhi_cmd_barrier(cl, &toTarget, 1u);
-        RhiRenderPassDesc pass{};
-        pass.color[0].texture = backbuffer;
-        pass.color[0].load = RHI_LOAD_CLEAR;
-        pass.color[0].clear[3] = 1.0f; // black, as the raylib window's ClearBackground(BLACK)
-        pass.color[0].store = RHI_STORE_STORE;
-        pass.colorCount = 1u;
-        pass.width = targetWidth;
-        pass.height = targetHeight;
-        rhi_cmd_begin_render_pass(cl, &pass);
-        const RhiTexture shown = showNative ? native.texture : h.picture;
-        if (h.gpuReady && shown.id && (showNative || (h.pictureFilled && width && height)))
+        drawPicture(cl, backbuffer, targetWidth, targetHeight, shown);
+        // (Vulkan R1) A screenshot of the window: the same drawing into a texture of the swapchain's size and format,
+        // read back after the present.
+        RhiTexture captureTarget{};
+        if (h.captureWanted)
         {
-            // The raylib loop's letterbox: the widest rectangle of the display's aspect, centred.
-            const float screenWidth = static_cast<float>(targetWidth), screenHeight = static_cast<float>(targetHeight);
-            const float shape = aspect > 0.0f ? aspect : 4.0f / 3.0f;
-            float drawWidth = screenWidth, drawHeight = screenWidth / shape;
-            if (drawHeight > screenHeight)
+            h.captureWanted = false;
+            RhiTextureDesc desc{};
+            desc.width = targetWidth;
+            desc.height = targetHeight;
+            desc.mipLevels = 1u;
+            desc.format = rhi_swapchain_format();
+            desc.usage = RHI_TEX_RENDER_TARGET | RHI_TEX_COPY_SRC;
+            desc.debugName = "window screenshot";
+            captureTarget = rhi_create_texture(&desc);
+            if (captureTarget.id)
             {
-                drawHeight = screenHeight;
-                drawWidth = screenHeight * shape;
+                const RhiTextureBarrier toDraw{captureTarget, RHI_STATE_UNDEFINED, RHI_STATE_RENDER_TARGET};
+                rhi_cmd_barrier(cl, &toDraw, 1u);
+                drawPicture(cl, captureTarget, targetWidth, targetHeight, shown);
+                const RhiTextureBarrier toCopy{captureTarget, RHI_STATE_RENDER_TARGET, RHI_STATE_COPY_SRC};
+                rhi_cmd_barrier(cl, &toCopy, 1u);
             }
-            const float x0 = (screenWidth - drawWidth) * 0.5f, y0 = (screenHeight - drawHeight) * 0.5f;
-            // The native target is 640 x 256 of which the picture is the top `height` rows: the viewport is stretched
-            // down by texHeight / height and the scissor keeps the letterbox.
-            const float stretch = showNative && native.texHeight > native.height ? static_cast<float>(native.texHeight) / native.height : 1.0f;
-            const RhiViewport viewport{x0, y0, drawWidth, drawHeight * stretch, 0.0f, 1.0f};
-            rhi_cmd_set_viewport(cl, &viewport);
-            const int32_t sx = static_cast<int32_t>(x0), sy = static_cast<int32_t>(y0);
-            const RhiRect scissor = showNative ? RhiRect{sx, sy, std::min<uint32_t>(targetWidth - static_cast<uint32_t>(sx), static_cast<uint32_t>(drawWidth + 0.5f)),
-                                                         std::min<uint32_t>(targetHeight - static_cast<uint32_t>(sy), static_cast<uint32_t>(drawHeight + 0.5f))}
-                                               : RhiRect{0, 0, targetWidth, targetHeight};
-            rhi_cmd_set_scissor(cl, &scissor);
-            RhiBinding bindings[2]{};
-            bindings[0].slot = 1u;
-            bindings[0].type = RHI_BIND_SAMPLED_TEXTURE;
-            bindings[0].texture = shown;
-            bindings[0].aspect = RHI_ASPECT_COLOR;
-            bindings[1].slot = 1u;
-            bindings[1].type = RHI_BIND_SAMPLER;
-            bindings[1].sampler = showNative && h.presentNearest && h.nearest.id ? h.nearest : h.sampler;
-            const RhiBindGroupDesc group0{h.layouts[0], nullptr, 0u};
-            const RhiBindGroupDesc group1{h.layouts[1], nullptr, 0u};
-            const RhiBindGroupDesc group2{h.layouts[2], bindings, 2u};
-            rhi_cmd_set_pipeline(cl, h.pipeline);
-            rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&group0));
-            rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&group1));
-            rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&group2));
-            rhi_cmd_draw(cl, 3u, 0u, 1u);
         }
-        rhi_cmd_end_render_pass(cl);
         const RhiTextureBarrier toPresent{backbuffer, RHI_STATE_RENDER_TARGET, RHI_STATE_PRESENT};
         rhi_cmd_barrier(cl, &toPresent, 1u);
         rhi_submit(cl);
         rhi_present();
         ++h.presents;
+        h.nativeCycle = showNative ? native.cycle : 0u;
+        if (captureTarget.id)
+        {
+            const size_t bytes = static_cast<size_t>(targetWidth) * targetHeight * 4u;
+            h.capture.assign(bytes, 0u);
+            uint32_t pitch = 0u;
+            h.captureReady = rhi_readback_texture(captureTarget, RHI_ASPECT_COLOR, h.capture.data(), bytes, &pitch) &&
+                             pitch == targetWidth * 4u;
+            if (h.captureReady)
+            {
+                const bool bgra = rhi_swapchain_format() == RHI_FMT_BGRA8_UNORM;
+                for (size_t i = 0; i < bytes; i += 4u)
+                {
+                    if (bgra)
+                        std::swap(h.capture[i], h.capture[i + 2u]);
+                    h.capture[i + 3u] = 0xFFu; // the window shows no alpha
+                }
+                h.captureWidth = static_cast<int>(targetWidth);
+                h.captureHeight = static_cast<int>(targetHeight);
+            }
+            rhi_wait_idle();
+            rhi_destroy_texture(captureTarget);
+        }
         if (h.native)
             rc::live::afterPresent(pixels, width, height);
     }
@@ -704,6 +868,13 @@ namespace
         gamepadButtonDown,
         gamepadAxis,
         wantsGsPicture,
+        setPresentMode,
+        presentModeName,
+        monitorRefreshHz,
+        fullscreen,
+        pictureSequence,
+        requestCapture,
+        takeCapture,
     };
 
     // Installed before main, so before the runtime is made. RC_RENDERER unset or "gs": the raylib window as before.

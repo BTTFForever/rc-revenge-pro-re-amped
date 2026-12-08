@@ -597,6 +597,9 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
 - **R1, the window at parity:** the vk host loop paced like the raylib loop (frame-rate setting, Smooth motion's
   passes), settings.ini's fullscreen / V-Sync / variable refresh, F11, monitor moves, icon, `PS2X_PRESENT_LOG` /
   `PS2X_FRAME_TIMES`. Vulkan's swapchain is flip model on Windows, so the GL path's DWM issue does not apply.
+  **Done 2026-12-08** (NOTES "Vulkan R1"): pacing shared with the raylib loop, settings to FIFO / IMMEDIATE /
+  FIFO_RELAXED live, fullscreen + F11, icon, logs, window screenshots; presents at the game's rate in every mode
+  (60.1/s at 60, 120/s at 120, 117 under VRR), repeats at 120 the reader's (R3).
 - **R2, the emulated GS off under `vk`:** find the CPU-backend growth (~12 GB on Linux) or skip the emulated GS
   entirely when nothing reads its picture; this frees the core the GS thread holds (the 120 fps limit on the GL path).
 - **R3, 120 fps races:** the reader under 8 ms on the heavy levels (threads, or the GPU compute option of

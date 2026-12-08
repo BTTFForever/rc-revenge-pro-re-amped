@@ -1161,6 +1161,12 @@ bool PS2Runtime::initialize(const char *title)
         const ps2_host_platform::Hooks *platform = ps2_host_platform::hooks();
         if (platform)
         {
+            // RC (Vulkan R1): the window's first size as the raylib window's, and PS2X_FULLSCREEN (or the settings file)
+            // fullscreen, applied by the host loop.
+            ps2_host_platform::g_initialWidth = ps2_host_display::initialWidth > 0 ? ps2_host_display::initialWidth : HOST_WINDOW_WIDTH;
+            ps2_host_platform::g_initialHeight = ps2_host_display::initialHeight > 0 ? ps2_host_display::initialHeight : HOST_WINDOW_HEIGHT;
+            if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && *v == '1' && !ps2_host_display::headless)
+                ps2_host_display::requestFullscreen(true);
             if (!platform->open(title))
             {
                 std::cerr << "Failed to open the host platform's window" << std::endl;
@@ -2909,6 +2915,14 @@ struct PresentLog
     double longest = 0.0, sum = 0.0;
     bool hadStats = false;
     uint64_t lastShown = 0u, lastSync = 0u, lastDxgiPresents = 0u;
+    // RC (Vulkan R1): the host platform's loop (runHostPlatformLoop): its present mode and its longest present.
+    const char *hostMode = nullptr;
+    double hostPresentMax = 0.0;
+    void hostPresent(const char *mode, double ms)
+    {
+        hostMode = mode;
+        hostPresentMax = std::max(hostPresentMax, ms);
+    }
     PresentLog()
     {
         if (const char *path = std::getenv("PS2X_PRESENT_LOG"); path && *path)
@@ -2938,6 +2952,14 @@ struct PresentLog
         std::fprintf(file, "%.1f %.1f %.1f %.2f %.2f %d %d %d", std::chrono::duration<double>(now - start).count(), presents / span,
                      static_cast<double>(tick - firstTick) / span, sum / static_cast<double>(presents), longest, interval, vrr ? 1 : 0,
                      ps2_host_display::monitorRefreshHz());
+        if (hostMode)
+        {
+            // The host platform (RC_RENDERER=vk): the longest present (the host's present call: the frame's GPU
+            // submission and the swapchain's present), and the swapchain's present mode in the composition column.
+            std::fprintf(file, " vk %.2f - - - - %s\n", hostPresentMax, hostMode);
+            hostPresentMax = 0.0;
+        }
+        else
 #if defined(PS2X_DXGI_PRESENT)
         // DXGI: the longest present (copy + Present), and from the swap chain's frame statistics over this second:
         // pictures that reached the screen, the screen's refreshes, refreshes that showed no new picture (repeats; with
@@ -2970,21 +2992,150 @@ struct PresentLog
     }
 };
 
-// RC (renderer plan P0 step 3): the host loop with a host platform (ps2_host_platform.h) in place of raylib's window.
-// The same steps as the raylib loop in run(): take the latest picture, present it, hold the loop to 60 per second
-// (raylib's SetTargetFPS(60) and EndDrawing's wait, timed with std::chrono since raylib's timer needs its window),
-// poll events, sample input, the F5/F9/F11 keys. The game itself is paced by the EeScheduler as before. Not here:
-// the debug panel, the performance overlay's drawing (F3), the save-state message and PS2X_FRAME_TIMES; screenshots
-// (PS2X_SCREENSHOT_DIR) are the GS picture at its own size rather than the window.
-static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Hooks &platform,
-                                const std::atomic<bool> &gameThreadFinished, std::vector<uint64_t> &screenshotFields,
-                                bool hashImages)
+// RC: the window loops' pacing, shared by the raylib loop in run() and runHostPlatformLoop (Vulkan R1).
+// Without V-Sync, present in step with the game's fields: once a field, a set part of the way into it
+// (PS2X_PRESENT_PHASE, default 0.5; "off": the fixed-rate cap as before). A window paced by its own clock drifts against
+// the game's (59.94 against 60, and both timers' jitter), and whenever the two line up it shows one picture twice and
+// skips the next, in bursts of a second or more every few seconds. With variable refresh too (2026-12-08): the screen
+// refreshes when a picture arrives, so presenting "as it comes" (polled in 250 us sleeps, which Windows stretches to a
+// millisecond or more) gave intervals of 4-13 ms around 8.55 at 117 fps and the screen's rate wandered with them; on
+// the field grid they are even. PS2X_VRR_LOCK=0 restores the old wait.
+struct PresentPacing
 {
     using Clock = std::chrono::steady_clock;
-    const auto frameTarget = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / 60.0));
+    const double phase = []
+    {
+        const char *v = std::getenv("PS2X_PRESENT_PHASE");
+        if (!v || !*v)
+            return 0.5;
+        if (std::string_view(v) == "off")
+            return -1.0;
+        return std::clamp(std::atof(v), 0.0, 0.99);
+    }();
+    const bool vrrLock = [] { const char *v = std::getenv("PS2X_VRR_LOCK"); return !(v && *v == '0'); }();
+    Clock::time_point lockedPresent{};
+    uint64_t vrrLastTick = 0u;
+
+    // Presents on the field grid (V-Sync off, or variable refresh).
+    bool lockToFields(bool vrr, int swapInterval) const { return phase >= 0.0 && (vrr ? vrrLock : swapInterval == 0); }
+    // The loop's own frame cap (0: none, the loop waits for the game's fields in wait()).
+    int cap(bool vrr, int swapInterval, int targetFps) const { return vrr || lockToFields(vrr, swapInterval) ? 0 : targetFps; }
+
+    // Before the frame's picture is taken: wait for the game where the mode asks for it.
+    void wait(PS2Runtime &runtime, bool vrr, int swapInterval)
+    {
+        if (vrr && !lockToFields(vrr, swapInterval))
+        {
+            // Wait for the game's next vblank (its own rate: 50/60 in menus, the race frame rate in races) instead
+            // of presenting at a fixed rate, so a variable-refresh screen follows the game's pictures. A short wait
+            // at most, so the window stays responsive while the game is loading.
+            const auto waitStart = Clock::now();
+            while (runtime.eeScheduler().currentVSyncTick() == vrrLastTick && !runtime.isStopRequested() &&
+                   Clock::now() - waitStart < std::chrono::milliseconds(50))
+                std::this_thread::sleep_for(std::chrono::microseconds(250));
+            vrrLastTick = runtime.eeScheduler().currentVSyncTick();
+        }
+        else if (lockToFields(vrr, swapInterval))
+        {
+            const int64_t fieldStart = runtime.eeScheduler().fieldStartNanoseconds();
+            const auto period = std::chrono::duration_cast<Clock::duration>(runtime.eeScheduler().vblankPeriod());
+            const auto now = Clock::now();
+            if (fieldStart != 0 && period.count() > 0)
+            {
+                auto target = Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(fieldStart))) +
+                              std::chrono::duration_cast<Clock::duration>(period * phase);
+                // One present a field: the first such point at least half a field after the last one.
+                const auto earliest = lockedPresent + period / 2;
+                if (target < earliest)
+                    target += period * ((earliest - target) / period + 1);
+                // The game held up (loading) or the grid jumped: wait no longer than a field.
+                if (target > now + period * 2)
+                    target = now + period;
+                // Sleep to a little before, then yield: the system sleep overshoots by up to a millisecond or so.
+                if (target - now > std::chrono::milliseconds(2))
+                    std::this_thread::sleep_until(target - std::chrono::milliseconds(2));
+                while (Clock::now() < target && !runtime.isStopRequested())
+                    std::this_thread::yield();
+                lockedPresent = target;
+            }
+        }
+    }
+};
+
+// PS2X_FRAME_TIMES=<file>: a line per present (both window loops; docs/TESTING.md has the columns).
+struct FrameTimesLog
+{
+    using Clock = std::chrono::steady_clock;
+    std::ofstream out;
+    Clock::time_point start, lastSwap;
+    uint64_t lastSource = 0u, lastHash = 0u;
+    uint32_t lastHashWidth = 0u, lastHashHeight = 0u;
+    bool hadHash = false, on = false;
+    explicit FrameTimesLog(Clock::time_point begin) : start(begin), lastSwap(begin)
+    {
+        if (const char *path = std::getenv("PS2X_FRAME_TIMES"); path && *path)
+        {
+            out.open(path);
+            if (out)
+                out << "seconds,field,source_sequence,render_revision,new_source,interval_ms,submit_ms,swap_ms,shared,hash_valid,image_hash,image_changed,field_phase\n";
+            else
+                std::cerr << "[gs-present] cannot write frame times: " << path << '\n';
+        }
+        on = out.is_open() && out.good();
+    }
+    // source: the picture's number; knownSource: new_source is meaningful (else -1); shared: the column's value.
+    void write(PS2Runtime &runtime, Clock::time_point submitStart, Clock::time_point swapStart, const GSSharedPresent::Frame &frame,
+               uint64_t source, bool knownSource, int shared)
+    {
+        const auto now = Clock::now();
+        const uint64_t field = runtime.eeScheduler().currentVSyncTick();
+        out << std::chrono::duration<double>(now - start).count() << ',' << field << ','
+            << source << ',' << frame.renderSequence << ','
+            << (knownSource ? static_cast<int>(source != 0u && source != lastSource) : -1) << ','
+            << std::chrono::duration<double, std::milli>(now - lastSwap).count() << ','
+            << std::chrono::duration<double, std::milli>(swapStart - submitStart).count() << ','
+            << std::chrono::duration<double, std::milli>(now - swapStart).count() << ',' << shared;
+        const bool imageChanged = frame.hashValid && (!hadHash || frame.contentHash != lastHash ||
+                                  frame.width != lastHashWidth || frame.height != lastHashHeight);
+        out << ',' << frame.hashValid << ',' << frame.contentHash << ','
+            << (frame.hashValid ? static_cast<int>(imageChanged) : -1) << ','
+            << [&]
+            {
+                // where in the game's field the picture was taken (0: its start; see PresentPacing)
+                const int64_t fieldStart = runtime.eeScheduler().fieldStartNanoseconds();
+                const double period = std::chrono::duration<double, std::nano>(runtime.eeScheduler().vblankPeriod()).count();
+                if (fieldStart == 0 || period <= 0.0)
+                    return -1.0;
+                const auto taken = std::chrono::duration_cast<std::chrono::nanoseconds>(submitStart.time_since_epoch()).count();
+                return static_cast<double>(taken - fieldStart) / period;
+            }() << '\n';
+        hadHash = frame.hashValid;
+        lastHash = frame.contentHash;
+        lastHashWidth = frame.width;
+        lastHashHeight = frame.height;
+        lastSource = source;
+        lastSwap = now;
+    }
+};
+
+// RC (renderer plan P0 step 3; Vulkan R1, 2026-12-08): the host loop with a host platform (ps2_host_platform.h) in
+// place of raylib's window. The same steps and pacing as the raylib loop in run(): V-Sync / adaptive / variable refresh
+// from the settings handed to the host's present mode, the frame cap at the frame-rate setting (hostTargetFps) with
+// V-Sync on or adaptive, the field grid (PresentPacing) with V-Sync off or variable refresh, the monitor's rate for the
+// variable-refresh cap, fullscreen from the settings and F11, PS2X_PRESENT_LOG and PS2X_FRAME_TIMES, "shot <name>";
+// then poll events, sample input, the F5/F9/F10 keys. The game itself is paced by the EeScheduler as before. Not here:
+// the debug panel, the performance overlay's drawing (F3) and the save-state message; PS2X_SCREENSHOT_FIELDS
+// screenshots are the GS picture at its own size rather than the window.
+static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Hooks &platform,
+                                const std::atomic<bool> &gameThreadFinished, std::vector<uint64_t> &screenshotFields,
+                                bool hashImages, PresentPacing &pacing, PresentLog &presentLog, FrameTimesLog &frameTimes)
+{
+    using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
     auto lastPresent = previous;
-    uint64_t presentedSequence = 0u;
+    uint64_t presentedSequence = 0u, presentCount = 0u;
+    int swapInterval = 0, appliedCap = -1;
+    bool appliedVrr = false, modeKnown = false;
     while (!runtime.isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
     {
         if (platform.minimized())
@@ -3000,6 +3151,37 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
             continue;
         }
         ps2_host_display::updateWindowAspect();
+        // V-Sync, variable refresh and the frame cap (Game Options > Display, PS2X_VSYNC, PS2X_VRR, the frame rate).
+        const bool vrr = ps2_host_display::variableRefresh.load(std::memory_order_acquire);
+        {
+            const int interval = ps2_host_display::swapIntervalRequest.exchange(0x7fff, std::memory_order_acq_rel);
+            if (interval != 0x7fff)
+                swapInterval = interval;
+            if (interval != 0x7fff || vrr != appliedVrr || !modeKnown)
+            {
+                if (platform.setPresentMode)
+                    platform.setPresentMode(swapInterval, vrr);
+                appliedVrr = vrr;
+                modeKnown = true;
+                std::cerr << "[present] swap interval " << swapInterval << ", variable refresh " << (vrr ? 1 : 0) << " (host: "
+                          << (platform.presentModeName ? platform.presentModeName() : "?") << ")" << std::endl;
+            }
+        }
+        if (const int fps = ps2_host_display::targetFpsRequest.exchange(0, std::memory_order_acq_rel); fps > 0)
+            ps2_host_display::hostTargetFps = fps;
+        const int cap = pacing.cap(vrr, swapInterval, ps2_host_display::hostTargetFps);
+        if (cap != appliedCap)
+        {
+            appliedCap = cap;
+            std::cerr << "[present] " << (vrr ? "variable refresh: each new picture presented as it comes" : cap ? "fixed rate, cap " : "field grid")
+                      << (vrr || !cap ? "" : std::to_string(cap)) << std::endl;
+        }
+        if ((presentCount++ & 63u) == 0u && platform.monitorRefreshHz)
+            ps2_host_display::monitorHz.store(platform.monitorRefreshHz(), std::memory_order_release);
+        pacing.wait(runtime, vrr, swapInterval);
+        presentLog.frame(Clock::now(), swapInterval, vrr, runtime.eeScheduler().currentVSyncTick());
+
+        const auto submitStart = Clock::now();
         uint32_t width = 0u;
         uint32_t height = 0u;
         GSSharedPresent::Frame frame;
@@ -3011,8 +3193,33 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         const bool wantPicture = alwaysPicture || !platform.wantsGsPicture || platform.wantsGsPicture() || shotSoon || hashImages;
         UploadFrame(nullptr, &runtime, width, height, hashImages, frame, &pixels, &fresh, wantPicture);
         const bool havePicture = pixels && width != 0u && height != 0u && pixels->size() >= static_cast<size_t>(width) * height * 4u;
+        // PS2X_PAD_LIVE "shot <name>": the window as presented.
+        std::string shotPath;
+        if (std::string shotName; ps2_host_input::takeScreenshotRequest(shotName))
+        {
+            const char *directory = std::getenv("PS2X_SCREENSHOT_DIR");
+            shotPath = (std::filesystem::path(directory && *directory ? directory : ".") / (shotName + ".png")).string();
+            if (platform.requestCapture)
+                platform.requestCapture();
+        }
+        const auto swapStart = Clock::now();
         platform.present(havePicture && fresh ? pixels->data() : nullptr, havePicture ? width : 0u, havePicture ? height : 0u,
                          ps2_host_display::aspect());
+        const auto presented = Clock::now();
+        presentLog.hostPresent(platform.presentModeName ? platform.presentModeName() : "?",
+                               std::chrono::duration<double, std::milli>(presented - swapStart).count());
+        if (!shotPath.empty())
+        {
+            std::vector<uint8_t> rgba;
+            int shotWidth = 0, shotHeight = 0;
+            if (platform.takeCapture && platform.takeCapture(rgba, shotWidth, shotHeight))
+            {
+                Image image{rgba.data(), shotWidth, shotHeight, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                ExportImage(image, shotPath.c_str());
+            }
+            else
+                std::cerr << "[present] screenshot " << shotPath << ": the host gave no picture" << std::endl;
+        }
         if (!screenshotFields.empty() && runtime.eeScheduler().currentVSyncTick() >= screenshotFields.back())
         {
             const char *directory = std::getenv("PS2X_SCREENSHOT_DIR");
@@ -3025,27 +3232,43 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
             }
             screenshotFields.pop_back();
         }
+        // The picture's number: the host's (the native picture's display cycle) or the emulated GS picture's sequence.
+        const uint64_t hostSequence = platform.pictureSequence ? platform.pictureSequence() : 0u;
+        const uint64_t source = hostSequence ? hostSequence : frame.sequence;
         {
-            const auto presented = Clock::now();
-            presentedSequence = std::max(presentedSequence, frame.sequence);
+            presentedSequence = std::max(presentedSequence, source);
             ps2x::perfoverlay::recordPresent(std::chrono::duration<double>(presented - lastPresent).count(),
                                              runtime.eeScheduler().currentVSyncTick(), false, presentedSequence);
             lastPresent = presented;
         }
-        // EndDrawing's frame time control: wait out the rest of 1/60 s since the last frame ended.
+        if (frameTimes.on)
+            frameTimes.write(runtime, submitStart, swapStart, frame, source, true, 0);
+        // EndDrawing's frame time control (raylib's SetTargetFPS): wait out the rest of 1/cap s since the last frame ended.
         auto now = Clock::now();
-        if (now - previous < frameTarget)
+        if (cap > 0)
         {
-            std::this_thread::sleep_for(frameTarget - (now - previous));
+            const auto target = previous + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap));
+            if (target - now > std::chrono::milliseconds(2))
+                std::this_thread::sleep_until(target - std::chrono::milliseconds(2));
+            while (Clock::now() < target && !runtime.isStopRequested())
+                std::this_thread::yield();
             now = Clock::now();
         }
         ps2_host_platform::g_frameSeconds.store(std::chrono::duration<float>(now - previous).count(), std::memory_order_relaxed);
         previous = now;
         const bool open = platform.pumpEvents();
-        if (platform.keyPressed(KEY_F11))
+        // Fullscreen: requested by the settings (Game Options > Display, PS2X_FULLSCREEN) or F11; borderless on the
+        // window's monitor at its current mode, as the raylib loop on Windows.
         {
-            ps2_host_input::releaseMouse();
-            platform.toggleFullscreen();
+            int want = ps2_host_display::fullscreenRequest.exchange(-1, std::memory_order_acq_rel);
+            const bool isFullscreen = platform.fullscreen && platform.fullscreen();
+            if (ps2_host_input::windowKeyPressed(KEY_F11)) // the keyboard, or a PS2X_PAD_LIVE "key F11" line
+                want = isFullscreen ? 0 : 1;
+            if (want >= 0 && (want == 1) != isFullscreen)
+            {
+                ps2_host_input::releaseMouse();
+                platform.toggleFullscreen();
+            }
         }
         ps2_host_input::sample();
         if (platform.keyPressed(KEY_F5))
@@ -3115,23 +3338,14 @@ void PS2Runtime::run()
     ThreadPriority::RaiseCurrentThread(ThreadPriority::Level::AboveNormal);
     bool restoreMaximized = false;
     uint64_t tick = 0;
-    std::ofstream frameTimes;
-    if (const char *path = std::getenv("PS2X_FRAME_TIMES"); path && *path)
-    {
-        frameTimes.open(path);
-        if (frameTimes)
-            frameTimes << "seconds,field,source_sequence,render_revision,new_source,interval_ms,submit_ms,swap_ms,shared,hash_valid,image_hash,image_changed,field_phase\n";
-        else
-            std::cerr << "[gs-present] cannot write frame times: " << path << '\n';
-    }
     using PresentClock = std::chrono::steady_clock;
     const auto presentStart = PresentClock::now();
-    auto lastSwap = presentStart;
+    FrameTimesLog frameTimes(presentStart); // PS2X_FRAME_TIMES
     auto lastPresent = presentStart;
     uint64_t presentedSequence = 0u;
     if (const char *overlay = std::getenv("PS2X_PERF_OVERLAY"); overlay && *overlay == '1')
         ps2x::perfoverlay::setVisible(true);
-    const bool tracingFrames = frameTimes.is_open() && frameTimes.good();
+    const bool tracingFrames = frameTimes.on;
     std::vector<uint64_t> screenshotFields;
     if (const char *fields = std::getenv("PS2X_SCREENSHOT_FIELDS"))
     {
@@ -3141,29 +3355,15 @@ void PS2Runtime::run()
             screenshotFields.push_back(std::strtoull(value.c_str(), nullptr, 10));
         std::sort(screenshotFields.rbegin(), screenshotFields.rend());
     }
-    uint64_t lastSource = 0u;
     const char *hashSetting = std::getenv("PS2X_FRAME_HASH");
     const bool hashImages = hashSetting && *hashSetting == '1';
-    uint64_t lastHash = 0u;
-    uint32_t lastHashWidth = 0u;
-    uint32_t lastHashHeight = 0u;
-    bool hadHash = false;
     int swapInterval = 0, requestedInterval = 0, appliedCap = ps2_host_display::hostTargetFps;
-    uint64_t presentCount = 0u, vrrLastTick = 0u;
+    uint64_t presentCount = 0u;
     PresentLog presentLog;
-    const double presentPhase = []
-    {
-        const char *v = std::getenv("PS2X_PRESENT_PHASE");
-        if (!v || !*v)
-            return 0.5;
-        if (std::string_view(v) == "off")
-            return -1.0;
-        return std::clamp(std::atof(v), 0.0, 0.99);
-    }();
-    auto lockedPresent = std::chrono::steady_clock::time_point{};
+    PresentPacing pacing; // PS2X_PRESENT_PHASE, PS2X_VRR_LOCK
     const ps2_host_platform::Hooks *platform = ps2_host_platform::hooks();
     if (platform)
-        runHostPlatformLoop(*this, *platform, gameThreadFinished, screenshotFields, hashImages);
+        runHostPlatformLoop(*this, *platform, gameThreadFinished, screenshotFields, hashImages, pacing, presentLog, frameTimes);
     while (!platform && !isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
     {
         if (IsWindowMinimized())
@@ -3237,17 +3437,8 @@ void PS2Runtime::run()
             if (const int fps = ps2_host_display::targetFpsRequest.exchange(0, std::memory_order_acq_rel); fps > 0)
                 ps2_host_display::hostTargetFps = fps;
             const bool vrr = ps2_host_display::variableRefresh.load(std::memory_order_acquire);
-            // RC: without V-Sync, present in step with the game's fields: once a field, a set part of the way into
-            // it (PS2X_PRESENT_PHASE, default 0.5; "off": the fixed-rate cap as before). A window paced by its own
-            // clock drifts against the game's (59.94 against 60, and both timers' jitter), and whenever the two line
-            // up it shows one picture twice and skips the next, in bursts of a second or more every few seconds.
-            // With variable refresh too (2026-12-08): the screen refreshes when a picture arrives, so presenting "as it
-            // comes" (polled in 250 us sleeps, which Windows stretches to a millisecond or more) gave intervals of 4-13
-            // ms around 8.55 at 117 fps and the screen's rate wandered with them; on the field grid they are even.
-            // PS2X_VRR_LOCK=0 restores the old wait.
-            static const bool vrrLock = [] { const char *v = std::getenv("PS2X_VRR_LOCK"); return !(v && *v == '0'); }();
-            const bool lockToFields = presentPhase >= 0.0 && (vrr ? vrrLock : swapInterval == 0);
-            const int cap = vrr || lockToFields ? 0 : ps2_host_display::hostTargetFps;
+            // RC: without V-Sync or with variable refresh, present in step with the game's fields (PresentPacing).
+            const int cap = pacing.cap(vrr, swapInterval, ps2_host_display::hostTargetFps);
             if (cap != appliedCap)
             {
                 SetTargetFPS(cap);
@@ -3256,41 +3447,7 @@ void PS2Runtime::run()
             }
             if ((presentCount++ & 63u) == 0u)
                 ps2_host_display::monitorHz.store(GetMonitorRefreshRate(GetCurrentMonitor()), std::memory_order_release);
-            if (vrr && !lockToFields)
-            {
-                // Wait for the game's next vblank (its own rate: 50/60 in menus, the race frame rate in races) instead
-                // of presenting at a fixed rate, so a variable-refresh screen follows the game's pictures. A short wait
-                // at most, so the window stays responsive while the game is loading.
-                const auto waitStart = PresentClock::now();
-                while (eeScheduler().currentVSyncTick() == vrrLastTick && !isStopRequested() &&
-                       PresentClock::now() - waitStart < std::chrono::milliseconds(50))
-                    std::this_thread::sleep_for(std::chrono::microseconds(250));
-                vrrLastTick = eeScheduler().currentVSyncTick();
-            }
-            else if (lockToFields)
-            {
-                const int64_t fieldStart = eeScheduler().fieldStartNanoseconds();
-                const auto period = std::chrono::duration_cast<PresentClock::duration>(eeScheduler().vblankPeriod());
-                const auto now = PresentClock::now();
-                if (fieldStart != 0 && period.count() > 0)
-                {
-                    auto target = PresentClock::time_point(std::chrono::duration_cast<PresentClock::duration>(std::chrono::nanoseconds(fieldStart))) +
-                                  std::chrono::duration_cast<PresentClock::duration>(period * presentPhase);
-                    // One present a field: the first such point at least half a field after the last one.
-                    const auto earliest = lockedPresent + period / 2;
-                    if (target < earliest)
-                        target += period * ((earliest - target) / period + 1);
-                    // The game held up (loading) or the grid jumped: wait no longer than a field.
-                    if (target > now + period * 2)
-                        target = now + period;
-                    // Sleep to a little before, then yield: the system sleep overshoots by up to a millisecond or so.
-                    if (target - now > std::chrono::milliseconds(2))
-                        std::this_thread::sleep_until(target - std::chrono::milliseconds(2));
-                    while (PresentClock::now() < target && !isStopRequested())
-                        std::this_thread::yield();
-                    lockedPresent = target;
-                }
-            }
+            pacing.wait(*this, vrr, swapInterval);
 #if defined(PS2X_DXGI_PRESENT)
             ps2_dxgi_present::setMode(requestedInterval, vrr, ps2_host_display::monitorRefreshHz());
 #endif
@@ -3484,37 +3641,8 @@ void PS2Runtime::run()
             lastPresent = presented;
         }
         if (tracingFrames)
-        {
-            const auto now = PresentClock::now();
-            const uint64_t field = eeScheduler().currentVSyncTick();
-            const uint64_t source = shared ? sharedFrame.sequence : field;
-            frameTimes << std::chrono::duration<double>(now - presentStart).count() << ',' << field << ','
-                       << source << ',' << sharedFrame.renderSequence << ','
-                       << (shared ? static_cast<int>(source != 0u && source != lastSource) : -1) << ','
-                       << std::chrono::duration<double, std::milli>(now - lastSwap).count() << ','
-                       << std::chrono::duration<double, std::milli>(swapStart - submitStart).count() << ','
-                       << std::chrono::duration<double, std::milli>(now - swapStart).count() << ',' << shared;
-            const bool imageChanged = sharedFrame.hashValid && (!hadHash || sharedFrame.contentHash != lastHash ||
-                                      sharedFrame.width != lastHashWidth || sharedFrame.height != lastHashHeight);
-            frameTimes << ',' << sharedFrame.hashValid << ',' << sharedFrame.contentHash << ','
-                       << (sharedFrame.hashValid ? static_cast<int>(imageChanged) : -1) << ','
-                       << [&]
-                       {
-                           // where in the game's field the picture was taken (0: its start; see lockToFields)
-                           const int64_t start = eeScheduler().fieldStartNanoseconds();
-                           const double period = std::chrono::duration<double, std::nano>(eeScheduler().vblankPeriod()).count();
-                           if (start == 0 || period <= 0.0)
-                               return -1.0;
-                           const auto taken = std::chrono::duration_cast<std::chrono::nanoseconds>(submitStart.time_since_epoch()).count();
-                           return static_cast<double>(taken - start) / period;
-                       }() << '\n';
-            hadHash = sharedFrame.hashValid;
-            lastHash = sharedFrame.contentHash;
-            lastHashWidth = sharedFrame.width;
-            lastHashHeight = sharedFrame.height;
-            lastSource = source;
-            lastSwap = now;
-        }
+            frameTimes.write(*this, submitStart, swapStart, sharedFrame, shared ? sharedFrame.sequence : eeScheduler().currentVSyncTick(),
+                             shared, shared ? 1 : 0);
 #if !defined(PLATFORM_VITA)
         // Fullscreen: requested by the settings (Game Options > Enhancements) or F11. True fullscreen on the current
         // monitor at its current mode (no mode switch, over the desktop's panels); the picture keeps its aspect.
