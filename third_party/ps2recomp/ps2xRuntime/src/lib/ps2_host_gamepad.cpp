@@ -284,6 +284,13 @@ namespace ps2_host_gamepad
             return SDL_SendGamepadEffect(pad, buffer, sizeof(buffer));
         }
 
+        // PS2X_PAD_TIMING=1: each lizard-mode send's time, and any gamepad update that takes 2 ms or more (frame drops).
+        bool padTiming()
+        {
+            static const bool on = [] { const char *v = std::getenv("PS2X_PAD_TIMING"); return v && *v == '1'; }();
+            return on;
+        }
+
         void steamLizard(Slot &s, int slot, bool on)
         {
             const uint64_t start = SDL_GetTicksNS();
@@ -306,6 +313,9 @@ namespace ps2_host_gamepad
                 std::fprintf(stderr, "[gamepad] slot %d: Steam Controller lizard mode %s (%s, 2 feature reports accepted in %.1f ms)\n", slot + 1,
                              on ? "on again" : "off", on ? "its keyboard and mouse back" : "no keys or mouse from it while the game has it",
                              ms);
+            if (padTiming())
+                std::fprintf(stderr, "[pad-timing] %.3f s: slot %d lizard %s reports %.2f ms\n", static_cast<double>(SDL_GetTicks()) / 1000.0, slot + 1,
+                             on ? "on" : "off", ms);
             s.lizardOff = !on && (ok || s.lizardOff);
             s.lizardSent = SDL_GetTicks();
         }
@@ -315,7 +325,16 @@ namespace ps2_host_gamepad
             static const bool keep = [] { const char *v = std::getenv("PS2X_STEAM_LIZARD"); return v && *v == '1'; }();
             if (keep || !s.pad || !isSteamController2026(SDL_GetGamepadVendor(s.pad), SDL_GetGamepadProduct(s.pad)))
                 return;
-            if (s.lizardSent == 0 || SDL_GetTicks() - s.lizardSent >= 3000)
+            // Sent when the gamepad is opened. Resending every 3 s held the game's thread 4-6 ms each time (two feature
+            // reports through the wireless puck, measured 2026-12-08), a visible hitch with variable refresh; SDL's
+            // own driver keeps SETTING_LIZARD_MODE off with its 3 s refresh, so the watchdog does not fire while the
+            // game has the controller. PS2X_STEAM_LIZARD_REFRESH=<seconds> resends at that interval (as before: 3).
+            static const uint64_t refreshMs = []
+            {
+                const char *v = std::getenv("PS2X_STEAM_LIZARD_REFRESH");
+                return v ? static_cast<uint64_t>(std::atof(v) * 1000.0) : 0u;
+            }();
+            if (s.lizardSent == 0 || (refreshMs != 0 && SDL_GetTicks() - s.lizardSent >= refreshMs))
                 steamLizard(s, slot, false);
         }
 
@@ -759,6 +778,17 @@ namespace ps2_host_gamepad
             init();
         if (g_failed)
             return;
+        const uint64_t timingStart = SDL_GetTicksNS();
+        struct TimingEnd
+        {
+            uint64_t start;
+            ~TimingEnd()
+            {
+                const double ms = static_cast<double>(SDL_GetTicksNS() - start) / 1e6;
+                if (ms >= 2.0 && padTiming())
+                    std::fprintf(stderr, "[pad-timing] %.3f s: gamepad update %.2f ms\n", static_cast<double>(SDL_GetTicks()) / 1000.0, ms);
+            }
+        } timingEnd{timingStart};
         // With a host platform (RC_RENDERER=vk) its window loop pumps SDL's events; here (raylib's window) this does.
         if (!ps2_host_platform::hooks())
         {

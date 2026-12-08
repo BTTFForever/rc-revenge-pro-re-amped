@@ -1738,7 +1738,11 @@ keyboard. So the keys come from the digital mappings, which SDL's 2026 driver ne
   lizard-on reports before it closes the gamepad (still connected) and at the game's end (`ps2_host_gamepad::shutdown`,
   called where the window loop ends; `main` leaves by `_Exit`, so no atexit). Logged once each way
   (`[gamepad] slot 1: Steam Controller lizard mode off (...)` / `on again`), refusals once. `PS2X_STEAM_LIZARD=1` leaves
-  the controller alone. The 2015 controller and the Deck: SDL's drivers already do it (the game now closes its gamepads
+  the controller alone. Changed 2026-12-08: sent once when the gamepad is opened, not every 3 s. On the user's
+  wireless puck (28de:1304) the two reports held the game's thread 4-6 ms every 3 s (`PS2X_PAD_TIMING=1`), a visible
+  dip with variable refresh; with them sent once, lizard mode stayed off through a 2-minute session (SDL's own 3 s
+  `SETTING_LIZARD_MODE` refresh keeps the watchdog from firing). `PS2X_STEAM_LIZARD_REFRESH=<s>` resends at an interval.
+  The 2015 controller and the Deck: SDL's drivers already do it (the game now closes its gamepads
   at the end, so SDL's 2015 driver restores lizard mode then too).
 - Not done: ignoring the controller's own keyboard device in the game's key input. raylib (GLFW) gives no source
   device for a key, and on Wayland (the user's session) all keyboards of a seat arrive as one, under SDL too; only
