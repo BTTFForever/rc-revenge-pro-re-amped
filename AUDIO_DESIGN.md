@@ -1,9 +1,9 @@
 # Audio design for 0.4: a native sound driver, mixer and output
 
 Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`),
-batch 3 (`SdrdrvHost`, the shadow mode), batch 4 (`MusicHost`, its shadow) and batch 5 (the live native path,
-`RC_AUDIO=native`; emu stays the default) are built; NOTES.md "Native sound batch 1" to "batch 5". Findings from them
-are marked "Batch 1" to "Batch 5" below.
+batch 3 (`SdrdrvHost`, the shadow mode), batch 4 (`MusicHost`, its shadow), batch 5 (the live native path,
+`RC_AUDIO=native`; emu stays the default) and batch 6 (sameness: `tools/audio_compare.py` and the live run matrix) are
+built; NOTES.md "Native sound batch 1" to "batch 6". Findings from them are marked "Batch 1" to "Batch 6" below.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -236,7 +236,10 @@ Two places could take the calls:
 - 0x80d0 copies the bytes from IOP RAM into the mixer's sound RAM (a transfer event); 0x80f0 returns done.
 - 0x8040 (ENDX) and 0x8060 (NAX) answer from the mixer's last published state (a snapshot after each render block).
   The answers may be up to one render block older or newer than the emulation's; the effect is at most a frame's
-  difference in when an ended voice is freed (to be checked in batch 6).
+  difference in when an ended voice is freed. **Batch 6:** measured from the traces (key-on to the first ENDX read
+  that shows the voice, per sample and pitch): native frees a voice 0.3 game frames (2.7 ms) later than emu on
+  average in races and 0.1 earlier in the front end, single sounds within -1 to +2 frames, so always within one ENDX
+  read (2 frames); the same key-on counts, no extra steals, nothing in the dumps.
 - 0x8000 (sceSdInit), 0x8130 (SetEffectAttr), 0x8150 (ClearEffectWorkArea) write what LIBSD.IRX writes. That
   sequence is captured from the emulated path (batch 1) and kept as a table, so the init matches exactly (ADSR 0,
   PITCH 0x3FFF, VMIX masks, MMIX 0xFF0/0xFFC, the room preset's registers).
@@ -429,6 +432,12 @@ Headphone surround (HRTF) could later feed the 5.1 bed to OpenAL Soft's virtual-
 A tool `tools/audio_compare.py` does the alignment, RMS, spectrum and click counts; the offline replay is a small
 test program next to `Spu2Mixer` (`rc_audio_replay`).
 
+**Batch 6:** the "whole game, live" row was run (NOTES "Native sound batch 6"). Its limits as written hold only where
+the two runs make the same samples (the intro, music alone): two emulated runs of the same autopilot race already
+differ by 0.6-0.9 dB a second at the median, because the race is not the same race (the AI is seeded from the timer).
+So the row is judged in two parts: the written limits on windows whose waveforms match, and for the rest the
+native-against-emu differences against the differences between runs of one path (the "floor", `--floor`).
+
 ### 4.2 Latency
 
 - Software part: a test switch `RC_AUDIO_MARK` plays a known short sound at chosen frames and logs the time of the
@@ -497,7 +506,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | 3 (done, NOTES "Native sound batch 3") | `SdrdrvHost` on SID 0x80000701, the shadow mode, ENDX/NAX snapshots | Fable (user) | M | shadow and offline: identical register writes, transfers and replies for every RPC of the batch 1 and 2 scenarios |
 | 4 (done, NOTES "Native sound batch 4") | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
 | 5 (done, NOTES "Native sound batch 5") | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
-| 6 | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Opus | M | the table in 4.1 passes; the user's A/B |
+| 6 (done, NOTES "Native sound batch 6") | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Fable (user) | M | the table in 4.1 passes; the user's A/B. **Batch 6:** 4.1's limits pass where the samples are the same (intro, music alone, countdowns); races, split screen, pause and Dolby are inside the emu-against-emu spread; no extra clicks; one fix (a render between the RPCs of one sound frame). The user's A/B is open |
 | 7 | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Opus | S | table emu Normal/Low vs native 10/5 ms in NOTES |
 | 8 | Release: native default, Europe run, NOTES/README, the 0.3 ring kept for emu only | Opus | S | both versions boot and race on native; emu still works |
 | 9 (0.5) | SPU2 reverb in `Spu2Mixer` (psx-spx formula, the room preset from the batch 1 table), a setting | Opus, Fable review | M | impulse test; levels 2/4/5 compared by ear and against ico-pc's reverb tests |
@@ -519,6 +528,9 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
 
   The emulated SPU2's split IRQ pairs make the IRX run extra iterations, sometimes with a real read one ring step
   early. Batch 6's comparison against the emulated path will meet these again (NOTES lists them).
+  **Batch 6:** met and not measurable as a difference between the paths: where the music plays alone the two dumps
+  hold the same samples (waveform correlation 1.000, RMS within 0.1 dB); at a channel switch the old and new channel
+  differ for up to 50 ms, and two emulated runs differ from each other by the same amount.
 - **NAX misreads (Batch 2).** The game asks for a partner's NAX with the wrong core or an index past 23 about 1 time in
   10 in Dolby mode; the host sdrdrv must answer from the whole register file as libsd + IopSpu2 do, or Dolby pairs
   start elsewhere than today.
@@ -530,6 +542,10 @@ Order: 1, then 2 and 3 (independent), 4, 5, 6, 7, 8. The 0.4 total is about 1 L 
   it is free; if some caller did read them, a zero there would be a silent difference.
 - **ENDX/NAX timing.** The game reads voice state every frame. On the host the answers come from a mixer that runs on
   its own clock; a voice may be freed a frame earlier or later. Expected inaudible; batch 6 checks.
+  **Batch 6:** measurable and small (within one ENDX read; 3.2), not found in the dumps. A second effect of the
+  mixer's own clock was found and fixed there: a render falling between the RPCs of one sound frame put 10 ms
+  between their effects (a Dolby pair started 10 ms out of step about once in 100 s); the pull now waits for a burst
+  of RPCs to end (NOTES "Native sound batch 6").
 - **IOP RAM stays in the data path** (sceSdTransToIOP) in 0.4. Harmless while the IOP still runs (it never ran pads or cards: PADS_CARD_DESIGN.md).
 - **ADSR 0 quirk.** Today's envelope model gives a short dip at every key-on with ADSR 0; a clean-room model would
   differ there. Copying the model (decision 7) keeps it.

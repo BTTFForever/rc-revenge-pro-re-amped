@@ -480,8 +480,11 @@ Debugging:
 - `RC_AUDIO=emu|native` (or `audio_engine=` in settings.ini; `emu` the default): `native` plays the sound through
   the host drivers, `Spu2Mixer` and an SDL3 output instead of the IOP interpreter's LIBSD, SDRDRV and MUSICIRX and
   raylib's stream ("Native sound batch 5" below). Native only: `RC_AUDIO_DEVICE_TEST=<seconds>` closes the output
-  device at that time as if removed. `PS2X_AUDIO_DUMP=<file.wav>`, `PS2X_AUDIO_STATS=1` and `PS2X_AUDIO_MUTE=1` work
+  device at that time as if removed; `RC_AUDIO_BURST_WAIT=0` lets a render fall between the sound RPCs of one frame
+  again ("Native sound batch 6"). `PS2X_AUDIO_DUMP=<file.wav>`, `PS2X_AUDIO_STATS=1` and `PS2X_AUDIO_MUTE=1` work
   on both paths.
+- `tools/audio_compare.py EMU.wav NATIVE.wav [--floor X.wav Y.wav]... [-v]` compares two `PS2X_AUDIO_DUMP` files
+  against AUDIO_DESIGN.md 4.1 (per-second RMS, octave bands, clicks); "Native sound batch 6" below.
 - `RC_SOUND_MODE=0|1|2` (test aid): the game's sound mode (mono, stereo, Dolby Surround) set at start-up, as a fresh
   card leaves it at stereo; a loaded save sets its own. For Dolby traces of `RC_BOOT_LEVEL` races.
 - `PS2X_PAD_SCRIPT` plays scripted input as comma-separated `start[v]:BTN+BTN[:hold]`, where `v` means fields rather than seconds.
@@ -3212,8 +3215,188 @@ speaker, which should now land closer to the speakers.
 2. *Disc misses on the audio thread* (threading point 8): keep, or make the music iteration wait for the loader.
 3. *ENDX/NAX timing* (threading point 6): the reads see the rendered position, ahead of the EE's; batch 6 checks
    whether a voice is freed a frame earlier than on emu, and whether that is audible.
+   Batch 6: within one ENDX read of emu, nothing audible found ("Native sound batch 6").
 4. *`RC_AUDIO_TRACE` on native* holds RPCs and frame times but not the mixer's writes; batch 6 may want them (the
    mixer could feed the trace's SPU2 hooks with its own sample clock).
+
+### Native sound batch 6 (sameness) (2026-12-08)
+
+AUDIO_DESIGN.md row 6 and 4.1's "whole game, live" row: the native path (`RC_AUDIO=native`) against the emulated
+path, from `PS2X_AUDIO_DUMP` files of both. One real difference was found and fixed (a render between the RPCs of
+one sound frame, below); the emulated path is unchanged. Nothing here was listened to: the last row of 4.1 (ears) is
+the user's.
+
+The PC shut down during the batch (2026-12-08, about 01:10). Nothing was lost but running comparisons: both builds
+were checked again afterwards (no work to do), the comparisons re-run, and the Europe race run a second time.
+
+**The tool.** `tools/audio_compare.py EMU.wav NATIVE.wav [--floor X.wav Y.wav]... [-v] [--from S] [--len S]`
+(pure Python 3.12+, no numpy on this machine; 40-80 s per 100 s pair). What it does:
+
+- reads both dumps (a zeroed header after a `quit` is fine: 48 kHz stereo S16 from byte 44);
+- finds the overall lag from 10 ms log envelopes, then per 1 s window the lag again, within `--drift` (300 ms) of the
+  overall one and leaning to the previous window's, so the two runs may drift apart; the lag is refined on the
+  waveform (within 15 ms), and a window whose waveform correlation is at least `--same` (0.9) counts as "the same
+  samples";
+- per window: the RMS difference in dB; the difference per octave band (16k, 8k, 4k, 2k, 1k, 500, 250, 125, 63, under
+  47 Hz, from a half-band filter pyramid; the bands from 1 kHz down measured at twice their rate so a band's edge does
+  not depend on the alignment) and of the side signal `L-R` (the stereo picture, and what a Dolby decoder sends to
+  the rear); windows silent in both (`--silence`, -70 dBFS) are counted and left out; a window silent in one file
+  only is an "edge" unless the sound starts within 20 ms of the same place;
+- clicks on both files: sample steps over `--step` (12,000, as batch 5 counted them) and "isolated clicks" (a step
+  over `--click` 4,000 that is 8 times the RMS of the steps in the 5 ms around it), merged per 10 ms; "extra" is the
+  native count less the emulated one;
+- a PASS/FAIL table against 4.1's limits (`--rms-limit` 0.5 dB a second, `--band-limit` 1 dB a band), for all windows
+  and for the same-sample windows alone; with `--floor` pairs (two runs of one path) a second verdict "inside the
+  floor": median, 90th percentile and bias of the differences no larger than the floor pairs' plus a margin (0.25,
+  0.5 and 0.25 dB), band biases within the floor's largest plus 0.5 dB, no more edges or clicks than the floor's
+  spread.
+
+Checked on itself: a dump against the same dump delayed by 15,629 frames gives RMS 0.00 dB and bands within 0.08 dB,
+PASS on the written limits. Tool faults met on the way and fixed: a critically sampled lowest band (2 dB on identical
+samples), 10 ms block edges in the band energies (running sums now), a waveform search too narrow to find a lag the
+envelope had put 11 ms off.
+
+**Why a live pair is never "the same" as written.** The runs are `RC_BOOT_LEVEL=n RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`
+races (and virtual-pad scripts for the rest), `PS2X_VRR=0 PS2X_VSYNC=off`, scratch settings. Two runs of *one* path
+are not the same race: the AI is seeded from the timer (`decomp/src/ai.cpp`, `srand(tickTime)`) and the autopilot
+meets other cars, so collisions, skids, weapons and the engine's load differ from second 8 on. Two emulated level 1
+runs differ by 0.64-0.86 dB a second at the median and 2.4 dB at the 90th percentile, so 4.1's 0.5 dB cannot be met
+by any second run, emulated or native. The row is therefore judged in two parts:
+
+1. the written limits on the windows where both runs make the same samples (the intro, music alone, the countdown);
+2. everywhere else, emu-against-native beside emu-against-emu and native-against-native (the floor): three runs a
+   path for the races, two for the rest, every pair compared.
+
+**Results** (USA, `build-decomp`; RMS and bands as median / 90th percentile of the per-second differences in dB,
+ranges over the pairs; "bias" is the mean signed difference, native less emu; runs made before the fix below, whose
+re-runs follow):
+
+| scenario | runs emu + native | emu vs emu (floor) | native vs native | emu vs native | same-sample windows, emu vs native (same path) | steps over 12,000 / isolated clicks | verdict |
+|---|---|---|---|---|---|---|---|
+| boot with the intro, front end, attract demo (113 s) | 2 + 2 | RMS 0.01 / 4.55; bands 0.02 / 5.79 | RMS 0.00 / 3.24; bands 0.01 / 4.65 | RMS 0.01 / 2.13-3.77, bias -0.04; bands 0.02-0.03 / 2.10-5.13 | 232 windows: RMS max 0.17, worst band 90% 0.35, max 0.76 (115: 0.07, 0.32, 0.76) | emu 0, native 0 / emu 2-3, native 2 | written limits PASS on the same-sample windows; the rest (the attract demo, a different race each run) inside the floor |
+| front-end walk, 12 music channel switches (116 s) | 2 + 2 | RMS 0.05 / 0.24; bands 0.03 / 0.40 | RMS 0.02 / 0.51; bands 0.01 / 0.26 | RMS 0.05-0.06 / 0.40-0.51, bias +0.03; bands 0.03-0.04 / 0.36-0.52 | 145 windows: RMS max 0.45, worst band 90% 1.10, max 2.15 (116: 0.68, 0.97, 4.50) | 0, 0 / emu 4-5, native 4 | RMS within 0.5 dB in 400 of 440 windows (floor 106 of 110), bands within 1 dB in 4,656 of 4,826 (1,177 of 1,206): inside the floor |
+| level 1 race (100 s) | 3 + 3 | RMS 0.64-0.86 / 2.40-2.48; bands 0.73-0.76 / 3.24-3.39; bias to 0.42 | RMS 0.87-1.00 / 2.46-2.92; bias to 0.74 | RMS 0.60-1.15 / 2.36-3.02, bias +0.06; bands 0.60-0.96 / 3.27-4.06 | 9 windows (the countdown): RMS max 0.08, worst band 1.13 (13: 0.08, 1.39) | 0, 0 / emu 5, 7, 23; native 4, 6, 43 | inside the floor |
+| level 4 race | 3 + 3 | RMS 0.68-1.05 / 2.34-2.61; bands 0.60-0.80 / 3.20-3.60; bias to 0.29 | RMS 0.60-0.67 / 1.90-2.43; bias to 0.15 | RMS 0.57-0.95 / 2.09-3.01, bias -0.05; bands 0.54-0.74 / 2.83-3.91 | 10 windows: RMS max 0.28, worst band 1.87 (13: 0.20, 2.50) | 0, 0 / emu 0-1, native 0-3 | inside the floor |
+| level 18 race | 3 + 3 | RMS 0.49-0.88 / 1.63-3.16; bands 0.40-0.56 / 2.07-3.41; bias to 0.66 | RMS 0.48-0.63 / 2.10-2.51; bias to 0.32 | RMS 0.31-0.87 / 1.53-3.00, bias +0.14; bands 0.34-0.52 / 1.67-3.40 | 11 windows: RMS max 0.47, worst band 2.25 (6: 0.60, 1.04) | emu 34, 37, 39; native 36, 42, 42 / emu 2-4, native 1-7 | inside the floor (the steps are the level's own sounds, on both paths) |
+| split screen, level 1 | 3 + 3 | RMS 0.57-0.80 / 2.04-2.68; bands 0.68-0.78 / 2.50-3.06; bias to 0.53 | RMS 0.96-1.60 / 2.34-3.30; bias to 1.42 | RMS 0.48-1.37 / 1.24-3.34, bias +0.20; bands 0.64-1.21 / 2.07-3.64 | none (no window alike enough, on either path) | emu 0-1, native 0 / emu 5-6, native 4-8 | inside the floor |
+| pause and resume, level 1 (78 s) | 2 + 2 | RMS 0.69 / 2.59; bands 0.64 / 3.26; bias 0.43 | RMS 0.72 / 1.70; bias 0.29 | RMS 0.38-0.68 / 1.49-2.38, bias -0.12; bands 0.55-0.67 / 2.60-3.77 | 4 windows: RMS max 0.06, worst band 0.98 (6: 0.05, 1.05) | 0, 0 / emu 5, 19; native 3, 5 | inside the floor; 12 silent windows in every pair, the fade and the resume within one 20 ms step of each other |
+| Dolby Surround race, level 1 (`RC_SOUND_MODE=2`) | 3 + 3 | RMS 0.83-1.14 / 2.58-3.45; bands 0.89-1.13 / 3.64-4.40; bias to 0.70; `L-R` bias to 1.39 | RMS 0.92-1.03 / 2.25-3.46; bias to 0.88; `L-R` to 1.75 | RMS 0.72-1.50 / 2.44-3.53, bias -0.31; bands 0.75-1.21 / 3.73-5.00; `L-R` bias -0.72 (pairs -2.55 to +0.60) | 7 windows: RMS max 0.19, worst band 0.88 (16: 0.13, 0.68) | 0, 0 / emu 1, 2, 19; native 2, 3 | inside the floor |
+
+How to read it:
+
+- **Where the samples are the same, the written limits hold.** The intro's two VAGs and the front-end music of the
+  boot: waveform correlation 1.000, RMS within 0.17 dB, bands within 0.76 dB (and the batch 5 boot dumps over their
+  first 54 s: RMS 0.00 dB, bands 0.01 dB, a strict PASS of the whole stretch). The countdown of every race: RMS within
+  0.08-0.47 dB. The few band values over 1 dB there are in the lowest bands of windows where a sound effect starts
+  inside the music, and two runs of one path show the same or more.
+- **Everywhere else native differs from emu as much as emu differs from emu.** In no scenario is the emu-native
+  median, 90th percentile or bias outside what the same-path pairs show; the signed band differences average under
+  0.5 dB in the races (level 1: +0.20 at most, level 4: -0.35, level 18: +0.39) against same-path band biases of
+  1.3-1.5 dB between single runs. A single race's level depends on its content: one emulated Dolby run is 0.7 dB
+  louder than the two others over 100 s.
+- **Per-pair verdicts** (the tool's `--floor` rule on one pair) pass in 3-6 of 9 pairs per race; the failing pairs
+  are those with a run at the edge of its own path's spread (the same rule fails native-against-native and
+  emu-against-emu pairs alike), which is why the table pools the pairs.
+- **Clicks.** No scenario has extra steps. The isolated clicks come in trains during single races, on both paths
+  (level 1: emu 23 in one run at 44-50 s, native 43 in one run at 84-87 s; the others 4-7): one looped effect with
+  sharp peaks that is in some races and not in others (traced below). Level 18's 34-42 steps a run are in every run
+  of both paths.
+- **Front-end music, left and right.** In the walk the right channel matches with correlation 1.0000 in every pair
+  and the left with 0.982-0.998 in every pair, emu against emu included: something run-dependent sits in the left
+  channel on both paths. The music's alignment can differ by one sample between the channels from run to run, on emu
+  as well. `sw.py` (scratch; fixed lag, 20 ms windows): emu-native 2,552 of 5,455 windows the same samples and 58.0 s
+  "other" in 139 stretches, emu-emu 2,735 and 54.3 s in 166.
+- **Native statistics.** Every native run of the batch (38 on USA, 2 on Europe): 0 missing frames, 0 lock misses,
+  0 late pulls, one device open, 7,680-11,040 frames held by the bound during start-up only; no hang, every run
+  ended at its `quit`.
+
+**The open items.**
+
+| item | measurable in the traces or dumps? | audible? |
+|---|---|---|
+| ENDX/NAX voice-free timing (the answers come from the mixer's rendered position) | Yes, small. From `RC_AUDIO_TRACE` (frames from a key-on to the first ENDX read that shows the voice, per sample address and pitch; `endx.py`, scratch): races pooled (16 traces, 70 classes) native frees a voice 0.32 frames later on average (a frame is 1/120 s; per-class median +0.41); the walk, the same sounds on both paths (20 classes of fixed length, 166 plays each): 0.13 frames earlier, single classes -1.0 to +2.0; the boot 0.15 earlier. Always within one ENDX read (2 frames, 16.7 ms). | No consequence found: the same key-on counts, no extra voice steals, nothing in the dumps |
+| music: split IRQ pairs (the emulated SPU2 makes the IRX run extra iterations) | No: the extra iterations write nothing; windows of music alone are the same samples (correlation 1.000) | No |
+| music: an RPC inside an IRX iteration (a channel switch landing mid-iteration) | Not as a path difference: at a switch the two runs differ for up to 50 ms (old against new channel), and two emulated runs differ by as much (the "other" stretches above) | Not as a difference between the paths |
+| music: play position | No (log-only on both paths) | No |
+
+**The fix: a render no longer falls between the RPCs of one sound frame.** The game sends a sound frame's RPCs back to
+back (the batch, key-ons, and for a Dolby pair `startPartner`'s GetAddr NAX, SSA, two volumes, KON, LSAX and pitch).
+On the emulated path they all land within one output sample. On native the SDL thread's pull could take the lock
+between two of them and render 10 ms, so the two parts took effect 10 ms apart; for a Dolby pair the new voice then
+started 10 ms behind the place read for it, which shifts the front/rear phase the decoder works from. Counted with
+new counters and `RC_AUDIO_BURST_WAIT=0` (the old behaviour): a 100 s Dolby race had 16 bursts cut, one of them a
+pair start; a stereo level 1 race 4 (harmless there: the key-on follows the batch's volumes). Now `NativeSound::pull`
+(audio/native_sound.cpp) takes the lock only when no RPC ended in the last 0.2 ms (`kBurstGapNs`), still inside the
+quarter-period deadline it already had for the lock, after which a free lock is taken whatever the game sends;
+`NativeSound::rpc` stamps each RPC's end and counts a burst that a render did cut. The stats line gained "bursts
+cut" and "pulls waited for a burst", the totals "bursts cut (Dolby pair starts)" and "burst waits". After the fix,
+17 runs (15 USA, 2 Europe): 0 bursts cut, 0 pair starts cut, 74-162 pulls waited a run (about 1.5% of the pulls,
+each inside the 2.5 ms deadline), and still 0 missing frames, 0 lock misses, 0 late pulls. The emulated path does not
+run this code.
+
+**Re-runs after the fix** (native runs `n4` and later against the same emulated runs; the same columns):
+
+| scenario | runs emu + native | emu vs native after the fix | same-sample windows | isolated clicks, native | verdict |
+|---|---|---|---|---|---|
+| boot | 2 + 1 | RMS 0.01 / 1.03-4.74; bands 0.02-0.03 / 2.77-4.37 | 116 windows: RMS max 0.14, worst band 90% 0.35, max 0.76 | 3 | as before |
+| front-end walk | 2 + 1 | RMS 0.03-0.07 / 0.40-0.42, bias +0.03; bands 0.03-0.04 / 0.33-0.45 | 78 windows: RMS max 0.42, worst band 90% 1.04 | 3 | inside the floor |
+| level 1 | 3 + 1 | RMS 0.70-1.00 / 2.05-2.89, bias +0.12; bands 0.72-0.90 / 2.86-3.73 | 3: RMS max 0.15, worst band 0.65 | 8 | inside the floor |
+| level 4 | 3 + 2 | RMS 0.45-0.76 / 1.65-2.26, bias -0.16; bands 0.57-0.75 / 2.73-3.18 | 7: RMS max 0.28, worst band 1.81 | 0 | inside the floor |
+| level 18 | 3 + 1 | RMS 0.34-0.72 / 1.50-3.04, bias +0.09; bands 0.34-0.49 / 1.81-3.20 | 4: RMS max 0.63, worst band 2.04 | 2 (steps 38) | inside the floor |
+| split screen | 3 + 2 | RMS 0.61-1.24 / 1.53-3.16, bias +0.77; bands 0.64-1.01 / 2.14-3.38 | none | 3, 48 | level bias outside these three emulated runs' spread; settled by more runs, below |
+| pause and resume | 2 + 3 | RMS 0.51-0.67 / 1.62-2.39, bias -0.20; bands 0.54-0.72 / 2.35-3.41 | 6: RMS max 0.05, worst band 1.06 | 5, 5, 148 (one step) | inside the floor; the clicks below |
+| Dolby Surround | 3 + 2 | RMS 0.61-1.17 / 2.42-3.43, bias -0.11; bands 0.74-1.23 / 3.18-4.43; `L-R` bias +0.20 | 5: RMS max 0.09, worst band 1.16 | 1, 3 | inside the floor |
+
+**Each run's own level** (RMS from second 10 to second 98 of the dump, dBFS; every run of the batch but the two with
+the wait off), the plainest test for a constant level difference:
+
+| scenario | emu runs: mean (spread) | native runs: mean (spread) | native less emu |
+|---|---|---|---|
+| level 1 | 3: -17.82 (0.54) | 4: -17.75 (0.84) | +0.07 dB |
+| level 4 | 3: -17.85 (0.29) | 5: -17.97 (0.46) | -0.11 dB |
+| level 18 | 3: -18.03 (0.65) | 4: -17.91 (0.43) | +0.13 dB |
+| split screen | 6: -14.98 (1.67) | 7: -15.19 (1.55) | -0.21 dB |
+| pause and resume | 2: -18.49 (0.47) | 5: -18.67 (0.26) | -0.19 dB |
+| Dolby Surround | 3: -16.83 (0.73) | 5: -17.13 (1.02) | -0.30 dB |
+| front-end walk | 2: -18.55 (0.00) | 3: -18.50 (0.12) | +0.05 dB |
+| boot (mostly the attract demo) | 2: -19.22 (1.01) | 3: -19.70 (0.83) | -0.48 dB |
+
+No scenario's difference of means is outside either path's own spread, and the signs are mixed. Split screen is the
+row that needed it: its two first re-runs were both among the louder runs (+0.77 dB against the three emulated runs),
+so three more emulated and two more native runs were made; the emulated runs then span -15.75 to -14.07 and the
+native ones -16.13 to -14.58.
+
+**The click trains are one looped effect, on both paths.** `who2.py` (scratch) maps the isolated clicks to the
+traces' key-ons: they fall inside the plays of one looped sample (sound RAM address 0x5a590), which sounds for a few
+seconds up to half a minute in some races and not at all in others. Its peaks sit near the detector's 4,000
+threshold, so a play counts 0 to 11 clicks a second depending on how loud it is. Emulated: 16 clicks in an 11.1 s
+play (`l1-e1`), 14 in 8.9 s (`pause-e1`), 16 in 7.6 s (`dolby-e1`), 57 in 12.4 s (`split-e6`), none in a 5.8 s play
+(`split-e4`). Native: 143 in 12.7 s (`pause-n4`), 39 in 14.3 s (`l1-n2`), 44 in 26.2 s (`split-n5`), 5 in 14.6 s
+(`split-n2`), none in 12.6 s (`l1-n1`); Europe 132 in 51 s (`eul1-n2`). Plays of two seconds or more: 7 in 20
+emulated race runs, 12 in 32 native ones. The peaks are 5-sample bumps of the waveform, not breaks, and every one of
+these runs has 0 missing frames. So no extra clicks from the path; `pause-n4`'s single step over 12,000 (at 48.0 s)
+is inside that play too.
+
+**Europe** (`build-eu`, built last, with the fix): a native level 1 race, 103 s, run twice (once before the shutdown,
+once after): "sound engine: native", LIBSD, SDRDRV and MUSICIRX loaded as host modules and not run, 0 missing frames,
+0 lock misses, 0 late pulls, 0 bursts cut, 154 and 135 pulls waited, 329 and 375 speaker lines. The first run's dump
+against batch 5's Europe native race is a different race as usual (RMS median 0.90 dB), the countdown the same
+samples (RMS within 0.26 dB). No emulated Europe run was made, so Europe has no emu-against-native figure here.
+
+**Left for the user's ears** (4.1's last row; nothing was listened to):
+
+- A/B `RC_AUDIO=emu` and `native` on the intro and the front-end music: the dumps say the same samples.
+- Races: engine pitch changes, key-ons and skids. The numbers say native is inside the run-to-run spread; a constant
+  small colour or level difference under about 0.3 dB would not show against that spread.
+- Dolby Surround on a matrix decoder: the pair fix is by counters and reading, not by a decoder. The `L-R` level
+  varies by 1.4-1.8 dB between runs of one path, so the dumps cannot settle a small rear-level difference.
+- The pause's fade and the resume; clicks at loads; the lower latency.
+- The looped effect behind the click trains: `pause-n4` (native, 34-48 s) beside `split-e6` and `l1-e1` (emulated,
+  44-50 s). The counts say the same sound on both paths; whether it sounds equally harsh is for ears.
+
+Dumps (scratch, `b6\<scenario>-<e|n><k>\dump.wav`, each with `t.rcat` and `session.log`): emu `e1`-`e3`, native
+before the fix `n1`-`n3`, after it `n4`-`n7`, wait off `n9`, Europe `eul1-n1` and `eul1-n2`. The matrices are `cmp-<scenario>.txt`
+(one line a pair) and `cmp-<scenario>-<a>-<b>.txt` (per window).
 
 ## Fix: trackside and post-race cameras stuck with Smooth motion (2026-12-07)
 
