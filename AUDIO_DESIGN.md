@@ -207,6 +207,13 @@ needs the cushion.
 Target with the native path, as ico-pc measured with SDL3 at 10 ms periods: about 25-30 ms from the game's write to
 the speaker, the same in every scene; with 5 ms periods (if the device allows) about 15-20 ms.
 
+**Measured (batch 7, NOTES "Native sound batch 7 (latency)"; from the key-on call to the mix Windows hands the device,
+medians):** emulated Normal 113-121 ms (range 106-127, and about 40 ms more after five minutes as its ring fills),
+emulated Low 86 ms (80-94); native Normal 35 or 45 ms, native Low 30 or 40 ms. The stream and Windows part of the
+emulated path is 55 ms, not the 20-51 estimated. Native's two values are one device period apart and settled when the
+device opens (SDL's WASAPI buffer holds one or two periods); the device period is 10 ms at both settings (shared
+mode), so Low is 5 ms less lead and nothing else.
+
 ## 3. The design
 
 ### 3.1 Where the calls are taken: host RPC servers at the SIF layer
@@ -449,6 +456,12 @@ native-against-emu differences against the differences between runs of one path 
 - Also logged: underruns and misses over a 5-minute race, and the EE thread's time per frame spent in the IOP and
   the sound RPCs (before/after), to show the sound work left the frame.
 
+**Batch 7:** done as above (NOTES "Native sound batch 7 (latency)"). `RC_AUDIO_MARK` plays a sound of its own (a
+4.7 ms square burst sent to sound RAM 0x4800, voice 46) on both paths and by default silences the game's own sound, so
+the marks are alone; the emulated path logs the mark into and out of its ring as well. The recorder is
+`tools/audio_latency/` (target `audio_latency`), `record` and `analyze`. 5-minute native races: 0 missing frames, 0
+lock misses, 0 late pulls at 10 and at 5 ms. EE sound time per frame: 0.24-0.32 ms emulated, under 0.01 ms native.
+
 ## 0. Decided (user, 2026-12-07)
 
 - Output through **SDL3 audio**. OpenAL is not used in 0.4; it is reconsidered in 0.5 (likely only as an optional
@@ -491,6 +504,13 @@ native-against-emu differences against the differences between runs of one path 
    XA2 to PCM and resampling (simpler, but a different interpolation).
 9. **Periods.** Recommendation: 10 ms by default, 5 ms for the Low latency setting (the existing row and
    `audio_latency=low` keep their meaning), decided by the batch 7 measurements.
+   **Batch 7: confirmed, with its meaning made exact.** Normal is a 10 ms device period with a 10 ms lead; Low is the
+   same 10 ms period (WASAPI shared mode does not give SDL a shorter one) with a 5 ms lead: 5 ms less delay, no misses
+   in 5-minute races, but one missed lock is no longer covered by what is queued. Open for the user: (a) the 10 ms
+   start-up state (one or two periods in SDL's WASAPI buffer, the long one in 13 runs of 20) is larger than the
+   setting; removing it, or a true 3-5 ms period (`IAudioClient3`; the device's minimum is 3 ms), needs a WASAPI
+   output of our own; (b) native plays 3.25 dB louder than the emulated path, whose raylib stream applies a centre pan
+   law of 0.6875: match it with a stream gain, or keep the louder level.
 10. **Music start timing.** Recommendation: start at once; imitate MUSICIRX's seek delay only if the comparison
    shows an audible difference (for example in the front end's fade-in after 26 frames).
 
@@ -507,7 +527,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | 4 (done, NOTES "Native sound batch 4") | `MusicHost` on SID 0x12345: read MUSICIRX's R3000 code (stabs), the XA2 layout, ring feeding, switch/ratio/channel/pause/loop/volume, the disc reader thread | **Fable** | L | music-only dumps vs emu per scenario: identical after alignment (or 1 LSB); the IRX's own log lines as the second witness |
 | 5 (done, NOTES "Native sound batch 5") | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
 | 6 (done, NOTES "Native sound batch 6") | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Fable (user) | M | the table in 4.1 passes; the user's A/B. **Batch 6:** 4.1's limits pass where the samples are the same (intro, music alone, countdowns); races, split screen, pause and Dolby are inside the emu-against-emu spread; no extra clicks; one fix (a render between the RPCs of one sound frame). The user's A/B is open |
-| 7 | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Opus | S | table emu Normal/Low vs native 10/5 ms in NOTES |
+| 7 (done, NOTES "Native sound batch 7 (latency)") | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Fable (user) | S | table emu Normal/Low vs native 10/5 ms in NOTES. **Batch 7:** to the device's mix, medians: emulated Normal 113-121 ms, Low 86; native Normal 35 or 45, Low 30 or 40 (two start-up states of SDL's WASAPI buffer, 10 ms apart); no misses in 5-minute races; decision 9 confirmed (Low is a 5 ms lead on a 10 ms period); found: native is 3.25 dB louder than emu (raylib's pan law) |
 | 8 | Release: native default, Europe run, NOTES/README, the 0.3 ring kept for emu only | Opus | S | both versions boot and race on native; emu still works |
 | 9 (0.5) | SPU2 reverb in `Spu2Mixer` (psx-spx formula, the room preset from the batch 1 table), a setting | Opus, Fable review | M | impulse test; levels 2/4/5 compared by ear and against ico-pc's reverb tests |
 | 10 (0.5) | Surround: the rear-voice hook, buses, 5.1/7.1 SDL layouts, settings row | **Fable** | M | per-channel dumps; front/rear sounds land in the right channels; stereo unchanged bit for bit |

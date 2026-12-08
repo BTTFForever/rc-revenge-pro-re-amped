@@ -34,6 +34,29 @@ step; `RC_FE_INTERP_LOG=1|2` and `RC_FE_TRACE=<file>` the menus' blending and th
 the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
 over a lap.
 
+## Sound
+
+`RC_AUDIO=native|emu` picks the sound path for a run (`audio_engine=` in the settings file; `emu`, the emulated PS2
+sound chip, is the default for now). `RC_AUDIO_LATENCY=low|normal` is the Audio latency row for a run.
+`PS2X_AUDIO_STATS=1` logs the output's state every 2 s, `PS2X_AUDIO_DUMP=<file.wav>` writes the game's sound as
+rendered, `PS2X_AUDIO_MUTE=1` plays silence; `tools/audio_compare.py` compares two dumps.
+
+Measuring the sound's delay (NOTES "Native sound batch 7 (latency)"):
+
+- `RC_AUDIO_MARK=<every>[,<first>[,<count>]]` plays a short tick (4.7 ms, 1 kHz, about -25 dBFS) every `<every>`
+  sound frames (60 a second, 50 on Europe) from frame `<first>` (default 600), on either sound path, and logs the time
+  of each call (`[mark] n=... qpc=...`, QueryPerformanceCounter ticks) and where the path saw the tick's first sample
+  (native: handed to SDL; emulated: into and out of its ring). The game's own effects and music then play at volume 0
+  so the ticks are alone (every sound call is still made); `RC_AUDIO_MARK_SOLO=0` leaves them on,
+  `RC_AUDIO_MARK_VOL=<1..16383>` sets the tick's volume (default 1024).
+- `audio_latency.exe` (`cmake --build build-decomp --target audio_latency`, source `tools/audio_latency/`):
+  `audio_latency record <out.wav> <out.idx> [--seconds N] [--stop-file F]` records what Windows sends to the default
+  playback device (a WASAPI loopback capture: it only listens, and changes no device, volume or mode), with the time of
+  every packet; `audio_latency analyze <rec.wav> <rec.idx> <session.log> [--csv out.csv]` finds each tick in the
+  recording and prints the median, 90th percentile and largest delay from the call to the device's mix, and per
+  stage. Start the recording, then the game with `RC_AUDIO_MARK=31`, let it race, quit, stop the recording, analyze.
+  Keep other programs silent meanwhile: a tick with another sound just before it is left out.
+
 ## Running from the source tree
 
 Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the internal resolution at a

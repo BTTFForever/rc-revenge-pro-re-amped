@@ -571,6 +571,9 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
   (2026-12-07, batch 5): `g_hostSound` replaces modules and serves SIDs on the host (`[SIF module] load-host`),
   `g_spu2Silent` stops IopSpu2's rendering, `PS2AudioBackend::setHostOutput` keeps raylib's audio device and stream
   closed. All off unless `RC_AUDIO=native`. See "Native sound batch 5".
+- `ps2_audio.*` (2026-12-08, batch 7): `PS2AudioBackend::armMark`, the latency mark's two log lines on the emulated
+  path (its first sample into the ring in `submitPcm`, and out of it in the stream's callback). Nothing unless
+  `RC_AUDIO_MARK` is set. See "Native sound batch 7 (latency)".
 - `gs_hw_backend.cpp`, `gs_gl.h`, `gs_gl_api_load.inl` (glBlitFramebuffer and glGetIntegerv, optional loads),
   `include/runtime/ps2_display_options.h`, `ps2_runtime.cpp` (2026-12-07): the render-target renderer draws at the size
   of the picture in the window: a scale per axis, not a whole number, from the window loop's render request
@@ -3397,6 +3400,198 @@ samples (RMS within 0.26 dB). No emulated Europe run was made, so Europe has no 
 Dumps (scratch, `b6\<scenario>-<e|n><k>\dump.wav`, each with `t.rcat` and `session.log`): emu `e1`-`e3`, native
 before the fix `n1`-`n3`, after it `n4`-`n7`, wait off `n9`, Europe `eul1-n1` and `eul1-n2`. The matrices are `cmp-<scenario>.txt`
 (one line a pair) and `cmp-<scenario>-<a>-<b>.txt` (per window).
+
+### Native sound batch 7 (latency) (2026-12-08)
+
+AUDIO_DESIGN.md row 7 and section 4.2: how long a sound takes from the game's call to the output device, on the
+emulated path (Normal and Low) and on the native path (10 ms and 5 ms), measured the same way on both. The default
+engine is still `emu` (batch 8 changes it). Nothing here was listened to.
+
+**In short.** To the point where Windows hands the mix to the device: emulated Normal 106-127 ms and growing during a
+run, emulated Low 80-94 ms, native Normal 35 or 45 ms (median; which of the two is settled when the device opens),
+native Low 30 or 40 ms. Native has no misses and no late pulls in 5-minute races at either setting. Decision 9
+stands, with one correction: on this machine "5 ms" is a 5 ms lead, not a 5 ms device period, so Low gains 5 ms.
+Also found: native plays 3.25 dB louder than the emulated path (raylib's pan law, below).
+
+**The mark** (`RC_AUDIO_MARK=<every>[,<first>[,<count>]]`, `decomp/rc_audio_mark.*`, hooked at the start and end of
+`SfxDoSfx` and in `MusicRPC`; nothing runs unless the variable is set). A sound of our own, so its first sample is
+known: PS-ADPCM, 8 blocks (128 bytes), a 1 kHz square at 48 kHz, 4.7 ms, non-zero from sample 0, sent once to sound
+RAM 0x4800 (below the game's first sample at 0x5000) with the game's own calls (`sceSdTransToIOP`, VoiceTrans). Every
+`<every>` sound frames from frame `<first>` (default 600) it is keyed on on voice 46 (core 1 voice 22: the last voice
+the game's allocator would hand out; a mark is skipped if the game holds it): start address, pitch 0x1000, both
+volumes, then the key-on RPC. Logged: `[mark] n=<k> frame=<f> qpc=<before the key-on RPC> done=<after it>
+freq=<ticks a second>` (QueryPerformanceCounter). By default the marks are alone: the effects' master volume is held
+at 0 and the music's volume command is sent as 0, so every sound RPC of the race is still made and the mixer still
+runs every voice (`RC_AUDIO_MARK_SOLO=0` leaves the game's sound on; `RC_AUDIO_MARK_VOL`, default 1024: a peak of
+-25.3 dBFS in the mixer's output).
+
+Each path then logs where the mark's first sample got to:
+
+- native (`NativeSound::armMark`, `audio/native_sound.cpp`): the mixer's taps are on in mark runs; the render that
+  finds the mark voice's first non-zero sample notes its frame, and the pull logs, after `SDL_PutAudioStreamData`,
+  `[mark] n=<k> native-handover qpc=... offset=<frame in what was put> frames=<put> queued=<SDL's queue before>
+  asked=<what the device wants now> period= lead= pull_us=`;
+- emulated (`PS2AudioBackend::armMark`, the runtime's `ps2_audio.cpp`; "Local changes to the runtime"): `[mark] n=<k>
+  emu-ring ...` when `submitPcm` gets the first non-zero sample from the SPU2 (with what the ring holds ahead of it),
+  and `[mark] n=<k> emu-out ...` when the stream's callback takes it out of the ring. These two need the marks alone.
+
+**The recorder** (`tools/audio_latency/audio_latency.cpp`, target `audio_latency`, built as
+`build-decomp/audio_latency.exe`, static, Windows only; usage in `docs/TESTING.md`). `record` opens the default
+playback device's mix as a WASAPI loopback capture in shared mode (it only listens: no device, volume or mode is
+touched, nothing is played) and writes the first two channels as float WAV plus an index of every capture packet with
+the QPC time WASAPI gives its first frame. `analyze` reads the `[mark]` lines of the session log, and for each mark
+looks from 5 ms before the call for the first sample over a quarter of the peak in the 400 ms after it (the mark's
+first sample is at full level, so this is its first or second sample); a mark whose 20 ms before the call are not
+quiet is left out. It prints median, 90th percentile, largest and smallest for the whole delay and for each stage,
+and a CSV per mark. What is after the endpoint buffer (driver, DAC, here a USB S/PDIF adapter) is the same for both
+paths and is not measured. Accuracy: packet times are within 0.02 ms of the device's clock at the median and 0.8 ms
+at the 99th percentile; a stage that is constant by construction (native handover to onset) measures as constant
+within +-0.9 ms in every run. All 2,334 marks of the batch were found; none was left out.
+
+**The runs.** USA, `build-decomp`, `PS2X_VRR=0 PS2X_VSYNC=off`, scratch settings, virtual pads, a level 1 autopilot
+race with 8 cars (`RC_BOOT_LEVEL=1 RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`), `RC_AUDIO_MARK=31,900` (a mark every 0.517 s,
+155 marks in a 100 s run) and `31,600` for the short runs (45 marks in 40 s), `RC_AUDIO=emu|native`,
+`RC_AUDIO_LATENCY=normal|low`. Windows 11, WASAPI shared mode, device period 10 ms (the device's minimum is 3 ms),
+48 kHz.
+
+**The table: mark call to loopback onset, ms.**
+
+| path | setting | run | marks | median | 90th pct | max | min |
+|---|---|---|---|---|---|---|---|
+| emulated | Normal | m-en1 | 155 | 121.4 | 125.6 | 127.2 | 115.3 |
+| emulated | Normal | m-en2 | 155 | 112.8 | 117.4 | 119.3 | 105.5 |
+| emulated | Normal | 4 runs pooled (2 of 100 s, 2 of 40 s) | 400 | 115.7 | 124.3 | 127.2 | 105.5 |
+| emulated | Low | m-el1 | 155 | 85.8 | 90.8 | 92.9 | 79.7 |
+| emulated | Low | m-el2 | 155 | 86.1 | 90.4 | 92.5 | 80.2 |
+| emulated | Low | 4 runs pooled | 400 | 86.1 | 90.8 | 94.3 | 79.7 |
+| native | Normal (10 ms) | m-nn2 (short state) | 155 | 35.2 | 38.9 | 40.5 | 29.9 |
+| native | Normal (10 ms) | m-nn1 (long state) | 155 | 44.9 | 49.1 | 50.3 | 39.3 |
+| native | Normal (10 ms) | 3 runs in the short state | 258 | 35.0 | 38.8 | 40.5 | 29.9 |
+| native | Normal (10 ms) | 6 runs in the long state | 380 | 45.0 | 49.0 | 50.4 | 39.3 |
+| native | Low (5 ms) | m-nl1 (short state) | 155 | 30.1 | 34.0 | 35.6 | 25.1 |
+| native | Low (5 ms) | m-nl2 (long state) | 155 | 40.6 | 44.4 | 45.4 | 34.6 |
+| native | Low (5 ms) | 4 runs in the short state | 290 | 30.0 | 34.0 | 35.6 | 24.8 |
+| native | Low (5 ms) | 4 runs in the long state | 290 | 40.7 | 44.2 | 45.5 | 34.3 |
+
+Native against emulated: 70-80 ms less than Normal, 45-55 ms less than Low. The spread inside a run is 10 ms on
+native (the wait for the next pull) against 12-14 ms on the emulated path, whose queue also moves from run to run.
+
+**Where the time goes** (medians, with the range in brackets):
+
+| stage | emulated Normal | emulated Low | native Normal | native Low |
+|---|---|---|---|---|
+| the key-on RPC | 0.004 | 0.004 | 0.001 | 0.001 |
+| call to the first sample existing | 7.2 (0.6-17.9): the SPU2's 512-frame chunk, on the EE's clock | the same | 5.3 (0.3-10.7): the next pull, a device period apart | the same |
+| queued by the game's side | 52.6 (35.8-71.7): the ring, measured from in to out | 23.0 (8.0-40.1) | 10.0, always: the lead in SDL's queue | 5.0, always |
+| after that, to the loopback | 55.1 (49.5-60.6): raylib/miniaudio's stream and Windows | the same | 19.8 or 29.8 (+-0.9): SDL's WASAPI buffer and Windows | the same |
+
+- **The two native states.** From the handover to SDL to the loopback is the same for every mark of a run (within the
+  recorder's 0.9 ms) but one of two values, 10 ms apart, from run to run: 29.8 or 39.8 ms at Normal, 24.8 or 34.8 at
+  Low. In 20 native runs the short state came 7 times and the long one 13 (USA Normal 3 and 7, Low 4 and 4; the two
+  Europe runs both long); it never changed inside a run, the 100 s ones included. The emulated path's last stage is 55.1 ms in all eight of its runs,
+  so the step is not the recorder's. It is one device period, decided when the device is opened. A reading, not
+  checked against SDL's source (not on this machine): SDL's WASAPI thread writes a period whenever the buffer holds
+  a period or less, so the stream can settle with one or two periods in the device's buffer depending on how its
+  first writes fall against the Windows mixer's clock. Nothing in `NativeSound` chooses it and SDL does not show the
+  buffer's fill, so the game cannot see which state it is in.
+- **Low is 5 ms, not a period.** WASAPI shared mode gives a 480-frame period for the 240 asked (as batch 5 saw), so
+  Low only halves the lead: exactly 5 ms less, in either state. The start-up state (10 ms) outweighs the setting: a
+  Low run in the long state (40.7 ms) is slower than a Normal run in the short one (35.0).
+- **The emulated path grows.** Its ring fills during a run at Normal (the SPU2 runs on the EE's cycle count, the
+  device on its own clock): `PS2X_AUDIO_STATS` shows 45-61 ms queued in the first 20 s of a 5-minute race and 95-106 ms
+  at its end (median 79), so its Normal delay after five minutes is about 40 ms more than the table's. Low trims at
+  4096 samples (2,176 frames dropped in 5 minutes, 4 underruns against Normal's 2) and
+  stays at 15-40 ms queued.
+- **Against the design's estimates** (section 2): emulated Normal 70-110 ms estimated, 106-127 measured; Low 45-80
+  estimated, 80-94 measured; the stream and Windows part was put at 20-51 ms and is 55. Native was hoped to be 25-30
+  ms at 10 ms periods and 15-20 at 5 ms; it is 35 or 45, and 30 or 40. The estimates were to the speaker and these
+  are to the loopback, so the gap is a little larger than it looks.
+
+**Found on the way: the emulated path plays 3.25 dB quieter than native.** The same mark is the same samples in
+both paths' `PS2X_AUDIO_DUMP` (peak 1,786 of 32,768 in `d-emu.wav` and `d-native.wav`, the same values sample for
+sample), but in the loopback it peaks at 0.0375 on the emulated path and 0.0545 on native: a factor of 0.6875, the
+same waveform otherwise. It is raylib's stream mixer: a stereo stream's default pan of 0.5 goes through its pan law
+`0.5 * x * (3 - x * x)`, which is 0.6875 at the centre (`raudio.c`, `MixAudioFrames`). So 0.3 and `RC_AUDIO=emu`
+play everything at 0.6875 of the SPU2's level, and native plays it at 1.0: native is 3.25 dB louder at the same
+Windows volume. Batch 6 could not see this (it compared the dumps, which are taken before the output). Not changed
+here. For batch 8 and the user: either native takes the same factor (`SDL_SetAudioStreamGain(stream, 0.6875f)`, one
+line in `NativeSound::openDevice`, "sounds as today"), or the louder level is kept on purpose; an A/B by ear before
+that is decided compares a louder path with a quieter one, and louder tends to be heard as better.
+
+**5-minute races** (level 1, 332 s, the game's sound on, no marks, `PS2X_AUDIO_STATS=1`, `RC_AUDIO_TRACE`):
+
+| run | missing frames | lock misses | late pulls | held by the bound | clock frames | bursts cut | pulls waited | longest render | device opens |
+|---|---|---|---|---|---|---|---|---|---|
+| native Normal (period 480, lead 480, 10.00 ms queued) | 0 | 0 | 0 | 9,600 at start-up only | 0 | 0 | 316 | 0.28 ms | 1 |
+| native Low (period 480, lead 240, 5.00 ms queued) | 0 | 0 | 0 | 9,360 at start-up only | 0 | 0 | 405 | 0.33 ms | 1 |
+| emulated Normal | 6,048 (start-up) | 2 underruns (start-up) | | | | | | | |
+| emulated Low | 6,048 (start-up) | 4 underruns, 2,176 frames dropped by the trim | | | | | | | |
+
+The same in the 20 native mark runs of the batch (18 USA, 2 Europe): 0 missing frames, 0 lock misses, 0 late pulls,
+0 bursts cut, one device open each. So 5 ms shows no misses and no crackle risk in these runs. What Low gives up is
+the margin: at Normal the lead is a whole period, so one missed lock is covered by what is queued; at Low a miss
+leaves 5 ms of ramped silence. None has happened yet in any native run of batches 5 to 7 at either setting.
+
+**EE thread, sound work per game frame** (the traces' frame records, whole run; batch 5's figures in brackets):
+
+| race | emulated: IOP, of it SPU2 render | emulated: sound RPCs | native: IOP | native: sound RPCs |
+|---|---|---|---|---|
+| level 1, 332 s (this batch) | 0.244 ms, 0.185 | 0.015 ms | 0.003 ms | 0.003 ms |
+| level 1, 100 s (batch 6's traces `l1-e1`, `l1-e2`, `l1-n4`) | 0.291 and 0.296 ms, 0.225 and 0.229 (0.287, 0.224) | 0.020 ms (0.017) | 0.006 ms (0.004) | 0.005 ms (0.004) |
+| level 18, 100 s (batch 6's `l18-e1`, `l18-n4`) | 0.315 ms, 0.241 (0.307, 0.237) | 0.020 ms (0.019) | 0.008 ms (0.006) | 0.006 ms (0.004) |
+
+Batch 5's figures hold: about 0.25-0.3 ms of every 8.3-8.5 ms frame on the emulated path (2.9-3.4%), under 0.01 ms
+on native, at Normal and Low alike. The emulated path's longest frame holds 104-113 ms of IOP time (a load);
+native's longest is 0.6-1.0 ms.
+
+**The period choice (decision 9).** Confirmed as it was built in batch 5, with its meaning made exact:
+
+- Normal (the default) is the 10 ms period with a 10 ms lead; Low is the same 10 ms period with a 5 ms lead.
+  `audio_latency=low`, `RC_AUDIO_LATENCY` and the Audio latency row keep their meaning ("less delay, less margin");
+  no code changed for it.
+- A true 5 ms period is not to be had through SDL in shared mode on this machine. The device reports a 3 ms
+  minimum, which Windows gives only to an `IAudioClient3` low-latency stream (or exclusive mode, which must not be
+  used: it takes the device from other programs). That would mean an output of our own beside SDL's.
+- Not recommended: making the 5 ms lead the default. It is clean here, but it buys 5 ms and gives up the one-miss
+  cover, and this is one machine.
+- The larger gain is the start-up state: 10 ms on six runs in ten, more than the setting. Two ways, neither done
+  here (both are design changes, for the user to choose): an own WASAPI output that keeps one period in the device
+  buffer (and can ask `IAudioClient3` for a shorter period: about 15-20 ms in all would be in reach); or reopening
+  the SDL device until it lands in the short state, which needs a way to see the state from inside the game
+  (the stream's position against the clock) and is a workaround, not a fix.
+- The menu text for Low (`docs/DISPLAY.md`: "about 21 ms of sound buffered instead of 43") describes the emulated
+  path; batch 8 should reword it when native becomes the default (native: 5 ms queued instead of 10).
+
+**Europe** (`build-eu`, built last): one native level 1 race at each setting with the marks (100 s, a mark every 31 sound
+frames at 50 a second: 125 marks each). "sound engine: native", period 480 at both, 0 missing frames, 0 lock misses,
+0 late pulls, 0 bursts cut, one device open in each.
+
+| setting | marks | median | 90th pct | max | min | call to handover | queued in SDL | handover to loopback |
+|---|---|---|---|---|---|---|---|---|
+| Normal (10 ms) | 125 | 45.0 | 49.3 | 49.8 | 40.0 | 5.3 | 10.0 | 39.8 (long state) |
+| Low (5 ms) | 125 | 40.2 | 43.7 | 44.8 | 34.3 | 5.3 | 5.0 | 34.8 (long state) |
+
+The same as USA in the long state. No emulated Europe run was made.
+
+**For the user's ears and hands** (nothing was listened to):
+
+- Latency, native against emulated: menu move and select sounds against the button press, the start lights'
+  beeps against the picture, a wall knock against the rumble. Native should feel tighter by 70-80 ms (Normal) or
+  45-55 ms (emulated Low against native Low). The Steam Controller's speaker plays the same sounds with no queue, so
+  on native the speakers should now trail it by about a third of what they did.
+- Native Normal against native Low: 5 ms, probably not audible. If Low ever crackles (a click at a load, or under
+  heavy CPU use by other programs), that is the missing margin: say so, and Normal stays the only native setting.
+- From one start of the game to the next the native delay can differ by 10 ms (the two states). Whether that is
+  noticeable, for example against the controller's speaker, decides whether the own-output work is worth doing.
+- Loudness: native is 3.25 dB louder than the emulated path and 0.3 (above). Turn the volume to match before
+  judging one against the other, and say which level native should have.
+- A 5-minute race on native at each setting for clicks or drop-outs: the counters say none.
+
+Files (scratch, `b7\`): `mark.sh` (one marked race with the recorder), `series1.sh`, `series3.sh` (the marked runs),
+`series2.sh` (the 5-minute races), `rec\<run>.wav|idx|csv|txt` (recordings and per-mark tables), `<run>\session.log`.
+Runs: `m-en1/2`, `m-el1/2`, `m-nn1/2`, `m-nl1/2` (100 s), `s-nn1..6`, `s-nl1..6`, `s-en1/2`, `s-el1/2` (40 s),
+`t-n10` (a first native trial at the mark's old volume), `r5-normal`, `r5-low`, `e5-normal`, `e5-low` (5 minutes),
+`d-emu`, `d-native` (22 s with dumps, for the level check), `eu-nn`, `eu-nl`.
 
 ## Fix: trackside and post-race cameras stuck with Smooth motion (2026-12-07)
 
