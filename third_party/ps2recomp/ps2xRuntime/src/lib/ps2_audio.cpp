@@ -10,6 +10,16 @@
 #include <cstring>
 #include <vector>
 
+#ifdef _WIN32
+extern "C"
+{
+    // RC: QueryPerformanceCounter for the latency mark, declared here so <windows.h> stays out of this file (raylib's
+    // names clash with it).
+    union _LARGE_INTEGER;
+    __declspec(dllimport) int __stdcall QueryPerformanceCounter(union _LARGE_INTEGER *);
+}
+#endif
+
 namespace
 {
     std::vector<uint8_t> buildWavFromPcm(const int16_t *pcm, size_t sampleCount, uint32_t sampleRate)
@@ -113,6 +123,31 @@ bool PS2AudioBackend::hostOutput() { return g_hostOutput.load(std::memory_order_
 void PS2AudioBackend::setLowLatency(bool on) { g_lowLatency.store(on, std::memory_order_relaxed); }
 bool PS2AudioBackend::lowLatency() { return g_lowLatency.load(std::memory_order_relaxed); }
 
+// RC: the latency mark (RC_AUDIO_MARK, AUDIO_DESIGN.md 4.2). 0: none; 1: armed, the mark's sound not yet seen in the
+// PCM the sound chip hands over; 2: in the ring, not yet handed to the output stream. The mark is the only sound of
+// the run (the game's own sound is at volume 0), so its first non-zero sample is looked for.
+namespace
+{
+    std::atomic<int> g_markState{0};
+    std::atomic<int> g_markNumber{0};
+    long long markQpc()
+    {
+#ifdef _WIN32
+        long long t = 0;
+        QueryPerformanceCounter(reinterpret_cast<union _LARGE_INTEGER *>(&t));
+        return t;
+#else
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+    }
+}
+
+void PS2AudioBackend::armMark(int number)
+{
+    g_markNumber.store(number, std::memory_order_relaxed);
+    g_markState.store(1, std::memory_order_relaxed);
+}
+
 struct PS2AudioBackend::Impl
 {
     struct TrackedSound
@@ -195,6 +230,17 @@ struct PS2AudioBackend::Impl
             output[frame * 2u] = owner->lastOutput[0];
             output[frame * 2u + 1u] = owner->lastOutput[1];
         }
+        // RC: the latency mark's first sample leaves the ring for the output stream (miniaudio's buffer).
+        if (g_markState.load(std::memory_order_relaxed) == 2)
+            for (size_t frame = 0u; frame < frames; ++frame)
+                if (output[frame * 2u] != 0 || output[frame * 2u + 1u] != 0)
+                {
+                    g_markState.store(0, std::memory_order_relaxed);
+                    std::fprintf(stderr, "[mark] n=%d emu-out qpc=%lld offset=%zu frames=%u ring=%zu\n",
+                                 g_markNumber.load(std::memory_order_relaxed), markQpc(), frame, frames,
+                                 owner->queued / 2u);
+                    break;
+                }
     }
 
     void finishDump()
@@ -341,6 +387,17 @@ void PS2AudioBackend::submitPcm(std::span<const int16_t> samples)
     const size_t write = (m_impl->read + m_impl->queued) % Impl::kRingSamples;
     for (size_t i = 0u; i < samples.size(); ++i)
         m_impl->ring[(write + i) % Impl::kRingSamples] = samples[i];
+    // RC: the latency mark's first sample arrives from the sound chip: the time, and what is queued ahead of it.
+    if (g_markState.load(std::memory_order_relaxed) == 1)
+        for (size_t i = 0u; i < samples.size(); ++i)
+            if (samples[i] != 0)
+            {
+                g_markState.store(2, std::memory_order_relaxed);
+                std::fprintf(stderr, "[mark] n=%d emu-ring qpc=%lld offset=%zu frames=%zu ring=%zu primed=%d\n",
+                             g_markNumber.load(std::memory_order_relaxed), markQpc(), i / 2u, samples.size() / 2u,
+                             m_impl->queued / 2u, m_impl->primed ? 1 : 0);
+                break;
+            }
     m_impl->queued += samples.size();
     if (m_impl->statsEnabled)
     {

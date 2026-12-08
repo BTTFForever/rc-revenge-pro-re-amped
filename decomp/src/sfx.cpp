@@ -19,6 +19,7 @@
 
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
+#include "../rc_audio_mark.h"
 #include "../rc_speaker.h"
 
 // Europe variant: SfxDoSfx differs only in register use and instruction order (the same body;
@@ -276,6 +277,7 @@ void SfxDoSfx()
     sfxClass &s = sfx();
     if (s.bInitOk == 0)
         return;
+    audiomark::frameStart(); // a test aid (RC_AUDIO_MARK), nothing unless it is set
     GuestFrame frame(0x6b0);
     const uint32_t volBatch = frame.local<sceSdBatch>(0).address, pitchBatch = frame.local<sceSdBatch>(0x300).address;
     uint32_t core0Trigger = 0, core1Trigger = 0;
@@ -419,6 +421,7 @@ void SfxDoSfx()
         sdRemote(kSetSwitch, 0x1500, core0Trigger);
     if (core1Trigger != 0)
         sdRemote(kSetSwitch, 0x1501, core1Trigger);
+    audiomark::frameEnd(); // a test aid (RC_AUDIO_MARK), nothing unless it is set
 }
 
 int16 SfxPlay(int16 wSampleId, uint8 bVolume, uint8 bLRPan, uint8 bFBPan, int16 wPitch, int16 wFlags, int16 chainId)

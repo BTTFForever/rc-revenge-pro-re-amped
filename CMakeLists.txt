@@ -481,3 +481,13 @@ endforeach()
 target_link_libraries(rc_audio_replay PRIVATE rc_audio)
 target_link_libraries(rc_audio_replay_faults PRIVATE rc_audio_faults)
 target_compile_definitions(rc_audio_replay_faults PRIVATE RC_AUDIO_FAULTS=1)
+# Batch 7 (NOTES.md "Native sound batch 7"): audio_latency, a WASAPI loopback recorder and the analysis of the game's
+# RC_AUDIO_MARK marks in its recording (the latency up to the output device). It only listens: no device, volume or
+# mode is changed. cmake --build build-decomp --target audio_latency
+if(WIN32)
+    add_executable(audio_latency EXCLUDE_FROM_ALL tools/audio_latency/audio_latency.cpp)
+    target_link_libraries(audio_latency PRIVATE ole32)
+    if(MINGW)
+        target_link_options(audio_latency PRIVATE -static) # runs without the MinGW runtime DLLs on the path
+    endif()
+endif()

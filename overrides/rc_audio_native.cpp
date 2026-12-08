@@ -9,10 +9,12 @@
 // PS2X_AUDIO_DUMP and PS2X_AUDIO_STATS work as on the emulated path (the mixer's output; a stats line every 2 s);
 // PS2X_AUDIO_MUTE sends silence. RC_AUDIO_DEVICE_TEST=<seconds> (a test aid) closes the output device at that time as
 // if it had been removed: the sound goes on on the worker's clock and the device is reopened a second later.
+// RC_AUDIO_MARK (decomp/rc_audio_mark.h): the latency marks; the pull that hands a mark's first sample to SDL logs it.
 // The default (emu) installs nothing: the hooks stay null.
 
 #include "../audio/music_disc.h"
 #include "../audio/native_sound.h"
+#include "../decomp/rc_audio_mark.h"
 #include "../decomp/rc_settings.h"
 
 #include "ps2_runtime.h"
@@ -102,6 +104,7 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
         config.deviceTestSeconds = std::atof(test);
     if (const char *wait = std::getenv("RC_AUDIO_BURST_WAIT"); wait && *wait == '0')
         config.burstWait = false; // a test aid: pulls may fall between the RPCs of one sound frame, as in batch 5
+    config.marks = rc::audiomark::on(); // RC_AUDIO_MARK: the latency marks (decomp/rc_audio_mark.h)
 
     // SDL's audio subsystem here, on the thread that starts the game, before the window loop's gamepad set-up runs
     // (SDL_InitSubSystem from two threads at once is not safe); the device itself is opened by NativeSound's worker.
@@ -119,6 +122,8 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     host = std::make_unique<Host>(*sound);
     ps2x::iop::g_hostSound = host.get();
     ps2x::iop::g_spu2Silent = true;
+    if (rc::audiomark::on())
+        rc::audiomark::setNativeSink([](int number) { sound->armMark(number); });
     sound->start();
     std::fprintf(stderr, "[audio] native sound path: LIBSD, SDRDRV and MUSICIRX not run; SID 0x80000701 and 0x12345 on "
                          "the host, Spu2Mixer, SDL3 output%s\n",

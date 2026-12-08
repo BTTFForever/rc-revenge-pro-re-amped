@@ -19,6 +19,7 @@
 
 #include "rc_decomp.h"
 #include "stream_fuzz.h"
+#include "../rc_audio_mark.h"
 
 // Europe variant: RCMusicFadeControl differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -598,6 +599,7 @@ int32 MusicRPC(int32 command, int32 data)
 {
     GuestFrame frame(0x30);
     store<uint32_t>(frame.local<uint32_t>(0).address, 0u); // the end function's argument, on the stack
+    data = audiomark::musicData(command, data); // a test aid (RC_AUDIO_MARK), the data unchanged unless it is set
     if ((static_cast<uint32_t>(command) & 0xfff0u) == 0x8020u)
         guest_call(kSifCallRpc, kCd, command, 0, data, 0x40, kSbuf, 0x40, 0);
     else

@@ -8,6 +8,12 @@
 #include <chrono>
 #include <cstring>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace rc::audio
 {
     namespace
@@ -22,6 +28,19 @@ namespace rc::audio
             return std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
                 .count();
+        }
+
+        // The latency mark's clock: QueryPerformanceCounter ticks, as the game's mark lines and
+        // tools/audio_latency use.
+        long long markQpc()
+        {
+#ifdef _WIN32
+            LARGE_INTEGER t;
+            QueryPerformanceCounter(&t);
+            return t.QuadPart;
+#else
+            return nowNs();
+#endif
         }
 
         void raiseMax(std::atomic<uint64_t> &max, uint64_t value)
@@ -85,6 +104,7 @@ namespace rc::audio
         m_music = std::make_unique<MusicHost>(m_musicPort, *m_cache);
         m_pullBuffer.resize(48000u * 2u);
         m_clockBuffer.resize(kClockMaxFrames * 2u);
+        m_mixer.setTaps(m_config.marks);
         openDump();
     }
 
@@ -230,6 +250,18 @@ namespace rc::audio
         {
             const size_t n = std::min(allowed - done, kChunkFrames);
             m_mixer.render(out + done * 2u, n);
+            if (m_config.marks && m_markFound < 0 && m_markArmed.load(std::memory_order_relaxed) >= 0)
+            {
+                // The mark voice's first non-zero sample (its tap: the voice alone, whatever else plays).
+                const int32_t *tap = m_mixer.tap(kMarkCore, kMarkVoice);
+                for (size_t f = 0u; f < n; ++f)
+                    if (tap[f * 2u] != 0 || tap[f * 2u + 1u] != 0)
+                    {
+                        m_markFound = m_markArmed.exchange(-1, std::memory_order_relaxed);
+                        m_markFrame = done + f;
+                        break;
+                    }
+            }
             done += n;
             serviceMusicLocked();
         }
@@ -326,9 +358,14 @@ namespace rc::audio
         }
         if (waited)
             RC_COUNT(burstWaits, 1u);
+        int mark = -1;
+        size_t markFrame = 0u;
         if (locked)
         {
             renderLocked(out, frames);
+            mark = m_markFound;
+            markFrame = m_markFrame;
+            m_markFound = -1;
             m_lock.unlock();
         }
         else
@@ -361,6 +398,17 @@ namespace rc::audio
             std::memset(out, 0, frames * 4u);
         SDL_PutAudioStreamData(stream, out, static_cast<int>(frames * 4u));
         RC_COUNT(put, frames);
+        if (mark >= 0)
+        {
+            // Handed to SDL now. The device takes `asked` frames from the front of SDL's queue when this callback
+            // returns: the mark is `queued + offset` frames from the front.
+            const long long handed = markQpc();
+            std::fprintf(stderr,
+                         "[mark] n=%d native-handover qpc=%lld offset=%zu frames=%zu queued=%d asked=%d period=%u "
+                         "lead=%u pull_us=%.1f\n",
+                         mark, handed, markFrame, frames, std::max(queued, 0) / 4, total / 4, period,
+                         m_leadFrames.load(std::memory_order_relaxed), (nowNs() - now) / 1e3);
+        }
     }
 
     bool NativeSound::eventThunk(void *self, SDL_Event *event)
@@ -506,6 +554,11 @@ namespace rc::audio
                     {
                         std::lock_guard<std::mutex> lock(m_lock);
                         renderLocked(m_clockBuffer.data(), static_cast<size_t>(frames));
+                        if (m_markFound >= 0)
+                        {
+                            std::fprintf(stderr, "[mark] n=%d native-unheard (no device pulling)\n", m_markFound);
+                            m_markFound = -1;
+                        }
                     }
                     RC_COUNT(clock, frames);
                     lastClock += static_cast<int64_t>(frames * 1000000000ull / kRate);

@@ -71,6 +71,7 @@ namespace rc::audio
         bool openDevice = true;                    // false: the worker's clock only (headless)
         double deviceTestSeconds = 0.0;            // RC_AUDIO_DEVICE_TEST: act as if the device were removed then
         bool burstWait = true;                     // RC_AUDIO_BURST_WAIT=0 (a test aid): pulls may cut an RPC burst
+        bool marks = false;                        // RC_AUDIO_MARK (a test aid): the mark voice is watched (armMark)
     };
 
     class NativeSound
@@ -93,6 +94,12 @@ namespace rc::audio
 
         // EE thread: one RPC to SID 0x80000701 or 0x12345.
         void rpc(uint32_t sid, uint32_t function, const uint8_t *send, size_t sendBytes, uint8_t *reply, size_t replyBytes);
+
+        // The latency mark (RC_AUDIO_MARK, AUDIO_DESIGN.md 4.2; config.marks). EE thread, just before the game keys on
+        // mark `number` on the mark voice: the pull that hands that voice's first non-zero sample to SDL logs the
+        // time (QPC), where the sample is in what it hands over and what SDL had queued.
+        static constexpr uint32_t kMarkCore = 1u, kMarkVoice = 22u;
+        void armMark(int number) { m_markArmed.store(number, std::memory_order_relaxed); }
 
     private:
         // A driver's way into the mixer (one per driver: their own transfer path).
@@ -169,6 +176,9 @@ namespace rc::audio
         std::atomic<int64_t> m_startedNs{0};  // the worker's start: SDL's first device enumeration follows it
         std::atomic<int64_t> m_lastRpcNs{0};  // when the last RPC ended (set with the lock held)
         uint64_t m_lastRpcPosition = 0u;      // the mixer's position then (lock held)
+        std::atomic<int> m_markArmed{-1};     // the mark waited for, -1 none
+        int m_markFound = -1;                 // its number, once seen in a render (lock held, then the pull's)
+        size_t m_markFrame = 0u;              // the frame of that render's output it starts at
         bool m_naxRead = false;               // a NAX read not yet followed by a key-on (lock held)
         uint64_t m_naxPosition = 0u;
         bool m_lowLatency = false;

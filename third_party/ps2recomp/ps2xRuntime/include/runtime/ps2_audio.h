@@ -35,6 +35,9 @@ public:
     // runtime initialises: then no audio device or stream is opened here and submitted PCM is dropped.
     static void setHostOutput(bool on);
     static bool hostOutput();
+    // RC: the latency mark (RC_AUDIO_MARK, a test aid): the game is about to key on mark `number`, the only sound of
+    // the run. Logs when its first sample reaches the ring (submitPcm) and when it leaves for the output stream.
+    static void armMark(int number);
 
 private:
     struct DecodedSample
