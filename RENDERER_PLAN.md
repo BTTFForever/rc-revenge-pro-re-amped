@@ -584,6 +584,26 @@ After step 1: fold its answers into this plan's open questions.
 10. Pipelines built at start-up, performance pass on the heavy levels (18, 17, 24, 6, 8, 9, 12), a DIVERGENCES list.
 Then `vk` becomes the default renderer; `gs` stays as the reference.
 
+### Restart on Windows (user, 2026-12-08): bring `vk` to the GL path's level
+Starting point (NOTES "Native Vulkan renderer on Windows: first run", 2026-12-07): `RC_RENDERER=vk RC_VK_PICTURE=native`
+runs on Windows unchanged and draws front end and races natively at 640x240; the emulated GS still runs beside it;
+the host loop is 60/s; the reader (VU1 arithmetic on the CPU) is 11-13 ms a cycle on level 18. Carried over with no
+renderer work, because they are game code: widescreen camera and HUD positions, Smooth motion's interpolation and the
+60 Hz logic ticks (and the per-tick draw fixes of 2026-12-08), menus and settings, cheats, car counts, native sound,
+controller features. To rebuild on `vk` (today in the GL/GS backend or the raylib loop): the window loop's pacing at
+the frame-rate setting, fullscreen/borderless and F11, V-Sync / adaptive / variable refresh (FIFO, FIFO_RELAXED,
+IMMEDIATE/MAILBOX + the 3-below cap), no black border and 4:3 movies, resolution from the window, anti-aliasing,
+texture and HUD filters (the 2D Q marker is reusable), screenshots and the window icon. Order:
+- **R1, the window at parity:** the vk host loop paced like the raylib loop (frame-rate setting, Smooth motion's
+  passes), settings.ini's fullscreen / V-Sync / variable refresh, F11, monitor moves, icon, `PS2X_PRESENT_LOG` /
+  `PS2X_FRAME_TIMES`. Vulkan's swapchain is flip model on Windows, so the GL path's DWM issue does not apply.
+- **R2, the emulated GS off under `vk`:** find the CPU-backend growth (~12 GB on Linux) or skip the emulated GS
+  entirely when nothing reads its picture; this frees the core the GS thread holds (the 120 fps limit on the GL path).
+- **R3, 120 fps races:** the reader under 8 ms on the heavy levels (threads, or the GPU compute option of
+  RENDERER_P2_DESIGN), or per-tick lists redrawn with interpolated cars and cameras between ticks.
+- **R4, picture features:** resolution from the window, then anti-aliasing, then texture and HUD filters, as on GL.
+- Then `vk` as the default; GL stays the reference and fallback.
+
 ### P3: PC features on the native renderer (see "PC features")
 
 *User, 2026-11-20:* native resolution (640x240 / 640x256) is fine while the exact mode is being built and tested; the enhanced pipeline stays planned for once the bit-exact mode works well and most bugs are found. Exact and enhanced modes render the same draw lists (the enhanced mode scales positions into larger targets, no upscaling of pictures); the VU1 references are to hand over their float positions before the GS's 1/16-pixel rounding so high resolutions keep sub-pixel precision; widescreen changes the camera and HUD layout in the native game code; 2D art stays as drawn until the optional asset override layer.
