@@ -13,6 +13,12 @@
 //   chunk gives MusicHost voice 23's positions and runs the music's stream iterations (ring refills, disc reads from
 //   the stream cache) that are due. Without the lock in time (a miss) it gives the device only what it needs now,
 //   as silence, and the next pull renders again from where the mixer stopped: nothing the game sent is lost.
+//   A pull does not cut a burst of RPCs in two (native sound batch 6): the game sends a frame's sound work as RPCs a
+//   few microseconds apart, and on the emulated path no output sample passes between them. A render between two of
+//   them would put 10 ms between their effects: a Dolby pair's second voice, started "where the first has got to"
+//   (a NAX read, then SSA and KON), would start 10 ms behind it. So the pull waits, inside the same quarter period,
+//   until the last RPC ended kBurstGapNs ago ("burst waits"); "bursts cut" counts the renders that still fell
+//   between two RPCs of a burst.
 // - The worker thread opens and reopens the device (never the game's or the window's thread: an open may be slow),
 //   follows device loss and the period setting, prints the stats, and is the clock when no device pulls (not open
 //   yet, lost, or not pulling for kStallMs): then it renders at wall-clock speed and drops the sound.
@@ -64,6 +70,7 @@ namespace rc::audio
         bool mute = false;                         // PS2X_AUDIO_MUTE: silence to the device (the clock runs)
         bool openDevice = true;                    // false: the worker's clock only (headless)
         double deviceTestSeconds = 0.0;            // RC_AUDIO_DEVICE_TEST: act as if the device were removed then
+        bool burstWait = true;                     // RC_AUDIO_BURST_WAIT=0 (a test aid): pulls may cut an RPC burst
     };
 
     class NativeSound
@@ -73,6 +80,7 @@ namespace rc::audio
         static constexpr size_t kChunkFrames = 240u;    // 5 ms: the music is serviced between chunks
         static constexpr uint64_t kBoundFrames = 5760u; // 120 ms
         static constexpr uint32_t kStallMs = 250u;      // no pull for this long: the worker's clock takes over
+        static constexpr int64_t kBurstGapNs = 200000;  // RPCs closer than this belong to one burst (one sound frame)
 
         explicit NativeSound(NativeSoundConfig config);
         ~NativeSound();
@@ -159,6 +167,10 @@ namespace rc::audio
         std::atomic<uint32_t> m_lastOut{0u};  // the last frame handed to the device (left | right << 16)
         std::atomic<bool> m_missed{false};    // a pull missed the lock: the next render fades in
         std::atomic<int64_t> m_startedNs{0};  // the worker's start: SDL's first device enumeration follows it
+        std::atomic<int64_t> m_lastRpcNs{0};  // when the last RPC ended (set with the lock held)
+        uint64_t m_lastRpcPosition = 0u;      // the mixer's position then (lock held)
+        bool m_naxRead = false;               // a NAX read not yet followed by a key-on (lock held)
+        uint64_t m_naxPosition = 0u;
         bool m_lowLatency = false;
         bool m_watching = false;
 
@@ -172,7 +184,8 @@ namespace rc::audio
         struct Counters
         {
             std::atomic<uint64_t> rendered{0u}, put{0u}, missing{0u}, misses{0u}, held{0u}, late{0u}, clock{0u},
-                rpcs{0u}, rpcNs{0u}, iterations{0u}, iterationNs{0u}, iterationMaxNs{0u}, renderMaxNs{0u}, pulls{0u};
+                rpcs{0u}, rpcNs{0u}, iterations{0u}, iterationNs{0u}, iterationMaxNs{0u}, renderMaxNs{0u}, pulls{0u},
+                burstCuts{0u}, burstWaits{0u}, pairCuts{0u};
         };
         Counters m_now;
         Counters m_total;

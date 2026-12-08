@@ -100,6 +100,8 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     config.mute = flag("PS2X_AUDIO_MUTE");
     if (const char *test = std::getenv("RC_AUDIO_DEVICE_TEST"); test && *test)
         config.deviceTestSeconds = std::atof(test);
+    if (const char *wait = std::getenv("RC_AUDIO_BURST_WAIT"); wait && *wait == '0')
+        config.burstWait = false; // a test aid: pulls may fall between the RPCs of one sound frame, as in batch 5
 
     // SDL's audio subsystem here, on the thread that starts the game, before the window loop's gamepad set-up runs
     // (SDL_InitSubSystem from two threads at once is not safe); the device itself is opened by NativeSound's worker.

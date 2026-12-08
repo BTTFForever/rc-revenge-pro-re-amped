@@ -131,8 +131,28 @@ namespace rc::audio
         }
         {
             std::lock_guard<std::mutex> lock(m_lock);
+            // A render since the last RPC, which ended less than a burst gap before this one was made: the burst was
+            // cut (its two parts take effect a render apart). `started` is from before the lock, so the wait for a
+            // render in progress does not count as a gap.
+            const uint64_t position = m_mixer.position();
+            const int64_t last = m_lastRpcNs.load(std::memory_order_relaxed);
+            if (last != 0 && started - last < kBurstGapNs && position != m_lastRpcPosition)
+                RC_COUNT(burstCuts, 1u);
             if (sid == SdrdrvHost::kSid)
             {
+                // A Dolby pair's start (sfx.cpp startPartner): GetAddr NAX of the playing voice, then SSA and KON of
+                // the new one. A render between the two puts the pair out of step by what it rendered.
+                if (function == 0x8060u)
+                {
+                    m_naxRead = true;
+                    m_naxPosition = position;
+                }
+                else if (function == 0x8030u && m_naxRead && sendBytes >= 8u && (send[5] & 0xffu) == 0x15u)
+                {
+                    m_naxRead = false;
+                    if (position != m_naxPosition)
+                        RC_COUNT(pairCuts, 1u);
+                }
                 const auto answer = m_sdr.call(function, send, sendBytes);
                 if (reply)
                 {
@@ -153,6 +173,8 @@ namespace rc::audio
             }
             else if (reply)
                 std::memset(reply, 0, replyBytes);
+            m_lastRpcPosition = m_mixer.position();
+            m_lastRpcNs.store(nowNs(), std::memory_order_relaxed);
         }
         RC_COUNT(rpcs, 1u);
         RC_COUNT(rpcNs, static_cast<uint64_t>(nowNs() - started));
@@ -271,13 +293,39 @@ namespace rc::audio
         frames = std::min(frames, m_pullBuffer.size() / 2u);
         int16_t *const out = m_pullBuffer.data();
 
-        bool locked = m_lock.try_lock();
+        // The lock, and not in the middle of a burst of RPCs (native_sound.h): both within a quarter period. At the
+        // deadline a free lock is taken whatever the game is sending.
         const int64_t deadline = now + static_cast<int64_t>(period) * 1000000000ll / kRate / 4;
-        while (!locked && nowNs() < deadline)
+        bool locked = false;
+        bool waited = false;
+        for (;;)
         {
+            const int64_t t = nowNs();
+            const bool late = t >= deadline;
+            const auto inBurst = [this] {
+                return m_config.burstWait && nowNs() - m_lastRpcNs.load(std::memory_order_relaxed) < kBurstGapNs;
+            };
+            if (late || !inBurst())
+            {
+                if (m_lock.try_lock())
+                {
+                    if (late || !inBurst()) // an RPC may have ended just before the lock was taken
+                    {
+                        locked = true;
+                        break;
+                    }
+                    m_lock.unlock();
+                    waited = true;
+                }
+                if (late)
+                    break;
+            }
+            else
+                waited = true;
             std::this_thread::yield();
-            locked = m_lock.try_lock();
         }
+        if (waited)
+            RC_COUNT(burstWaits, 1u);
         if (locked)
         {
             renderLocked(out, frames);
@@ -493,28 +541,35 @@ namespace rc::audio
                        misses = take(m_now.misses), held = take(m_now.held), late = take(m_now.late),
                        clock = take(m_now.clock), rpcs = take(m_now.rpcs), rpcNs = take(m_now.rpcNs),
                        iterations = take(m_now.iterations), iterationNs = take(m_now.iterationNs),
-                       iterationMax = take(m_now.iterationMaxNs), renderMax = take(m_now.renderMaxNs);
+                       iterationMax = take(m_now.iterationMaxNs), renderMax = take(m_now.renderMaxNs),
+                       burstCuts = take(m_now.burstCuts), burstWaits = take(m_now.burstWaits);
+        take(m_now.pairCuts);
         take(m_now.pulls);
         SDL_AudioStream *stream = m_stream;
         const int queued = stream ? SDL_GetAudioStreamQueued(stream) : 0;
         std::fprintf(stderr,
                      "[audio] native: %.0f rendered/s, %.0f to the device/s, %.2f ms queued (period %u, lead %u), %llu "
                      "missing frames, %llu lock misses, %llu frames held by the bound, %llu late pulls, %llu clock "
-                     "frames; RPCs %.0f/s taking %.3f ms/s; music %llu iterations (%.3f ms, longest %.3f), disc cache "
-                     "%llu hits %llu misses; longest render %.3f ms | in all: %llu missing, %llu misses, %llu held, %llu "
-                     "late, %llu clock, %llu device opens, %llu losses\n",
+                     "frames; RPCs %.0f/s taking %.3f ms/s, %llu bursts cut, %llu pulls waited for a burst; music %llu "
+                     "iterations (%.3f ms, longest %.3f), disc cache %llu hits %llu misses; longest render %.3f ms | in "
+                     "all: %llu missing, %llu misses, %llu held, %llu late, %llu clock, %llu device opens, %llu losses, "
+                     "%llu bursts cut (%llu Dolby pair starts), %llu burst waits\n",
                      rendered / seconds, put / seconds, std::max(queued, 0) / 192.0,
                      m_periodFrames.load(std::memory_order_relaxed), m_leadFrames.load(std::memory_order_relaxed),
                      static_cast<unsigned long long>(missing), static_cast<unsigned long long>(misses),
                      static_cast<unsigned long long>(held), static_cast<unsigned long long>(late),
                      static_cast<unsigned long long>(clock), rpcs / seconds, rpcNs / seconds / 1e6,
+                     static_cast<unsigned long long>(burstCuts), static_cast<unsigned long long>(burstWaits),
                      static_cast<unsigned long long>(iterations), iterationNs / 1e6, iterationMax / 1e6,
                      static_cast<unsigned long long>(m_cache->hits()), static_cast<unsigned long long>(m_cache->misses()),
                      renderMax / 1e6, static_cast<unsigned long long>(get(m_total.missing)),
                      static_cast<unsigned long long>(get(m_total.misses)), static_cast<unsigned long long>(get(m_total.held)),
                      static_cast<unsigned long long>(get(m_total.late)), static_cast<unsigned long long>(get(m_total.clock)),
                      static_cast<unsigned long long>(m_deviceOpens.load()),
-                     static_cast<unsigned long long>(m_deviceLosses.load()));
+                     static_cast<unsigned long long>(m_deviceLosses.load()),
+                     static_cast<unsigned long long>(get(m_total.burstCuts)),
+                     static_cast<unsigned long long>(get(m_total.pairCuts)),
+                     static_cast<unsigned long long>(get(m_total.burstWaits)));
     }
 
     // ---- the dump (PS2X_AUDIO_DUMP): the mixer's output as rendered, as the emulated path's dump is the SPU2's
