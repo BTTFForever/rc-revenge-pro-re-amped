@@ -39,7 +39,9 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 **Game**
 - Up to 8 cars in two-player races, the developers' hidden debug menus, and a Cheats page with the game's own cheats
   as separate switches (never written to your memory card).
-- Low-latency audio, and a loading-screen setting (the original timing, or at least 2 seconds so each one can be seen).
+- Native sound: the game's sound drivers and mixer rebuilt for the PC, the same sound with about a third of the
+  delay (about 115 ms down to 35-45).
+- A loading-screen setting (the original timing, or at least 2 seconds so each one can be seen).
 - Fixes for bugs found along the way: see the [release notes](https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases).
 
 ## More detail
@@ -47,6 +49,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 | Page | What's in it |
 |---|---|
 | [Display and game settings](docs/DISPLAY.md) | Every Display and Graphics setting, the pause menu, car counts, cheats |
+| [Sound](docs/AUDIO.md) | Native sound and what it changes, the Audio latency setting, the emulated path as a fallback |
 | [Controls and controller features](docs/CONTROLS.md) | Devices, bindings, analog triggers, light bar, adaptive triggers, haptics, speaker |
 | [Environment variables and test aids](docs/TESTING.md) | One-run overrides, logs and the test hooks |
 | [Building from source](docs/BUILDING.md) | How the port works, building, the launcher, release builds, checking the decompilation, repository layout |
@@ -74,6 +77,13 @@ Third-party code in this repository keeps its own licence:
 Dependencies fetched at build time (raylib, imgui, rlImGui, ELFIO, toml11, fmt, libdwarf, rabbitizer, Vulkan-Headers,
 volk; SDL3 and glslang when no system copy is found) are under their own licences.
 
+The Windows release zip also ships these DLLs, unmodified, from MSYS2:
+
+- `SDL3.dll`: [SDL](https://www.libsdl.org/) 3, zlib licence (sound output, gamepads).
+- `libz-1.dll`: zlib, zlib licence.
+- `libiconv-2.dll`: GNU libiconv, LGPL-2.1-or-later.
+- `libwinpthread-1.dll`: the mingw-w64 winpthreads library, MIT and BSD 3-clause.
+
 ## Credits
 
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and contributors: the static recompiler and runtime.
@@ -83,6 +93,8 @@ volk; SDL3 and glslang when no system copy is found) are under their own licence
 - [ico-pc](https://github.com/nathanialf/ico-pc): the reference for the decompilation approach and the renderer
   plan, and the source of the fiber layer and the render hardware interface (RHI).
 - [ps2-port-engine](https://github.com/danielgomesvieira2000/ps2-port-engine): the experimental Vulkan GS renderer.
+- [SDL](https://www.libsdl.org/) (SDL3, zlib licence) by Sam Lantinga and contributors: the sound output and the
+  gamepads.
 - ghidra-emotionengine-reloaded: Ghidra support for the Emotion Engine, used during analysis (not needed to build).
 
 ## Disclaimer

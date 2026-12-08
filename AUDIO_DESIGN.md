@@ -2,8 +2,9 @@
 
 Status: study and design (2026-12-07, Opus). Batch 1 (reference traces), batch 2 (Dolby traces, `Spu2Mixer`),
 batch 3 (`SdrdrvHost`, the shadow mode), batch 4 (`MusicHost`, its shadow), batch 5 (the live native path,
-`RC_AUDIO=native`; emu stays the default) and batch 6 (sameness: `tools/audio_compare.py` and the live run matrix) are
-built; NOTES.md "Native sound batch 1" to "batch 6". Findings from them are marked "Batch 1" to "Batch 6" below.
+`RC_AUDIO=native`), batch 6 (sameness: `tools/audio_compare.py` and the live run matrix), batch 7 (latency) and
+batch 8 (release: **native is the default**, `RC_AUDIO=emu` the reference) are built; NOTES.md "Native sound batch 1"
+to "batch 8". Findings from them are marked "Batch 1" to "Batch 8" below. For players: `docs/AUDIO.md`.
 
 Goal (user, for 0.4): replace the emulated IOP + SPU2 sound path with native code. A host sound driver answers the
 game's own sound and music calls, our own mixer renders the voices, and a host audio output plays them. Wanted:
@@ -399,6 +400,10 @@ Open for the user:
     late pulls, clock frames, RPC and music time.
   - On native, `RC_AUDIO_TRACE` holds the RPCs and frame times but no SPU2 writes.
   - `RC_AUDIO_SHADOW` and `RC_MUSIC_SHADOW` are not installed on native.
+- **Batch 8:** native is the default: with no `audio_engine` line and no `RC_AUDIO`, and for any value but `emu`.
+  `RC_AUDIO=emu` / `audio_engine=emu` is today's path, unchanged, with 0.3's ring and its Low setting. The shadows
+  therefore need `RC_AUDIO=emu` now. The native output has a gain of 0.6875 on its SDL stream (the emulated path's
+  level, decision 9; `RC_AUDIO_NATIVE_GAIN` for a run), after the mixer and the dump.
 
 ### 3.7 Dolby, 5.1 and 7.1 later (on top, no game logic changes)
 
@@ -498,6 +503,7 @@ lock misses, 0 late pulls at 10 and at 5 ms. EE sound time per frame: 0.24-0.32 
    rework.
 6. **Default engine in 0.4 and the switch.** Recommendation: native by default once batch 6 passes; `RC_AUDIO=emu`
    (and `audio_engine=emu` in settings.ini) kept at least through 0.5 as the reference; no menu row.
+   **Batch 8: done.** Native is the default; only `emu` selects the emulated path.
 7. **Mixer origin.** Recommendation: **copy `IopSpu2`'s model** (bit-exact with today) rather than a clean-room
    model like ico-pc's (which would match a real PS2 more closely but not today's sound).
 8. **Music.** Recommendation: **keep streaming through SPU2 voices 23** (faithful, comparable) rather than decoding
@@ -511,6 +517,8 @@ lock misses, 0 late pulls at 10 and at 5 ms. EE sound time per frame: 0.24-0.32 
    setting; removing it, or a true 3-5 ms period (`IAudioClient3`; the device's minimum is 3 ms), needs a WASAPI
    output of our own; (b) native plays 3.25 dB louder than the emulated path, whose raylib stream applies a centre pan
    law of 0.6875: match it with a stream gain, or keep the louder level.
+   **Batch 8 (user): (b) match today's level.** The native stream has a gain of 0.6875; the same mark now peaks at
+   0.03747 in the loopback on both paths (0.000 dB apart). (a) stays open.
 10. **Music start timing.** Recommendation: start at once; imitate MUSICIRX's seek delay only if the comparison
    shows an audible difference (for example in the front end's fade-in after 26 frames).
 
@@ -528,7 +536,7 @@ Each is one agent session, ends with its check and a NOTES.md entry, and is re-c
 | 5 (done, NOTES "Native sound batch 5") | Native path live: SDL3 output (pull, lock, lead, bound, device events), `RC_AUDIO` / `audio_engine`, the three IRX not run in native, raylib stream off, dumps and stats on both paths | Opus (Fable for the threading review) | M | boot, intro VAGs, front end, races, pause fade, split screen, speaker hooks fire; 5-minute race with no misses; EE time per frame down |
 | 6 (done, NOTES "Native sound batch 6") | Sameness: `tools/audio_compare.py`, the run matrix of 4.1, any fixes | Fable (user) | M | the table in 4.1 passes; the user's A/B. **Batch 6:** 4.1's limits pass where the samples are the same (intro, music alone, countdowns); races, split screen, pause and Dolby are inside the emu-against-emu spread; no extra clicks; one fix (a render between the RPCs of one sound frame). The user's A/B is open |
 | 7 (done, NOTES "Native sound batch 7 (latency)") | Latency: `RC_AUDIO_MARK`, `tools/audio_latency.exe` (WASAPI loopback), the measurement table, period choice; the Low latency row mapped to the native period | Fable (user) | S | table emu Normal/Low vs native 10/5 ms in NOTES. **Batch 7:** to the device's mix, medians: emulated Normal 113-121 ms, Low 86; native Normal 35 or 45, Low 30 or 40 (two start-up states of SDL's WASAPI buffer, 10 ms apart); no misses in 5-minute races; decision 9 confirmed (Low is a 5 ms lead on a 10 ms period); found: native is 3.25 dB louder than emu (raylib's pan law) |
-| 8 | Release: native default, Europe run, NOTES/README, the 0.3 ring kept for emu only | Opus | S | both versions boot and race on native; emu still works |
+| 8 (done, NOTES "Native sound batch 8 (release)") | Release: native default, Europe run, NOTES/README, the 0.3 ring kept for emu only | Fable (user) | S | both versions boot and race on native; emu still works. **Batch 8:** native by default on both versions (boot with the intro, races, front end with music, pause, split screen, Dolby mode); `audio_engine=emu` / `RC_AUDIO=emu` boot and race on both; the output level matched to the emulated path's (gain 0.6875, checked in the loopback); the Dolby Surround screen dropped from the intro; `docs/AUDIO.md` |
 | 9 (0.5) | SPU2 reverb in `Spu2Mixer` (psx-spx formula, the room preset from the batch 1 table), a setting | Opus, Fable review | M | impulse test; levels 2/4/5 compared by ear and against ico-pc's reverb tests |
 | 10 (0.5) | Surround: the rear-voice hook, buses, 5.1/7.1 SDL layouts, settings row | **Fable** | M | per-channel dumps; front/rear sounds land in the right channels; stereo unchanged bit for bit |
 | 11 (later) | Optional HRTF headphone mode via OpenAL Soft fed the 5.1 bed | Opus | S-M | A/B by the user |

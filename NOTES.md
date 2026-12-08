@@ -3074,7 +3074,8 @@ are refused on native (nothing to compare with).
 
 The four other IRX (SIO2MAN, PADMAN, MCMAN, MCSERV) still load and run on the IOP interpreter (they sit idle: the
 pads and cards are host code, PADS_CARD_DESIGN.md). Movies have no sound of their own; the intro's sound is LEFT.VAG
-and RIGHT.VAG through sdrdrv, so it plays on native with nothing extra. The Dolby splash stays (batch 8).
+and RIGHT.VAG through sdrdrv, so it plays on native with nothing extra. The Dolby splash stays (until batch 8,
+which removed it).
 
 **The output** (AUDIO_DESIGN.md 3.5). One SDL3 audio stream, 48 kHz S16 stereo, on the default playback device
 (`SDL_OpenAudioDeviceStream` with a pull callback), the device period asked through `SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES`
@@ -3592,6 +3593,123 @@ Files (scratch, `b7\`): `mark.sh` (one marked race with the recorder), `series1.
 Runs: `m-en1/2`, `m-el1/2`, `m-nn1/2`, `m-nl1/2` (100 s), `s-nn1..6`, `s-nl1..6`, `s-en1/2`, `s-el1/2` (40 s),
 `t-n10` (a first native trial at the mark's old volume), `r5-normal`, `r5-low`, `e5-normal`, `e5-low` (5 minutes),
 `d-emu`, `d-native` (22 s with dumps, for the level check), `eu-nn`, `eu-nl`.
+
+### Native sound batch 8 (release) (2026-12-08)
+
+AUDIO_DESIGN.md row 8, decision 6 and decision 9 (b): the native sound path is the default, at the emulated path's
+loudness; the emulated path stays as the reference and the fallback. Also the user's request for this batch: the
+Dolby Surround screen is gone from the intro. For players: `docs/AUDIO.md`. Nothing here was listened to.
+
+**Native by default** (`decomp/rc_settings.h`, `.cpp`). `Settings::nativeAudio` starts true; `audio_engine=emu` in
+settings.ini and `RC_AUDIO=emu` are the only values that select the emulated path (any other value, and no line at
+all, is native; the environment wins, as before). A saved file gets `audio_engine=native`. Nothing else in the switch
+changed: with `emu`, `rcInstallNativeAudio` returns at once, the hooks stay null, all seven IRX run, and the output is
+the runtime's ring and raylib stream as in 0.3, with its Low setting (`PS2AudioBackend::setLowLatency`). The Audio
+latency row and `audio_latency=low` keep one meaning on both paths (less queued): 5 ms instead of 10 on native, about
+21 ms instead of 43 in the ring on emu. `RC_AUDIO_SHADOW` and `RC_MUSIC_SHADOW` compare with the IRX, so they now need
+`RC_AUDIO=emu` (they log that they are not installed otherwise, as before).
+
+- **A settings file from a development build of batches 5 to 7 holds `audio_engine=emu`**, written as that build's
+  default, whenever a setting was saved by it. Such a file keeps selecting the emulated path: the game cannot tell it
+  from a choice. Delete the line (or make it `native`) once. No released version wrote the line (0.3 has no
+  `audio_engine`), so players' files are not affected.
+- The offline oracle links the same overrides; it does not run `applyRcRevengePro` or the settings, so nothing of the
+  sound path runs there. Not rebuilt or run in this batch (no `build-oracle` on this machine).
+
+**Loudness: the emulated path's level** (the user's decision: switching the default changes nothing that can be
+heard). Batch 7 found native 3.25 dB louder at the device, because the emulated path's raylib stream goes through a
+centre pan law of 0.6875. The native output now has that gain:
+
+- *Where.* `SDL_SetAudioStreamGain(stream, 0.6875)` in `NativeSound::openDevice` (`audio/native_sound.cpp`), set on
+  each open before the device is resumed; `NativeSoundConfig::outputGain`, `kEmulatedPathGain` (`native_sound.h`).
+  The stream, not the mixer's output stage, because: (1) the mixer stays the SPU2's model bit for bit, and
+  `PS2X_AUDIO_DUMP` stays the mixer's output at the SPU2's level, as the emulated dump is the SPU2's before raylib's
+  pan law, so batch 6's comparisons (`tools/audio_compare.py`, dump against dump) and the mixer replays keep their
+  meaning; (2) it is where the emulated path loses the level too (in the output stream, after the ring); (3) SDL
+  scales while it converts to the device's format (float in shared mode), where a gain in the mixer's S16 output
+  stage would round to 16 bits a second time (a reading of SDL's documentation: its source is not on this machine);
+  (4) the fades at gaps and the miss ramps scale with everything else.
+- *The Steam Controller speaker* does not pass through any of this: `rc_speaker.cpp` decodes the effects from its own
+  copy of the sample data and is told of each play by `SfxPlay`, on the game's side, before the sound RPC is even
+  made. It takes nothing from the mixer or the stream, on either path, so its level is as it was.
+- *The switch.* `RC_AUDIO_NATIVE_GAIN=<0..4>` for a run (`overrides/rc_audio_native.cpp`): `1.0` is the mixer's own
+  level (batch 7's). The `[audio] native output:` line now ends with `gain 0.6875`.
+- *The check* (batch 7's `audio_latency` loopback and marks, `b8\mark.sh`, a 40 s level 1 race each, 68 marks, every
+  mark found, the peak of each mark in the device's mix):
+
+  | run | engine | mark peak (all 68 the same) | against emulated | call to loopback, median |
+  |---|---|---|---|---|
+  | g-def | none chosen (no `audio_engine` line, no `RC_AUDIO`): native, gain 0.6875 | 0.03747 (-28.5 dBFS) | 0.000 dB | 35.2 ms (short state) |
+  | g-emu | `RC_AUDIO=emu` | 0.03747 | | 111.6 ms |
+  | g-one | native, `RC_AUDIO_NATIVE_GAIN=1.0` | 0.05450 (-25.3 dBFS) | +3.254 dB | 44.9 ms (long state) |
+
+  So native and emulated are the same level to the recorder's five digits, and the delay is batch 7's (the gain adds
+  none: handover to loopback 29.8 or 39.8 ms as before).
+
+**The Dolby Surround screen** (`decomp/src/backdrop.cpp`, `BackdropDoInitialScreens`). The original shows, after the
+Acclaim movie: the Acclaim Studios screen, the Dolby Surround screen and the logo screen, each for up to 300 frames
+(Cross or Circle goes to the next, Start or Select skips the rest). The Dolby screen's `showScreen` and its wait are
+removed, with nothing in their place; the logo screen follows the Acclaim Studios screen with the same keys. The legal
+screen, both movies, LEFT.VAG and RIGHT.VAG are untouched. One function shared by both versions; the picture's file
+stays on the disc, unread. The game's Sound Mode option (Mono, Stereo, Dolby Surround) is unchanged. This is an
+enhancement: the oracle would now show `BackdropDoInitialScreens` differing from the original by that one screen.
+Checked by a screenshot every 1.5 s through the intro (USA native and emu, Europe native): Acclaim movie, Acclaim
+Studios screen (about 5 s), logo screen (about 5 s), loading picture, main menu; no Dolby screen.
+
+**Runs** (`PS2X_VRR=0 PS2X_VSYNC=off`, scratch APPDATA and LOCALAPPDATA with a settings file that has no
+`audio_engine` line, virtual pads, `RC_FRESH_CARD=1`, `PS2X_AUDIO_STATS=1`, `PS2X_AUDIO_DUMP`, `RC_SPEAKER_LOG=1`;
+races are level 1, 8 cars on autopilot, 80 s; "default" means neither `RC_AUDIO` nor `audio_engine` was set; every
+run ended at its `quit`, no Application Hang event):
+
+| run | version | engine | what | result |
+|---|---|---|---|---|
+| intro-d | USA | default: native | boot with the intro to the main menu and the attract demo (76 s) | "sound engine: native", 3 modules on the host, gain 0.6875; 0 missing frames, 0 lock misses, 0 late pulls; the intro as above |
+| l1-d | USA | default: native | race | 0 / 0 / 0; 300 speaker plays |
+| walk-d | USA | default: native | front end with music: the menus walked for 104 s, the music's channel switches | 0 / 0 / 0; music at every second from 2 s on (per-second RMS 66-77 dB, no silent second) |
+| pause-d | USA | default: native | race, pause at 50 s, resume at 60 s | 0 / 0 / 0; the dump is silent from 50 to 59 s and back at 60 |
+| split-d-steam | USA | default: native | two-player split screen race, virtual pad type `steam` | 0 / 0 / 0; the speaker check below |
+| dolby-d | USA | default: native | race with `RC_SOUND_MODE=2` (Dolby Surround) | 0 / 0 / 0; side/mid ratio 0.654 against 0.427 in stereo (l1-d): the rear voices' out-of-phase sound is there |
+| l1-e | USA | `RC_AUDIO=emu` | race | "sound engine: emu", all seven IRX `load-emulated`, 0 `load-host`; 0 missing frames, 0 underruns; 64.7 ms queued |
+| l1-e-low | USA | `RC_AUDIO=emu`, `RC_AUDIO_LATENCY=low` | race | 0 missing, 0 underruns, 0 dropped; 31.3 ms queued: the ring's Low setting still acts |
+| intro-e | USA | `RC_AUDIO=emu` | boot with the intro (76 s) | 0 missing, 0 underruns; the same intro, no Dolby screen |
+| ini-emu | USA | `audio_engine=emu` in settings.ini, no `RC_AUDIO` | race (35 s) | "sound engine: emu", 0 `load-host`, 0 underruns |
+| euintro-d | Europe | default: native | boot with the intro, the language screen and the attract demo (101 s) | "sound engine: native", 3 modules on the host, gain 0.6875; 0 / 0 / 0; the intro's sound in the dump's first 9 s; Acclaim movie, Acclaim Studios screen, logo screen, loading picture, language screen: no Dolby screen |
+| eul1-d | Europe | default: native | race | 0 / 0 / 0; 292 speaker plays, 88 to port 1 |
+| eul1-e | Europe | `RC_AUDIO=emu` | race | "sound engine: emu", all seven IRX `load-emulated`; 0 missing frames, 0 underruns; 66.7 ms queued |
+
+Every native run: 10.00 ms queued, one device open, 9,600-11,040 frames held by the bound at start-up only, 0 clock
+frames, 0 bursts cut.
+
+**Speaker hooks** (split-d-steam: `PS2X_SDL_VIRTUAL_PAD_TYPE=steam`, two virtual Steam Controllers, native by
+default). Both pads were taken as Steam Controllers (`slot 1: Steam Controller lizard mode off ... 2 feature reports
+accepted`). 436 `[speaker] play` lines, 172 of them routed to a pad: 79 to port 1 (78 at player 1's car, its engine),
+89 to port 2 (88 at player 2's car, its engine), 4 to both (the race's sounds with no position). The single-player
+runs log 256-300 plays, 69-90 to port 1; the emulated ones 311 and 354, 91 to port 1. So the hooks fire on native as
+on emu.
+
+**The release build** (`tools\release\build.ps1 -Jobs 6`; `-Jobs` is new, the script ran ninja with its own job
+count before). The launcher and both games built in `build-release-win-<launcher|usa|eu>`
+(both games compiled in full, 327 steps each), the static-FFmpeg checks passed, and `dist\rc-revenge-pro-windows\`
+was made again: `rc-launcher.exe`, `rc_revenge_pro_usa.exe`, `rc_revenge_pro_eu.exe` (41.3 MB each), `SDL3.dll`,
+`libz-1.dll`, `libiconv-2.dll`, `libwinpthread-1.dll`, `README.txt` (now naming SDL3.dll), `LICENSE.txt`; and the zip
+`dist\RC_Revenge_Pro_Re-Amped-v0.3.0-34-g41946a3-dirty-windows-x86_64.zip` (27.1 MB) with its `.sha256` ("dirty": the
+documents were not committed yet). Nothing was published, tagged or uploaded. The release programs themselves were
+not run: the launcher adds a Start menu shortcut, which a test must not do. `dist\` is ignored by git.
+
+**For the user's ears** (nothing was listened to):
+
+- Loudness: native against `RC_AUDIO=emu` (or against 0.3) at the same Windows volume should now be the same; the
+  menu music is the easiest to compare. `RC_AUDIO_NATIVE_GAIN=1.0` is the louder level batch 7 heard, if wanted back.
+- The intro: Acclaim movie with its sound, Acclaim Studios screen, logo screen, then the car movie and the menu; no
+  Dolby screen, no gap or black frame where it was.
+- Everything batch 7 listed for latency, now without setting anything: menu sounds against the button, the start
+  lights, knocks against the rumble and against the Steam Controller's speaker.
+- A long play session on native (it is what everyone gets now): clicks at loads, drop-outs, anything that differs
+  from 0.3; and Dolby Surround mode on a matrix decoder if one is at hand.
+- The user's own settings file holds `audio_engine=emu` (above): remove the line to hear the default.
+
+Files (scratch, `b8\`): `run.sh`, `one.sh`, `mark.sh`, `series1.sh`, `series2.sh`, `<run>\session.log`, `dump.wav`,
+`shots\`, `rec\g-*.csv|txt` (the mark runs), `release.log`.
 
 ## Fix: trackside and post-race cameras stuck with Smooth motion (2026-12-07)
 

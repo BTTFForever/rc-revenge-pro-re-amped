@@ -36,8 +36,10 @@ over a lap.
 
 ## Sound
 
-`RC_AUDIO=native|emu` picks the sound path for a run (`audio_engine=` in the settings file; `emu`, the emulated PS2
-sound chip, is the default for now). `RC_AUDIO_LATENCY=low|normal` is the Audio latency row for a run.
+`RC_AUDIO=native|emu` picks the sound path for a run (`audio_engine=` in the settings file; `native` is the default,
+`emu` is the emulated PS2 sound chip as in 0.3, kept as the reference; [Sound](AUDIO.md)). `RC_AUDIO_LATENCY=low|normal`
+is the Audio latency row for a run. `RC_AUDIO_NATIVE_GAIN=<0..4>` sets the native path's output level for a run: the
+default is 0.6875, the level the emulated path and 0.3 play at; `1.0` is the mixer's own level, 3.25 dB louder.
 `PS2X_AUDIO_STATS=1` logs the output's state every 2 s, `PS2X_AUDIO_DUMP=<file.wav>` writes the game's sound as
 rendered, `PS2X_AUDIO_MUTE=1` plays silence; `tools/audio_compare.py` compares two dumps.
 

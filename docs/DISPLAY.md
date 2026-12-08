@@ -50,8 +50,8 @@ memory card's) and the memory card gets 6, so a save stays usable on a PS2. `RC_
 
 In a race, the pause menu keeps the race's own items (Resume,
 Restart, Quit or Quit Championship, Show Track Directions) and has one **Game Options** item mirroring the front
-end's: **Audio Setup** (the music and effects volume bars, applied at once, and Audio latency: Low keeps about 21 ms of sound
-buffered instead of 43, also in the front end's Audio options), **Display**, **Controls** (vibration,
+end's: **Audio Setup** (the music and effects volume bars, applied at once, and Audio latency: Low keeps 5 ms of sound
+queued ahead instead of 10, also in the front end's Audio options; [Sound](AUDIO.md) has what that means), **Display**, **Controls** (vibration,
 Player 1/2 PC Controls) and **Debug Menus**. Not in the pause version: Game Setup (laps, weapons, number of cars: set
 before a race), Sound Mode (applied by the front end only), the controller layouts ("Define Player n Controls", pages
 of the front end), Load/Save Game, Load Track and Credits. Changes apply at once, mid-race too.
