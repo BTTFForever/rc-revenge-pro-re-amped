@@ -23,7 +23,13 @@ presentation"); with DXGI a `shot <name>` also saves what the swap chain was giv
 ms (the frame's GPU submission and the swapchain's present), four `-` and, in the composition column, the swapchain's
 present mode (`fifo`, `fifo_relaxed`, `immediate`, `mailbox`); `PS2X_FRAME_TIMES` has the same columns there, with
 `source_sequence` the native picture's display cycle (the emulated GS picture's sequence when that is shown, F7),
-`new_source` 0 for a repeated picture, and `shared` 0; a `shot <name>` reads back the window as drawn. With V-Sync off (and no variable refresh) the window presents once per game field,
+`new_source` 0 for a repeated picture, and `shared` 0; a `shot <name>` reads back the window as drawn. With
+`RC_VK_PICTURE=native` the emulated GS draws nothing and VU1 programs are not run (NOTES "Vulkan R2"; the log's
+`[gs-off]` lines): `RC_VK_GS=on` keeps the emulated GS beside the native renderer (F7 then shows its picture, and
+`RC_VK_SHOT_DIR` writes pairs; `RC_FRAME_RECORD` and `RC_VK_GS_PICTURE=always` keep it too, `RC_VK_GS=off` turns it off
+even then), `RC_VK_VU1=on` keeps the VU1 programs running with the GS off, and `RC_GS_PATH1_CHECK=1` (any renderer)
+counts the PATH1 packets, the SIGNAL / FINISH / LABEL writes in them and the EE's accesses to VU1 memory
+(`[path1-check]` lines: the evidence that VU1's output reaches nothing the game reads). With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)

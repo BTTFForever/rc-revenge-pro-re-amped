@@ -20,6 +20,16 @@
 
 using namespace rc::rec;
 
+#ifdef _WIN32
+// POSIX setenv on Windows (2026-12-09: rc_replay built there for Vulkan R2's list check).
+static int setenv(const char *name, const char *value, int overwrite)
+{
+    if (!overwrite && std::getenv(name))
+        return 0;
+    return _putenv_s(name, value);
+}
+#endif
+
 namespace rc::replay
 {
     namespace

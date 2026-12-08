@@ -1094,6 +1094,13 @@ bool PS2Runtime::syncCoreSubsystems()
                                          if (!cpuContext)
                                              cpuContext = &m_cpuContext;
                                      }
+                                     if (ps2_host_platform::g_vu1ProgramsOff.load(std::memory_order_relaxed))
+                                     {
+                                         // RC (Vulkan R2): the program is not run; VPU_STAT as after a run that ended at its E bit.
+                                         if (cpuContext)
+                                             cpuContext->vu0_vpu_stat &= ~0x0600u;
+                                         return;
+                                     }
                                      const uint32_t fbrst = onVuThread ? ps2x::asyncvif::currentFbrst() : cpuContext->vu0_fbrst;
                                      m_vu1.state().dBitEnabled = (fbrst & (1u << 10)) != 0u;
                                      m_vu1.state().tBitEnabled = (fbrst & (1u << 11)) != 0u;
@@ -1121,6 +1128,13 @@ bool PS2Runtime::syncCoreSubsystems()
                                          cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
                                          if (!cpuContext)
                                              cpuContext = &m_cpuContext;
+                                     }
+                                     if (ps2_host_platform::g_vu1ProgramsOff.load(std::memory_order_relaxed))
+                                     {
+                                         // RC (Vulkan R2): the program is not run; VPU_STAT as after a run that ended at its E bit.
+                                         if (cpuContext)
+                                             cpuContext->vu0_vpu_stat &= ~0x0600u;
+                                         return;
                                      }
                                      const uint32_t fbrst = onVuThread ? ps2x::asyncvif::currentFbrst() : cpuContext->vu0_fbrst;
                                      m_vu1.state().dBitEnabled = (fbrst & (1u << 10)) != 0u;

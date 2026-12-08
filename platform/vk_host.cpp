@@ -23,6 +23,7 @@
 #include "ps2_host_platform.h"
 
 #include "../render/live/live_host.h"
+#include "gs_off.h"
 
 #include "rhi.h"
 #include "vk/rhi_vk.h"
@@ -310,8 +311,11 @@ namespace
             std::string why;
             h.native = h.gpuReady && rc::live::createGpu(&why);
             if (!h.native)
+            {
                 std::fprintf(stderr, "[vk-host] RC_VK_PICTURE=native: the native renderer cannot run here (%s); showing the emulated GS picture\n",
                              why.empty() ? "presentation objects failed" : why.c_str());
+                rc::gsoff::revert(); // (R2) the emulated GS was off: the default backend from its first call on
+            }
             h.showNative = h.native;
             const char *filter = std::getenv("RC_VK_PRESENT_FILTER");
             h.presentNearest = filter && std::string_view(filter) == "nearest";
@@ -595,6 +599,12 @@ namespace
         Host &h = g_host;
         if (!h.window || rhi_device_lost())
             return;
+        if (h.native && h.f7Presses && rc::gsoff::active())
+        {
+            // (R2) There is no emulated GS picture to show.
+            h.f7Presses = 0;
+            std::fprintf(stderr, "[vk-host] F7: the emulated GS is off; RC_VK_GS=on keeps it for this comparison\n");
+        }
         if (h.native && h.f7Presses)
         {
             if (h.f7Presses & 1u)
@@ -746,6 +756,8 @@ namespace
     bool wantsGsPicture()
     {
         const Host &h = g_host;
+        if (rc::gsoff::active()) // (R2) the emulated GS draws nothing: no drain, latch or read-back at all
+            return false;
         return !h.native || !h.showNative || h.f7Presses != 0u || !h.nativeShown || rc::live::shotPending();
     }
 
@@ -891,7 +903,9 @@ namespace
         ps2_host_platform::install(&kHooks);
         std::fprintf(stderr, "[vk-host] RC_RENDERER=vk: SDL3 window and input, RHI presentation, raylib audio only\n");
         // RC_VK_PICTURE=native: the live 2D renderer's reader joins the capture's consumers now, before the runtime exists.
-        rc::live::installFromEnvironment();
+        // (R2) With it the emulated GS gets a backend that draws nothing, unless RC_VK_GS=on (gs_off.h).
+        if (rc::live::installFromEnvironment())
+            rc::gsoff::installFromEnvironment();
         return true;
     }();
 }

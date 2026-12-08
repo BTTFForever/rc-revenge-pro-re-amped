@@ -345,6 +345,112 @@ crop ("no black border": the native picture still shows the PS2's 3-pixel edge),
 For R2: the host loop asks `wantsGsPicture` before reading the emulated picture back; with the GS off,
 `pictureSequence` already gives the repeated-picture count from the native cycle.
 
+## Vulkan R2: the emulated GS off (2026-12-08)
+
+RENDERER_PLAN "Restart on Windows", R2. Under `RC_RENDERER=vk RC_VK_PICTURE=native` the emulated GS now draws nothing
+and VU1 microprograms are not run; the default (GL/DXGI) path is as it was (the same threads, figures and log lines
+after the change, below).
+
+**What the native path needs from the emulated side** (read from the code, then checked):
+- The frame reader takes everything from the capture hooks on the EE thread (`Consumer::kick`, `hw`, `cycleBegin/End`,
+  a keyframe only after a save-state load): the DMA kicks with the RAM they read, the privileged-register stores, the
+  flip. Textures come from the kicks' own uploads. `render/` holds no reference to the runtime's GS, VU1 or VIF1 state.
+- The game reads back: the DMA channel registers (set on the EE thread at the kick), the VIF1 registers (STAT, MARK:
+  kept by the VIF1 interpreter on the VU1 thread; a read waits for it, `asyncvif::sync`), the GS privileged registers
+  (CSR FINISH / SIGNAL, SIGLBLID: set by the GS front end on the GIF thread from PATH2 / PATH3 data) and VPU_STAT. Its
+  frame end is `sceGsSyncPath` + `sceGsSyncV` (gfx_p2.cpp), not a FINISH wait. `PS2X_VU1_TIMING=0` (play.ps1, the
+  launcher), so the EE does not wait by VU1's cycle count.
+- It never reads GS local memory: there is no `sceGsExecStoreImage` in the game (decomp or function lists), the stub is
+  the runtime's only local-to-host consumer, and a plain record of boot + a level 18 race holds 0 odd events
+  (local-to-host is one). Other readers of GS memory are debug paths, save states and the exact frame record.
+- It never reads VU1 memory (`mapVuMemory` from the EE side: 0 accesses with `RC_GS_PATH1_CHECK=1` over the intro,
+  the front end walk, the level 5 and 18 demos), and no VU1 program writes SIGNAL, FINISH or LABEL: 0 such A+D writes
+  in 23.7 M PATH1 packets (level 18 demo, 50 s), 41.7 M (front end walk to the car select and back) and 28.8 M (intro,
+  front end, level 5 demo). So a VU1 program's output reaches the GS backend only.
+
+**The cut.**
+- `platform/gs_off.cpp/.h` (the game only): `rc::gsoff::installFromEnvironment`, from vk_host's static initializer
+  once `RC_VK_PICTURE=native` is known, sets `GSThreadedBackend::s_backendFactory` to a `GSRasterBackend` that drops
+  draws, uploads, CLUT loads and transfers (it frees the track shader's batches; that leak, PERF_INVESTIGATION item 4,
+  was already fixed for every dropping consumer). No `GSThreadedBackend` is made, so no GS thread, no hidden GL window
+  or context, no hardware renderer. The GS front end is untouched: registers, CSR bits, the GIF arbiter and PATH3
+  masking behave as before. `wantsGsPicture` is false, so the host loop never drains, latches or reads back. F7 logs
+  that there is no emulated picture. If the native renderer cannot be made at start (`createGpu` fails), `revert()`
+  makes the default backend at the backend's next call and VU1 runs again (not exercised: it needs a failing device).
+- VU1: `ps2_host_platform::g_vu1ProgramsOff` (runtime, false in every other run); the MSCAL / MSCNT callbacks
+  (`ps2_runtime.cpp`) return before `m_vu1.execute` / `resume` while it is set. VIF1 is still interpreted (registers,
+  TOPS / DBF, MARK, unpacks into VU memory, MPG, PATH2). An EE access to VU1 memory while it is set is logged
+  (`[gs-off] VU1 memory accessed ...`, the first and every 4,096th): none seen.
+- Switches (docs/TESTING.md): `RC_VK_GS=on` keeps the emulated GS (F7, `RC_VK_SHOT_DIR` pairs: checked, pairs of
+  cycles 1201 and 1802 written); `RC_FRAME_RECORD` and `RC_VK_GS_PICTURE=always` keep it too; `RC_VK_GS=off` turns it
+  off even then (a plain record); `RC_VK_VU1=on` runs the VU1 programs with the GS off; VU1 also stays on unless
+  `PS2X_VU1_TIMING` is set to 0; `RC_GS_PATH1_CHECK=1` (any renderer) is the count above.
+- Not built on: `PS2X_GS_DISCARD_DRAWS` (the GS thread, the hardware backend's context and its uploads stay),
+  `RC_GS_NO_RASTER` / the CPU backend (a thread and the uploads' swizzle for memory nobody reads).
+
+**The memory growth** of batch 7's "off" runs (12 GB on Linux) was the track-batch leak, found and fixed on
+2026-11-22 after those runs (PERF_INVESTIGATION item 4: `gsFreeTrackBatch` in every consumer that drops the marker);
+RENDERER_P2_DESIGN 21 still says "not found". The new backend frees them too. A 5-minute level 18 demo at 120
+(`RC_DEMO_SECS=290`), private bytes every 16 s: 629, 638, 645, 644, 644, 644, 644, 644, 645, 646, 646, 645, 646, 645,
+645, 646, 641, 650 MB: flat.
+
+**Measured** (USA, `RC_BOOT_LEVEL` demo, 8 cars, windowed 1680x720, V-Sync off, RTX 2070 Super, seconds 12-32 of one
+run each; cores = share of one core, sampled each second by thread name; "main" and "GL" are the two unnamed busy threads, taken to be the host loop and
+the GL driver's own thread (the second is gone with the GS off); repeated = presents with no new native picture; passes = `RC_TICK_LOG`; reader = ms a cycle
+on the reader thread, with its waits at a cycle close in the first 1,800 cycles):
+
+| level, race fps | emulated side | process cores | GS / GL / VU1 / GIF / reader / EE / main | GPU busy | private MB | presents/s, repeated | passes/s | reader ms (waits) |
+|---|---|---|---|---|---|---|---|---|
+| 5, 60 | on (`RC_VK_GS=on`) | 2.07 | 0.59 / 0.35 / 0.18 / 0.04 / 0.48 / 0.16 / 0.23 | 33% | 946-1073 | 60.1, 0 | 60.0 | 7.2 (0) |
+| 5, 60 | GS off (`RC_VK_VU1=on`) | 1.06 | - / - / 0.15 / 0.04 / 0.47 / 0.13 / 0.23 | 13% | 505-512 | 60.1, 0 | 60.0 | 7.4 (0) |
+| 5, 60 | GS and VU1 off (default) | 0.95 | - / - / 0.02 / 0.00 / 0.50 / 0.12 / 0.26 | 12% | 505-506 | 60.1, 0 | 60.0 | 7.3 (0) |
+| 5, 120 | on | 2.99 | 0.85 / 0.30 / 0.28 / 0.09 / 0.75 / 0.25 / 0.42 | 40% | 977-1188 | 120.0, 18.1% | 111.5 | 8.1 (0) |
+| 5, 120 | GS off | 2.00 | - / - / 0.26 / 0.08 / 0.90 / 0.26 / 0.43 | 23% | 546-562 | 120.1, 5.5% | 120.0 | 9.1 (599) |
+| 5, 120 | GS and VU1 off | 1.64 | - / - / 0.05 / 0.00 / 0.87 / 0.21 / 0.43 | 24% | 548-564 | 120.1, 4.9% | 119.9 | 8.9 (541) |
+| 18, 60 | on | 2.72 | 0.64 / 0.32 / 0.31 / 0.07 / 0.71 / 0.26 / 0.35 | 38% | 1007-1026 | 60.1, 0 | 60.0 | 11.6 (0) |
+| 18, 60 | GS off | 1.55 | - / - / 0.21 / 0.06 / 0.70 / 0.23 / 0.30 | 12% | 593-596 | 60.1, 0.1% | 60.0 | 11.1 (0) |
+| 18, 60 | GS and VU1 off | 1.35 | - / - / 0.07 / 0.00 / 0.69 / 0.23 / 0.32 | 12% | 589-592 | 60.1, 0 | 60.0 | 11.0 (0) |
+| 18, 120 | on | 3.72 | 0.82 / 0.41 / 0.43 / 0.10 / 0.99 / 0.37 / 0.54 | 51% | 1019-1040 | 120.1, 34.8% | 79.5 | 13.0 (596) |
+| 18, 120 | GS off | 2.31 | - / - / 0.32 / 0.09 / 0.98 / 0.35 / 0.50 | 19% | 655-670 | 120.1, 31.0% | 84.1 | 12.8 (592) |
+| 18, 120 | GS and VU1 off | 2.01 | - / - / 0.10 / 0.00 / 0.99 / 0.35 / 0.50 | 19% | 631-642 | 120.1, 31.7% | 79.5 | 12.9 (599) |
+| 18, 120 | default renderer (GL/DXGI), before / after the runtime's part of the change | 2.39 / 2.42 | 0.89 / 0.24 / 0.44 / 0.08 / - / 0.26 / 0.35 | 57% / 58% | 747 / 744 | 120.1, 23.2% / 18.0% | 107.4 | |
+| 5, 120 | default renderer | 1.80 | 0.78 / 0.21 / 0.24 / 0.06 / - / 0.15 / 0.24 | 39% | 700 | 120.1, 22.5% | 118.2 | |
+
+So on level 18 at 120 the native path went from 3.7 to 2.0 cores and from 51% to 19% of the GPU, 390 MB less memory,
+and is now cheaper than the default renderer (2.4 cores, 57%); at 60 it is 1.35 cores against 2.7. The frame rate
+is the reader's in every row: level 5 at 120 reaches 120 passes a second (it was 111 with the GS thread beside it)
+with 5% of the presents repeated; level 18 stays at about 80 (R3).
+
+**Checks.**
+- The live check, on Windows for the first time (`rc_replay` now builds there: `setenv` in `tools/rc_replay/emu.cpp`,
+  `--allow-multiple-definition` for MinGW's inline thread_local `vu1_impl::packetSink`): a plain record from boot with
+  the GS and VU1 off (`RC_VK_GS=off RC_BOOT_LEVEL=18 RC_FRAME_RECORD=<file> RC_FRAME_RECORD_AT=boot+800
+  RC_FRAME_RECORD_DRAWLISTS=1 RC_FRAME_RECORD_REF=off`), then `rc_replay <file> --consumer dlst --quiet`: 800 cycles
+  (boot, the load, 681 race cycles), 800 lists equal byte for byte, PASS. `--consumer stats`: 0 odd events (+2 known
+  start-up VIF1 FIFO stores). This shows the lists are what the kicks define with the emulated side off; it does not
+  compare two runs (the game's timing differs from run to run under host pacing).
+- Screenshots (`shot`), all right: the intro movie and logos (uploads-only pictures), the loading screen, the front
+  end's main menu and car select (the scripted walk), level 18 demo races.
+- `RC_TICK_LOG`: 59.9-60.0 logic ticks a second in every run of the table.
+- `[gs-off]` warnings (local-to-host transfer, EE access to VU1 memory): none in any run.
+
+**Not checked / left.** Europe (not built here after the change; nothing version-specific was touched). Split screen,
+the Track Editor, a whole championship, the results and podium screens with VU1 off (the two runtime warnings would
+name a use of VU1 memory or a GS read-back if a screen had one). The revert when the native renderer fails to start.
+F7 by hand with `RC_VK_GS=on` (the pair screenshots use the same read-back). What still runs for nothing: the VU1
+thread's VIF1 unpacks (0.02-0.10 of a core) and the GIF thread's front end for PATH2 / PATH3 (under 0.01); the
+EE-side copy of each chain into the VU1 thread's job. Dropping those means keeping the VIF1 registers and the CSR
+bits on the EE thread instead; not worth it before the reader is faster.
+
+**For R3.** With the GS thread gone the reader thread is the only limit: it is at 0.87-0.99 of a core at 120 (level 5:
+8.9 ms a cycle, 541 waits in 1,800 cycles, yet 120 passes a second; level 18: 12.9 ms, about 80 passes). The EE
+thread's share is 0.8 ms (level 5) / 1.8 ms (level 18) a cycle and the main thread 0.43-0.50 of a core at 120 (its
+pacing spin and the present, 2-3 ms). The process is at 1.6-2.0 cores of this machine's 16 logical processors, so
+reader threads have room. The GPU is at 19-24% with the list alone; batch 7 saw the Linux driver fall to its lowest
+clock with an idle GPU and K2 rise to 10-16 ms a kick: here K2 rose from 0.59 to 0.91 ms a kick on level 18 at 120
+(1.26 on level 5; the list 0.94 / 1.31 ms a frame), far from mattering. The reader's ms a cycle rose slightly at 120
+on level 5 once it ran flat out (8.1 -> 8.9).
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with
@@ -680,6 +786,8 @@ Debugging:
   with `RC_VK_PICTURE=native` the native picture, 3D and 2D (sections "Live 2D" and "Live 3D" below);
   unset or `gs`, the raylib window as always. `RC_SCENE_LOG=<file>` writes a line at each scene change (game frame,
   input clock, field, seconds, scene) to compare two runs of a recording.
+- `RC_VK_GS=on|off`, `RC_VK_VU1=on`, `RC_GS_PATH1_CHECK=1`: with `RC_VK_PICTURE=native` the emulated GS draws nothing and
+  VU1 programs are not run; these keep them or count what VU1's output could reach (section "Vulkan R2" above).
 - `RC_GS_SURVEY=<file>` records every DMA kick and GS register write by path, per frame and scene (`RENDERER_SURVEY.md`); use it with `RC_TRACK_SHADER=0 PS2X_MTVU=0` (tools/play.sh passes both through), read with `tools/gs_survey.py`.
 - `RC_FRAME_RECORD=<file.rcfr>` with `RC_FRAME_RECORD_AT=<trigger>` records the frame record (the DMA kicks, hardware stores and the guest RAM they read, per display cycle) for `rc_replay` and `tools/frame_dump.py`: section "Frame record" below.
 - `eeCycle` in the dump is not a reliable speed gauge. Use `gameframes`.
@@ -696,6 +804,9 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
 - `EeScheduler.cpp` (`checkpointFromNative`, 2026-11-16): a scheduling point for native code (`guest_checkpoint()` in `decomp/rc_decomp.h`): charges a call's cycles and, if an interrupt or thread switch is due, yields the fiber with the context at the native return address so the dispatcher runs it first. A guest call to a leaf function never yields by itself, so a native loop polling another thread's flag through one would spin for ever (BackdropDoInitialScreens waiting for the movie). Does nothing off a fiber.
 - `EeScheduler.cpp`, `CD.cpp`, `MPEG.cpp` (`fieldRate`, 2026-11-18): the CD stream production and the MPEG picture interval use the display's field rate (50 Hz after a PAL `GsSetCrt`, 59.94 Hz otherwise) instead of always 59.94 Hz, for the Europe version.
 - `EeScheduler.cpp` (`dispatchIrq`, 2026-11-18): an interrupt whose handler run is already queued and not started is not queued again (an INTC/DMAC cause is a latch). Events that arrive while the scheduler can't run were each queued as a handler run; when released, each preempted the one before on a new dispatcher thread, and each dispatcher thread takes one of the 22 invocation stacks (0x48000-0x74000) for good. A live shadow comparison of `uncompress` holds the scheduler for ~11 vblanks per level section, so two compares ran out ("EE invocation stack space exhausted") and level loads under `RC_SHADOW` stopped on the loading screen. In ordinary play nothing was queued twice (2 stacks used).
+- `ps2_host_platform.h` (`g_vu1ProgramsOff`), `ps2_runtime.cpp` (the MSCAL / MSCNT callbacks), `ps2_memory.cpp`
+  (`path1Check`, `vu1MemoryAccess`; 2026-12-08, "Vulkan R2"): a host can have VU1 programs not run (false by default);
+  `RC_GS_PATH1_CHECK=1` counts PATH1 packets, their SIGNAL / FINISH / LABEL writes and EE accesses to VU1 memory.
 - `gs_gl.cpp`, `gs_gl_api_load.inl`: Linux OpenGL context through EGL.
 - `gs_gpu_backend.cpp`: the `PS2X_GS_SHADER_PRELOAD=0` switch.
 - `iop_memory.h`: IOP heap base 0xA0000, set for this game's modules and sound banks.

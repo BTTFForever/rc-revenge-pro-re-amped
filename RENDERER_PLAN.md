@@ -602,6 +602,12 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   (60.1/s at 60, 120/s at 120, 117 under VRR), repeats at 120 the reader's (R3).
 - **R2, the emulated GS off under `vk`:** find the CPU-backend growth (~12 GB on Linux) or skip the emulated GS
   entirely when nothing reads its picture; this frees the core the GS thread holds (the 120 fps limit on the GL path).
+  **Done 2026-12-08** (NOTES "Vulkan R2"): under `RC_VK_PICTURE=native` the GS front end keeps its registers and
+  events but its backend draws nothing (`platform/gs_off.cpp`: no GS thread, no GL context) and VU1 programs are not
+  run (`RC_VK_GS=on` / `RC_VK_VU1=on` keep them). The growth was the track-batch leak, fixed 2026-11-22. Level 18 at
+  120: 3.7 -> 2.0 cores, GPU 51% -> 19%, 1,030 -> 640 MB, flat over 5 minutes; the live check passes with both off
+  (800 / 800 lists). Left: the VIF1 unpacks and the GIF thread's front end still run (under 0.1 of a core), Europe
+  and the less common screens not run with VU1 off. The reader thread is now the only limit (R3).
 - **R3, 120 fps races:** the reader under 8 ms on the heavy levels (threads, or the GPU compute option of
   RENDERER_P2_DESIGN), or per-tick lists redrawn with interpolated cars and cameras between ticks.
 - **R4, picture features:** resolution from the window, then anti-aliasing, then texture and HUD filters, as on GL.

@@ -5,8 +5,10 @@
 #include "runtime/ps2_address.h"
 #include "runtime/gs/gs_frontend.h"
 #include "ps2_log.h"
+#include "ps2_host_platform.h"
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -56,6 +58,65 @@ namespace
     {
         return (addr >= 0x10003000u && addr < 0x10003100u) || (addr >= 0x10003C00u && addr < 0x10004000u) ||
                (addr >= 0x10005000u && addr < 0x10007000u);
+    }
+
+    // RC (Vulkan R2, platform/gs_off.h): RC_GS_PATH1_CHECK=1 counts the PATH1 (VU1 XGKICK) packets and the A+D writes
+    // in them to SIGNAL, FINISH or LABEL (0x60-0x62), the only way a VU1 program could reach what the game reads (CSR,
+    // SIGLBLID). A line every 65,536 packets and at the first such write. Off by default: one test of a static bool.
+    void path1Check(const uint8_t *data, uint32_t sizeBytes)
+    {
+        static std::atomic<uint64_t> packets{0u}, privileged{0u};
+        uint64_t found = 0u;
+        uint32_t pos = 0u;
+        while (pos + 16u <= sizeBytes)
+        {
+            uint64_t lo, hi;
+            std::memcpy(&lo, data + pos, 8u);
+            std::memcpy(&hi, data + pos + 8u, 8u);
+            pos += 16u;
+            const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+            const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+            uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 15u);
+            if (nreg == 0u)
+                nreg = 16u;
+            if (flg == 0u)
+            {
+                for (uint32_t i = 0u; i < nloop && pos + 16u <= sizeBytes; ++i)
+                    for (uint32_t r = 0u; r < nreg && pos + 16u <= sizeBytes; ++r, pos += 16u)
+                        if (((hi >> (4u * r)) & 15u) == 0xEu && data[pos + 8u] >= 0x60u && data[pos + 8u] <= 0x62u)
+                            ++found;
+            }
+            else if (flg == 1u)
+                pos += ((nloop * nreg + 1u) / 2u) * 16u;
+            else
+                pos += nloop * 16u;
+            if ((lo >> 15) & 1u)
+                break;
+        }
+        const uint64_t n = packets.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        const uint64_t before = privileged.fetch_add(found, std::memory_order_relaxed);
+        if ((found && before == 0u) || (n & 0xFFFFu) == 0u)
+            std::fprintf(stderr, "[path1-check] %llu PATH1 packets, %llu SIGNAL/FINISH/LABEL writes in them\n",
+                         static_cast<unsigned long long>(n), static_cast<unsigned long long>(before + found));
+    }
+
+    // RC (Vulkan R2): while VU1 programs are not run (ps2_host_platform::g_vu1ProgramsOff), an access to VU1 memory
+    // from outside the VU1 thread (the EE) would see memory no program wrote: reported, the first and every 4,096th.
+    // RC_GS_PATH1_CHECK=1 counts them with the programs running too.
+    void vu1MemoryAccess(uint32_t physAddr, bool check)
+    {
+        static std::atomic<uint64_t> count{0u};
+        const uint64_t n = count.fetch_add(1u, std::memory_order_relaxed);
+        if ((n & 0xFFFu) == 0u)
+            std::fprintf(stderr, "[%s] VU1 memory accessed from the EE side at 0x%08x (%llu so far)%s\n", check ? "path1-check" : "gs-off",
+                         physAddr, static_cast<unsigned long long>(n + 1u),
+                         check ? "" : ": VU1 programs are not run (RC_VK_VU1=on runs them)");
+    }
+
+    bool path1CheckOn()
+    {
+        static const bool on = [] { const char *v = std::getenv("RC_GS_PATH1_CHECK"); return v && *v == '1'; }();
+        return on;
     }
 
     // Frame record (ps2_capture_hooks.h): a GS privileged register store, with the register's value after it.
@@ -637,7 +698,16 @@ uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t &offs
 const uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t &offset, uint32_t &limit) const
 {
     if (physAddr >= PS2_VU1_CODE_BASE && physAddr < PS2_VU1_DATA_BASE + PS2_VU1_DATA_SIZE)
+    {
         ps2x::asyncvif::sync(const_cast<PS2Memory &>(*this));
+        if (!ps2x::asyncvif::onWorker())
+        {
+            if (ps2_host_platform::g_vu1ProgramsOff.load(std::memory_order_relaxed))
+                vu1MemoryAccess(physAddr, false);
+            else if (path1CheckOn())
+                vu1MemoryAccess(physAddr, true);
+        }
+    }
     auto mapRange = [&](uint32_t base, uint32_t rangeSize, const uint8_t *ptr) -> const uint8_t *
     {
         if (!ptr || physAddr < base)
@@ -2241,6 +2311,8 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
     }
     if (!data || sizeBytes < 16)
         return;
+    if (pathId == GifPathId::Path1 && path1CheckOn())
+        path1Check(data, sizeBytes);
 
     if (pathId == GifPathId::Path3)
     {

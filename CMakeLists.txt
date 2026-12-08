@@ -157,7 +157,7 @@ foreach(stage vert frag)
         DEPENDS "${_src}" COMMENT "glslangValidator present.${stage}" VERBATIM)
     list(APPEND RC_PLATFORM_SHADER_HEADERS "${_out}")
 endforeach()
-target_sources(rc_revenge_pro PRIVATE platform/vk_host.cpp ${RC_PLATFORM_SHADER_HEADERS})
+target_sources(rc_revenge_pro PRIVATE platform/vk_host.cpp platform/gs_off.cpp ${RC_PLATFORM_SHADER_HEADERS})
 if(WIN32)
     # The discrete GPU on hybrid laptops; started with no arguments, hand over to rc-launcher.exe beside it. The window
     # icon from icon.ico (decomp/rc_save_icon.h).
@@ -167,6 +167,7 @@ if(WIN32)
 endif()
 set_source_files_properties(platform/vk_host.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set_source_files_properties(platform/gs_off.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE)
 target_link_libraries(rc_revenge_pro PRIVATE rc_ico_rhi)
 
 # The frame record (renderer plan P1 step 4, RENDERER_FRAME_RECORD.md; NOTES.md "Frame record"). rc_record: the format,
@@ -198,6 +199,11 @@ target_link_libraries(rc_revenge_pro PRIVATE rc_record_emu rc_record)
 add_executable(rc_replay EXCLUDE_FROM_ALL tools/rc_replay/rc_replay.cpp tools/rc_replay/emu.cpp)
 target_include_directories(rc_replay PRIVATE "${RC_RECORD_DIR}")
 target_link_libraries(rc_replay PRIVATE rc_record rc_record_emu ps2_runtime ZLIB::ZLIB)
+if(WIN32)
+    # MinGW: the inline thread_local vu1_impl::packetSink of an LTO object (the runtime) and of a plain one
+    # (vif_survey.cpp) do not merge as COMDAT; they are one variable, so the first definition serves both.
+    target_link_options(rc_replay PRIVATE -Wl,--allow-multiple-definition)
+endif()
 # (step 8 batch R) --rereference names the build in the copy's NOTE.
 set_source_files_properties(tools/rc_replay/emu.cpp PROPERTIES COMPILE_DEFINITIONS "RC_BUILD_DESCRIBE=\"${RC_BUILD_DESCRIBE}\"")
 if(TARGET rc_vu1_code)

@@ -1654,7 +1654,8 @@ PS2X_GS_GPU=0`, with or without `RC_GS_NO_RASTER`, and also with `PS2X_GS_DISCAR
 with `PS2X_GS_THREAD=0`, `PS2X_MTVU=0` or `RC_VU1_REF=0`) the process grows to 9-12 GB of RSS in its first 15-20 s and the
 machine swaps (kswapd about a core: "other" 1.0-1.3), so these runs say nothing about the frame rate. Probed and ruled
 out: mmap / brk after the first seconds (gdb catchpoints), the GS queue (bounded), VU1 references, the VU1 thread.
-With `MALLOC_ARENA_MAX=1` it is all in the main heap (9.4 GB at 12 s), i.e. ordinary allocations; not found. Only the
+With `MALLOC_ARENA_MAX=1` it is all in the main heap (9.4 GB at 12 s), i.e. ordinary allocations; not found. (Found later: the track-batch leak,
+PERF_INVESTIGATION item 4, fixed 2026-11-22; NOTES "Vulkan R2".) Only the
 GPU figures carry over: **with the native renderer the GPU's only work, the driver stays at P8 / 300 MHz and K2 takes
 10.5-16 ms a kick (largest 32) and the list 11-17 ms a frame** on the race levels (U3: over the 8 ms a kick; 20.5's
 11.9 ms on level 21 again).

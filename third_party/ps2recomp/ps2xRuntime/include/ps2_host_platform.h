@@ -67,6 +67,12 @@ namespace ps2_host_platform
     // The window's first size (ps2_host_display::setInitialWindowSize; 0: the host's default), set before open.
     inline int g_initialWidth = 0, g_initialHeight = 0;
 
+    // RC (Vulkan R2, platform/gs_off.h): VU1 microprograms are not run (MSCAL / MSCNT only move the VIF1 registers).
+    // Set by a host whose renderer reads the game's DMA kicks itself and has given the emulated GS a backend that
+    // draws nothing: a program's only output is then PATH1 packets nothing uses. False by default (every other run).
+    // While it is set the runtime reports the first EE access to VU1 memory (which would see memory no program wrote).
+    inline std::atomic<bool> g_vu1ProgramsOff{false};
+
     inline void install(const Hooks *hooks) { g_hooks = hooks; }
     inline const Hooks *hooks() { return g_hooks; }
 }
