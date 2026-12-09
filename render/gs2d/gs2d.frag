@@ -15,6 +15,13 @@ layout(std430, set = 1, binding = 16) readonly buffer Prims { uint w[]; } prims;
 layout(set = 2, binding = 17) uniform texture2D uTex;
 layout(set = 2, binding = 33) uniform sampler uSampler;
 layout(location = 0) flat in uint vPrim;
+#ifdef GS2D_SCALED
+// (Vulkan R4, the enhanced picture; gs2d.vert) The targets are the picture at the window's size: coverage is the
+// GPU's, the weights are its barycentric interpolation, and everything after them is the same arithmetic. The texture
+// filter options (ps2_display_options.h, as the GL path's): record word 40 bits 8-9: 1 sharp bilinear, 2 footprint
+// sampling with up to (bits 10-14) bilinear taps; the record's linear bit already says nearest or bilinear.
+layout(location = 1) noperspective in vec3 vBary;
+#endif
 #ifdef GS2D_PROBE
 layout(location = 0) out uvec4 outProbe;
 #elif defined(GS2D_DSTREAD)
@@ -135,6 +142,49 @@ uint coef128(uint coef, uint f)
     }
 }
 
+#ifdef GS2D_SCALED
+// Four texels blended at the texel coordinate uv (the GS's bilinear without its rounding), 0..255 a channel.
+vec4 bilinearAt(vec2 uv, int sw, int sh, uint wu, uint wv, int minU, int maxU, int minV, int maxV)
+{
+    const vec2 f = uv - 0.5;
+    const vec2 fl = floor(f);
+    const ivec2 i = ivec2(cvtt(fl.x), cvtt(fl.y));
+    const vec2 w = f - fl;
+    const int u0 = wrapCoord(i.x, sw, wu, minU, maxU), u1 = wrapCoord(i.x + 1, sw, wu, minU, maxU);
+    const int v0 = wrapCoord(i.y, sh, wv, minV, maxV), v1 = wrapCoord(i.y + 1, sh, wv, minV, maxV);
+    return mix(mix(vec4(texel(u0, v0)), vec4(texel(u1, v0)), w.x), mix(vec4(texel(u0, v1)), vec4(texel(u1, v1)), w.x), w.y);
+}
+
+// Sharp bilinear (the GL path's): inside a texel the coordinate is held at the texel's centre, and only the last screen
+// pixel before a texel edge blends the two texels. Minified, plain bilinear.
+vec2 sharpBilinear(vec2 uv, vec2 dx, vec2 dy)
+{
+    const vec2 texelsPerPixel = max(abs(dx) + abs(dy), vec2(1e-6));
+    const vec2 pixelsPerTexel = max(1.0 / texelsPerPixel, vec2(1.0));
+    const vec2 f = uv - 0.5;
+    const vec2 i = floor(f);
+    const vec2 w = clamp((f - i - 0.5) * pixelsPerTexel + 0.5, 0.0, 1.0);
+    return i + w + 0.5;
+}
+
+// Footprint sampling (the GL path's): the pixel's footprint in the texture (its two derivative vectors) covered by a
+// grid of bilinear taps, up to `taps` of them, more along the longer axis.
+vec4 footprintSample(vec2 uv, vec2 dx, vec2 dy, float taps, int sw, int sh, uint wu, uint wv, int minU, int maxU, int minV, int maxV)
+{
+    const float lx = length(dx), ly = length(dy);
+    const vec2 major = lx >= ly ? dx : dy, minor = lx >= ly ? dy : dx;
+    const float n = clamp(ceil(max(lx, ly) - 0.01), 1.0, taps);
+    const float m = clamp(ceil(min(lx, ly) - 0.01), 1.0, max(1.0, floor(taps / n)));
+    if (!(n * m > 1.0))
+        return bilinearAt(uv, sw, sh, wu, wv, minU, maxU, minV, maxV);
+    vec4 sum = vec4(0.0);
+    for (float j = 0.0; j < m; j += 1.0)
+        for (float i = 0.0; i < n; i += 1.0)
+            sum += bilinearAt(uv + major * ((i + 0.5) / n - 0.5) + minor * ((j + 0.5) / m - 0.5), sw, sh, wu, wv, minU, maxU, minV, maxV);
+    return sum / (n * m);
+}
+#endif
+
 void main()
 {
     const uint flags = W(35u);
@@ -146,6 +196,10 @@ void main()
     const uint test = W(37u);
     const bool tme = (flags & 4u) != 0u;
     const bool linear = ((test >> 15) & 1u) != 0u;
+#ifdef GS2D_SCALED
+    const uint filt = (W(40u) >> 8) & 3u;
+    vec2 uvDx = vec2(0.0), uvDy = vec2(0.0);
+#endif
     if ((flags & 1u) != 0u)
     {
         const uint c = W(8u);
@@ -154,6 +208,11 @@ void main()
     }
     else
     {
+#ifdef GS2D_SCALED
+        w0 = vBary.x;
+        w1 = vBary.y;
+        w2 = vBary.z;
+#else
         // 6.2: e_i = a_i * 16x + b_i * 16y + c_i, exact in doubles; the reference's coverage test; w_i = float(e_i / area).
         const double invArea = packDouble2x32(uvec2(W(21u), W(22u)));
         double e[3];
@@ -172,10 +231,13 @@ void main()
         w0 = wv[0];
         w1 = wv[1];
         w2 = wv[2];
+#endif
+#ifndef GS2D_SCALED
         // Z: z0 + (z1 - z0) * w1 + (z2 - z0) * w2 in doubles, the vertex Z a float of the integer.
         const double z0 = double(float(W(18u))), z1 = double(float(W(19u))), z2 = double(float(W(20u)));
         precise double zd = z0 + (z1 - z0) * double(w1) + (z2 - z0) * double(w2);
         zu = uint(clamp(zd + 0.5lf, 0.0lf, 4294967295.0lf));
+#endif
         const uint c0 = W(6u), c1 = W(7u), c2 = W(8u);
         if ((flags & 2u) != 0u)
         {
@@ -206,12 +268,26 @@ void main()
                 const float q = abs(iq) > 1.0e-8 ? iq : 1.0;
                 // The float division is not correctly rounded on the device (T7: 4% of pixels one ULP off on the RTX
                 // 2060); a double division rounded to float is (6.3's fallback).
+#ifdef GS2D_SCALED
+                invQ = 1.0 / q;
+#else
                 invQ = float(1.0lf / double(q));
+#endif
                 precise float u0 = is * invQ;
                 uf = u0 * texW;
                 precise float v0 = it * invQ;
                 vf = v0 * texH;
             }
+#ifdef GS2D_SCALED
+            uvDx = dFdx(vec2(uf, vf));
+            uvDy = dFdy(vec2(uf, vf));
+            if (filt == 1u)
+            {
+                const vec2 sharp = sharpBilinear(vec2(uf, vf), uvDx, uvDy);
+                uf = sharp.x;
+                vf = sharp.y;
+            }
+#endif
             if (linear)
             {
                 precise float su = uf - 0.5;
@@ -243,6 +319,14 @@ void main()
         const uint wu = (test >> 16) & 3u, wv = (test >> 18) & 3u;
         const int minU = int(W(38u) & 0xFFFFu), maxU = int(W(38u) >> 16), minV = int(W(39u) & 0xFFFFu), maxV = int(W(39u) >> 16);
         uvec4 t;
+#ifdef GS2D_SCALED
+        if (linear && filt == 2u)
+        {
+            const vec4 c = footprintSample(vec2(uf, vf), uvDx, uvDy, float((W(40u) >> 10) & 31u), sw, sh, wu, wv, minU, maxU, minV, maxV);
+            t = uvec4(clamp(c + 0.5, 0.0, 255.0));
+        }
+        else
+#endif
         if (linear)
         {
             const int u0 = wrapCoord(iu, sw, wu, minU, maxU), u1 = wrapCoord(iu + 1, sw, wu, minU, maxU);
@@ -336,5 +420,7 @@ void main()
     out1 = vec4(d, part == 3u ? (pass ? 1.0 : 0.0) : 1.0);
 #endif
 #endif
+#ifndef GS2D_SCALED
     gl_FragDepth = float(min(zu, 0xFFFFFFu)) * (1.0 / 16777216.0);
+#endif
 }

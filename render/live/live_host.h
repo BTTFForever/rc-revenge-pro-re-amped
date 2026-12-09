@@ -21,6 +21,11 @@
 //   RC_FRAME_RECORD_DRAWLISTS=1 (with RC_FRAME_RECORD) each recorded cycle's list into the dump as DLST (the live check;
 //                          with the reader thread the chunk follows its cycle by up to a few cycles)
 //   RC_VK_PRESENT_FILTER=nearest  (vk_host) the native picture sampled nearest instead of linear when presented
+//   RC_VK_RESOLUTION=native|window  (Vulkan R4, NOTES "Vulkan R4: picture features") native: the exact picture, 640 x 240
+//                          (256 in Europe) as the PS2 draws it, shown scaled; no anti-aliasing or texture filter option
+//                          applies. window (the default): the enhanced picture, the same lists drawn at the picture's
+//                          size in the window (the GL path's render request; PS2X_GS_HW_TARGET=<w>x<h> asks for another
+//                          size), with the Anti-aliasing and the texture filter settings as on the GL path.
 
 #include "rhi.h"
 
@@ -44,9 +49,26 @@ namespace rc::live
         uint32_t width = 0, height = 0, texHeight = 0; // rows [0, height) of a texHeight-row texture, 640 wide
         uint64_t cycle = 0; // the display cycle of the picture (Vulkan R1: the host loop's repeated-picture count)
         bool valid = false;
+        // (Vulkan R4) The enhanced picture: the texture is texWidth x texHeight host pixels, the picture its top left
+        // pictureWidth x pictureHeight (not whole numbers). The exact picture: 640 x 256, the picture 640 x height.
+        uint32_t texWidth = 0;
+        float pictureWidth = 0.0f, pictureHeight = 0.0f;
     };
+    // (Vulkan R4) What the window asks of the enhanced picture this frame: the whole picture's size in pixels (the
+    // picture's place in the window plus the overscan crop), the supersampling factor per axis (anti-aliasing 2x: 1.41421,
+    // 4x: 2, else 1) and the texture filter options (ps2_display_options.h values).
+    struct HostRequest
+    {
+        uint32_t width = 0, height = 0;
+        float supersample = 1.0f;
+        int overlayFilter = 0, worldFilter = 0;
+    };
+    // The enhanced picture is on (RC_VK_RESOLUTION is not native).
+    bool enhanced();
+    // The frame slot's timestamps around the host's own pass (the picture into the window), for the presenter's report.
+    uint32_t presentStamp();
     // In the host's frame, after rhi_wait_frame: everything published since the last frame recorded into cl.
-    HostView recordFrame(RhiCommandList cl);
+    HostView recordFrame(RhiCommandList cl, const HostRequest *request = nullptr);
     // After the frame's present: screenshots that came due (RC_VK_SHOT_*); the emulated GS picture of the same present beside
     // them when given.
     void afterPresent(const uint8_t *gsPixels = nullptr, uint32_t gsWidth = 0, uint32_t gsHeight = 0);

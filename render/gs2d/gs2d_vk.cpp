@@ -10,9 +10,16 @@
 #include "gs2d_seed_frag.h"
 #include "gs2d_seed_vert.h"
 #include "gs2d_vert.h"
+// (Vulkan R4) the enhanced picture
+#include "gs2d_blit_frag.h"
+#include "gs2d_blit_vert.h"
+#include "gs2d_scaled_frag.h"
+#include "gs2d_scaled_read_frag.h"
+#include "gs2d_scaled_vert.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <unordered_set>
@@ -171,9 +178,16 @@ namespace rc::rd
         m_layouts[0] = rhi_create_bind_group_layout(&g0);
         m_layouts[1] = rhi_create_bind_group_layout(&g1);
         m_layouts[2] = rhi_create_bind_group_layout(&g2);
-        m_vert = makeShader(RHI_STAGE_VERTEX, spv_gs2d_vert, sizeof(spv_gs2d_vert), "gs2d.vert");
+        // (Vulkan R4) Options::scaled: the GS2D_SCALED builds; the exact picture's shaders are the ones it always had.
+        m_scaled = m_opt.scaled;
+        m_sx = m_sy = 1.0f;
+        m_tw = kWidth;
+        m_th = kHeight;
+        m_vert = m_scaled ? makeShader(RHI_STAGE_VERTEX, spv_gs2d_scaled_vert, sizeof(spv_gs2d_scaled_vert), "gs2d.vert scaled")
+                          : makeShader(RHI_STAGE_VERTEX, spv_gs2d_vert, sizeof(spv_gs2d_vert), "gs2d.vert");
         m_vertPoints = makeShader(RHI_STAGE_VERTEX, spv_gs2d_points_vert, sizeof(spv_gs2d_points_vert), "gs2d.vert points");
-        m_frag = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_frag, sizeof(spv_gs2d_frag), "gs2d.frag");
+        m_frag = m_scaled ? makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_scaled_frag, sizeof(spv_gs2d_scaled_frag), "gs2d.frag scaled")
+                          : makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_frag, sizeof(spv_gs2d_frag), "gs2d.frag");
         m_fragProbe = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_probe_frag, sizeof(spv_gs2d_probe_frag), "gs2d.frag probe");
         m_seedVert = makeShader(RHI_STAGE_VERTEX, spv_gs2d_seed_vert, sizeof(spv_gs2d_seed_vert), "gs2d_seed.vert");
         m_seedFrag = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_seed_frag, sizeof(spv_gs2d_seed_frag), "gs2d_seed.frag");
@@ -188,7 +202,8 @@ namespace rc::rd
             m_readLayouts[0] = rhi_create_bind_group_layout(&g0r);
             m_readLayouts[1] = m_layouts[1];
             m_readLayouts[2] = m_layouts[2];
-            m_fragRead = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_read_frag, sizeof(spv_gs2d_read_frag), "gs2d.frag dstread");
+            m_fragRead = m_scaled ? makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_scaled_read_frag, sizeof(spv_gs2d_scaled_read_frag), "gs2d.frag scaled dstread")
+                                  : makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_read_frag, sizeof(spv_gs2d_read_frag), "gs2d.frag dstread");
             if (!m_readLayouts[0].id || !m_fragRead.id)
                 return fail("the exact blend's shader or layout");
         }
@@ -213,7 +228,10 @@ namespace rc::rd
                             {
                                 if (ab && zw)
                                     continue; // alpha by blend is RGB_ONLY without a depth write
+                                if (points && m_scaled)
+                                    continue; // (Vulkan R4) scaled: a point is its GS pixel's rectangle, two triangles
                                 RhiPipelineDesc d{};
+                                d.depthClamp = m_scaled; // (Vulkan R4) gs2d.vert: the GPU's depth, saturating per pixel
                                 d.vertex = points ? m_vertPoints : m_vert;
                                 d.fragment = m_frag;
                                 d.layouts = m_layouts;
@@ -251,7 +269,10 @@ namespace rc::rd
                     for (uint32_t zw = 0; zw < 2u; ++zw)
                         for (uint32_t m = 0; m < kMasks; ++m)
                         {
+                            if (points && m_scaled)
+                                continue;
                             RhiPipelineDesc d{};
+                            d.depthClamp = m_scaled;
                             d.vertex = points ? m_vertPoints : m_vert;
                             d.fragment = m_fragRead;
                             d.layouts = m_readLayouts;
@@ -314,21 +335,41 @@ namespace rc::rd
         m_probePipeline = rhi_create_pipeline(&probe);
         if (!m_seedPipeline.id || !m_probePipeline.id || !m_sampler.id)
             return fail("seed or probe pipeline");
+        if (m_scaled)
+        {
+            // (Vulkan R4) A picture drawn into a target at another size: uploads into the frame buffers, and the targets'
+            // own pictures when their size changes.
+            m_blitVert = makeShader(RHI_STAGE_VERTEX, spv_gs2d_blit_vert, sizeof(spv_gs2d_blit_vert), "gs2d_blit.vert");
+            m_blitFrag = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_blit_frag, sizeof(spv_gs2d_blit_frag), "gs2d_blit.frag");
+            RhiPipelineDesc blit{};
+            blit.vertex = m_blitVert;
+            blit.fragment = m_blitFrag;
+            blit.layouts = m_layouts;
+            blit.layoutCount = 3u;
+            blit.topology = RHI_TOPO_TRIANGLE_LIST;
+            blit.cullNone = true;
+            blit.blend[0].writeMask = kMaskRgba;
+            blit.colorFormats[0] = RHI_FMT_RGBA8_UNORM;
+            blit.colorCount = 1u;
+            blit.depthFormat = RHI_FMT_UNKNOWN;
+            blit.debugName = "gs2d blit";
+            m_blitPipeline = m_blitVert.id && m_blitFrag.id ? rhi_create_pipeline(&blit) : RhiPipeline{};
+            RhiSamplerDesc ld{};
+            ld.mag = ld.min = RHI_FILTER_LINEAR;
+            ld.mip = RHI_FILTER_NEAREST;
+            ld.s = ld.t = RHI_WRAP_CLAMP;
+            ld.maxAnisotropy = 1.0f;
+            m_linear = rhi_create_sampler(&ld);
+            if (!m_blitPipeline.id || !m_linear.id)
+                return fail("the picture blit's pipeline");
+        }
 
+        if (!makeTargets(kWidth, kHeight, m_targets, m_depth))
+            return fail("targets");
         RhiTextureDesc td{};
         td.width = kWidth;
         td.height = kHeight;
         td.mipLevels = 1u;
-        td.format = RHI_FMT_RGBA8_UNORM;
-        td.usage = RHI_TEX_RENDER_TARGET | RHI_TEX_COPY_SRC | RHI_TEX_COPY_DST | RHI_TEX_SAMPLED | (m_haveRead ? RHI_TEX_INPUT_ATTACHMENT : 0u);
-        td.debugName = "gs2d target FBP 0x0";
-        m_targets[0] = rhi_create_texture(&td);
-        td.debugName = "gs2d target FBP 0x50";
-        m_targets[1] = rhi_create_texture(&td);
-        td.format = RHI_FMT_D32F;
-        td.usage = RHI_TEX_DEPTH_STENCIL | RHI_TEX_COPY_SRC;
-        td.debugName = "gs2d depth";
-        m_depth = rhi_create_texture(&td);
         td.format = RHI_FMT_RGBA32_UINT;
         td.usage = RHI_TEX_RENDER_TARGET | RHI_TEX_COPY_SRC;
         td.debugName = "gs2d probe";
@@ -377,13 +418,13 @@ namespace rc::rd
             if (p.id)
                 rhi_destroy_pipeline(p);
         m_readPipelines.clear();
-        for (RhiPipeline *p : {&m_seedPipeline, &m_probePipeline})
+        for (RhiPipeline *p : {&m_seedPipeline, &m_probePipeline, &m_blitPipeline})
             if (p->id)
             {
                 rhi_destroy_pipeline(*p);
                 *p = RhiPipeline{};
             }
-        for (RhiShader *s : {&m_vert, &m_vertPoints, &m_frag, &m_fragProbe, &m_fragRead, &m_seedVert, &m_seedFrag})
+        for (RhiShader *s : {&m_vert, &m_vertPoints, &m_frag, &m_fragProbe, &m_fragRead, &m_seedVert, &m_seedFrag, &m_blitVert, &m_blitFrag})
             if (s->id)
             {
                 rhi_destroy_shader(*s);
@@ -411,6 +452,9 @@ namespace rc::rd
         if (m_sampler.id)
             rhi_destroy_sampler(m_sampler);
         m_sampler = RhiSampler{};
+        if (m_linear.id)
+            rhi_destroy_sampler(m_linear);
+        m_linear = RhiSampler{};
         for (RhiBindGroupLayout &l : m_layouts)
         {
             if (l.id)
@@ -431,6 +475,150 @@ namespace rc::rd
         const RhiTextureBarrier b{t, current, to};
         rhi_cmd_barrier(cl, &b, 1u);
         current = to;
+    }
+
+    // (Vulkan R4) Two colour targets and the depth, w x h.
+    bool Gs2dVk::makeTargets(uint32_t w, uint32_t h, RhiTexture targets[2], RhiTexture &depth)
+    {
+        RhiTextureDesc td{};
+        td.width = w;
+        td.height = h;
+        td.mipLevels = 1u;
+        td.format = RHI_FMT_RGBA8_UNORM;
+        td.usage = RHI_TEX_RENDER_TARGET | RHI_TEX_COPY_SRC | RHI_TEX_COPY_DST | RHI_TEX_SAMPLED | (m_haveRead ? RHI_TEX_INPUT_ATTACHMENT : 0u);
+        td.debugName = "gs2d target FBP 0x0";
+        targets[0] = rhi_create_texture(&td);
+        td.debugName = "gs2d target FBP 0x50";
+        targets[1] = rhi_create_texture(&td);
+        td.format = RHI_FMT_D32F;
+        td.usage = RHI_TEX_DEPTH_STENCIL | RHI_TEX_COPY_SRC;
+        td.debugName = "gs2d depth";
+        depth = rhi_create_texture(&td);
+        if (targets[0].id && targets[1].id && depth.id)
+            return true;
+        for (RhiTexture *t : {&targets[0], &targets[1], &depth})
+        {
+            if (t->id)
+                rhi_destroy_texture(*t);
+            *t = RhiTexture{};
+        }
+        return false;
+    }
+
+    // (Vulkan R4, scaled) GS pixels x0..x1, y0..y1 (inclusive) as the host pixels whose sample points lie in them: the
+    // host pixel i samples the GS point i / scale, so the first is ceil(x0 * scale) and the last ceil((x1 + 1) * scale) - 1.
+    RhiRect Gs2dVk::hostRect(int x0, int y0, int x1, int y1) const
+    {
+        if (!m_scaled)
+            return {x0, y0, static_cast<uint32_t>(x1 - x0 + 1), static_cast<uint32_t>(y1 - y0 + 1)};
+        const auto edge = [](int v, float scale, uint32_t limit)
+        {
+            const double e = std::ceil(static_cast<double>(v) * static_cast<double>(scale) - 1e-4);
+            return static_cast<int>(std::clamp(e, 0.0, static_cast<double>(limit)));
+        };
+        const int hx0 = edge(x0, m_sx, m_tw), hx1 = edge(x1 + 1, m_sx, m_tw), hy0 = edge(y0, m_sy, m_th), hy1 = edge(y1 + 1, m_sy, m_th);
+        return {hx0, hy0, static_cast<uint32_t>(std::max(hx1 - hx0, 0)), static_cast<uint32_t>(std::max(hy1 - hy0, 0))};
+    }
+
+    // (Vulkan R4, scaled) `picture` (in SHADER_READ) drawn bilinear into the host rectangle x, y, w, h of a colour
+    // target, inside the scissor: a pass of its own, colour only.
+    void Gs2dVk::drawPicture(RhiCommandList cl, RhiTexture picture, uint32_t target, float x, float y, float w, float h, const RhiRect &scissor)
+    {
+        if (!scissor.w || !scissor.h)
+            return;
+        transition(cl, m_targets[target], m_targetState[target], RHI_STATE_RENDER_TARGET);
+        RhiRenderPassDesc pass{};
+        pass.color[0].texture = m_targets[target];
+        pass.color[0].load = RHI_LOAD_LOAD;
+        pass.color[0].store = RHI_STORE_STORE;
+        pass.colorCount = 1u;
+        pass.width = m_tw;
+        pass.height = m_th;
+        rhi_cmd_begin_render_pass(cl, &pass);
+        const RhiViewport vp{x, y, w, h, 0.0f, 1.0f};
+        rhi_cmd_set_viewport(cl, &vp);
+        rhi_cmd_set_scissor(cl, &scissor);
+        RhiBinding b[3]{};
+        b[0].slot = 1u;
+        b[0].type = RHI_BIND_SAMPLED_TEXTURE;
+        b[0].texture = picture;
+        b[1].slot = 2u;
+        b[1].type = RHI_BIND_SAMPLED_TEXTURE;
+        b[1].texture = m_dummy;
+        b[2].slot = 1u;
+        b[2].type = RHI_BIND_SAMPLER;
+        b[2].sampler = m_linear;
+        RhiBinding rb{};
+        rb.slot = 0u;
+        rb.type = RHI_BIND_STORAGE_BUFFER;
+        rb.buffer = m_records[rhi_frame_slot()];
+        const RhiBindGroupDesc g0{m_layouts[0], nullptr, 0u}, g1{m_layouts[1], &rb, 1u}, g2{m_layouts[2], b, 3u};
+        rhi_cmd_set_pipeline(cl, m_blitPipeline);
+        rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&g0));
+        rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&g1));
+        rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&g2));
+        rhi_cmd_draw(cl, 3u, 0u, 1u);
+        rhi_cmd_end_render_pass(cl);
+    }
+
+    bool Gs2dVk::setScale(RhiCommandList cl, float sx, float sy)
+    {
+        if (!m_created || !m_scaled)
+            return false;
+        const RhiLimits *lim = rhi_limits();
+        const uint32_t largest = std::min<uint32_t>(16384u, lim && lim->maxRenderTargetSize ? lim->maxRenderTargetSize : 4096u);
+        sx = std::clamp(sx, 1.0f, static_cast<float>(largest) / kWidth);
+        sy = std::clamp(sy, 1.0f, static_cast<float>(largest) / kHeight);
+        const uint32_t w = std::min(largest, static_cast<uint32_t>(std::ceil(kWidth * static_cast<double>(sx) - 0.001)));
+        const uint32_t h = std::min(largest, static_cast<uint32_t>(std::ceil(kHeight * static_cast<double>(sy) - 0.001)));
+        if (w == m_tw && h == m_th)
+        {
+            m_sx = sx;
+            m_sy = sy;
+            return true;
+        }
+        if (!m_records[rhi_frame_slot()].id && !upload({}))
+            return false;
+        RhiTexture targets[2]{}, depth{};
+        if (!makeTargets(w, h, targets, depth))
+            return false;
+        RhiTexture old[2] = {m_targets[0], m_targets[1]}, oldDepth = m_depth;
+        RhiState oldState[2] = {m_targetState[0], m_targetState[1]};
+        m_targets[0] = targets[0];
+        m_targets[1] = targets[1];
+        m_depth = depth;
+        m_targetState[0] = m_targetState[1] = m_depthState = RHI_STATE_UNDEFINED;
+        m_tw = w;
+        m_th = h;
+        m_sx = sx;
+        m_sy = sy;
+        // What the game keeps in its buffers from frame to frame (the front end's background, a paused race's picture)
+        // goes with them: each old picture drawn over the whole of its new target.
+        for (uint32_t t = 0; t < 2u; ++t)
+        {
+            transition(cl, old[t], oldState[t], RHI_STATE_SHADER_READ);
+            drawPicture(cl, old[t], t, 0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), RhiRect{0, 0, w, h});
+        }
+        // The depth starts at 0 (every game frame clears it before it draws).
+        transition(cl, m_depth, m_depthState, RHI_STATE_DEPTH_WRITE);
+        RhiRenderPassDesc pass{};
+        pass.color[0].texture = m_targets[0];
+        pass.color[0].load = RHI_LOAD_LOAD;
+        pass.color[0].store = RHI_STORE_STORE;
+        pass.colorCount = 1u;
+        pass.depth.texture = m_depth;
+        pass.depth.depthLoad = RHI_LOAD_CLEAR;
+        pass.depth.clearDepth = 0.0f;
+        pass.depth.stencilLoad = RHI_LOAD_DONT_CARE;
+        pass.depth.store = RHI_STORE_STORE;
+        pass.depth.stencilStore = RHI_STORE_DONT_CARE;
+        pass.width = w;
+        pass.height = h;
+        rhi_cmd_begin_render_pass(cl, &pass);
+        rhi_cmd_end_render_pass(cl);
+        for (RhiTexture t : {old[0], old[1], oldDepth})
+            rhi_destroy_texture(t); // deferred by the RHI until the frame's work is done
+        return true;
     }
 
     bool Gs2dVk::upload(const std::vector<Gs2dPrim> &records)
@@ -464,7 +652,7 @@ namespace rc::rd
 
     bool Gs2dVk::seed(uint32_t target, const uint32_t *rgba, const uint32_t *z)
     {
-        if (!m_created || target > 1u || !rgba || !z)
+        if (!m_created || target > 1u || !rgba || !z || m_tw != kWidth || m_th != kHeight)
             return false;
         rhi_wait_frame();
         const uint64_t plane = static_cast<uint64_t>(kWidth) * kHeight * 4u;
@@ -630,6 +818,39 @@ namespace rc::rd
             r.flags = (state.tme() ? kPrimTme : 0u) | (state.iip() ? kPrimIip : 0u) | (state.fst() ? kPrimFst : 0u) |
                       (m_opt.sourceBias && !planReads() ? kPrimBias : 0u);
             r.fault = (f >> 16) & 7u;
+            if (m_scaled)
+            {
+                std::memcpy(&r.reserved[0], &m_sx, 4);
+                std::memcpy(&r.reserved[1], &m_sy, 4);
+                r.reserved[2] = m_tw | m_th << 16;
+                if (!rhi_limits()->depthClamp)
+                    r.fault |= 1u << 15; // gs2d.vert: the vertex's Z limited to 24 bits instead
+            }
+        };
+        // (Vulkan R4, scaled) The texture filter options on a textured triangle's record: the overlay's for the game's
+        // 2D (its sprite code writes Q = 1.0's next float at every vertex when an option is on), else the world's.
+        // Sharp bilinear and nearest replace the game's filter; footprint sampling only where the game asks for bilinear.
+        constexpr uint32_t kOverlayQBits = 0x3f800001u;
+        auto applyFilter = [&](Gs2dPrim &r, const GsVertex *tv)
+        {
+            if (!m_scaled || !state.tme() || !(m_opt.overlayFilter | m_opt.worldFilter))
+                return;
+            uint32_t q[3];
+            for (int k = 0; k < 3; ++k)
+                std::memcpy(&q[k], &tv[k].q, 4);
+            const bool overlay = q[0] == kOverlayQBits && q[1] == kOverlayQBits && q[2] == kOverlayQBits;
+            constexpr uint32_t kLinear = 1u << 15;
+            if (overlay)
+            {
+                if (m_opt.overlayFilter == 1u) // sharp
+                    r.test |= kLinear, r.fault |= 1u << 8;
+                else if (m_opt.overlayFilter == 2u) // nearest
+                    r.test &= ~kLinear;
+            }
+            else if (m_opt.worldFilter == 1u) // nearest
+                r.test &= ~kLinear;
+            else if (m_opt.worldFilter >= 2u && (r.test & kLinear)) // footprint sampling, 2 to 16 taps
+                r.fault |= 2u << 8 | (2u << std::min<uint32_t>(m_opt.worldFilter - 2u, 3u)) << 10;
         };
         auto colourOf = [&](const GsVertex &v)
         {
@@ -698,6 +919,10 @@ namespace rc::rd
                 std::memcpy(&c, &bits, 8);
                 t.c[k] = static_cast<int64_t>(c);
                 t.bias[k] = (it.r.flags >> (kPrimEdgeBiasShift + k)) & 1u;
+                // (Vulkan R4, scaled) The host pixels sample between the GS's sample points: every GS pixel the triangle
+                // may touch counts, so each edge is taken at the corner of the pixel's square where it is largest.
+                if (m_scaled)
+                    t.c[k] += std::max<int64_t>(t.a[k] * 16, 0) + std::max<int64_t>(t.b[k] * 16, 0);
             }
             return GsCoverMap::triangle(t, it.box.x0, it.box.y0, it.box.x1, it.box.y1, out);
         };
@@ -958,7 +1183,7 @@ namespace rc::rd
                 d.target = cmd.a == 0x50u ? 1u : 0u;
                 d.blit = static_cast<int32_t>(m_blits.size());
                 passTarget = -1; // record() ends the pass for the copy: the next draw begins another
-                m_blits.push_back({d.target, RhiRect{static_cast<int32_t>(x), static_cast<int32_t>(y), w, h}, blitBytes});
+                m_blits.push_back({d.target, RhiRect{static_cast<int32_t>(x), static_cast<int32_t>(y), w, h}, blitBytes, RhiTexture{}});
                 blitData.push_back(list.data(cmd));
                 blitBytes += static_cast<uint64_t>(w) * h * 4u;
                 draws.push_back(d);
@@ -1004,7 +1229,7 @@ namespace rc::rd
                 if (sbox.x1 < sbox.x0 || sbox.y1 < sbox.y0)
                     scissor = {0, 0, 0u, 0u};
                 else
-                    scissor = {sbox.x0, sbox.y0, static_cast<uint32_t>(sbox.x1 - sbox.x0 + 1), static_cast<uint32_t>(sbox.y1 - sbox.y0 + 1)};
+                    scissor = hostRect(sbox.x0, sbox.y0, sbox.x1, sbox.y1);
                 break;
             }
             case kOpClear:
@@ -1022,7 +1247,9 @@ namespace rc::rd
                 if (r.x1 < r.x0 || r.y1 < r.y0)
                     break;
                 // Two flat triangles with corners on whole framebuffer coordinates (no pixel centre on an edge).
-                const int cx[2] = {r.x0 * 16 - 8, (r.x1 + 1) * 16 - 8}, cy[2] = {r.y0 * 16 - 8, (r.y1 + 1) * 16 - 8};
+                // (Vulkan R4, scaled) The corners on the GS pixels' edges: the vertex shader puts x on host x * scale + 0.5.
+                const int half = m_scaled ? 0 : 8;
+                const int cx[2] = {r.x0 * 16 - half, (r.x1 + 1) * 16 - half}, cy[2] = {r.y0 * 16 - half, (r.y1 + 1) * 16 - half};
                 const int tri[2][3][2] = {{{0, 0}, {1, 0}, {0, 1}}, {{1, 0}, {1, 1}, {0, 1}}};
                 for (const auto &t : tri)
                 {
@@ -1089,12 +1316,28 @@ namespace rc::rd
                             it.box = {l.x, l.y, l.x, l.y};
                             it.alpha = l.c.a;
                             it.pixel = static_cast<uint32_t>(l.y) * 4096u + static_cast<uint32_t>(l.x);
-                            items.push_back(it);
                             ++m_stats.points;
+                            if (m_scaled)
+                            {
+                                // (Vulkan R4) The GS pixel's rectangle in the larger target: two flat triangles.
+                                static const int tri[2][3][2] = {{{0, 0}, {1, 0}, {0, 1}}, {{1, 0}, {1, 1}, {0, 1}}};
+                                for (const auto &t : tri)
+                                {
+                                    for (int k = 0; k < 3; ++k)
+                                    {
+                                        it.r.px[k] = (l.x + t[k][0]) * 16;
+                                        it.r.py[k] = (l.y + t[k][1]) * 16;
+                                    }
+                                    it.pairWithPrevious = &t != &tri[0];
+                                    items.push_back(it);
+                                }
+                                continue;
+                            }
+                            items.push_back(it);
                         }
                         m_stats.linePixels += cmd.a == kKindLines ? px.size() : 0u;
                     }
-                    flush(true);
+                    flush(!m_scaled);
                     break;
                 }
                 int64_t lastPushed = -1;
@@ -1108,7 +1351,10 @@ namespace rc::rd
                         ++m_stats.culled;
                         continue;
                     }
-                    Box box{std::max(t.minX, sbox.x0), std::max(t.minY, sbox.y0), std::min(t.maxX, sbox.x1), std::min(t.maxY, sbox.y1)};
+                    // (Vulkan R4, scaled) Host pixels sample between the GS's sample points: the box is every GS pixel the
+                    // triangle's bounds touch, so a triangle that covers no GS sample point is still drawn.
+                    const int grow = m_scaled ? 1 : 0;
+                    Box box{std::max(t.minX - grow, sbox.x0), std::max(t.minY - grow, sbox.y0), std::min(t.maxX, sbox.x1), std::min(t.maxY, sbox.y1)};
                     if (box.x1 < box.x0 || box.y1 < box.y0)
                     {
                         ++m_stats.culled;
@@ -1156,6 +1402,7 @@ namespace rc::rd
                         it.r.flags |= static_cast<uint32_t>(t.bias[k]) << (kPrimEdgeBiasShift + k);
                     }
                     doubleBits(t.invArea, it.r.invArea[0], it.r.invArea[1]);
+                    applyFilter(it.r, tv);
                     it.box = box;
                     it.alpha = knownAlpha(tv, 3u);
                     it.pairWithPrevious = (p & 1u) && lastPushed == static_cast<int64_t>(p) - 1 && rectangleHalves(tv - 3, tv);
@@ -1341,6 +1588,31 @@ namespace rc::rd
                     rhi_cmd_end_render_pass(cl);
                 open = -1;
                 const Blit &b = m_blits[static_cast<size_t>(d.blit)];
+                if (m_scaled)
+                {
+                    // (Vulkan R4) The upload is a picture of b.rect's GS pixels: a texture of its own, drawn bilinear
+                    // into the rectangle's host pixels (a pixel's centre on its place in the picture).
+                    RhiTextureDesc td{};
+                    td.width = b.rect.w;
+                    td.height = b.rect.h;
+                    td.mipLevels = 1u;
+                    td.format = RHI_FMT_RGBA8_UNORM;
+                    td.usage = RHI_TEX_SAMPLED | RHI_TEX_COPY_DST;
+                    td.debugName = "gs2d upload";
+                    RhiTexture picture = rhi_create_texture(&td);
+                    if (!picture.id)
+                        continue;
+                    const RhiTextureBarrier toCopy{picture, RHI_STATE_UNDEFINED, RHI_STATE_COPY_DST};
+                    rhi_cmd_barrier(cl, &toCopy, 1u);
+                    rhi_cmd_copy_buffer_to_texture(cl, m_blitStage, b.offset, b.rect.w * 4u, picture, 0u, RhiRect{0, 0, b.rect.w, b.rect.h});
+                    const RhiTextureBarrier toRead{picture, RHI_STATE_COPY_DST, RHI_STATE_SHADER_READ};
+                    rhi_cmd_barrier(cl, &toRead, 1u);
+                    drawPicture(cl, picture, b.target, static_cast<float>(b.rect.x) * m_sx, static_cast<float>(b.rect.y) * m_sy,
+                                static_cast<float>(b.rect.w) * m_sx, static_cast<float>(b.rect.h) * m_sy,
+                                hostRect(b.rect.x, b.rect.y, b.rect.x + static_cast<int>(b.rect.w) - 1, b.rect.y + static_cast<int>(b.rect.h) - 1));
+                    rhi_destroy_texture(picture); // deferred by the RHI until the frame's work is done
+                    continue;
+                }
                 transition(cl, m_targets[b.target], m_targetState[b.target], RHI_STATE_COPY_DST);
                 rhi_cmd_copy_buffer_to_texture(cl, m_blitStage, b.offset, b.rect.w * 4u, m_targets[b.target], 0u, b.rect);
                 continue;
@@ -1364,10 +1636,12 @@ namespace rc::rd
                 pass.depth.stencilLoad = RHI_LOAD_DONT_CARE;
                 pass.depth.store = RHI_STORE_STORE;
                 pass.depth.stencilStore = RHI_STORE_DONT_CARE;
-                pass.width = kWidth;
-                pass.height = kHeight;
+                pass.width = m_tw;
+                pass.height = m_th;
                 rhi_cmd_begin_render_pass(cl, &pass);
-                const RhiViewport vp{-4096.0f, -4096.0f, 8192.0f, 8192.0f, 0.0f, 1.0f};
+                // (Vulkan R4) scaled: the viewport is the target (gs2d.vert's GS2D_SCALED build), the GPU clips.
+                const RhiViewport vp = m_scaled ? RhiViewport{0.0f, 0.0f, static_cast<float>(m_tw), static_cast<float>(m_th), 0.0f, 1.0f}
+                                                : RhiViewport{-4096.0f, -4096.0f, 8192.0f, 8192.0f, 0.0f, 1.0f};
                 rhi_cmd_set_viewport(cl, &vp);
                 rhi_cmd_set_bind_group(cl, 0u, group0);
                 rhi_cmd_set_bind_group(cl, 1u, group1);
@@ -1479,9 +1753,9 @@ namespace rc::rd
         RhiCommandList cl = rhi_begin_commands();
         transition(cl, m_targets[target], m_targetState[target], RHI_STATE_COPY_SRC);
         rhi_submit(cl);
-        rgba.resize(static_cast<size_t>(kWidth) * kHeight);
+        rgba.resize(static_cast<size_t>(m_tw) * m_th);
         uint32_t pitch = 0;
-        return rhi_readback_texture(m_targets[target], RHI_ASPECT_COLOR, rgba.data(), rgba.size() * 4u, &pitch) && pitch == kWidth * 4u;
+        return rhi_readback_texture(m_targets[target], RHI_ASPECT_COLOR, rgba.data(), rgba.size() * 4u, &pitch) && pitch == m_tw * 4u;
     }
 
     bool Gs2dVk::readDepth(std::vector<uint32_t> &z)
@@ -1492,9 +1766,9 @@ namespace rc::rd
         RhiCommandList cl = rhi_begin_commands();
         transition(cl, m_depth, m_depthState, RHI_STATE_COPY_SRC);
         rhi_submit(cl);
-        std::vector<float> d(static_cast<size_t>(kWidth) * kHeight);
+        std::vector<float> d(static_cast<size_t>(m_tw) * m_th);
         uint32_t pitch = 0;
-        if (!rhi_readback_texture(m_depth, RHI_ASPECT_DEPTH, d.data(), d.size() * 4u, &pitch) || pitch != kWidth * 4u)
+        if (!rhi_readback_texture(m_depth, RHI_ASPECT_DEPTH, d.data(), d.size() * 4u, &pitch) || pitch != m_tw * 4u)
             return false;
         z.resize(d.size());
         bool exact = true;
@@ -1509,7 +1783,7 @@ namespace rc::rd
 
     bool Gs2dVk::probe(const DrawList &list, bool uv, std::vector<uint32_t> &out)
     {
-        if (!m_created)
+        if (!m_created || m_scaled)
             return false;
         rhi_wait_frame();
         RhiCommandList cl = rhi_begin_commands();

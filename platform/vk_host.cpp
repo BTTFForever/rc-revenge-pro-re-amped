@@ -20,7 +20,15 @@
 // the frame reader on the EE thread, the cycle's list, 3D and 2D, drawn through Gs2dVk). F7 switches
 // between it and the emulated GS picture; the window title says which is shown. RC_VK_PRESENT_FILTER=nearest draws the
 // native picture with nearest filtering (default linear, as the GS picture). Unset or "gs": exactly as before.
+//
+// (Vulkan R4, NOTES "Vulkan R4: picture features") The native picture is laid out as the raylib loop lays out the GS
+// picture (ps2_host_display::layoutPicture: the aspect setting's rectangle in whole pixels, 4:3 while a movie or a
+// startup screen is up, the overscan crop taken off each side: no black border), and that layout's full size is the
+// render request the enhanced picture is drawn at (RC_VK_RESOLUTION, render/live/live_host.h). present_native.frag
+// shows it: one to one when it has the size asked for, with FXAA or the supersampling resolve as the Anti-aliasing
+// setting says, else scaled (the exact picture; a picture from before a resize; PS2X_GS_HW_TARGET).
 #include "ps2_host_platform.h"
+#include "runtime/ps2_display_options.h"
 
 #include "../render/live/live_host.h"
 #include "gs_off.h"
@@ -29,6 +37,7 @@
 #include "vk/rhi_vk.h"
 
 #include "present_frag.h"
+#include "present_native_frag.h"
 #include "present_vert.h"
 
 #include <SDL3/SDL.h>
@@ -169,6 +178,12 @@ namespace
         bool nativeShown = false; // the last present showed the native picture
         uint64_t nativeCycle = 0; // the display cycle of the native picture last shown (0: none)
         std::string title;
+        // (Vulkan R4) The native picture's own pass: present_native.frag, its parameters a uniform buffer a frame slot.
+        RhiBindGroupLayout nativeLayouts[3]{};
+        RhiShader nativeFragment{};
+        RhiPipeline nativePipeline{};
+        std::array<RhiBuffer, RHI_FRAMES_IN_FLIGHT> nativeParams{};
+        int lastMode = -1;
 
         // (Vulkan R1) The settings' V-Sync and variable refresh as a present mode (setPresentMode).
         int swapInterval = 1;
@@ -227,6 +242,29 @@ namespace
         desc.depthFormat = RHI_FMT_UNKNOWN;
         desc.debugName = "present";
         h.pipeline = rhi_create_pipeline(&desc);
+        if (rc::live::nativeEnabled())
+        {
+            // (Vulkan R4) The native picture's pass: group 0 holds the parameters, group 2 the picture as before.
+            static const RhiBindSlot paramSlots[1] = {{0u, RHI_BIND_UNIFORM_BUFFER, 1u << RHI_STAGE_FRAGMENT}};
+            const RhiBindGroupLayoutDesc params{paramSlots, 1u, "present native parameters"};
+            h.nativeLayouts[0] = rhi_create_bind_group_layout(&params);
+            h.nativeLayouts[1] = h.layouts[1];
+            h.nativeLayouts[2] = h.layouts[2];
+            h.nativeFragment = makeShader(RHI_STAGE_FRAGMENT, spv_present_native_frag, sizeof(spv_present_native_frag), "present_native.frag");
+            desc.fragment = h.nativeFragment;
+            desc.layouts = h.nativeLayouts;
+            desc.debugName = "present native";
+            h.nativePipeline = rhi_create_pipeline(&desc);
+            const RhiLimits *lim = rhi_limits();
+            const uint64_t size = std::max<uint64_t>(256u, lim ? lim->uniformAlign : 256u);
+            for (RhiBuffer &b : h.nativeParams)
+            {
+                const RhiBufferDesc bd{size, RHI_BUF_UNIFORM, RHI_MEM_UPLOAD, "present native parameters"};
+                b = rhi_create_buffer(&bd);
+            }
+            if (!h.nativeLayouts[0].id || !h.nativeFragment.id || !h.nativePipeline.id || !h.nativeParams[0].id || !h.nativeParams[RHI_FRAMES_IN_FLIGHT - 1].id)
+                return false;
+        }
         return h.layouts[0].id && h.layouts[1].id && h.layouts[2].id && h.vertex.id && h.fragment.id && h.sampler.id &&
                h.pipeline.id;
     }
@@ -246,6 +284,15 @@ namespace
             rhi_destroy_shader(h.vertex);
         if (h.fragment.id)
             rhi_destroy_shader(h.fragment);
+        for (RhiBuffer &buffer : h.nativeParams)
+            if (buffer.id)
+                rhi_destroy_buffer(buffer);
+        if (h.nativePipeline.id)
+            rhi_destroy_pipeline(h.nativePipeline);
+        if (h.nativeFragment.id)
+            rhi_destroy_shader(h.nativeFragment);
+        if (h.nativeLayouts[0].id)
+            rhi_destroy_bind_group_layout(h.nativeLayouts[0]);
         if (h.sampler.id)
             rhi_destroy_sampler(h.sampler);
         if (h.nearest.id)
@@ -536,7 +583,80 @@ namespace
         bool native = false;
         uint32_t height = 0u, texHeight = 0u;
         float aspect = 0.0f;
+        // (Vulkan R4) the native picture: its part of the texture in texels, the supersampling factor asked for, FXAA
+        float pictureWidth = 0.0f, pictureHeight = 0.0f, supersample = 1.0f;
+        bool fxaa = false;
     };
+
+    // (Vulkan R4) The native picture into the window (present_native.frag): where the raylib loop puts the GS picture
+    // (ps2_host_display::layoutPicture), the overscan crop taken off. One to one when the picture has the size the
+    // layout asks for (the enhanced picture; FXAA runs there), the supersampling resolve when it was drawn larger by
+    // the anti-aliasing factor, else bilinear with the crop as a fraction of the picture (the exact picture, a picture
+    // from before a resize, a PS2X_GS_HW_TARGET size).
+    void drawNative(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
+    {
+        Host &h = g_host;
+        const ps2_host_display::PictureLayout layout =
+            ps2_host_display::layoutPicture(static_cast<float>(targetWidth), static_cast<float>(targetHeight), 1.0f);
+        const float crop = std::clamp(ps2_host_display::overscanCropFraction(), 0.0f, 0.25f);
+        const float pw = s.pictureWidth, ph = s.pictureHeight, k = s.supersample;
+        float src[4] = {pw * crop, ph * crop, pw * (1.0f - 2.0f * crop), ph * (1.0f - 2.0f * crop)};
+        int mode = 0;
+        const bool sized = std::fabs(pw - static_cast<float>(layout.fullWidth) * k) < 0.75f && std::fabs(ph - static_cast<float>(layout.fullHeight) * k) < 0.75f;
+        if (sized)
+        {
+            src[0] = static_cast<float>(layout.cropX) * k;
+            src[1] = static_cast<float>(layout.cropY) * k;
+            src[2] = static_cast<float>(layout.showWidth) * k;
+            src[3] = static_cast<float>(layout.showHeight) * k;
+            mode = k > 1.0f ? 3 : s.fxaa ? 2 : 1;
+        }
+        else if (k > 1.0f && src[2] >= layout.width && src[3] >= layout.height)
+            mode = 3;
+        if (mode != h.lastMode)
+        {
+            static const char *const kModes[4] = {"scaled (bilinear)", "one to one", "one to one with FXAA", "supersampling resolve"};
+            std::fprintf(stderr, "[vk-host] native picture %.1fx%.1f shown %s: source %.1f,%.1f %.1fx%.1f at %.0f,%.0f %.0fx%.0f in %ux%u\n", pw, ph,
+                         kModes[mode], src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, targetWidth, targetHeight);
+            h.lastMode = mode;
+        }
+        const uint32_t slot = rhi_frame_slot();
+        float *params = static_cast<float *>(rhi_map_buffer(h.nativeParams[slot]));
+        if (!params)
+            return;
+        const float values[12] = {src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, static_cast<float>(mode), 0.0f, 0.0f, 0.0f};
+        std::memcpy(params, values, sizeof values);
+        rhi_unmap_buffer(h.nativeParams[slot]);
+        const RhiViewport viewport{0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f};
+        rhi_cmd_set_viewport(cl, &viewport);
+        const int32_t sx = std::clamp(static_cast<int32_t>(layout.x), 0, static_cast<int32_t>(targetWidth)),
+                      sy = std::clamp(static_cast<int32_t>(layout.y), 0, static_cast<int32_t>(targetHeight));
+        const RhiRect scissor{sx, sy, std::min<uint32_t>(targetWidth - static_cast<uint32_t>(sx), static_cast<uint32_t>(layout.width)),
+                              std::min<uint32_t>(targetHeight - static_cast<uint32_t>(sy), static_cast<uint32_t>(layout.height))};
+        rhi_cmd_set_scissor(cl, &scissor);
+        RhiBinding uniform{};
+        uniform.slot = 0u;
+        uniform.type = RHI_BIND_UNIFORM_BUFFER;
+        uniform.buffer = h.nativeParams[slot];
+        uniform.offset = 0u;
+        uniform.size = sizeof values;
+        RhiBinding bindings[2]{};
+        bindings[0].slot = 1u;
+        bindings[0].type = RHI_BIND_SAMPLED_TEXTURE;
+        bindings[0].texture = s.texture;
+        bindings[0].aspect = RHI_ASPECT_COLOR;
+        bindings[1].slot = 1u;
+        bindings[1].type = RHI_BIND_SAMPLER;
+        bindings[1].sampler = mode == 0 && h.presentNearest && h.nearest.id ? h.nearest : h.sampler;
+        const RhiBindGroupDesc group0{h.nativeLayouts[0], &uniform, 1u};
+        const RhiBindGroupDesc group1{h.nativeLayouts[1], nullptr, 0u};
+        const RhiBindGroupDesc group2{h.nativeLayouts[2], bindings, 2u};
+        rhi_cmd_set_pipeline(cl, h.nativePipeline);
+        rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&group0));
+        rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&group1));
+        rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&group2));
+        rhi_cmd_draw(cl, 3u, 0u, 1u);
+    }
 
     // Clears target (in RENDER_TARGET) to black and draws the picture letterboxed at its aspect: the raylib loop's
     // window. Used for the swapchain's image and for a screenshot of it.
@@ -552,7 +672,9 @@ namespace
         pass.width = targetWidth;
         pass.height = targetHeight;
         rhi_cmd_begin_render_pass(cl, &pass);
-        if (s.texture.id)
+        if (s.texture.id && s.native && h.nativePipeline.id)
+            drawNative(cl, targetWidth, targetHeight, s);
+        else if (s.texture.id)
         {
             // The raylib loop's letterbox: the widest rectangle of the display's aspect, centred.
             const float screenWidth = static_cast<float>(targetWidth), screenHeight = static_cast<float>(targetHeight);
@@ -618,10 +740,22 @@ namespace
         // RC_VK_PICTURE=native: every list the EE thread published since the last frame is drawn, whichever picture is
         // shown (the targets and textures must follow the game).
         rc::live::HostView native{};
+        rc::live::HostRequest request{};
+        const int antiAliasing = ps2_host_display::antiAliasing();
         if (h.native)
         {
+            // (Vulkan R4) The window's layout as the raylib loop publishes it: the render request the enhanced picture
+            // follows (PS2X_GS_HW_TARGET asks for another size), with the Anti-aliasing and texture filter settings.
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(h.window, &pw, &ph);
+            if (pw > 0 && ph > 0)
+                ps2_host_display::publishLayout(ps2_host_display::layoutPicture(static_cast<float>(pw), static_cast<float>(ph), 1.0f));
+            ps2_host_display::renderRequest(request.width, request.height);
+            request.supersample = antiAliasing == ps2_host_display::AntiAliasing2x ? 1.41421f : antiAliasing == ps2_host_display::AntiAliasing4x ? 2.0f : 1.0f;
+            request.overlayFilter = ps2_host_display::overlayFilter();
+            request.worldFilter = ps2_host_display::worldFilter();
             RhiCommandList cl = rhi_begin_commands();
-            native = rc::live::recordFrame(cl);
+            native = rc::live::recordFrame(cl, rc::live::enhanced() ? &request : nullptr);
             rhi_submit(cl);
         }
         const bool showNative = h.native && h.showNative && native.valid && native.height;
@@ -690,12 +824,24 @@ namespace
             shown.native = showNative;
             shown.height = native.height;
             shown.texHeight = native.texHeight;
+            shown.pictureWidth = native.pictureWidth;
+            shown.pictureHeight = native.pictureHeight;
+            if (rc::live::enhanced())
+            {
+                shown.supersample = request.supersample;
+                shown.fxaa = antiAliasing == ps2_host_display::AntiAliasingFxaa;
+            }
         }
         shown.aspect = aspect;
         RhiCommandList cl = rhi_begin_commands();
         const RhiTextureBarrier toTarget{backbuffer, RHI_STATE_UNDEFINED, RHI_STATE_RENDER_TARGET};
         rhi_cmd_barrier(cl, &toTarget, 1u);
+        const bool stampPass = showNative && rhi_timestamps_supported(); // (Vulkan R4) the window's pass, for the presenter's report
+        if (stampPass)
+            rhi_cmd_write_timestamp(cl, rc::live::presentStamp());
         drawPicture(cl, backbuffer, targetWidth, targetHeight, shown);
+        if (stampPass)
+            rhi_cmd_write_timestamp(cl, rc::live::presentStamp() + 1u);
         // (Vulkan R1) A screenshot of the window: the same drawing into a texture of the swapchain's size and format,
         // read back after the present.
         RhiTexture captureTarget{};

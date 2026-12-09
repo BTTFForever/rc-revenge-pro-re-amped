@@ -43,6 +43,22 @@ namespace ps2_host_display
     // PS2X_GS_HW_TARGET=<width>x<height>, asks for that size instead (to measure a resolution the monitor lacks).
     bool renderRequest(uint32_t &width, uint32_t &height);
 
+    // RC (Vulkan R4): the window loop's layout, for a host platform that draws the picture itself (platform/vk_host.cpp).
+    // Where the picture goes in a window of screenWidth x screenHeight (its units; pixelsPerUnit window pixels each):
+    // the aspect setting's rectangle (the whole window with fit-to-window; 4:3 while setKeepFourThree is on), in whole
+    // units and centred, and the composed picture's size that shows it one to one: the rectangle in pixels plus the
+    // overscan crop on each side.
+    struct PictureLayout
+    {
+        float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // window units
+        int cropX = 0, cropY = 0, showWidth = 0, showHeight = 0, fullWidth = 0, fullHeight = 0; // pixels
+    };
+    PictureLayout layoutPicture(float screenWidth, float screenHeight, float pixelsPerUnit);
+    // Publishes a layout's full size as the render request (the raylib loop does it for its own window).
+    void publishLayout(const PictureLayout &layout);
+    // The fraction set by setOverscanCrop.
+    float overscanCropFraction();
+
     // RC: texture filtering (NOTES "Texture filtering options"). The overlay (text, HUD, menus: draws whose vertices
     // carry kOverlayQ as Q, written by the game's 2D sprite code) and the rest (the 3D world) each have their own.
     // Overlay: the game's filter, sharp bilinear (texel edges kept a screen pixel wide at any scale), or nearest.

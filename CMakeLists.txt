@@ -157,6 +157,12 @@ foreach(stage vert frag)
         DEPENDS "${_src}" COMMENT "glslangValidator present.${stage}" VERBATIM)
     list(APPEND RC_PLATFORM_SHADER_HEADERS "${_out}")
 endforeach()
+# (Vulkan R4) the native picture's own pass
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/present_native_frag.h"
+    COMMAND ${RC_GLSLANG} -V --target-env vulkan1.0 --vn spv_present_native_frag -o "${CMAKE_CURRENT_BINARY_DIR}/generated/present_native_frag.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/present_native.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/platform/present_native.frag" COMMENT "glslangValidator present_native.frag" VERBATIM)
+list(APPEND RC_PLATFORM_SHADER_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/present_native_frag.h")
 target_sources(rc_revenge_pro PRIVATE platform/vk_host.cpp platform/gs_off.cpp ${RC_PLATFORM_SHADER_HEADERS})
 if(WIN32)
     # The discrete GPU on hybrid laptops; started with no arguments, hand over to rc-launcher.exe beside it. The window
@@ -259,14 +265,18 @@ target_link_libraries(rc_replay PRIVATE rc_gs2d rc_tex)
 set(RC_GS2D_SHADER_HEADERS "")
 foreach(_entry "gs2d.vert|gs2d_vert" "gs2d.vert|gs2d_points_vert|-DGS2D_POINTS" "gs2d.frag|gs2d_frag" "gs2d.frag|gs2d_probe_frag|-DGS2D_PROBE"
              "gs2d.frag|gs2d_read_frag|-DGS2D_DSTREAD"
-             "gs2d_seed.vert|gs2d_seed_vert" "gs2d_seed.frag|gs2d_seed_frag")
+             "gs2d_seed.vert|gs2d_seed_vert" "gs2d_seed.frag|gs2d_seed_frag"
+             # (Vulkan R4) the enhanced picture's builds (GS2D_SCALED) and the picture blit
+             "gs2d.vert|gs2d_scaled_vert|-DGS2D_SCALED" "gs2d.frag|gs2d_scaled_frag|-DGS2D_SCALED"
+             "gs2d.frag|gs2d_scaled_read_frag|-DGS2D_SCALED|-DGS2D_DSTREAD"
+             "gs2d_blit.vert|gs2d_blit_vert" "gs2d_blit.frag|gs2d_blit_frag")
     string(REPLACE "|" ";" spec "${_entry}")
     list(GET spec 0 _file)
     list(GET spec 1 _name)
     list(LENGTH spec _n)
     set(_def "")
     if(_n GREATER 2)
-        list(GET spec 2 _def)
+        list(SUBLIST spec 2 -1 _def)
     endif()
     set(_src "${RC_GS2D_DIR}/${_file}")
     set(_out "${CMAKE_CURRENT_BINARY_DIR}/generated/${_name}.h")

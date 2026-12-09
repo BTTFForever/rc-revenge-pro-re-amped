@@ -43,6 +43,7 @@ namespace rc::live
             std::unique_ptr<KickQueue> queue; // (P2 step 9 batch 6) the reader's thread; null with RC_VK_READER_THREAD=0
             std::unique_ptr<Presenter> presenter;
             bool gpu = false;
+            bool enhanced = true; // (Vulkan R4) RC_VK_RESOLUTION is not native
             std::vector<Published> pending;
             std::string shotDir;
             std::vector<uint64_t> shotAt; // sorted
@@ -72,6 +73,14 @@ namespace rc::live
             return false;
         }
         g_host = new Host();
+        // (Vulkan R4) RC_VK_RESOLUTION=native: the exact picture (640 x 240 / 256). Default (window): the enhanced one.
+        if (const char *v = std::getenv("RC_VK_RESOLUTION"); v && *v)
+        {
+            if (std::string_view(v) == "native" || std::string_view(v) == "exact")
+                g_host->enhanced = false;
+            else if (std::string_view(v) != "window")
+                std::fprintf(stderr, "[vk-native] RC_VK_RESOLUTION=%s is not native or window; using window\n", v);
+        }
         // (P2 step 9 batch 2) RC_VK_READER=fast: the fast reader (lean references, triangles straight into the list, the
         // memos); its lists are the strict reader's (check (e)). Default: the strict reader of P1.
         const bool fast = on("RC_VK_READER", "fast");
@@ -165,6 +174,8 @@ namespace rc::live
     }
 
     bool nativeEnabled() { return g_host != nullptr; }
+    bool enhanced() { return g_host && g_host->enhanced; }
+    uint32_t presentStamp() { return Presenter::kPresentStamp; }
 
     bool createGpu(std::string *why)
     {
@@ -175,6 +186,7 @@ namespace rc::live
             o.blend = rc::rd::Gs2dVk::kBlendFixed;
         else if (on("RC_VK_BLEND", "read"))
             o.blend = rc::rd::Gs2dVk::kBlendRead;
+        o.scaled = g_host->enhanced;
         g_host->presenter = std::make_unique<Presenter>();
         if (!g_host->presenter->create(o, why))
         {
@@ -183,8 +195,10 @@ namespace rc::live
         }
         g_host->gpu = true;
         rc::rd::Gs2dVk &vk = g_host->presenter->gs2d();
-        std::fprintf(stderr, "[vk-native] Gs2dVk ready: blend %s (local read %s)\n",
-                     vk.readMode() ? "by local read (exact)" : "fixed function with the source bias (D-2D-1)", vk.readAvailable() ? "yes" : "no");
+        std::fprintf(stderr, "[vk-native] Gs2dVk ready: blend %s (local read %s); %s\n",
+                     vk.readMode() ? "by local read (exact)" : "fixed function with the source bias (D-2D-1)", vk.readAvailable() ? "yes" : "no",
+                     g_host->enhanced ? "the enhanced picture: targets at the picture's size in the window (RC_VK_RESOLUTION=native: the exact picture)"
+                                      : "the exact picture, 640 x 256 targets (RC_VK_RESOLUTION=native)");
         return true;
     }
 
@@ -199,7 +213,7 @@ namespace rc::live
             g_host->gpu = false;
     }
 
-    HostView recordFrame(RhiCommandList cl)
+    HostView recordFrame(RhiCommandList cl, const HostRequest *request)
     {
         HostView out;
         if (!g_host || !g_host->gpu)
@@ -207,7 +221,16 @@ namespace rc::live
         std::vector<Published> &lists = g_host->pending;
         lists.clear();
         g_host->box.take(lists);
-        const Presenter::View v = g_host->presenter->record(cl, lists);
+        Presenter::Request want;
+        if (request && g_host->enhanced)
+        {
+            want.width = request->width;
+            want.height = request->height;
+            want.supersample = request->supersample;
+            want.overlayFilter = static_cast<uint8_t>(std::clamp(request->overlayFilter, 0, 2));
+            want.worldFilter = static_cast<uint8_t>(std::clamp(request->worldFilter, 0, 5));
+        }
+        const Presenter::View v = g_host->presenter->record(cl, lists, request && g_host->enhanced ? &want : nullptr);
         if (!g_host->shotDir.empty() && !g_host->shotAt.empty() && v.valid && v.cycle >= g_host->shotAt.front() && !lists.empty())
             g_host->shotDue = true;
         if (!lists.empty() && g_host->reportEvery && ++g_host->reportFrames >= g_host->reportEvery)
@@ -216,14 +239,16 @@ namespace rc::live
             const Presenter::Stats w = g_host->presenter->takeWindow();
             std::fprintf(stderr,
                          "[vk-native] presenter cycles %llu-%llu: %llu frames with lists, %llu lists; GPU %.3f ms a frame (largest %.3f); K2 %.3f ms "
-                         "a VIF1 kick (largest %.3f, %llu timed, %llu not), %.3f ms a frame (largest %.3f); %.1f barriers, %.0f draws a frame\n",
+                         "a VIF1 kick (largest %.3f, %llu timed, %llu not), %.3f ms a frame (largest %.3f); %.1f barriers, %.0f draws a frame; "
+                         "the window's pass %.3f ms (largest %.3f); targets %ux%u\n",
                          static_cast<unsigned long long>(g_host->windowFirstCycle), static_cast<unsigned long long>(v.cycle),
                          static_cast<unsigned long long>(w.framesWithLists), static_cast<unsigned long long>(w.lists),
                          w.gpuSamples ? w.gpuMs / w.gpuSamples : 0.0, w.maxGpuMs, w.k2KicksTimed ? w.k2Ms / w.k2KicksTimed : 0.0,
                          w.maxK2KickMs, static_cast<unsigned long long>(w.k2KicksTimed), static_cast<unsigned long long>(w.k2KicksUntimed),
                          w.k2FramesTimed ? w.k2FrameMs / w.k2FramesTimed : 0.0, w.maxK2FrameMs,
                          w.framesWithLists ? static_cast<double>(w.barriers) / w.framesWithLists : 0.0,
-                         w.framesWithLists ? static_cast<double>(w.draws) / w.framesWithLists : 0.0);
+                         w.framesWithLists ? static_cast<double>(w.draws) / w.framesWithLists : 0.0,
+                         w.presentSamples ? w.presentMs / w.presentSamples : 0.0, w.maxPresentMs, v.texWidth, v.texHeight);
             g_host->reportFrames = 0;
             g_host->windowFirstCycle = v.cycle + 1u;
         }
@@ -233,6 +258,9 @@ namespace rc::live
         out.texHeight = v.texHeight;
         out.cycle = v.cycle;
         out.valid = v.valid;
+        out.texWidth = v.texWidth;
+        out.pictureWidth = v.pictureWidth;
+        out.pictureHeight = v.pictureHeight;
         return out;
     }
 
@@ -254,13 +282,14 @@ namespace rc::live
         while (!g_host->shotAt.empty() && g_host->shotAt.front() <= v.cycle)
             g_host->shotAt.erase(g_host->shotAt.begin());
         std::vector<uint8_t> rgba;
-        if (!p.readShown(rgba))
+        uint32_t shotWidth = v.width, shotHeight = v.height; // (Vulkan R4) the enhanced picture: its host pixels
+        if (!p.readShown(rgba, &shotWidth, &shotHeight))
         {
             std::fprintf(stderr, "[vk-native] screenshot of cycle %llu: read-back failed\n", static_cast<unsigned long long>(v.cycle));
             return;
         }
         const std::string base = g_host->shotDir + "/native_" + std::to_string(v.cycle);
-        bool ok = rc::replay::writePng(base + ".png", rgba.data(), v.width, v.height);
+        bool ok = rc::replay::writePng(base + ".png", rgba.data(), shotWidth, shotHeight);
         if (std::FILE *f = std::fopen((base + ".rgba").c_str(), "wb"))
         {
             ok = std::fwrite(rgba.data(), 1, rgba.size(), f) == rgba.size() && ok;
@@ -269,8 +298,8 @@ namespace rc::live
         else
             ok = false;
         ++g_host->shots;
-        std::fprintf(stderr, "[vk-native] screenshot: cycle %llu (%ux%u) -> %s.png%s\n", static_cast<unsigned long long>(v.cycle), v.width,
-                     v.height, base.c_str(), ok ? "" : " (write failed)");
+        std::fprintf(stderr, "[vk-native] screenshot: cycle %llu (%ux%u) -> %s.png%s\n", static_cast<unsigned long long>(v.cycle), shotWidth,
+                     shotHeight, base.c_str(), ok ? "" : " (write failed)");
         // (step 8 batch 4) The emulated GS picture handed to the same present, beside it (gs_<cycle>.png / .rgba, its own size).
         if (gsPixels && gsWidth && gsHeight)
         {
@@ -322,6 +351,9 @@ namespace rc::live
         {
             const Presenter::Stats &s = g_host->presenter->stats();
             const rc::rd::Gs2dVk::Stats &g = g_host->presenter->gs2d().stats();
+            std::fprintf(stderr, "[vk-native] Gs2dVk: %llu split primitives in %llu groups, %llu line pixels, %llu points, %llu culled\n",
+                         static_cast<unsigned long long>(g.splitPrims), static_cast<unsigned long long>(g.splitGroups),
+                         static_cast<unsigned long long>(g.linePixels), static_cast<unsigned long long>(g.points), static_cast<unsigned long long>(g.culled));
             std::fprintf(stderr,
                          "[vk-native] presenter: %llu frames, %llu with lists, %llu lists drawn (%llu failed), %llu "
                          "other FBP; GPU %.3f ms a frame with lists on average (largest %.3f, %llu samples); K2 %.3f ms a VIF1 kick (largest %.3f, "

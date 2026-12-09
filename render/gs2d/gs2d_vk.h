@@ -30,6 +30,14 @@
 // K2 (PATH1's triangle lists, thousands a kick) is drawn by the same path; between consecutive draws only the
 // pipeline, bind groups and scissor that changed are recorded.
 //
+// (Vulkan R4, NOTES "Vulkan R4: picture features") Options::scaled, set before create(): the enhanced picture. The same
+// lists are drawn into targets of the picture's size in the window (setScale: a factor per axis, not a whole number),
+// positions scaled (a GS pixel edge x on the host pixel edge ceil(x * scale)), through the GS2D_SCALED builds of the
+// shaders: the GPU's coverage and barycentric weights instead of the software GS's edge functions, the same texture
+// function, alpha test, blend (the exact one by local read where the device has it) and Z. Line pixels and points are
+// drawn as their GS pixel's rectangle, an IMAGE_BLIT as a filtered picture, and the texture filter options apply
+// (Options::overlayFilter, worldFilter). Without it nothing here changes: the exact picture, 640 x 256.
+//
 // Needs a device made with rhi_init (headless is enough) offering dual-source blending, a D32F attachment and
 // shaderFloat64 (the RHI edit of decision U2): create() refuses otherwise. One thread.
 
@@ -62,8 +70,9 @@ namespace rc::rd
         uint32_t blend;            // term 0-1, factor 2-3, ks 4-7, kd 8-11, config 12-13, fix 16-23, abcd 24-31
         uint32_t test;             // atst 0-2, aref 4-11, tfx 12-13, tcc 14, linear 15, wrapU 16-17, wrapV 18-19, tw 20-23, th 24-27
         uint32_t clampU, clampV;   // region MIN | MAX << 16
-        uint32_t fault;            // shader-side planted faults (Gs2dVk::kFault* >> 16)
-        uint32_t reserved[3];
+        uint32_t fault;            // bits 0-2: shader-side planted faults (Gs2dVk::kFault* >> 16); scaled: bits 8-9 the
+                                   // texture filter (1 sharp bilinear, 2 footprint sampling), bits 10-14 its taps
+        uint32_t reserved[3];      // zero; scaled: the scale per axis (two floats), the target's width | height << 16
     };
     static_assert(sizeof(Gs2dPrim) == 44 * 4, "Gs2dPrim is 44 words");
 
@@ -78,6 +87,7 @@ namespace rc::rd
         kPrimBias = 1u << 6,     // the source bias of 4.3 is on
         kPrimEdgeBiasShift = 8u, // bits 8-10: the edge functions' top-left bias
         kPrimProbeUv = 1u << 11, // probe build: write uf, vf, fu, fv instead of w0, w1, w2, invQ
+        kPrimFloatPos = 1u << 12, // (scaled) px, py hold floats in pixels, not 1/16-pixel integers
     };
     enum Gs2dPart : uint32_t
     {
@@ -139,6 +149,11 @@ namespace rc::rd
             // A measurement, not a way to draw (RENDERER_3D_DESIGN.md 18.5): every draw's scissor is cut to one pixel, so
             // the GPU time left is the draws, binds and barriers; the difference to a normal run is the fragments' time.
             bool measureNoFill = false;
+            // (Vulkan R4) The enhanced picture (see the top of this file); read by create() only.
+            bool scaled = false;
+            // (scaled) The texture filter options (ps2_display_options.h OverlayFilter / WorldFilter values): the 2D
+            // overlay's (triangles whose three vertices carry Q = 1.0's next float) and the world's.
+            uint8_t overlayFilter = 0, worldFilter = 0;
         };
         struct Stats
         {
@@ -170,6 +185,16 @@ namespace rc::rd
         bool create(std::string *why = nullptr);
         void destroy();
         void setOptions(const Options &o) { m_opt = o; }
+        // (Vulkan R4, scaled) The targets made again for the scale (at least 1 an axis; held to the device's largest
+        // render target), their pictures resampled into the new ones (bilinear) and the depth cleared, recorded into
+        // the caller's command list between two lists. False: not scaled, or the new targets could not be made (the old
+        // ones stay). The scale in force and the targets' size:
+        bool setScale(RhiCommandList cl, float sx, float sy);
+        float scaleX() const { return m_sx; }
+        float scaleY() const { return m_sy; }
+        uint32_t targetWidth() const { return m_tw; }
+        uint32_t targetHeight() const { return m_th; }
+        bool scaled() const { return m_scaled; }
         const Options &options() const { return m_opt; }
 
         // The colour target `target` (0: FBP 0x0, 1: FBP 0x50) and the depth texture from CPU planes (640 x 256 RGBA
@@ -189,7 +214,8 @@ namespace rc::rd
         // (batch 5, live) The colour target `target` put in SHADER_READ for the presenter to sample (the next record()
         // takes it back); its id, or 0.
         RhiTexture sampleTarget(RhiCommandList cl, uint32_t target);
-        // Read-back: the colour target as RGBA words, the depth as Z values (false if a depth is not an integer Z).
+        // Read-back: the colour target as RGBA words (targetWidth() x targetHeight(): 640 x 256 unless scaled), the depth
+        // as Z values (false if a depth is not an integer Z).
         bool readColour(uint32_t target, std::vector<uint32_t> &rgba);
         bool readDepth(std::vector<uint32_t> &z);
         // T7: the triangles of `list` drawn with the probe shader into an RGBA32_UINT target: per pixel the bits of
@@ -218,6 +244,7 @@ namespace rc::rd
             uint32_t target;
             RhiRect rect;
             uint64_t offset; // in m_blitStage
+            RhiTexture picture{}; // (scaled) the upload as a texture, drawn into the rectangle
         };
         std::vector<Blit> m_blits;
         std::vector<uint32_t> m_cmdDraw; // build(): the index of the first draw made from each command (and the count at the end)
@@ -235,6 +262,16 @@ namespace rc::rd
         RhiBindGroupLayout m_layouts[3]{};
         RhiBindGroupLayout m_readLayouts[3]{}; // group 0: the target as an input attachment (slot 0); groups 1 and 2 shared
         RhiShader m_vert{}, m_vertPoints{}, m_frag{}, m_fragProbe{}, m_fragRead{}, m_seedVert{}, m_seedFrag{};
+        // (Vulkan R4) the enhanced picture: the scale, the targets' size, the picture blit
+        bool m_scaled = false;
+        float m_sx = 1.0f, m_sy = 1.0f;
+        uint32_t m_tw = kWidth, m_th = kHeight;
+        RhiShader m_blitVert{}, m_blitFrag{};
+        RhiPipeline m_blitPipeline{};
+        RhiSampler m_linear{};
+        bool makeTargets(uint32_t w, uint32_t h, RhiTexture targets[2], RhiTexture &depth);
+        void drawPicture(RhiCommandList cl, RhiTexture picture, uint32_t target, float x, float y, float w, float h, const RhiRect &scissor);
+        RhiRect hostRect(int x0, int y0, int x1, int y1) const; // GS pixels x0..x1, y0..y1 inclusive as host pixels
         std::vector<RhiPipeline> m_pipelines; // by pipelineKey
         std::vector<RhiPipeline> m_readPipelines; // by readKey (64, where local read)
         RhiPipeline m_seedPipeline{}, m_probePipeline{};

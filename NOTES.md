@@ -605,6 +605,119 @@ screen, 120, 1,200 cycles): `dlst` 1,200 of 1,200 equal, PASS. A GL run of level
 - 3.3 cores at 120 on level 18, as in R3 (1.9 before R3).
 - Not run with the threads: the Track Editor and the less common screens (boot, loading and races are in the dumps).
 
+## Vulkan R4: picture features (2026-12-09)
+
+RENDERER_PLAN "Restart on Windows", R4. Under `RC_RENDERER=vk RC_VK_PICTURE=native` the native picture now has the GL
+path's picture features: it is drawn at the picture's size in the window (the *enhanced* picture, the default), with
+the overscan crop (no black border) and 4:3 movies, the Anti-aliasing setting (off, FXAA, 2x, 4x) and the two texture
+filter settings (HUD: Original / Sharp / Nearest; world: Original / Nearest / Aniso 2x - 16x). The exact picture (640 x
+240, 256 in Europe, the software GS's pixels) is still there, `RC_VK_RESOLUTION=native`, with its shaders and
+pipelines untouched (the generated SPIR-V of `gs2d.vert`, `gs2d.frag` and its read and probe builds is byte for byte
+what it was). The reader is not touched: the draw lists are the same in both modes, and check (e) passes as before.
+The GL path is unchanged.
+
+**How the enhanced picture is drawn** (`render/gs2d/gs2d_vk.h/.cpp`, `Gs2dVk::Options::scaled`, `setScale`).
+- The same draw lists, the same records. The targets are `ceil(640 * sx)` by `ceil(256 * sy)` host pixels; a GS
+  coordinate x lands on host `x * scale + 0.5` (the GL path's convention: a GS pixel edge x is the host pixel edge
+  `ceil(x * scale)`), scissors and clears by the same rule. The scale per axis is the GL path's: the picture's size in
+  the window (its rectangle plus the overscan crop: `ps2_host_display::layoutPicture`, now declared in
+  `ps2_display_options.h` with `publishLayout` and `overscanCropFraction`) times the anti-aliasing factor (1, 1.41421
+  for 2x, 2 for 4x) over 640 x the version's lines, at least 1. `PS2X_GS_HW_TARGET=<w>x<h>` asks for another size as
+  on GL; `PS2X_GS_HW_SCALE` is not read. A new size is taken after three frames asking for it; the old targets'
+  pictures are resampled into the new ones (bilinear) and depth is cleared (`Presenter::applyRequest`,
+  `render/live/live2d.cpp`). A 4:3 movie or startup screen changes the layout, so the targets are made again there
+  (the log's `[vk-native] render scale ...` lines).
+- Separate shader builds (`-DGS2D_SCALED`: `gs2d_scaled_vert`, `gs2d_scaled_frag`, `gs2d_scaled_read_frag`). The vertex
+  shader places the vertex in the target (the viewport is the target, the GPU clips: the exact build's 8192-pixel
+  viewport would pass the device's limit at these scales) and hands the fragment shader the barycentric weights; the
+  fragment shader takes the GPU's coverage and those weights in place of the edge functions in doubles, and everything
+  after them (colour, STQ, texel fetch and bilinear by hand, texture function, alpha test, blend terms) is the exact
+  build's arithmetic. No double is left in the scaled build.
+- *Depth is the GPU's.* The vertex shader gives the vertex Z over 2^24 as the position's depth and the fragment
+  shader writes no depth, so hidden pixels are rejected before the shader runs. A triangle reaching the near plane has
+  a vertex Z far beyond 24 bits, which the software GS interpolates as it is and saturates per pixel: the pipelines of
+  the scaled build clamp depth instead of clipping (`RhiPipelineDesc.depthClamp`, a local addition to the vendored
+  RHI, `third_party/ico_rhi/VENDORED.md`). Without it (first try: the vertex Z limited to 24 bits) the road next to
+  the camera lost the depth test to what lies under it. This was the large cost: with the depth written by the
+  fragment shader, level 18 took 3.2 ms of GPU a frame at 1724 x 790, 5.4 ms at 1080p and could not hold 120 from
+  1440p (the presenter fell behind and showed 3 - 6 pictures a second); with the GPU's depth 1.4, 1.7 and 2.3 ms.
+- *Blend is fixed function* in the enhanced picture (`Presenter::create`: `kBlendAuto` becomes `kBlendFixed` when
+  scaled). The exact blend's barriers go by the GS pixels a primitive may touch; at a larger size neighbouring
+  triangles share those, and the first run had 2,100 barriers and 48 ms of GPU a frame. Fixed function is within a
+  level a layer of the GS's rule (divergence D-2D-1), which an enhanced picture does not promise anyway.
+  `RC_VK_BLEND=read` keeps the read (for comparisons; slow).
+- Lines and points: each GS pixel of one is drawn as its cell's rectangle (two flat triangles), so they keep their GS
+  width at any size. None of the scenes run draws any (the `Gs2dVk: ... line pixels` log line), so this is by
+  construction, not looked at. Uploads (IMAGE_BLIT, the movies and loading pictures) are drawn as a bilinear picture
+  into the rectangle's host pixels (`gs2d_blit.vert/.frag`); the exact picture keeps the copy.
+- The filters (record word 40 bits 8 - 14, set in `build()` per triangle; the GL path's functions ported into
+  `gs2d.frag`): the overlay is known by the Q marker 0x3F800001 on its vertices as on GL; Sharp is sharp bilinear,
+  Nearest turns the record's bilinear bit off, Aniso is footprint sampling with up to 2 - 16 bilinear taps.
+
+**How it reaches the window** (`platform/vk_host.cpp` `drawNative`, `platform/present_native.frag`). The layout is the
+raylib loop's (the aspect setting's rectangle in whole pixels, 4:3 while `setKeepFourThree` is on, the overscan crop
+taken off each side), published as the render request each frame. The shader has four modes, the log's `[vk-host]
+native picture ... shown ...` line saying which: *one to one* (the picture has the size asked for: each window pixel
+fetches its own), *one to one with FXAA* (the GL path's FXAA, ported), *supersampling resolve* (2x and 4x: the
+area-weighted mean of the pixels under each window pixel, in linear light, as GL's), and *scaled* (bilinear with the
+crop as a fraction: the exact picture, a picture from before a resize, a `PS2X_GS_HW_TARGET` size). The exact picture
+is now cropped like the enhanced one (it had the PS2's black border before; `RC_OVERSCAN=0` shows it). The emulated
+GS picture (F7, `RC_VK_PICTURE` unset) keeps the old pass.
+
+**Measured** (level 18 single player at 120, 1680 x 720 window, V-Sync and VRR off, RTX 2070 SUPER, 16 logical
+processors; reader = ms a cycle mean / worst-window 95th percentile; GPU = the presenter's ms a frame with lists, the
+two last 600-frame windows; the window's pass in ms; before = the build before R4, exact picture):
+
+| | targets | reader | GPU a frame | window's pass | repeated |
+|---|---|---|---|---|---|
+| before R4 (exact) | 640x256 | 4.85 / 6.57 | 0.97 - 1.63 | (not timed) | 0.3% |
+| exact (`RC_VK_RESOLUTION=native`) | 640x256 | 4.93 / 6.86 | 1.25 - 1.34 | 0.03 | 0.9% |
+| enhanced, AA off | 1724x790 | 4.91 / 6.67 | 1.32 - 1.59 | 0.03 | 0.5% |
+| FXAA | 1724x790 | 4.92 / 6.63 | 1.36 - 1.58 | 0.14 - 0.15 | 0.1% |
+| 2x | 2439x1117 | 4.95 / 6.83 | 1.98 - 2.10 | 0.16 | 0.5% |
+| 4x | 3448x1579 | 5.03 / 7.36 | 3.55 - 3.89 | 0.10 - 0.15 | 1.6% |
+| `PS2X_GS_HW_TARGET=1920x1080` | 1920x1152 | 4.67 / 6.34 | 1.56 - 1.81 | 0.05 | 0.1% |
+| 2560x1440 | 2560x1536 | 4.76 / 6.47 | 2.28 | 0.04 | 0.4% |
+| 3840x2160 | 3840x2304 | 4.68 / 6.47 | 3.22 - 3.83 | 0.05 | 0.2% |
+| HUD Sharp | 1724x790 | 4.86 / 6.73 | 1.25 - 1.49 | 0.03 | 0.6% |
+| HUD Nearest + world Nearest | 1724x790 | 4.71 / 6.26 | 1.13 - 1.48 | 0.03 | 0.2% |
+| world Aniso 4x | 1724x790 | 4.86 / 6.50 | 1.40 - 1.58 | 0.03 | 0.5% |
+| world Aniso 16x | 1724x790 | 4.70 / 6.42 | 2.34 - 2.42 | 0.03 | 0.2% |
+
+120 passes a second and no reader wait at a cycle close in every row; the reader's time does not depend on the
+picture (it never sees the scale). Other scenes, enhanced, AA off: level 24 reader 4.88, GPU 1.7; split screen on
+level 1 3.35, 0.85 - 0.98; the front end 2.45, 1.9 - 2.0; Europe level 24 4.59, 1.5 - 1.7 (targets 1722x738 for 640 x
+256). The GL path on level 18 in the same window: the system's GPU load 85% (25 - 50% here), GS thread a full core.
+No validation error, no failed list in any run.
+
+**Checks.** Check (e): `rc_replay --consumer lists --from-reset --workers 3 --pipe --plan own` on the four R3 dumps
+(USA 18, USA 17, Europe 24 split, USA 18 split): PASS; `--consumer dlst` on USA 18: PASS. A new live dump recorded
+with this build and the enhanced picture on (USA level 18 at 120, Anti-aliasing 4x, Aniso 16x, 1,200 cycles): `dlst`
+1,200 of 1,200 equal byte for byte, PASS; `lists --workers 3 --pipe --plan own`: PASS. The same lists drawn exact and at twice the size (`rc_replay
+--consumer live2d` with `RC_REPLAY_SCALE=2`, `RC_REPLAY_SCALE_DIR`; level 18 split-screen dump, 20 cycles): the
+enhanced picture averaged down 2 x 2 against the exact one differs by 3 - 6 levels on average (edges and texture
+detail), 0.03 - 0.26% of the pixels by more than 96, and the figures are the same with the fragment shader's depth
+and with the GPU's. Screenshots looked at: levels 18 and 24, the main menu, the intro movie and loading screen (4:3,
+bars at the sides), split screen, Europe level 24, each AA mode, each filter (crops side by side), the exact picture.
+
+**Found, not R4's.** In split screen on level 18 the native picture shows horizontal streaks from some triangles next
+to the camera, in the exact picture as in the enhanced one (the same dump drawn both ways shows them in the same
+places), and the GL path's picture of the same level does not. The lists are the strict reader's, so the question is
+what the two renderers do with those triangles' coordinates; not looked into.
+
+**Left.**
+- *Sub-pixel positions.* RENDERER_PLAN P3 wants the VU1 references to hand over float positions before the GS's
+  1/16-pixel rounding. Not done: the records and the vertex shader are ready for it (`kPrimFloatPos`, flags bit 12),
+  but the positions would have to travel from the fast paths and the workers through the GIF reader beside the lists
+  (which must stay byte for byte the strict reader's). As it is the enhanced picture has the GL path's precision: 1/16
+  of a PS2 pixel, 3/16 of a window pixel at 720 lines, 9/16 at 2160.
+- *A GPU that cannot draw a list in 8.3 ms.* The presenter draws every list published, so past that point it falls
+  behind and the pictures shown drop to a few a second instead of the frame rate falling gently (seen here only
+  before the depth change). Skipping lists is not safe in general (uploads, pictures kept between cycles).
+- Lines and points in the enhanced picture are not exercised by any scene run. Fullscreen and a window being
+  resized by hand were not run under R4 (the 4:3 / wide changes at the startup screens and movies go through the same
+  resampling). `RC_OVERSCAN=0` was: the PS2's border is back, the picture one to one at 1680 x 720.
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

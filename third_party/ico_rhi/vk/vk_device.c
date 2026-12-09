@@ -1653,6 +1653,8 @@ static bool vkr_create_device(void)
         g_vkr.vertexStores = avail.vertexPipelineStoresAndAtomics == VK_TRUE && !fakeNoVs;
         /* RC: shaderFloat64 enabled where offered (RhiLimits.shaderFloat64) */
         g_vkr.shaderFloat64 = avail.shaderFloat64 == VK_TRUE;
+        /* RC: depthClamp enabled where offered (RhiLimits.depthClamp) */
+        g_vkr.depthClamp = avail.depthClamp == VK_TRUE;
         if (!g_vkr.vertexStores) {
             VKR_LOG("no vertexPipelineStoresAndAtomics%s: the VU record is drawn into render "
                     "targets and copied",
@@ -2462,6 +2464,8 @@ static bool vkr_create_device(void)
                 .shaderInt16 = extInt16,
                 /* RC: 64-bit floats in shaders where offered (RhiLimits.shaderFloat64) */
                 .shaderFloat64 = g_vkr.shaderFloat64 ? VK_TRUE : VK_FALSE,
+                /* RC: depth clamp where offered (RhiLimits.depthClamp) */
+                .depthClamp = g_vkr.depthClamp ? VK_TRUE : VK_FALSE,
             },
     };
 #ifdef ICO_RHI_MOLTENVK
@@ -2821,6 +2825,7 @@ static void vkr_fill_limits(void)
     /* the vertex shaders' stores (vkr_create_device) */
     o->vertexStores = g_vkr.vertexStores;
     o->shaderFloat64 = g_vkr.shaderFloat64; /* RC: */
+    o->depthClamp = g_vkr.depthClamp;       /* RC: */
     o->validationLayer = g_vkr.validationOn;
     o->moltenvk = g_vkr.moltenvk;
     /* v0.7.10: the device profile's facts (rhi.h) */

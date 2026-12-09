@@ -131,14 +131,31 @@ namespace rc::live
         {
             rc::rd::Gs2dVk::BlendMode blend = rc::rd::Gs2dVk::kBlendAuto; // RC_VK_BLEND=ff | read
             bool timestamps = true;
+            // (Vulkan R4, NOTES "Vulkan R4") The enhanced picture: Gs2dVk::Options::scaled, the targets at the size
+            // record()'s Request asks for. False: the exact picture, 640 x 256 targets, as before.
+            bool scaled = false;
         };
-        // The picture to present: rows [0, height) of `texture` (texHeight rows), width 640.
+        // (Vulkan R4, scaled) What the host wants this frame: the size in pixels the whole picture (640 x the version's
+        // lines) should have (the window's render request, ps2_display_options.h; 0: as it is), the supersampling
+        // factor per axis (1, 1.41421 or 2) and the texture filter options. A new size is taken once it has been asked
+        // for at three frames running (a window edge being dragged does not resample every frame).
+        struct Request
+        {
+            uint32_t width = 0, height = 0;
+            float supersample = 1.0f;
+            uint8_t overlayFilter = 0, worldFilter = 0;
+        };
+        // The picture to present: rows [0, height) of `texture` (texHeight rows), width 640. Scaled: the texture is
+        // texWidth x texHeight host pixels and the picture its top left pictureWidth x pictureHeight (width * scaleX by
+        // height * scaleY, not whole numbers).
         struct View
         {
             RhiTexture texture{};
             uint32_t width = 0, height = 0, texHeight = 0;
             uint64_t cycle = 0;
             bool valid = false;
+            uint32_t texWidth = 0;
+            float pictureWidth = 0.0f, pictureHeight = 0.0f, scaleX = 1.0f, scaleY = 1.0f;
         };
         struct Stats
         {
@@ -148,7 +165,12 @@ namespace rc::live
             // (step 8 batch 4, U3) K2 on the GPU: each VIF1 kick's draws between two timestamps, and per frame their sum.
             uint64_t k2KicksTimed = 0, k2FramesTimed = 0, k2KicksUntimed = 0;
             double k2Ms = 0.0, maxK2KickMs = 0.0, k2FrameMs = 0.0, maxK2FrameMs = 0.0;
+            // (Vulkan R4) The host's own pass (the picture into the window: crop, resolve or FXAA) between the frame
+            // slot's timestamps kPresentStamp and kPresentStamp + 1, where the host wrote them.
+            uint64_t presentSamples = 0;
+            double presentMs = 0.0, maxPresentMs = 0.0;
         };
+        static constexpr uint32_t kPresentStamp = 254u;
 
         Presenter() = default;
         ~Presenter();
@@ -163,10 +185,11 @@ namespace rc::live
         void destroy();
         // In the caller's frame (after rhi_wait_frame): collects the GPU time of the frame slot just recycled, records
         // `lists` (oldest first) into cl and puts the picture to show in a sampled state.
-        View record(RhiCommandList cl, std::vector<Published> &lists);
+        View record(RhiCommandList cl, std::vector<Published> &lists, const Request *request = nullptr);
         const View &view() const { return m_view; }
         // The shown picture read back as RGBA8 (width x height). Waits for the GPU; outside a frame (it starts its own).
-        bool readShown(std::vector<uint8_t> &rgba);
+        // (Vulkan R4) scaled: the picture's host pixels; *width and *height say how many (640 x height when not scaled).
+        bool readShown(std::vector<uint8_t> &rgba, uint32_t *width = nullptr, uint32_t *height = nullptr);
         const Stats &stats() const { return m_stats; }
         // A window of the stats (reset by takeWindow): the periodic report's figures.
         Stats takeWindow()
@@ -188,6 +211,12 @@ namespace rc::live
         bool m_stamped[RHI_FRAMES_IN_FLIGHT] = {};
         uint32_t m_k2Stamps[RHI_FRAMES_IN_FLIGHT] = {}; // K2 ranges timed in the slot's frame
         bool m_created = false;
+        // (Vulkan R4, scaled) the scale asked for, for how many frames, and the picture's lines it was computed with
+        float m_wantX = 0.0f, m_wantY = 0.0f, m_appliedX = 0.0f, m_appliedY = 0.0f;
+        uint32_t m_wantFrames = 0, m_lines = 240;
+        bool m_scaleApplied = false;
+        void fillView(View &v) const;
+        bool applyRequest(RhiCommandList cl, const Request &request);
     };
 
     // Appends `from`'s commands (payloads rebased) to `to`; persistentOnly: TEXTURE and IMAGE_BLIT commands only.

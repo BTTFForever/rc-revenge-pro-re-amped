@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -65,6 +67,10 @@ namespace rc::replay
         uint64_t listsTaken = 0;
         rc::live::Presenter presenter;
         bool rhiUp = false, up = false, seeded = false;
+        bool scaled = false; // (Vulkan R4) RC_REPLAY_SCALE
+        float scaleX = 1.0f, scaleY = 1.0f;
+        std::string scaleDir;
+        int scaleEvery = 60;
         std::string adapter;
         uint32_t validationErrors = 0;
         std::map<uint64_t, std::string> shots; // cycle -> .rgba path
@@ -140,6 +146,21 @@ namespace rc::replay
         m->adapter = rhi_adapter_name() ? rhi_adapter_name() : "?";
         rc::live::Presenter::Options o;
         o.blend = m->opt.blend == "ff" ? Gs2dVk::kBlendFixed : m->opt.blend == "read" ? Gs2dVk::kBlendRead : Gs2dVk::kBlendAuto;
+        // (Vulkan R4) RC_REPLAY_SCALE=<x>[x<y>]: the enhanced picture at that scale (not judged: there is no reference at
+        // another size); RC_REPLAY_SCALE_DIR=<dir> writes every RC_REPLAY_SCALE_EVERY'th (default 60) cycle's picture
+        // there as c<cycle>.png, scaled or not; RC_REPLAY_HUD_FILTER / RC_REPLAY_TEX_FILTER=<n>: the filter options.
+        if (const char *v = std::getenv("RC_REPLAY_SCALE"); v && *v)
+        {
+            char *end = nullptr;
+            m->scaleX = std::strtof(v, &end);
+            m->scaleY = end && *end == 'x' ? std::strtof(end + 1, nullptr) : m->scaleX;
+            o.scaled = m->scaleX >= 1.0f && m->scaleY >= 1.0f;
+        }
+        m->scaled = o.scaled;
+        if (const char *v = std::getenv("RC_REPLAY_SCALE_DIR"); v && *v)
+            m->scaleDir = v;
+        if (const char *v = std::getenv("RC_REPLAY_SCALE_EVERY"); v && *v)
+            m->scaleEvery = std::max(1, std::atoi(v));
         if (!m->presenter.create(o, why))
             return false;
         m->up = true;
@@ -314,9 +335,29 @@ namespace rc::replay
         // The presenter's frame, as the vk host makes it (then waited for and read back).
         rhi_wait_frame();
         RhiCommandList cl = rhi_begin_commands();
-        const rc::live::Presenter::View v = m->presenter.record(cl, lists);
+        rc::live::Presenter::Request want;
+        if (m->scaled)
+        {
+            const uint32_t lines = lists.back().height ? lists.back().height : 240u;
+            want.width = static_cast<uint32_t>(std::lround(640.0f * m->scaleX));
+            want.height = static_cast<uint32_t>(std::lround(static_cast<float>(lines) * m->scaleY));
+            if (const char *f = std::getenv("RC_REPLAY_HUD_FILTER"); f && *f)
+                want.overlayFilter = static_cast<uint8_t>(std::atoi(f));
+            if (const char *f = std::getenv("RC_REPLAY_TEX_FILTER"); f && *f)
+                want.worldFilter = static_cast<uint8_t>(std::atoi(f));
+        }
+        const rc::live::Presenter::View v = m->presenter.record(cl, lists, m->scaled ? &want : nullptr);
         rhi_submit(cl);
         rhi_wait_idle();
+        if (v.valid && !m->scaleDir.empty() && end.cycle % static_cast<uint64_t>(m->scaleEvery) == 0u)
+        {
+            std::vector<uint8_t> picture;
+            uint32_t pw = v.width, ph = v.height;
+            if (m->presenter.readShown(picture, &pw, &ph))
+                writePng(m->scaleDir + "/c" + std::to_string(end.cycle) + ".png", picture.data(), pw, ph);
+        }
+        if (m->scaled)
+            return;
         if (m->presenter.stats().failures != m->drawFailures)
             m->drawFailures = m->presenter.stats().failures;
         if (!v.valid)

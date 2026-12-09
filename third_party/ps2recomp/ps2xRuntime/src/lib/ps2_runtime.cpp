@@ -214,11 +214,18 @@ namespace ps2_host_display
     // Where the picture goes in a window of screenWidth x screenHeight (its units; pixelsPerUnit window pixels each):
     // the aspect setting's rectangle (the whole window with fit-to-window), in whole units and centred, and the
     // composed picture's size that shows it one to one: the rectangle in pixels plus the overscan crop on each side.
-    struct PictureLayout
+    // (PictureLayout: ps2_display_options.h.)
+    float overscanCropFraction()
     {
-        float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // window units
-        int cropX = 0, cropY = 0, showWidth = 0, showHeight = 0, fullWidth = 0, fullHeight = 0; // pixels
-    };
+        return overscanCrop.load(std::memory_order_relaxed);
+    }
+
+    void publishLayout(const PictureLayout &layout)
+    {
+        renderSize.store((1ull << 63) | static_cast<uint64_t>(std::clamp(layout.fullWidth, 0, 0xFFFFF)) |
+                             (static_cast<uint64_t>(std::clamp(layout.fullHeight, 0, 0xFFFFF)) << 20),
+                         std::memory_order_release);
+    }
 
     PictureLayout layoutPicture(float screenWidth, float screenHeight, float pixelsPerUnit)
     {
@@ -256,9 +263,7 @@ namespace ps2_host_display
         const float screenHeight = static_cast<float>(std::max(1, GetScreenHeight()));
         const float pixelsPerUnit = std::max(1, GetRenderWidth()) / screenWidth;
         const PictureLayout layout = layoutPicture(screenWidth, screenHeight, pixelsPerUnit);
-        renderSize.store((1ull << 63) | static_cast<uint64_t>(std::min(layout.fullWidth, 0xFFFFF)) |
-                             (static_cast<uint64_t>(std::min(layout.fullHeight, 0xFFFFF)) << 20),
-                         std::memory_order_release);
+        publishLayout(layout);
         return layout;
     }
 }

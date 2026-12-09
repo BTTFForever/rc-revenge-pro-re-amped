@@ -1225,6 +1225,8 @@ static bool vkr_pipe_prepare(const RhiPipelineDesc *d, VkrPipeJob *j)
         .lineWidth = 1.0f,
         /* the vertex shader's stores alone (rhi.h RhiPipelineDesc.noRaster) */
         .rasterizerDiscardEnable = d->noRaster ? VK_TRUE : VK_FALSE,
+        /* RC: RhiPipelineDesc.depthClamp where the device has the feature */
+        .depthClampEnable = (d->depthClamp && g_vkr.depthClamp) ? VK_TRUE : VK_FALSE,
     };
     j->ms_ = (VkPipelineMultisampleStateCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,

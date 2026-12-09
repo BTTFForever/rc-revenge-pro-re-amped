@@ -620,8 +620,18 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   sleeps instead of spinning: level 18 4.8 - 5.3 ms, split screen on level 18 9.3 ms (100 passes/s), 4 processors
   6.2 - 6.5 ms with 120 passes/s. Not done: workers for water and skin. Measured first, the GIF reader's own work
   (7.7 ms a kick in split screen) is as long as the VIF thread's, so they would not shorten the kick alone, and water
-  needs a fast path before a worker can take it (NOTES "Vulkan R3", "What R3b found"). Open: whether to do both.
+  needs a fast path before a worker can take it (NOTES "Vulkan R3", "What R3b found"). Left for now (user, 2026-12-09): split screen on level 18 stays at about 100 fps.
 - **R4, picture features:** resolution from the window, then anti-aliasing, then texture and HUD filters, as on GL.
+  **Done 2026-12-09** (NOTES "Vulkan R4: picture features"): the same draw lists are drawn at the picture's size in
+  the window (the enhanced picture, the default; `RC_VK_RESOLUTION=native` keeps the exact one, its shaders
+  untouched), laid out and cropped as on GL (no black border, 4:3 movies), with the Anti-aliasing setting (FXAA; 2x
+  and 4x by supersampling, resolved in linear light) and the HUD and world texture filter settings. Depth is the
+  GPU's own in the enhanced picture and blend is fixed function. Level 18 at 120: reader 4.9 ms as before, GPU 1.3 -
+  1.6 ms a frame at 1680 x 720 (exact: 1.3), 2.0 with 2x, 3.7 with 4x, 3.5 at 3840 x 2160, Aniso 16x 2.4; check (e)
+  passes on the R3 dumps and on a new one. Left: sub-pixel positions (the float positions of P3 below: the lists
+  must stay the strict reader's, so they need a channel of their own from the fast paths), a GPU too slow for a list
+  in 8.3 ms falls behind instead of slowing gently, and streaks in split screen on level 18 that the exact picture
+  has too and GL has not.
 - Then `vk` as the default; GL stays the reference and fallback.
 
 ### P3: PC features on the native renderer (see "PC features")

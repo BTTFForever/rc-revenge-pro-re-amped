@@ -545,6 +545,12 @@ typedef struct RhiPipelineDesc {
      * report RhiLimits.vertexStores: the shader's position lies outside the
      * clip volume, so nothing would be drawn there either) */
     bool noRaster;
+    /* RC: depth clamp (Vulkan depthClampEnable where RhiLimits.depthClamp;
+     * ignored elsewhere): a fragment's depth outside the viewport's range is
+     * clamped to it instead of the primitive being clipped at the near and
+     * far planes (RC's enhanced 2D picture: a GS Z beyond 24 bits saturates
+     * per pixel, render/gs2d/gs2d.vert) */
+    bool depthClamp;
 } RhiPipelineDesc;
 
 enum { RHI_DYN_DEPTH = 1u, RHI_DYN_BLEND = 2u };
@@ -891,6 +897,9 @@ typedef struct RhiLimits {
      * GS's interpolation weights in doubles (RENDERER_2D_DESIGN.md 6.2,
      * decision U2).  false elsewhere. */
     bool shaderFloat64;
+    /* RC: RhiPipelineDesc.depthClamp is honoured (Vulkan depthClamp,
+     * enabled where the device offers it).  false elsewhere. */
+    bool depthClamp;
 } RhiLimits;
 
 /* The window's part in a driver call that may take long (rhi_set_wait_hooks):

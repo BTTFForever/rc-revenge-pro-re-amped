@@ -39,7 +39,18 @@ R2. `RC_VK_READER_PLAN=vif|reader|own` chooses the thread that decodes a kick in
 VIF thread executes it (its own thread `rc-plan` by default with 8 or more logical processors, else the reader's;
 `vif`: the VIF thread first decodes, then executes). `RC_TEST_AFFINITY_MASK=<hex>` (a test switch) confines the process to those logical processors when the native
 picture starts (the default counts follow it), for runs that stand in for a smaller machine. `rc_replay <dump> --consumer lists` takes `--workers <n>`,
-`--pipe` and `--plan vif|reader|own` for the same threads offline. With V-Sync off (and no variable refresh) the window presents once per game field,
+`--pipe` and `--plan vif|reader|own` for the same threads offline. The native picture is drawn at the picture's size in
+the window by default (the enhanced picture, NOTES "Vulkan R4: picture features"; the log's `[vk-native] render scale
+...` line gives the scale and the targets, `[vk-host] native picture ... shown ...` how it reaches the window: one to
+one, with FXAA, the supersampling resolve, or scaled): `RC_VK_RESOLUTION=native` draws the exact picture instead (640 x
+240, 256 in Europe, as the PS2 draws it; the Anti-aliasing and texture filter settings do not apply to it),
+`PS2X_GS_HW_TARGET=<w>x<h>`, `RC_ANTIALIAS`, `RC_HUD_FILTER`, `RC_TEXTURE_FILTER` and `RC_OVERSCAN=0` act as on the GL
+path, and `RC_VK_BLEND=read` keeps the exact blend at the larger size (slow: a barrier a triangle). The `[vk-native]
+presenter cycles ...` line ends with the time of the window's own pass and the targets' size. `rc_replay <dump>
+--consumer live2d` draws the enhanced picture with `RC_REPLAY_SCALE=<x>[x<y>]` in the environment (not judged: there is
+no reference at another size; `RC_REPLAY_HUD_FILTER=<0-2>`, `RC_REPLAY_TEX_FILTER=<0-5>` the filter options) and with
+`RC_REPLAY_SCALE_DIR=<dir>` writes every `RC_REPLAY_SCALE_EVERY`'th (default 60) cycle's picture there as
+`c<cycle>.png`, scaled or exact, so the two can be compared on the same lists. With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)

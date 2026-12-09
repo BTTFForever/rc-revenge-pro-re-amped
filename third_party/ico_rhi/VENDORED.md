@@ -39,6 +39,14 @@ under ico-pc's `tools/toolchain/deps`).
     FIFO fallback). `rhi.h` (the declaration after `rhi_present_mailbox`), `rhi_backend.h` (the table entry after
     `prefer_mailbox`), `rhi_backend_names.h`, `rhi_backend.c` (the forwarder), `vk/vk_swapchain.c` (`s_preferRelaxed`,
     the choice after `vkr_choose_present_mode`, the setter); each marked `RC`.
+  - **`depthClamp` (2026-12-09, Vulkan R4: the enhanced 2D picture):** the device is created with Vulkan's
+    `depthClamp` feature where offered, `RhiLimits.depthClamp` reports it, and a pipeline made with
+    `RhiPipelineDesc.depthClamp` clamps a fragment's depth to the viewport's range instead of clipping at the near and
+    far planes (`render/gs2d`: the GPU interpolates the GS Z, and a Z beyond 24 bits saturates per pixel as the
+    software GS's does). `rhi.h` (the two fields, each at the end of its struct), `vk/vk_internal.h`
+    (`g_vkr.depthClamp`), `vk/vk_device.c` (set from the features, passed in `VkPhysicalDeviceFeatures2.features`,
+    copied in `vkr_fill_limits`), `vk/vk_pipeline.c` (`depthClampEnable`); each marked `RC:`. A pipeline without the
+    field set is unchanged.
 - **`CMakeLists.txt`: written for RC** (not upstream's). Two static C libraries as upstream's `ico_rhi_vulkan` and
   `ico_rhi`: `rc_ico_rhi_vulkan` (the backend, compiled with `RHI_BACKEND_PREFIX=vk`, `VK_NO_PROTOTYPES`,
   `ICO_RHI_HAVE_SDL=1`, and `ICO_RHI_DEBUG_DEFAULT=1` in Debug builds, as upstream) and `rc_ico_rhi` (the dispatcher,

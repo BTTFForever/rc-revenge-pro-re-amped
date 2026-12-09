@@ -4,6 +4,7 @@
 #include "../vif/fast_pool.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -255,6 +256,13 @@ namespace rc::live
         m_opt = o;
         Gs2dVk::Options vo;
         vo.blend = o.blend;
+        vo.scaled = o.scaled;
+        // (Vulkan R4) The enhanced picture blends by fixed function unless the read was asked for: the exact blend's
+        // barriers go by the GS pixels a primitive may touch, and at a larger size neighbouring triangles share those
+        // (a barrier a triangle: 2,500 a frame on level 18, 56 ms of GPU). Fixed function is within a level a layer of
+        // the GS's rule (divergence D-2D-1), which the enhanced picture does not promise anyway.
+        if (o.scaled && o.blend == Gs2dVk::kBlendAuto)
+            vo.blend = Gs2dVk::kBlendFixed;
         m_vk.setOptions(vo);
         if (!m_vk.create(why))
             return false;
@@ -305,7 +313,53 @@ namespace rc::live
         m_created = false;
     }
 
-    Presenter::View Presenter::record(RhiCommandList cl, std::vector<Published> &lists)
+    void Presenter::fillView(View &v) const
+    {
+        v.texWidth = m_vk.targetWidth();
+        v.texHeight = m_vk.targetHeight();
+        v.scaleX = m_vk.scaleX();
+        v.scaleY = m_vk.scaleY();
+        v.pictureWidth = static_cast<float>(v.width) * v.scaleX;
+        v.pictureHeight = static_cast<float>(v.height) * v.scaleY;
+    }
+
+    // (Vulkan R4, scaled) The scale the request asks for, as the GL path computes it (NOTES "Window-based render
+    // resolution and anti-aliasing"): the picture's size in the window times the supersampling factor over the PS2
+    // picture's 640 x lines, per axis, at least 1. True when the targets were made again.
+    bool Presenter::applyRequest(RhiCommandList cl, const Request &request)
+    {
+        if (!request.width || !request.height)
+            return false;
+        const float k = std::clamp(request.supersample, 1.0f, 4.0f);
+        const float sx = std::max(1.0f, static_cast<float>(request.width) * k / 640.0f);
+        const float sy = std::max(1.0f, static_cast<float>(request.height) * k / static_cast<float>(std::max(m_lines, 1u)));
+        if (sx != m_wantX || sy != m_wantY)
+        {
+            m_wantX = sx;
+            m_wantY = sy;
+            m_wantFrames = 0;
+        }
+        ++m_wantFrames;
+        if (m_scaleApplied && (m_wantFrames < 3u || (sx == m_appliedX && sy == m_appliedY)))
+            return false;
+        m_appliedX = sx;
+        m_appliedY = sy;
+        const uint32_t oldW = m_vk.targetWidth(), oldH = m_vk.targetHeight();
+        if (!m_vk.setScale(cl, sx, sy))
+        {
+            if (!m_scaleApplied)
+                std::fprintf(stderr, "[vk-native] render scale %.4f x %.4f: the targets could not be made\n", sx, sy);
+            m_scaleApplied = true;
+            return false;
+        }
+        std::fprintf(stderr, "[vk-native] render scale %.4f x %.4f (%s): picture %ux%u for 640x%u PS2 pixels, supersampling %.2f an axis, targets %ux%u\n",
+                     m_vk.scaleX(), m_vk.scaleY(), !m_scaleApplied ? "start" : "window changed, targets resampled", request.width, request.height, m_lines,
+                     k, m_vk.targetWidth(), m_vk.targetHeight());
+        m_scaleApplied = true;
+        return oldW != m_vk.targetWidth() || oldH != m_vk.targetHeight();
+    }
+
+    Presenter::View Presenter::record(RhiCommandList cl, std::vector<Published> &lists, const Request *request)
     {
         if (!m_created)
             return m_view;
@@ -353,6 +407,33 @@ namespace rc::live
                     s->maxK2FrameMs = std::max(s->maxK2FrameMs, frameK2);
                 }
             m_k2Stamps[slot] = 0;
+            if (n > kPresentStamp + 1u && ns[kPresentStamp] && ns[kPresentStamp + 1u] >= ns[kPresentStamp])
+            {
+                const double ms = static_cast<double>(ns[kPresentStamp + 1u] - ns[kPresentStamp]) / 1e6;
+                for (Stats *s : {&m_stats, &m_window})
+                {
+                    ++s->presentSamples;
+                    s->presentMs += ms;
+                    s->maxPresentMs = std::max(s->maxPresentMs, ms);
+                }
+            }
+        }
+        if (m_opt.scaled && request)
+        {
+            // (Vulkan R4) The texture filter options for this frame's lists, and the targets at the size asked for:
+            // made again between two lists, before this frame's.
+            Gs2dVk::Options vo = m_vk.options();
+            vo.overlayFilter = request->overlayFilter;
+            vo.worldFilter = request->worldFilter;
+            m_vk.setOptions(vo);
+            if (!lists.empty())
+                m_lines = lists.back().height ? lists.back().height : m_lines;
+            if (applyRequest(cl, *request) && m_view.valid)
+            {
+                // the picture shown is the resampled one until the next list
+                m_view.texture = m_vk.sampleTarget(cl, m_viewTarget);
+                fillView(m_view);
+            }
         }
         if (lists.empty())
             return m_view;
@@ -407,24 +488,31 @@ namespace rc::live
         }
         m_viewTarget = last.fbp == 0x50u ? 1u : 0u;
         v.texture = m_vk.sampleTarget(cl, m_viewTarget);
-        v.texHeight = Gs2dVk::kHeight;
+        fillView(v);
         v.valid = v.texture.id != 0u;
         m_view = v;
         return m_view;
     }
 
-    bool Presenter::readShown(std::vector<uint8_t> &rgba)
+    bool Presenter::readShown(std::vector<uint8_t> &rgba, uint32_t *width, uint32_t *height)
     {
         if (!m_view.valid)
             return false;
-        const size_t bytes = static_cast<size_t>(m_view.width) * m_view.height * 4u;
+        // The picture's part of the target: 640 x height, or scaled its host pixels.
+        const uint32_t tw = m_vk.targetWidth(), th = m_vk.targetHeight();
+        const uint32_t w = std::min(tw, static_cast<uint32_t>(std::lround(m_view.pictureWidth)));
+        const uint32_t h = std::min(th, static_cast<uint32_t>(std::lround(m_view.pictureHeight)));
+        const size_t bytes = static_cast<size_t>(w) * h * 4u;
         std::vector<uint32_t> words;
-        if (!m_vk.readColour(m_viewTarget, words) || words.size() < static_cast<size_t>(Gs2dVk::kWidth) * m_view.height)
+        if (!w || !h || !m_vk.readColour(m_viewTarget, words) || words.size() < static_cast<size_t>(tw) * h)
             return false;
         rgba.resize(bytes);
-        for (uint32_t y = 0; y < m_view.height; ++y)
-            std::memcpy(rgba.data() + static_cast<size_t>(y) * m_view.width * 4u, words.data() + static_cast<size_t>(y) * Gs2dVk::kWidth,
-                        m_view.width * 4u);
+        for (uint32_t y = 0; y < h; ++y)
+            std::memcpy(rgba.data() + static_cast<size_t>(y) * w * 4u, words.data() + static_cast<size_t>(y) * tw, w * 4u);
+        if (width)
+            *width = w;
+        if (height)
+            *height = h;
         // readColour left the target in COPY_SRC: back to SHADER_READ for the next present.
         RhiCommandList cl = rhi_begin_commands();
         m_vk.sampleTarget(cl, m_viewTarget);
