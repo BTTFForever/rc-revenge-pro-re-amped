@@ -17,6 +17,7 @@
 #include "../shape/fast_run.h"
 #include "vu1_programs.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -197,6 +198,15 @@ namespace rc::rd
         // Walks and decodes one channel 1 kick. `mxcsr` is the EE thread's MXCSR at the kick (KickView::mxcsr off-line,
         // _mm_getcsr() live); the references run under it with 0x6000 set. False: a guard stopped the kick.
         bool kick(const rc::rec::KickView &k, const rc::rec::RamView &ram, uint32_t mxcsr, Path1Sink &sink);
+        // (R3b) The same in pieces, for a caller with two threads: kickBegin (true: the kick is planned, Options::workers);
+        // kickDecode (false: a guard stopped the decoder), which for a planned kick only decodes the stream into the
+        // plan and may run on another thread than kickExecute, at the same time; kickExecute (planned kicks only: the
+        // plan's operations as they come; false: a guard stopped a run); kickEnd when both have returned. Nothing else
+        // of the reader may be called between kickBegin and kickEnd. kick() is the four in a row on one thread.
+        bool kickBegin(const rc::rec::KickView &k, uint32_t mxcsr, Path1Sink &sink);
+        bool kickDecode(const rc::rec::KickView &k, const rc::rec::RamView &ram, uint32_t mxcsr, Path1Sink &sink);
+        bool kickExecute(const rc::rec::KickView &k, uint32_t mxcsr, Path1Sink &sink);
+        void kickEnd();
 
         const VifRegs &regs() const { return m_vif; }
         const uint8_t *vuData() const { return m_data.data(); }
@@ -236,11 +246,11 @@ namespace rc::rd
         bool identifyProgram(const rc::rec::KickView &k, uint32_t pc, uint32_t offset);
         bool executeRun(const rc::rec::KickView &k, int program, uint32_t pc, uint32_t offset, uint32_t top, uint32_t itop, uint32_t index, uint32_t mxcsr,
                         Path1Sink &sink, int task);
-        uint32_t gatherSegments(const std::vector<View> &views, uint32_t at);
+        uint32_t gatherSegments(const std::vector<View> &views, uint32_t at, rc::shape::FastSegment *out);
         // (R3) The plan (Options::workers).
         struct Op
         {
-            enum Kind : uint8_t { Data, Bytes, ViewAdd, Run, Stop } kind;
+            enum Kind : uint8_t { Data, Bytes, ViewAdd, Run, End } kind;
             int8_t program;
             uint8_t flags;
             uint32_t a, b, c, d, e;
@@ -253,46 +263,84 @@ namespace rc::rd
         void planOverlap(uint32_t first, uint32_t count);
         bool planRun(const rc::rec::KickView &k, uint32_t pc, uint32_t offset);
         bool executePlan(const rc::rec::KickView &k, uint32_t mxcsr, Path1Sink &sink);
-        std::unique_ptr<FastPool> m_pool;
-        bool m_planning = false;          // in the kick in progress
-        std::vector<Op> m_ops;
-        std::vector<uint8_t> m_shadow;    // VU data memory as the stream's UNPACKs alone leave it during the plan
-        alignas(16) float m_planVf[32][4] = {}; // the registers loadConstants loads, as the plan predicts them
-        std::vector<View> m_planViews;    // the views pending at each point of the plan, as the execution will have them
-        static constexpr uint32_t kMaxPlanBlocks = 64u;
-        rc::shape::FastBlock m_planBlocks[kMaxPlanBlocks] = {};
-        rc::shape::FastOptions m_planFast; // the kick's fast-path options (planted faults)
-
-        Options m_options;
-        VifRegs m_vif;
-        std::vector<uint8_t> m_data, m_micro; // 16 KB each
-        alignas(16) float m_vf[32][4] = {};
-        std::vector<uint8_t> m_direct; // Options::directEntries: the packet copied from VU memory
-        std::vector<View> m_views;     // pending, disjoint (Options::views)
+        // The plan's operations: written by the thread that decodes, read by the one that executes as they are published
+        // (R3b). A chain of blocks that is kept from kick to kick.
+        struct OpChunk
+        {
+            static constexpr uint32_t kOps = 2048u;
+            Op ops[kOps];
+            std::atomic<OpChunk *> next{nullptr};
+        };
+        void pushOp(const Op &op);
         struct KnownImage
         {
             std::vector<uint8_t> micro;
             int program;
             uint64_t hash;
         };
-        std::vector<KnownImage> m_known; // Options::programMemo, most recent first
-        bool m_viewsOn = false;        // in the kick in progress
-        uint64_t m_viewSerial = 0;     // materialise() calls
-        uint32_t m_sampleTick = 0;     // Options::sampledTiming: sink calls so far
+        static constexpr uint32_t kMaxPlanBlocks = 64u;
         static constexpr uint32_t kMaxSegments = 0x180u;
-        rc::shape::FastSegment m_segs[kMaxSegments] = {}; // a run's input (rc::shape::FastInput::segments)
+
+        // The members in three groups, each on its own cache lines: in a planned kick the decoder and the executor may be
+        // two threads (kickDecode, kickExecute), and a line both write would go back and forth between their processors.
+        // 1. What a kick only reads (set between kicks, or by kickBegin).
+        Options m_options;
+        std::unique_ptr<FastPool> m_pool;
+        bool m_planning = false;          // in the kick in progress
+        bool m_viewsOn = false;           // in the kick in progress
         bool m_poison = true;
+        OpChunk *m_opHead = nullptr;
+        VifFault m_fault = VifFault::None;
+        int64_t m_faultCycle = -1;
+        uint32_t m_faultN = 0;
+        rc::shape::FastOptions m_planFast; // the kick's fast-path options (planted faults)
+        uint64_t m_kickStart = 0, m_kickRefBefore = 0, m_kickSinkBefore = 0;
+        uint64_t m_calNs0 = 0, m_calTicks0 = 0, m_calNs1 = 0, m_calTicks1 = 0;
+
+        // 2. The decoder's: the VIF1 registers, micro memory and the program in it, the plan.
+        alignas(64) VifRegs m_vif;
+        std::vector<uint8_t> m_micro;     // 16 KB
+        std::vector<KnownImage> m_known;  // Options::programMemo, most recent first
         int m_program = -1;
         bool m_programDirty = true;
         uint64_t m_wholeHash = 0;
         uint32_t m_mscalInKick = 0;
         uint32_t m_guard = kVifGuardNone;
         std::string m_guardText;
-        Stats m_stats;
-        VifFault m_fault = VifFault::None;
-        int64_t m_faultCycle = -1;
-        uint32_t m_faultN = 0, m_faultMpg = 0, m_faultMscal = 0;
+        uint32_t m_faultMpg = 0, m_faultMscal = 0;
         uint64_t m_faultCounterCycle = ~0ull;
-        uint64_t m_calNs0 = 0, m_calTicks0 = 0, m_calNs1 = 0, m_calTicks1 = 0;
+        OpChunk *m_opWrite = nullptr;
+        uint32_t m_opWriteAt = 0;
+        uint64_t m_opCount = 0;
+        uint64_t m_kickDecodeTicks = 0;
+        std::vector<uint8_t> m_shadow;    // VU data memory as the stream's UNPACKs alone leave it during the plan
+        alignas(16) float m_planVf[32][4] = {}; // the registers loadConstants loads, as the plan predicts them
+        std::vector<View> m_planViews;    // the views pending at each point of the plan, as the execution will have them
+        rc::shape::FastBlock m_planBlocks[kMaxPlanBlocks] = {};
+        rc::shape::FastSegment m_planSegs[kMaxSegments] = {}; // planRun's (m_segs is the executor's)
+        // The decoder's counters of a planned kick, added to m_stats by kickEnd (m_stats is the executor's meanwhile).
+        struct DecodeCounts
+        {
+            uint64_t codes = 0, codesByOp[128] = {}, interruptBits = 0, unpacks = 0, unpackBytes = 0, mpgs = 0, mpgBytes = 0, mscals = 0;
+            uint64_t programChanges = 0, programMemoHits = 0, planTasks = 0, guards[kVifGuardCount] = {};
+        } m_decoded;
+
+        // (what the decoder publishes, the executor reads)
+        alignas(64) std::atomic<uint64_t> m_opsPublished{0};
+
+        // 3. The executor's: VU data memory, the registers, the pending views, the counters.
+        alignas(64) std::vector<uint8_t> m_data; // 16 KB
+        alignas(16) float m_vf[32][4] = {};
+        std::vector<uint8_t> m_direct; // Options::directEntries: the packet copied from VU memory
+        std::vector<View> m_views;     // pending, disjoint (Options::views)
+        uint64_t m_viewSerial = 0;     // materialise() calls
+        uint32_t m_sampleTick = 0;     // Options::sampledTiming: sink calls so far
+        uint64_t m_kickExecTicks = 0;
+        // A guard met by the executor of a planned kick (VU_RUNAWAY), noted apart from the decoder's and put in its
+        // place by kickEnd (it comes first in the stream).
+        uint32_t m_execGuard = kVifGuardNone;
+        std::string m_execGuardText;
+        rc::shape::FastSegment m_segs[kMaxSegments] = {}; // a run's input (rc::shape::FastInput::segments)
+        Stats m_stats;
     };
 }

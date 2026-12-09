@@ -48,6 +48,7 @@ namespace rc::replay
             f.fast = fast;
             f.workers = fast ? o.workers : 0u;
             f.pipeline = fast && o.pipeline;
+            f.planThread = static_cast<uint8_t>(o.planThread);
             rc::shape::FastFault path = rc::shape::FastFault::None;
             uint8_t programs = 0xFF;
             if (fast && !o.fault.empty() && rc::shape::parseFastFault(o.fault.c_str(), path, &programs))

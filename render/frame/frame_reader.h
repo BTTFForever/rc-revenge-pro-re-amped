@@ -74,6 +74,10 @@ namespace rc::rd
             // same order, and kickPath1 returns when both are done. The list is the same; nothing is deferred past the
             // kick. Not with a tap that is not anyThread().
             bool pipeline = false;
+            // (R3b) With pipeline and workers, which thread decodes a kick's stream into the plan while the VIF thread
+            // executes it: 0 the VIF thread itself (first the plan, then the runs, as R3), 1 the caller's thread (before
+            // it reads the events), 2 a third thread. The list is the same.
+            uint8_t planThread = 0;
             // (R3) Vif1Reader::Options::workers: threads that classify the track family's triangles ahead of the runs.
             unsigned workers = 0;
         };
@@ -85,6 +89,8 @@ namespace rc::rd
             // waiting for the VIF thread (steady-clock ns); events and bytes through the queue; triangles the GIF reader
             // did not take directly (sent through its walker as a packet).
             uint64_t pipeKicks = 0, pipeNs = 0, pipeWaitNs = 0, pipeEvents = 0, pipeBytes = 0, pipeTrianglesWalked = 0;
+            uint64_t pipeTriangleTicks = 0, pipePacketTicks = 0, pipeScopeTicks = 0; // this thread's time by event (sampled, TSC ticks): triangles, packets, run begins
+            uint64_t pipeDecodeNs = 0, pipeSleeps = 0; // (R3b) this thread's decoding of planned kicks; its sleeps while it waited for events
         };
 
         FrameReader();

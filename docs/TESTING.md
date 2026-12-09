@@ -35,9 +35,11 @@ VIF1 kick: ...` line says what it chose, and the `[vk-native] cycles a-b: stages
 `RC_VK_READER_PIPE=0` keeps the VIF1 reader on the reader's own thread (`=1` forces the second thread; by default on
 with 3 or more logical processors), `RC_VK_READER_WORKERS=<0-8>` sets the number of worker threads for the track's
 triangles (by default 3 with 12 or more logical processors, 2 with 8, 1 with 4, else 0); both at 0 is the reader of
-R2. `RC_TEST_AFFINITY_MASK=<hex>` (a test switch) confines the process to those logical processors when the native
-picture starts (the default counts follow it), for runs that stand in for a smaller machine. `rc_replay <dump> --consumer lists` takes `--workers <n>` and
-`--pipe` for the same threads offline. With V-Sync off (and no variable refresh) the window presents once per game field,
+R2. `RC_VK_READER_PLAN=vif|reader|own` chooses the thread that decodes a kick into the workers' plan while the
+VIF thread executes it (its own thread `rc-plan` by default with 8 or more logical processors, else the reader's;
+`vif`: the VIF thread first decodes, then executes). `RC_TEST_AFFINITY_MASK=<hex>` (a test switch) confines the process to those logical processors when the native
+picture starts (the default counts follow it), for runs that stand in for a smaller machine. `rc_replay <dump> --consumer lists` takes `--workers <n>`,
+`--pipe` and `--plan vif|reader|own` for the same threads offline. With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)

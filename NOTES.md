@@ -525,12 +525,84 @@ on 2 cores (0x0f) 10.46, 20.9%. So a 4-core machine gets most of the gain but no
 A planted fault (`--fault round-x@trdr:900 --workers 3 --pipe`) fails from cycle 900, so the check sees through the
 threads.
 
+**R3b, the same day: the plan beside the runs, and the GIF side asleep while it waits.** Asked for: workers for water
+and skin, level 18 in split screen under 8.3 ms, better figures on 4 processors, fewer cores spent waiting. What was
+done, and what was found instead:
+- *The plan is decoded while it is executed* (`render/vif/vif1_reader.h/.cpp`: `kickBegin`, `kickDecode`,
+  `kickExecute`, `kickEnd`, `pushOp`; `kick()` is the four in a row). R3 decoded a kick whole into the plan (about
+  1 ms on level 18, 1.7 ms in split screen) before any run started and before a worker had a task. The operations are
+  now a queue (blocks of 2,048, published one by one), the pool takes tasks as they are added (`FastPool::add`
+  publishes, `close` ends; fixed storage, so nothing moves under a worker: 16,384 tasks a kick, beyond that a run
+  computes itself), and the decoder may be another thread than the executor: `FrameReader::Options::planThread` 0 the
+  VIF thread (R3's order, but the workers start at once), 1 the reader's thread before it reads the events, 2 a third
+  thread, `rc-plan`. The reader's members are grouped by the thread that writes them, each group on its own cache
+  lines, and the decoder counts into its own counters during a kick; without that the plan took twice as long beside
+  the runs (1.9 ms instead of 1.0) as the two threads passed the same lines back and forth.
+- *The GIF side sleeps* (`render/frame/frame_reader.cpp`, `Pipe::publish`, `kWakeEvery`): when it has read all that
+  is published it spins 64 times, then waits on a condition variable; the VIF thread wakes it every 128 KB of events
+  and at the end. It used to spin and yield for the whole wait.
+- *Switch*: `RC_VK_READER_PLAN=vif|reader|own` (default `own` with 8 or more logical processors, else `reader`);
+  `rc_replay --plan vif|reader|own`. The log's stages line now gives the plan's decoding, the reader's sleeps, and
+  the GIF reader's time by kind of event (triangles, packets, scopes; sampled one event in eight).
+
+| level 18 at 120 (16 processors unless said) | R3: mean / 95th / max | repeated | cores | R3b: mean / 95th / max | repeated | cores |
+|---|---|---|---|---|---|---|
+| one player | 5.55 / 6.94 / 8.68 | 0.7 - 1.6% | 3.31 | 4.76 - 5.32 / 7.3 - 7.8 / 9.1 | 0.5 - 2.0% | 3.26 - 3.47 |
+| split screen | 11.27 / 14.52 / 17.6, 459 waits of 1200, 86 passes/s | 29.7% | 4.76 | 9.29 - 9.40 / 12.8 - 13.6 / 16 - 20, 141 - 186 waits of 1800, 100 - 104 passes/s | 16 - 18% | 5.07 |
+| 4 processors on 4 cores (0x55) | 7.77 / 10.27 / 13.06, 272 waits of 1800 | 8.4% | 3.20 | 6.2 - 6.5 / 8.0 - 9.8 / 10 - 12, 0 - 23 waits of 2400 | 4.0 - 4.3% | 3.0 |
+| 8 processors on 4 cores (0xff) | 6.94 / 9.73 / 11.15, 46 waits | 10.7% | 3.78 | 5.64 / 7.77 / 8.77, 0 waits | 1.9% | 3.30 |
+| 4 processors on 2 cores (0x0f) | 10.46 / 12.30 / 13.90, 916 waits of 1200 | 20.9% | 3.32 | 9.05 / 11.80 / 13.78, 786 waits of 1800 | 18.1% | 3.31 |
+| at 60 | 5.05 / 5.97 / 6.50 | 0% | 1.65 | 4.32 / 5.37 / 5.81 | 0% | 1.38 |
+
+Other levels at 120, R3b (mean / 95th / max, repeated): 24: 4.80 / 6.97 / 9.09, 1.5%; 17: 4.17 / 5.79 / 7.92, 0%;
+5: 3.86 / 5.55 / 7.36, 0%; 6: 4.74 / 7.02 / 8.08, 0.1%; 8: 3.04 / 4.36 / 6.77, 0%; 12: 4.35 / 6.35 / 7.66, 0%;
+9: 5.97 / 9.15 / 11.67, 0 waits (39 before), 4.5%; level 1 in split screen 3.45 / 6.44 / 8.52, 0.2%. The plan's
+thread on level 18: `own` 4.76, `reader` 5.30, `vif` 5.63; in split screen 9.3, 10.5, 11.0; on 4 processors the three
+are within noise of one another (6.1 - 6.2). Workers 2 / 3 / 4: 5.06 / 4.8 - 5.3 / 5.15. By thread on level 18:
+main 0.66, rc-reader 0.60 (0.69 in R3, with the spinning), GameThread 0.56, rc-vif 0.53, three rc-shape 0.22,
+rc-plan 0.19: the cores at 120 are R3's, because the plan's thread takes what the reader's thread gave up; at 60 they
+are 1.38 against 1.65.
+
+Check (e) with R3b: `lists --from-reset --workers 3 --pipe --plan own` and `--workers 1 --pipe --plan reader` on the
+three dumps above (USA 18, USA 17, Europe 24 split): every list equal, PASS, six times; `--workers 3` without
+`--pipe` and `--workers 3 --pipe` (plan on the VIF thread) on USA 18: PASS; the planted fault `round-x@trdr:900` with
+`--plan own` fails from cycle 900; a new live dump with the three threads and three workers (USA level 18, split
+screen, 120, 1,200 cycles): `dlst` 1,200 of 1,200 equal, PASS. A GL run of level 18 starts none of this.
+
+**What R3b found about water, skin and split screen** (the stages line, level 18 in split screen, ms a kick):
+- The VIF thread: the runs 6.2 (TRdr 2.9, water 2.2, skin 0.7, Env 0.3), its queue writes 1.2, the rest 0.4: 7.7.
+- The reader's thread, which R3 took for nearly idle: the GIF reader's triangles 4.4 and packets 3.4: 7.7, then
+  0.9 a cycle outside the kick. R3's "sink 0.6" was only the VIF thread's cost of writing an event; reading them into
+  the list costs about 110 ns a triangle and 340 ns a packet whichever thread it is on (3.4 ms on one thread in R3's
+  first measurement). A prefetch of the workers' quadwords a few events ahead changed nothing: it is work, not cache
+  misses.
+- So in split screen both threads are at 7.7 ms and neither waits for the other (the reader's thread waits 0.9 ms a
+  kick, 0.45 on level 18 with one player). Taking water and skin off the VIF thread would not shorten the kick by
+  itself; the GIF reader would have to come down as well. That is why they were not done here.
+- Water cannot be a worker's task the way the track is. The track's task is a pure function of the run's input and
+  twenty constant quadwords. A water run is the lean reference whole: three passes a triangle that rewrite the input
+  in VU memory, packets from VU memory between them, registers left that the next run's packets carry (VF25.w,
+  VF26.w, VF29.w), and the 31 runs (62 in split screen) come in one chain near the kick's end with 70 track runs
+  after it that read what it leaves. Run ahead on another thread, its result could only be used if every register
+  lane and quadword it read had been predicted, and nothing predicts what the earlier runs' hard triangles left. What
+  would work is a fast path for water in the track's manner (a pass is the track's step without the tint; the
+  classification of the three passes is then a worker's task and the run replays it): a piece of work the size of
+  P2 step 9's batch 4, with its own planted faults.
+- Of TRdr's 2.9 ms on the VIF thread about half is the hard triangles' steps (1,080 a kick in split screen at about
+  1.5 us), which are the lean reference's and have the same dependence.
+
 **Left.**
-- Repeats of 1 - 4% remain on levels 18, 24 and 9 from single cycles above 8.3 ms (the maximum is 8.6 - 12 ms there).
-- Two-player split screen on level 18 is not at 120 (11.3 ms): twice the runs, and water (2.2 ms) and skin, which
-  are still on the reader's VIF thread in order, weigh more. Water and skin workers are the next step if wanted.
-- The GIF side spins while it waits for events (part of rc-reader's 0.69 of a core); the whole costs 3.3 cores at 120
-  on level 18 against 1.9 before.
+- Level 18 in split screen is at 9.3 ms (100 passes/s, 17% repeated), not 8.3. It needs both: water as a fast path
+  with workers (and skin's triangles to workers, which is the track's scheme with sixteen quadwords and the bones),
+  about 2.5 ms of the VIF thread's 7.7; and the GIF reader's 7.7 down by as much, for which nothing is designed yet
+  (the candidates: the workers hand over the three vertices in the list's own form with their bounds, so the reader's
+  thread only tests the scissor and appends; a second GIF-side thread is not possible as the reader is written, since
+  the register file and the list are one sequence).
+- Single cycles above 8.3 ms still repeat 0.5 - 2% of the pictures on levels 18 and 24 and 4.5% on level 9 (water
+  1.8 ms and skin 0.9 ms a kick there, all on the VIF thread).
+- A machine with 4 processors holds 120 passes/s on level 18 now but repeats 4% of the pictures; with 2 cores it
+  does not hold it.
+- 3.3 cores at 120 on level 18, as in R3 (1.9 before R3).
 - Not run with the threads: the Track Editor and the less common screens (boot, loading and races are in the dumps).
 
 ## Where to pick up (2026-12-07): v0.3.0 published

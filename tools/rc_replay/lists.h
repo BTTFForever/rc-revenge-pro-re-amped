@@ -34,6 +34,7 @@ namespace rc::replay
         // (R3) The fast reader's threads (FrameReader::Options::workers, pipeline): --workers <n>, --pipe.
         unsigned workers = 0;
         bool pipeline = false;
+        unsigned planThread = 0; // --plan vif|reader|own (FrameReader::Options::planThread)
     };
 
     class ListsCheck final : public rc::rec::Consumer

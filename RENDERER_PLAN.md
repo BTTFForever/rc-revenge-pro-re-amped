@@ -616,6 +616,11 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   recorded with the threads on). Level 18 at 120: reader 12.1 -> 5.6 ms a cycle, repeated pictures 34% -> about 1%,
   3.3 cores; levels 5, 6, 8, 12 and 17 at 0%, 24 at 2%, 9 at 4%. Left: two-player split screen on level 18 (11 ms),
   machines with 4 logical processors (7.8 - 10.5 ms on level 18), water and skin still on one thread.
+  **R3b, the same day:** the plan is decoded on a third thread while the VIF thread executes it, and the GIF side
+  sleeps instead of spinning: level 18 4.8 - 5.3 ms, split screen on level 18 9.3 ms (100 passes/s), 4 processors
+  6.2 - 6.5 ms with 120 passes/s. Not done: workers for water and skin. Measured first, the GIF reader's own work
+  (7.7 ms a kick in split screen) is as long as the VIF thread's, so they would not shorten the kick alone, and water
+  needs a fast path before a worker can take it (NOTES "Vulkan R3", "What R3b found"). Open: whether to do both.
 - **R4, picture features:** resolution from the window, then anti-aliasing, then texture and HUD filters, as on GL.
 - Then `vk` as the default; GL stays the reference and fallback.
 

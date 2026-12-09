@@ -79,7 +79,7 @@ namespace rc::live
         // views (P2 step 9 batch 6; RC_VK_READER_VIEWS=0 in the game turns them off): FrameReader::Options::views.
         // (R3) workers, pipeline: FrameReader::Options::workers and pipeline (RC_VK_READER_WORKERS, RC_VK_READER_PIPE in
         // the game): threads inside a VIF1 kick; the same lists.
-        Reader(Mailbox &box, bool live, bool fast = false, bool views = true, unsigned workers = 0, bool pipeline = false);
+        Reader(Mailbox &box, bool live, bool fast = false, bool views = true, unsigned workers = 0, bool pipeline = false, unsigned planThread = 0);
         // (P2 step 9 batch 6) The thread the reader runs on, for its report: "the EE thread" (default) or "the reader thread".
         void setThreadName(const char *name) { m_threadName = name; }
 

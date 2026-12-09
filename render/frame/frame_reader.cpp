@@ -1,6 +1,7 @@
 #include "frame_reader.h"
 
 #include <pthread.h>
+#include <x86intrin.h>
 #include <xmmintrin.h>
 
 #include <algorithm>
@@ -80,6 +81,10 @@ namespace rc::rd
     struct FrameReader::Pipe
     {
         static constexpr uint32_t kChunkBytes = 1u << 18, kPublishEvery = 4096u, kPartBytes = 1u << 16;
+        // (R3b) The reader's thread, when it has read all that is published, sleeps; the writer wakes it once this much
+        // more is there (and at the kick's end). The GIF side is several times faster than the VIF side, so it works in
+        // these batches behind it instead of spinning beside it; what is left for it at the kick's end is at most one.
+        static constexpr uint32_t kWakeEvery = 1u << 17;
         enum Event : uint32_t
         {
             kRunBegin = 1, // a: the run's stream offset
@@ -108,7 +113,21 @@ namespace rc::rd
         // The writer (the VIF thread, during a kick).
         Chunk *wChunk = nullptr;
         uint32_t wPos = 0, wPublished = 0;
-        uint64_t events = 0, bytes = 0;
+        uint64_t events = 0, bytes = 0, wakeAt = 0;
+        // The reader's sleep: `sleeping` is set before it looks once more and waits; the writer looks at it after it
+        // publishes (both in the one total order, so one of the two sees the other).
+        std::atomic<bool> sleeping{false};
+        std::mutex sleepMutex;
+        std::condition_variable sleepWake;
+        bool planned = false; // the kick has a plan (Vif1Reader::kickBegin)
+        bool split = false; // the job: kickExecute (another thread decodes the plan), or the whole kick
+        // The plan's thread (Options::planThread 2): one decode a kick.
+        std::thread planThread;
+        std::mutex planMutex;
+        std::condition_variable planWake;
+        bool planPending = false, planStop = false;
+        std::atomic<int> planResult{-1}; // -1: at work
+        uint64_t planNs = 0;
         bool direct = false; // triangles go as triangles (FrameReader::Bridge::triangle's condition)
 
         // The job.
@@ -134,6 +153,15 @@ namespace rc::rd
             }
             wake.notify_all();
             thread.join();
+            if (planThread.joinable())
+            {
+                {
+                    std::lock_guard<std::mutex> lock(planMutex);
+                    planStop = true;
+                }
+                planWake.notify_all();
+                planThread.join();
+            }
             for (Chunk *c = head; c;)
             {
                 Chunk *n = c->next.load();
@@ -142,10 +170,19 @@ namespace rc::rd
             }
         }
 
-        void publish()
+        void publish(bool wakeNow = false)
         {
-            wChunk->published.store(wPos, std::memory_order_release);
+            wChunk->published.store(wPos, std::memory_order_seq_cst);
             wPublished = wPos;
+            if (wakeNow || bytes >= wakeAt)
+            {
+                wakeAt = bytes + kWakeEvery;
+                if (sleeping.load(std::memory_order_seq_cst))
+                {
+                    std::lock_guard<std::mutex> lock(sleepMutex);
+                    sleepWake.notify_one();
+                }
+            }
         }
         // Room for an event of `payload` bytes; returns its payload. The event is visible to the reader after done().
         uint8_t *put(uint32_t type, uint32_t a, uint32_t payload)
@@ -163,7 +200,7 @@ namespace rc::rd
                 const Header h{kNextChunk, 0u, 16u, 0u};
                 std::memcpy(wChunk->data + wPos, &h, 16);
                 wPos += 16u;
-                publish();
+                publish(true);
                 wChunk = n;
                 wPos = wPublished = 0;
             }
@@ -177,7 +214,7 @@ namespace rc::rd
         {
             wPos += 16u + ((payload + 15u) & ~15u);
             if (now || wPos - wPublished >= kPublishEvery)
-                publish();
+                publish(now);
         }
 
         struct Sink final : Path1Sink
@@ -233,6 +270,26 @@ namespace rc::rd
             bool readsVuMemory() const override { return pipe->self->m_tap && pipe->self->m_tap->readsVuMemory(); }
         } sink;
 
+        void runPlan()
+        {
+            pthread_setname_np(pthread_self(), "rc-plan");
+            std::unique_lock<std::mutex> lock(planMutex);
+            for (;;)
+            {
+                planWake.wait(lock, [this] { return planPending || planStop; });
+                if (planStop)
+                    return;
+                planPending = false;
+                lock.unlock();
+                _mm_setcsr(callerMxcsr);
+                const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+                const bool ok = self->m_vif.kickDecode(*jobKick, *jobRam, jobMxcsr, sink);
+                planNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                planResult.store(ok ? 1 : 0, std::memory_order_release);
+                lock.lock();
+            }
+        }
+
         void run()
         {
             pthread_setname_np(pthread_self(), "rc-vif");
@@ -246,7 +303,16 @@ namespace rc::rd
                 lock.unlock();
                 // Under the caller's MXCSR, as the VIF1 reader ran on the caller's thread (its runs set their own).
                 _mm_setcsr(callerMxcsr);
-                const bool ok = self->m_vif.kick(*jobKick, *jobRam, jobMxcsr, sink);
+                bool ok;
+                if (split)
+                    ok = self->m_vif.kickExecute(*jobKick, jobMxcsr, sink);
+                else
+                {
+                    // The whole kick here: a kick without a plan, or the plan first (Options::planThread 0).
+                    ok = self->m_vif.kickDecode(*jobKick, *jobRam, jobMxcsr, sink);
+                    if (planned)
+                        ok = self->m_vif.kickExecute(*jobKick, jobMxcsr, sink) && ok;
+                }
                 put(kEnd, ok ? 1u : 0u, 0u);
                 done(0u, true); // nothing of the reader is touched on this thread after this
                 lock.lock();
@@ -268,8 +334,22 @@ namespace rc::rd
         p.head->published.store(0, std::memory_order_relaxed);
         p.direct = m_opt.fast && !m_opt.collectPath1 && (!m_tap || m_tap->fastTriangles());
         const uint64_t eventsBefore = p.events, bytesBefore = p.bytes;
+        p.wakeAt = p.bytes + Pipe::kWakeEvery;
+        // (R3b) A planned kick (the VIF1 reader's workers): this thread decodes the stream into the plan while the VIF
+        // thread executes the plan's operations as they come, and reads the events after. Else the VIF thread does both.
+        const bool planned = m_vif.kickBegin(k, mxcsr, p.sink);
+        const bool split = planned && m_opt.planThread != 0u;
+        const bool ownThread = split && m_opt.planThread == 2u;
+        if (ownThread)
+        {
+            if (!p.planThread.joinable())
+                p.planThread = std::thread(&Pipe::runPlan, &p);
+            p.planResult.store(-1, std::memory_order_relaxed);
+        }
         {
             std::lock_guard<std::mutex> lock(p.mutex);
+            p.planned = planned;
+            p.split = split;
             p.jobKick = &k;
             p.jobRam = &ram;
             p.jobMxcsr = mxcsr;
@@ -277,6 +357,20 @@ namespace rc::rd
             p.pending = true;
         }
         p.wake.notify_one();
+        bool decoded = true;
+        if (ownThread)
+        {
+            {
+                std::lock_guard<std::mutex> lock(p.planMutex);
+                p.planPending = true;
+            }
+            p.planWake.notify_one();
+        }
+        else if (split)
+        {
+            decoded = m_vif.kickDecode(k, ram, mxcsr, p.sink);
+            m_stats.pipeDecodeNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
+        }
 
         // This thread: the events, in order, into the GIF reader.
         Pipe::Chunk *chunk = p.head;
@@ -285,6 +379,7 @@ namespace rc::rd
         uint64_t waitNs = 0;
         std::vector<uint8_t> &big = m_path1Big;
         big.clear();
+        uint32_t sampleTick = 0;
         for (bool end = false; !end;)
         {
             uint32_t avail = chunk->published.load(std::memory_order_acquire);
@@ -293,10 +388,23 @@ namespace rc::rd
                 const Clock::time_point w0 = Clock::now();
                 for (uint32_t spins = 0; (avail = chunk->published.load(std::memory_order_acquire)) == at; ++spins)
                 {
-                    if (spins < 512u)
+                    if (spins < 64u)
+                    {
                         _mm_pause();
-                    else
-                        std::this_thread::yield();
+                        continue;
+                    }
+                    // Nothing more yet: sleep until the writer has a batch (or the end). The time limit is only a
+                    // net under the wake (a lost one would cost a millisecond, not the kick).
+                    p.sleeping.store(true, std::memory_order_seq_cst);
+                    {
+                        std::unique_lock<std::mutex> lock(p.sleepMutex);
+                        if (chunk->published.load(std::memory_order_seq_cst) == at)
+                        {
+                            p.sleepWake.wait_for(lock, std::chrono::milliseconds(1));
+                            ++m_stats.pipeSleeps;
+                        }
+                    }
+                    p.sleeping.store(false, std::memory_order_seq_cst);
                 }
                 waitNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
             }
@@ -306,6 +414,10 @@ namespace rc::rd
                 std::memcpy(&h, chunk->data + at, 16);
                 uint8_t *payload = chunk->data + at + 16u;
                 at += h.size;
+                // (R3b) This side's time by kind of event, sampled (one event in eight; TSC ticks).
+                const bool timed = (sampleTick++ & 7u) == 0u;
+                const uint64_t e0 = timed ? __rdtsc() : 0u;
+                const uint32_t kind = h.type;
                 switch (h.type)
                 {
                 case Pipe::kRunBegin:
@@ -361,8 +473,29 @@ namespace rc::rd
                 default:
                     break;
                 }
+                if (timed)
+                {
+                    const uint64_t dt = (__rdtsc() - e0) * 8u;
+                    if (kind == Pipe::kTriangle || kind == Pipe::kTriangleRef)
+                        m_stats.pipeTriangleTicks += dt;
+                    else if (kind == Pipe::kRunBegin)
+                        m_stats.pipeScopeTicks += dt;
+                    else
+                        m_stats.pipePacketTicks += dt;
+                }
             }
         }
+        if (ownThread)
+        {
+            // (The plan ended before the VIF thread read its end: a moment at most.)
+            int r;
+            while ((r = p.planResult.load(std::memory_order_acquire)) < 0)
+                _mm_pause();
+            decoded = r != 0;
+            m_stats.pipeDecodeNs += p.planNs;
+        }
+        m_vif.kickEnd();
+        ok = ok && decoded;
         ++m_stats.pipeKicks;
         m_stats.pipeNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         m_stats.pipeWaitNs += waitNs;

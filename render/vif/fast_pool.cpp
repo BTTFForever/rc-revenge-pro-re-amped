@@ -14,7 +14,6 @@ namespace rc::rd
 
     namespace
     {
-        constexpr uint32_t kStopClaims = 0x80000000u;
         constexpr size_t kChunkWords = (1u << 20) / 4u; // 1 MB
     }
 
@@ -46,6 +45,8 @@ namespace rc::rd
     }
 
     FastPool::FastPool(unsigned workers)
+        : m_tasks(new Task[kMaxTasks]), m_segments(new FastSegment[kMaxSegments]), m_blocks(new FastBlock[kMaxBlocks]), m_outcome(new uint8_t[kMaxTriangles]),
+          m_state(new std::atomic<uint8_t>[kMaxTasks])
     {
         for (unsigned i = 0; i < workers; ++i)
             m_arenas.push_back(std::make_unique<Arena>());
@@ -66,64 +67,56 @@ namespace rc::rd
 
     void FastPool::begin(uint32_t mxcsr, const FastOptions &options)
     {
-        m_tasks.clear();
-        m_segments.clear();
-        m_blocks.clear();
-        m_triangles = 0;
+        m_count = m_segmentsUsed = m_blocksUsed = m_triangles = 0;
         m_mxcsr = mxcsr;
         m_options = options;
-        ++m_stats.kicks;
-    }
-
-    int FastPool::add(uint32_t program, const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks,
-                      uint32_t blockCount, uint32_t triangles)
-    {
-        Task t;
-        t.program = program;
-        t.segFirst = static_cast<uint32_t>(m_segments.size());
-        t.segCount = segmentCount;
-        t.blockFirst = static_cast<uint32_t>(m_blocks.size());
-        t.blockCount = blockCount;
-        t.triangles = triangles;
-        t.outFirst = m_triangles;
-        t.pre.consts = consts;
-        t.pre.outcome = nullptr;
-        t.pre.nine = nullptr;
-        t.pre.triangles = triangles;
-        m_segments.insert(m_segments.end(), segments, segments + segmentCount);
-        m_blocks.insert(m_blocks.end(), blocks, blocks + blockCount);
-        m_triangles += triangles;
-        m_tasks.push_back(t);
-        ++m_stats.tasks;
-        m_stats.triangles += triangles;
-        return static_cast<int>(m_tasks.size() - 1);
-    }
-
-    void FastPool::start()
-    {
-        if (m_tasks.empty())
-            return;
-        if (m_outcome.size() < m_triangles)
-            m_outcome.resize(m_triangles + m_triangles / 2u);
-        if (m_stateCapacity < m_tasks.size())
-        {
-            m_stateCapacity = m_tasks.size() + m_tasks.size() / 2u;
-            m_state.reset(new std::atomic<uint8_t>[m_stateCapacity]);
-        }
-        for (size_t i = 0; i < m_tasks.size(); ++i)
-        {
-            m_state[i].store(0, std::memory_order_relaxed);
-            m_tasks[i].pre.outcome = m_outcome.data() + m_tasks[i].outFirst;
-        }
+        ++m_planStats.kicks;
+        m_published.store(0, std::memory_order_relaxed);
+        m_next.store(0, std::memory_order_relaxed);
+        m_closed.store(false, std::memory_order_relaxed);
+        m_stopClaims.store(false, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_count = static_cast<uint32_t>(m_tasks.size());
-            m_next.store(0, std::memory_order_relaxed);
             ++m_generation;
             m_running = true;
         }
         m_wake.notify_all();
     }
+
+    int FastPool::add(uint32_t program, const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks,
+                      uint32_t blockCount, uint32_t triangles)
+    {
+        if (m_count >= kMaxTasks || m_segmentsUsed + segmentCount > kMaxSegments || m_blocksUsed + blockCount > kMaxBlocks ||
+            m_triangles + triangles > kMaxTriangles)
+        {
+            ++m_planStats.overflow;
+            return -1;
+        }
+        Task &t = m_tasks[m_count];
+        t.program = program;
+        t.segFirst = m_segmentsUsed;
+        t.segCount = segmentCount;
+        t.blockFirst = m_blocksUsed;
+        t.blockCount = blockCount;
+        t.triangles = triangles;
+        t.outFirst = m_triangles;
+        t.pre.consts = consts;
+        t.pre.outcome = m_outcome.get() + m_triangles;
+        t.pre.nine = nullptr;
+        t.pre.triangles = triangles;
+        std::copy(segments, segments + segmentCount, m_segments.get() + m_segmentsUsed);
+        std::copy(blocks, blocks + blockCount, m_blocks.get() + m_blocksUsed);
+        m_segmentsUsed += segmentCount;
+        m_blocksUsed += blockCount;
+        m_triangles += triangles;
+        m_state[m_count].store(0, std::memory_order_relaxed);
+        ++m_planStats.tasks;
+        m_planStats.triangles += triangles;
+        m_published.store(++m_count, std::memory_order_release);
+        return static_cast<int>(m_count - 1u);
+    }
+
+    void FastPool::close() { m_closed.store(true, std::memory_order_release); }
 
     bool FastPool::sameInput(int task, const FastSegment *segments, uint32_t segmentCount) const
     {
@@ -183,9 +176,7 @@ namespace rc::rd
 
     void FastPool::finish()
     {
-        if (m_tasks.empty())
-            return;
-        m_next.store(kStopClaims, std::memory_order_release);
+        m_stopClaims.store(true, std::memory_order_release);
         std::unique_lock<std::mutex> lock(m_mutex);
         m_running = false;
         m_idle.wait(lock, [this] { return m_active == 0; });
@@ -208,22 +199,36 @@ namespace rc::rd
             if (!m_running)
                 continue; // woke after the kick it was called for had ended
             ++m_active;
-            const uint32_t count = m_count;
             lock.unlock();
 
             arena.chunk = 0;
             arena.used = 0;
+            uint32_t idle = 0;
             for (;;)
             {
-                const uint32_t i = m_next.fetch_add(1, std::memory_order_acq_rel);
-                if (i >= count)
+                if (m_stopClaims.load(std::memory_order_acquire))
                     break;
+                uint32_t i = m_next.load(std::memory_order_acquire);
+                if (i >= m_published.load(std::memory_order_acquire))
+                {
+                    // None to take: the planner is still decoding (wait a moment for its next task), or has closed.
+                    if (m_closed.load(std::memory_order_acquire) && i >= m_published.load(std::memory_order_acquire))
+                        break;
+                    if (++idle < 64u)
+                        _mm_pause();
+                    else
+                        std::this_thread::yield();
+                    continue;
+                }
+                if (!m_next.compare_exchange_weak(i, i + 1u, std::memory_order_acq_rel))
+                    continue;
+                idle = 0;
                 uint8_t expected = 0;
                 if (!m_state[i].compare_exchange_strong(expected, 1, std::memory_order_acq_rel))
                     continue;
                 Task &t = m_tasks[i];
                 uint32_t *nine = arena.reserve(static_cast<size_t>(t.triangles) * 36u);
-                classifyFast(t.program, t.pre.consts, m_segments.data() + t.segFirst, t.segCount, m_blocks.data() + t.blockFirst, t.blockCount, m_mxcsr,
+                classifyFast(t.program, t.pre.consts, m_segments.get() + t.segFirst, t.segCount, m_blocks.get() + t.blockFirst, t.blockCount, m_mxcsr,
                              m_options, const_cast<uint8_t *>(t.pre.outcome), nine);
                 uint32_t drawn = 0;
                 for (uint32_t k = 0; k < t.triangles; ++k)

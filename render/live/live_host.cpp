@@ -30,6 +30,12 @@ namespace rc::live
 {
     namespace
     {
+        // (R3b) The thread that decodes a planned kick, by the processors there are (measured: NOTES "Vulkan R3").
+        unsigned kDefaultPlanThread(unsigned processors) { return processors >= 8u ? 2u : 1u; }
+    }
+
+    namespace
+    {
         struct Host
         {
             Mailbox box;
@@ -100,7 +106,13 @@ namespace rc::live
         unsigned workers = !fast || !views ? 0u : processors >= 12u ? 3u : processors >= 8u ? 2u : processors >= 4u ? 1u : 0u;
         if (const char *v = std::getenv("RC_VK_READER_WORKERS"); v && *v && fast && views)
             workers = std::min(8u, static_cast<unsigned>(std::strtoul(v, nullptr, 10)));
-        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline);
+        // (R3b) Who decodes a planned kick while the VIF thread runs it: RC_VK_READER_PLAN=vif|reader|own.
+        unsigned planThread = kDefaultPlanThread(processors);
+        if (const char *v = std::getenv("RC_VK_READER_PLAN"); v && *v)
+            planThread = std::strcmp(v, "own") == 0 ? 2u : std::strcmp(v, "reader") == 0 ? 1u : 0u;
+        if (!pipeline || !workers)
+            planThread = 0u;
+        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline, planThread);
         uint64_t every = 600;
         if (const char *v = std::getenv("RC_VK_NATIVE_REPORT"); v && *v)
             every = std::strtoull(v, nullptr, 10);
@@ -144,9 +156,11 @@ namespace rc::live
                              "presented (F7 toggles the emulated GS picture)\n", fast ? "fast" : "strict", fast && !views ? " (no TOPS views)" : "",
                      threaded ? "its own thread (the EE thread queues kicks and changed pages; RC_VK_READER_THREAD=0: on the EE thread)" : "the EE thread");
         if (fast)
-            std::fprintf(stderr, "[vk-native] inside a VIF1 kick: %s, %u worker thread%s for the track's triangles (%u logical processors; "
-                                 "RC_VK_READER_PIPE, RC_VK_READER_WORKERS)\n",
-                         pipeline ? "the VIF1 reader on its own thread beside the GIF reader" : "one thread", workers, workers == 1u ? "" : "s", processors);
+            std::fprintf(stderr, "[vk-native] inside a VIF1 kick: %s, %u worker thread%s for the track's triangles, the plan decoded on %s (%u logical "
+                                 "processors; RC_VK_READER_PIPE, RC_VK_READER_WORKERS, RC_VK_READER_PLAN)\n",
+                         pipeline ? "the VIF1 reader on its own thread beside the GIF reader" : "one thread", workers, workers == 1u ? "" : "s",
+                         !workers ? "no thread (no plan)" : planThread == 2u ? "its own thread" : planThread == 1u ? "the reader's thread" : "the VIF thread",
+                         processors);
         return true;
     }
 

@@ -11,7 +11,9 @@
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace rc::rd
 {
@@ -65,9 +67,18 @@ namespace rc::rd
 
     const char *vu1LibraryName(Vu1Library l) { return l == Vu1Library::Lean ? "lean" : "strict"; }
 
-    Vif1Reader::Vif1Reader() : m_data(0x4000u, 0), m_micro(0x4000u, 0) { reset(); }
-    Vif1Reader::Vif1Reader(const Options &options) : m_options(options), m_data(0x4000u, 0), m_micro(0x4000u, 0) { reset(); }
-    Vif1Reader::~Vif1Reader() = default;
+    Vif1Reader::Vif1Reader() : m_micro(0x4000u, 0), m_data(0x4000u, 0) { reset(); }
+    Vif1Reader::Vif1Reader(const Options &options) : m_options(options), m_micro(0x4000u, 0), m_data(0x4000u, 0) { reset(); }
+    Vif1Reader::~Vif1Reader()
+    {
+        m_pool.reset(); // (its workers first)
+        for (OpChunk *c = m_opHead; c;)
+        {
+            OpChunk *n = c->next.load();
+            delete c;
+            c = n;
+        }
+    }
 
     void Vif1Reader::reset()
     {
@@ -232,7 +243,7 @@ namespace rc::rd
     bool Vif1Reader::guard(uint32_t g, const KickView &k, uint32_t offset, uint32_t code, const char *what)
     {
         m_guard = g;
-        ++m_stats.guards[g];
+        ++m_decoded.guards[g];
         char buf[256];
         std::snprintf(buf, sizeof(buf), "guard %s: cycle %" PRIu64 " kick %u, stream offset %u, code %08x: %s", vifGuardName(g), k.cycle, k.index, offset,
                       code, what);
@@ -355,7 +366,7 @@ namespace rc::rd
                         m_program = m_known[i].program;
                         m_wholeHash = m_known[i].hash;
                         std::rotate(m_known.begin(), m_known.begin() + static_cast<std::ptrdiff_t>(i), m_known.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-                        ++m_stats.programMemoHits;
+                        ++m_decoded.programMemoHits;
                         known = true;
                         break;
                     }
@@ -371,7 +382,7 @@ namespace rc::rd
                 }
             }
             m_programDirty = false;
-            ++m_stats.programChanges;
+            ++m_decoded.programChanges;
         }
         if (m_program < 0)
         {
@@ -390,15 +401,15 @@ namespace rc::rd
     }
 
     // The views that hold a run's input from quadword `at`: the one that holds it and those that follow it in VU memory
-    // without a gap (the next one is nearly always the next one made), into m_segs. Returns how many (0: none holds it).
-    uint32_t Vif1Reader::gatherSegments(const std::vector<View> &views, uint32_t at)
+    // without a gap (the next one is nearly always the next one made), into `out`. Returns how many (0: none holds it).
+    uint32_t Vif1Reader::gatherSegments(const std::vector<View> &views, uint32_t at, rc::shape::FastSegment *out)
     {
         uint32_t segs = 0, total = 0;
         for (size_t i = 0; i < views.size(); ++i)
             if (at - views[i].first < views[i].count)
             {
                 const View &v = views[i];
-                m_segs[segs++] = {at, v.first + v.count - at, v.data + (at - v.first) * 16u};
+                out[segs++] = {at, v.first + v.count - at, v.data + (at - v.first) * 16u};
                 total = v.first + v.count - at;
                 size_t hint = i + 1;
                 while (total < rc::shape::kMaxRunInput && segs < kMaxSegments)
@@ -417,7 +428,7 @@ namespace rc::rd
                             }
                     if (!found)
                         break;
-                    m_segs[segs++] = {found->first, found->count, found->data};
+                    out[segs++] = {found->first, found->count, found->data};
                     total += found->count;
                 }
                 break;
@@ -464,7 +475,7 @@ namespace rc::rd
             if (tryFast && info.program != rc::vu1::kSkin)
             {
                 const uint32_t at = rc::shape::fastInputStart(info.program, top);
-                const uint32_t segs = gatherSegments(m_views, at);
+                const uint32_t segs = gatherSegments(m_views, at, m_segs);
                 if (segs)
                 {
                     input.segments = m_segs;
@@ -547,6 +558,16 @@ namespace rc::rd
         {
             char what[96];
             std::snprintf(what, sizeof(what), "%s at 0x%04x sent more than %u packets", info.name, pc, kMaxRunPackets);
+            if (m_planning)
+            {
+                // (The decoder may be at work on another thread: its guard is its own.)
+                char buf[256];
+                std::snprintf(buf, sizeof(buf), "guard %s: cycle %" PRIu64 " kick %u, stream offset %u, code %08x: %s", vifGuardName(kVifGuardRunaway),
+                              k.cycle, k.index, offset, 0x14000000u | (pc / 8u), what);
+                m_execGuard = kVifGuardRunaway;
+                m_execGuardText = buf;
+                return false;
+            }
             return guard(kVifGuardRunaway, k, offset, 0x14000000u | (pc / 8u), what);
         }
         if (m_poison)
@@ -573,12 +594,34 @@ namespace rc::rd
 
     // --- (R3) The plan: a kick decoded whole before any of it runs (Options::workers) -------------------------------
     // The decoder is the same (Walk, below); with m_planning its effects on VU data memory and its runs become a list of
-    // operations (m_ops) instead of happening, and executePlan carries them out in order: exactly what the decoder
+    // operations (pushOp) instead of happening, and executePlan carries them out in order: exactly what the decoder
     // would have done at each code. What the decoder alone reads and writes (the VIF1 registers, micro memory, the
     // program in it) is still kept as the stream is decoded. Beside the list the plan keeps a shadow of VU data memory
     // (the stream's own UNPACKs applied, none of the programs' writes) and of the views pending, from which it predicts
     // each track-family run's constants and input for a worker's task. A wrong prediction is found at the run (the
     // input: here; the constants: rc::shape::runFast) and the run then computes its triangles itself.
+    // (R3b) The operations are a queue from the decoding thread to the executing one: an operation is read after it is
+    // published, so the two may run at the same time (FrameReader's piped kick: the plan on the reader's thread while
+    // the VIF thread executes) or one after the other (kick()). What each touches of the reader: the decoder the VIF1
+    // registers, micro memory and the program in it, the shadow and the plan's views, the pool's add; the executor VU
+    // data memory, the registers, the pending views and the sink.
+    void Vif1Reader::pushOp(const Op &op)
+    {
+        if (m_opWriteAt == OpChunk::kOps)
+        {
+            OpChunk *n = m_opWrite->next.load(std::memory_order_relaxed);
+            if (!n)
+            {
+                n = new OpChunk;
+                m_opWrite->next.store(n, std::memory_order_release);
+            }
+            m_opWrite = n;
+            m_opWriteAt = 0;
+        }
+        m_opWrite->ops[m_opWriteAt++] = op;
+        m_opsPublished.store(++m_opCount, std::memory_order_release);
+    }
+
     void Vif1Reader::planOverlap(uint32_t first, uint32_t count)
     {
         // materialiseOverlap's effect on the pending views: one the copy overlaps is no longer pending.
@@ -597,13 +640,13 @@ namespace rc::rd
 
     void Vif1Reader::planData(uint32_t addr, uint32_t count, uint8_t flags)
     {
-        m_ops.push_back({Op::Data, 0, flags, addr, count, 0, 0, 0, -1, nullptr});
+        pushOp({Op::Data, 0, flags, addr, count, 0, 0, 0, -1, nullptr});
         planOverlap(addr, count);
     }
 
     void Vif1Reader::planBytes(const uint8_t *p, uint32_t n, uint32_t destAt)
     {
-        m_ops.push_back({Op::Bytes, 0, 0, n, 0, 0, 0, 0, -1, p});
+        pushOp({Op::Bytes, 0, 0, n, 0, 0, 0, 0, -1, p});
         uint32_t done = 0;
         while (done < n)
         {
@@ -616,7 +659,7 @@ namespace rc::rd
 
     void Vif1Reader::planView(uint32_t first, uint32_t count, const uint8_t *data)
     {
-        m_ops.push_back({Op::ViewAdd, 0, 0, first, count, 0, 0, 0, -1, data});
+        pushOp({Op::ViewAdd, 0, 0, first, count, 0, 0, 0, -1, data});
         // addView's effect on the pending views.
         const uint32_t end = first + count;
         for (size_t i = 0; i < m_planViews.size();)
@@ -667,34 +710,53 @@ namespace rc::rd
             // loadConstants loads are kept for a later run that does not load them (Env's 0x78).
             rc::shape::FastConsts consts;
             rc::shape::predictConsts(info.program, pc, m_shadow.data(), m_planVf, consts);
-            const uint32_t segs = m_planViews.empty() ? 0u : gatherSegments(m_planViews, rc::shape::fastInputStart(info.program, m_vif.top));
+            const uint32_t segs = m_planViews.empty() ? 0u : gatherSegments(m_planViews, rc::shape::fastInputStart(info.program, m_vif.top), m_planSegs);
             if (!segs)
                 m_planViews.clear(); // (none pending, or the input does not start in one: the run copies them in)
             else
             {
                 rc::shape::FastInput in;
-                in.segments = m_segs;
+                in.segments = m_planSegs;
                 in.count = segs;
                 uint32_t blocks = 0, triangles = 0;
                 bool registerBlocks = false;
                 const bool whole = rc::shape::planFast(info.program, m_vif.top, in, m_planBlocks, kMaxPlanBlocks, blocks, triangles, registerBlocks);
                 if (whole && triangles >= kMinTaskTriangles)
                 {
-                    op.task = m_pool->add(info.program, consts, m_segs, segs, m_planBlocks, blocks, triangles);
-                    ++m_stats.planTasks;
+                    op.task = m_pool->add(info.program, consts, m_planSegs, segs, m_planBlocks, blocks, triangles);
+                    if (op.task >= 0)
+                        ++m_decoded.planTasks;
                 }
                 if (!whole || registerBlocks)
                     m_planViews.clear(); // the run copies the views in (its walk leaves them, it is declined, or at a register block)
             }
         }
-        m_ops.push_back(op);
+        pushOp(op);
         return true;
     }
 
     bool Vif1Reader::executePlan(const KickView &k, uint32_t mxcsr, Path1Sink &sink)
     {
         uint32_t destAt = 0;
-        for (const Op &op : m_ops)
+        const OpChunk *chunk = m_opHead;
+        uint32_t at = 0;
+        for (uint64_t read = 0, avail = 0;; ++read)
+        {
+            if (read == avail)
+                for (uint32_t spins = 0; (avail = m_opsPublished.load(std::memory_order_acquire)) == read; ++spins)
+                {
+                    // The decoder is behind (it is several times faster than the runs: the kick's first moments only).
+                    if (spins < 256u)
+                        _mm_pause();
+                    else
+                        std::this_thread::yield();
+                }
+            if (at == OpChunk::kOps)
+            {
+                chunk = chunk->next.load(std::memory_order_acquire);
+                at = 0;
+            }
+            const Op &op = chunk->ops[at++];
             switch (op.kind)
             {
             case Op::Data:
@@ -723,10 +785,10 @@ namespace rc::rd
                 if (!executeRun(k, op.program, op.a, op.b, op.c, op.d, op.e, mxcsr, sink, op.task))
                     return false;
                 break;
-            case Op::Stop:
-                return true; // (the guard that stopped the decoder is already noted)
+            case Op::End:
+                return true; // (where the decoder ended: the stream's end, or a guard already noted)
             }
-        return true;
+        }
     }
 
     std::string Vif1Reader::viewsLine(const Stats &s)
@@ -757,15 +819,28 @@ namespace rc::rd
 
     bool Vif1Reader::kick(const KickView &k, const RamView &ram, uint32_t mxcsr, Path1Sink &sink)
     {
+        const bool planned = kickBegin(k, mxcsr, sink);
+        bool ok = kickDecode(k, ram, mxcsr, sink);
+        if (planned)
+            ok = kickExecute(k, mxcsr, sink) && ok;
+        kickEnd();
+        return ok;
+    }
+
+    bool Vif1Reader::kickBegin(const KickView &k, uint32_t mxcsr, Path1Sink &sink)
+    {
         if (!m_calNs0)
         {
             m_calNs0 = clockNs();
             m_calTicks0 = __rdtsc();
         }
-        const uint64_t start = nowNs();
-        const uint64_t refBefore = m_stats.refNs, sinkBefore = m_stats.sinkNs;
+        m_kickStart = nowNs();
+        m_kickRefBefore = m_stats.refNs;
+        m_kickSinkBefore = m_stats.sinkNs;
+        m_kickDecodeTicks = m_kickExecTicks = 0;
         ++m_stats.kicks;
         m_guard = kVifGuardNone;
+        m_execGuard = kVifGuardNone;
         m_mscalInKick = 0;
         if (m_faultCounterCycle != k.cycle)
         {
@@ -776,7 +851,88 @@ namespace rc::rd
         m_viewsOn = m_options.views && m_options.fastPaths && m_options.library == Vu1Library::Lean && !sink.readsVuMemory();
         if (m_fault == VifFault::VuMemory && faultCycle)
             std::fill(m_data.begin(), m_data.end(), 0);
+        // (R3) With workers: the kick is decoded into a plan, the workers take its tasks as they are made, and it is
+        // executed from the plan (see planRun). Only where a fast run can read views at all.
+        m_planning = m_options.workers > 0u && m_viewsOn && !(m_fault != VifFault::None && faultCycle);
+        if (m_planning)
+        {
+            if (!m_pool || m_pool->workers() != m_options.workers)
+                m_pool = std::make_unique<FastPool>(m_options.workers);
+            if (!m_opHead)
+                m_opHead = new OpChunk;
+            m_opWrite = m_opHead;
+            m_opWriteAt = 0;
+            m_opCount = 0;
+            m_opsPublished.store(0, std::memory_order_release);
+            m_planViews = m_views; // (none: a kick ends with every view copied in)
+            m_shadow = m_data;
+            std::memcpy(m_planVf, m_vf, sizeof(m_planVf));
+            m_planFast = rc::shape::FastOptions{};
+            if (static_cast<int64_t>(k.cycle) >= m_options.fastFaultCycle)
+            {
+                m_planFast.fault = m_options.fastFault;
+                m_planFast.faultPrograms = m_options.fastFaultPrograms;
+            }
+            m_pool->begin(mxcsr, m_planFast);
+            ++m_stats.planKicks;
+        }
+        return m_planning;
+    }
 
+    bool Vif1Reader::kickExecute(const KickView &k, uint32_t mxcsr, Path1Sink &sink)
+    {
+        const uint64_t t0 = nowNs();
+        const bool ok = executePlan(k, mxcsr, sink);
+        if (!m_views.empty())
+            materialise(kViewEnd); // the RAM view is only the kick's
+        m_pool->finish();          // no worker reads the RAM view after this
+        m_kickExecTicks = nowNs() - t0;
+        return ok;
+    }
+
+    void Vif1Reader::kickEnd()
+    {
+        // The decoder's counters (kept apart during the kick: see the members' groups).
+        {
+            const DecodeCounts &d = m_decoded;
+            m_stats.codes += d.codes;
+            for (uint32_t i = 0; i < 128u; ++i)
+                m_stats.codesByOp[i] += d.codesByOp[i];
+            m_stats.interruptBits += d.interruptBits;
+            m_stats.unpacks += d.unpacks;
+            m_stats.unpackBytes += d.unpackBytes;
+            m_stats.mpgs += d.mpgs;
+            m_stats.mpgBytes += d.mpgBytes;
+            m_stats.mscals += d.mscals;
+            m_stats.programChanges += d.programChanges;
+            m_stats.programMemoHits += d.programMemoHits;
+            m_stats.planTasks += d.planTasks;
+            for (uint32_t i = 0; i < kVifGuardCount; ++i)
+                m_stats.guards[i] += d.guards[i];
+            m_decoded = DecodeCounts{};
+        }
+        const uint64_t refs = m_stats.refNs - m_kickRefBefore, sinks = m_stats.sinkNs - m_kickSinkBefore;
+        if (m_planning)
+        {
+            m_stats.planNs += m_kickDecodeTicks;
+            m_stats.walkNs += m_kickDecodeTicks + m_kickExecTicks - std::min(m_kickExecTicks, refs + sinks);
+            if (m_execGuard != kVifGuardNone)
+            {
+                m_guard = m_execGuard;
+                m_guardText = m_execGuardText;
+                ++m_stats.guards[m_execGuard];
+            }
+            m_planning = false;
+        }
+        else
+            m_stats.walkNs += (nowNs() - m_kickStart) - refs - sinks;
+        m_calNs1 = clockNs();
+        m_calTicks1 = __rdtsc();
+    }
+
+    bool Vif1Reader::kickDecode(const KickView &k, const RamView &ram, uint32_t mxcsr, Path1Sink &sink)
+    {
+        const uint64_t start = nowNs();
         // The stream as ranges: each DMA tag's upper 8 bytes (TTE), then its payload. The decoder is a small state
         // machine over them, so a code whose data starts in the next range (a code in a DMA tag) continues there.
         struct Walk final : WalkVisitor
@@ -911,10 +1067,10 @@ namespace rc::rd
                 VifRegs &v = r.m_vif;
                 const uint8_t op = (code >> 24) & 0x7Fu;
                 const uint32_t imm = code & 0xFFFFu, num = (code >> 16) & 0xFFu;
-                ++r.m_stats.codes;
-                ++r.m_stats.codesByOp[op];
+                ++r.m_decoded.codes;
+                ++r.m_decoded.codesByOp[op];
                 if (code & 0x80000000u)
-                    ++r.m_stats.interruptBits;
+                    ++r.m_decoded.interruptBits;
                 const bool fc = static_cast<int64_t>(k->cycle) == r.m_faultCycle;
                 dest = None;
                 destAt = 0;
@@ -944,8 +1100,8 @@ namespace rc::rd
                     dest = Micro;
                     destAt = imm * 8u;
                     left = (num ? num : 256u) * 8u;
-                    ++r.m_stats.mpgs;
-                    r.m_stats.mpgBytes += left;
+                    ++r.m_decoded.mpgs;
+                    r.m_decoded.mpgBytes += left;
                     r.m_programDirty = true;
                     if (r.m_fault == VifFault::DropMpg && fc && r.m_faultMpg++ == r.m_faultN)
                         dest = None;
@@ -960,7 +1116,7 @@ namespace rc::rd
                         v.tops = v.dbf ? (v.base & 0x3FFu) : ((v.base + v.ofst) & 0x3FFu);
                         v.dbf = !v.dbf;
                     }
-                    ++r.m_stats.mscals;
+                    ++r.m_decoded.mscals;
                     const bool skip = r.m_fault == VifFault::SkipMscal && fc && r.m_faultMscal++ == r.m_faultN;
                     if (!skip && !(plan ? r.planRun(*k, imm * 8u, codeAt) : r.runProgram(*k, imm * 8u, codeAt, mxcsr, *sink)))
                         stopped = true;
@@ -1005,8 +1161,8 @@ namespace rc::rd
                         dest = Data;
                         destAt = addr * 16u;
                     }
-                    ++r.m_stats.unpacks;
-                    r.m_stats.unpackBytes += left;
+                    ++r.m_decoded.unpacks;
+                    r.m_decoded.unpackBytes += left;
                     return;
                 }
                 stop(kVifGuardCode, "a VIF code the reader does not implement");
@@ -1045,27 +1201,7 @@ namespace rc::rd
         walk.mxcsr = mxcsr;
         walk.sink = &sink;
         walk.tte = k.tte;
-        // (R3) With workers: the kick is decoded into a plan first, the workers start on its tasks, and it is executed
-        // from the plan (see planRun). Only where a fast run can read views at all.
-        m_planning = m_options.workers > 0u && m_viewsOn && !(m_fault != VifFault::None && faultCycle);
-        if (m_planning)
-        {
-            if (!m_pool || m_pool->workers() != m_options.workers)
-                m_pool = std::make_unique<FastPool>(m_options.workers);
-            walk.plan = true;
-            m_ops.clear();
-            m_planViews = m_views; // (none: a kick ends with every view copied in)
-            m_shadow = m_data;
-            std::memcpy(m_planVf, m_vf, sizeof(m_planVf));
-            m_planFast = rc::shape::FastOptions{};
-            if (static_cast<int64_t>(k.cycle) >= m_options.fastFaultCycle)
-            {
-                m_planFast.fault = m_options.fastFault;
-                m_planFast.faultPrograms = m_options.fastFaultPrograms;
-            }
-            m_pool->begin(mxcsr, m_planFast);
-            ++m_stats.planKicks;
-        }
+        walk.plan = m_planning;
         const WalkResult wr = walkChain(k, ram, &walk, m_options.streamHash);
         if (!walk.stopped && (wr.absentPageReads || wr.untranslatable))
             walk.stop(kVifGuardPage, "the walk read a page the RAM view does not hold");
@@ -1074,25 +1210,15 @@ namespace rc::rd
             walk.codeAt = walk.offset;
             walk.stop(kVifGuardTruncated, walk.left ? "a code's data cut by the end of the stream" : "bytes left after the last code");
         }
-        bool executed = true;
         if (m_planning)
         {
-            // What the decoder did not reach (a guard stopped it) is not in the plan; what it did is carried out now.
-            m_stats.planNs += nowNs() - start;
-            m_pool->start();
-            executed = executePlan(k, mxcsr, sink);
+            // What the decoder did not reach (a guard stopped it) is not in the plan; the plan ends here.
+            pushOp({Op::End, 0, 0, 0, 0, 0, 0, 0, -1, nullptr});
+            m_pool->close();
+            m_kickDecodeTicks = nowNs() - start;
         }
-        if (!m_views.empty())
+        else if (!m_views.empty())
             materialise(kViewEnd); // the RAM view is only the kick's
-        if (m_planning)
-        {
-            m_pool->finish(); // no worker reads the RAM view after this
-            m_planning = false;
-        }
-        const uint64_t total = nowNs() - start;
-        m_stats.walkNs += total - (m_stats.refNs - refBefore) - (m_stats.sinkNs - sinkBefore);
-        m_calNs1 = clockNs();
-        m_calTicks1 = __rdtsc();
-        return !walk.stopped && executed;
+        return !walk.stopped;
     }
 }

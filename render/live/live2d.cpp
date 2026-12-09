@@ -60,13 +60,14 @@ namespace rc::live
     // --- Reader ----------------------------------------------------------------------------------------------------
     namespace
     {
-        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline)
+        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread)
         {
             FrameReader::Options o;
             o.fast = fast;
             o.views = views;
             o.workers = fast ? workers : 0u;
             o.pipeline = fast && pipeline;
+            o.planThread = static_cast<uint8_t>(planThread);
             o.gif.cullOffscreen = true;
             o.gif.path1Prims = true;   // (step 8 batch 4) K2 is drawn
             o.gif.frameUploads = true; // uploads into the frame buffers, in order with the draws
@@ -74,8 +75,8 @@ namespace rc::live
         }
     }
 
-    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline)
-        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline)), m_live(live)
+    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread)
+        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline, planThread)), m_live(live)
     {
         if (live)
             m_frame.startLive();
@@ -216,8 +217,13 @@ namespace rc::live
         at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), "), sink %.2f", static_cast<double>(v.sinkNs - vb.sinkNs) * t / n);
         if (f.pipeKicks != fb.pipeKicks)
             at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at),
-                                "; pipeline: kick %.2f, of it the GIF side waiting for the VIF thread %.2f; %.2f MB of events",
-                                static_cast<double>(f.pipeNs - fb.pipeNs) / 1e6 / n, static_cast<double>(f.pipeWaitNs - fb.pipeWaitNs) / 1e6 / n,
+                                "; pipeline: kick %.2f, the plan's decoding beside the runs %.2f, this thread waiting for the VIF thread %.2f (%.0f sleeps), "
+                                "the GIF reader's triangles %.2f, packets %.2f, scopes %.2f; %.2f MB of events",
+                                static_cast<double>(f.pipeNs - fb.pipeNs) / 1e6 / n, static_cast<double>(f.pipeDecodeNs - fb.pipeDecodeNs) / 1e6 / n,
+                                static_cast<double>(f.pipeWaitNs - fb.pipeWaitNs) / 1e6 / n, static_cast<double>(f.pipeSleeps - fb.pipeSleeps) / n,
+                                static_cast<double>(f.pipeTriangleTicks - fb.pipeTriangleTicks) * t / n,
+                                static_cast<double>(f.pipePacketTicks - fb.pipePacketTicks) * t / n,
+                                static_cast<double>(f.pipeScopeTicks - fb.pipeScopeTicks) * t / n,
                                 static_cast<double>(f.pipeBytes - fb.pipeBytes) / 1048576.0 / n);
         if (const rc::rd::FastPool *pool = m_frame.vif().pool())
         {
