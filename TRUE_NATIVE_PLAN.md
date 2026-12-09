@@ -8,6 +8,15 @@ Builds on `RENDERER_PLAN.md` "End state: no PS2 hardware emulation" (2026-11-18)
 and no PS2 hardware emulation linked in. The recompiled game and the runtime stay as a separate test build, the
 reference every native piece is checked against.
 
+**The thesis (user, 2026-12-10):** not a 100% PS2-accurate copy, but the PC version the developers would make if
+they revisited their source code today: the same game, content and feel, on a modern renderer (Vulkan), modern sound
+and controls (SDL3). The PS2 had its own quirks like every console of its era; where a PC version would naturally do
+something differently, the port may too. So bit-for-bit matching with the recompiled reference is a **tool** for
+moving code safely, not a goal: it is kept while a piece moves, and dropped once that piece is checked. PS2-only
+artefacts are candidates to leave behind: the GS's 1/16-pixel vertex snapping, `ee_float`'s PS2 rounding,
+interlace/overscan, the 32 MB guest memory layout, the IOP and SIF. Behaviour that defines the game (physics feel,
+AI, race results, timings players notice) is kept and checked by behaviour once bit-exactness ends.
+
 ## 1. Where things stand (2026-12-10)
 
 | Layer | Today | Notes |
@@ -82,10 +91,10 @@ from the game's maths). As paths move, VIF1/GIF reading, `sceGs*`/`sceDma*`/`sce
 dead. Check: the picture against the GL reference and against the native list path while both exist.
 
 **Phase 5: the data model.** Native pointers and structs in place of guest RAM and `ptr32`; data files converted at load
-time; card saves kept compatible through a converter. Optional: plain floats instead of `ee_float`, which ends
-bit-for-bit comparison, so it comes last and behind a switch while the corpus is compared by behaviour (positions
-within tolerance, race results, lap times). Then the recompiled output and the runtime leave the shipped build; the
-test build keeps them.
+time; card saves kept compatible through a converter. Plain floats instead of `ee_float` (in line with the thesis:
+a PC version uses the PC's floats), which ends bit-for-bit comparison, so it comes last and behind a switch while
+the corpus is compared by behaviour (positions within tolerance, race results, lap times). Then the recompiled
+output and the runtime leave the shipped build; the test build keeps them.
 
 ## 5. Order and size
 
@@ -104,8 +113,8 @@ Phases 2 and 3 can run alongside phase 4 (different files).
 
 - Phase 0: which screens must pass before Vulkan becomes the default; whether GL stays shipped as a fallback.
 - Phase 3: whether movies keep the disc's PSS files or allow replacement files (higher-quality movies).
-- Phase 5: whether `ee_float` stays (bit-exact physics as on the PS2) or plain floats are allowed; how old saves
-  convert.
+- Phase 5: how old saves convert. (Plain floats are in line with the thesis; the behaviour checks decide whether
+  any spot needs the PS2's rounding kept for feel.)
 
 ## 7. Agents
 
