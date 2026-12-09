@@ -390,6 +390,9 @@ libmc and libcdvd are host stubs.
 
 ## 6. Decisions for the user
 
+**Decided (user, 2026-12-10): all thirteen recommendations accepted as written.** Batch I1 runs on Opus, not Fable
+(user, 2026-12-10: back to Opus; ask before Fable).
+
 1. **Scope after the finding.** Pads and card are already native (host libpad/libmc). Recommendation: **accept; no host
    PADMAN or MCSERV servers.** The 0.4 work is: stop the four idle IRX, trace and harden the host libpad/libmc, then
    the host IOP mode.
