@@ -690,7 +690,7 @@ ico-pc also replaces the PS2's other hardware layers and has a full settings men
    port's screens are drawn, navigated and faded by the game's code), saved to a `config.toml`. Early rows: window
    mode, resolution scale, aspect ratio, vsync, frame-rate cap, anti-aliasing, volumes, controls; later rows as the
    features below land.
-3. **Frame rate above the original** (see PC features). RC's game speed follows the frame rate today, so higher rates need the game to
+3. **Frame rate above the original** (see PC features). Superseded 2026-12-10 by `TRUE_NATIVE_PLAN.md` section 5 (real-time pacing: fixed-step physics, presentation on real time); Smooth motion is the shipped form until then. RC's game speed follows the frame rate today, so higher rates need the game to
    keep its own tick while the presenter draws extra frames by interpolating between the last two ticks (ico-pc:
    `docs/port/ARCHITECTURE.md` "interpolation", `DISPLAY.md`). Needs the native renderer (P3); the hardest feature on
    this list.

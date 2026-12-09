@@ -96,7 +96,73 @@ a PC version uses the PC's floats), which ends bit-for-bit comparison, so it com
 the corpus is compared by behaviour (positions within tolerance, race results, lap times). Then the recompiled
 output and the runtime leave the shipped build; the test build keeps them.
 
-## 5. Order and size
+## 5. Real-time pacing: the game's pace from the clock, not the video rate (target 0.5 or 0.6)
+
+Decided by the user 2026-12-10. Replaces "Frame rate above the original" in `RENDERER_PLAN.md` "Beyond graphics"
+(item 3) as the long-term design; Smooth motion stays the shipped way until this lands.
+
+**Today.** Two clocks drive a race:
+- **Physics** (`decomp/src/gametask.cpp`, GAMETASK.c) already runs on its own clock: a step every
+  `gameTaskTimeStep` ms of game time, several steps when frames are slow. That's why USA (60 Hz) and Europe (50 Hz)
+  race at the same speed. This is the original developers' fixed-step design and **stays**.
+- **Everything else** steps once per video frame (16.68 ms USA, 20 ms Europe): AI, weapons, effects and particles,
+  animations and animated textures, the HUD, menus, slider repeat, music fades, the camera's per-frame parts.
+  Above the video rate, `rc_frame_tick.h` gates these to logic ticks and Smooth motion blends the pictures between
+  ticks and physics steps (`RcInterp*`).
+
+**Goal.** What a PC version would do: keep the fixed-step physics (deterministic, so recordings and ghosts replay;
+no tunnelling at 3 fps, no drift at 3000), and move the presentation (what the player sees and hears that doesn't
+feed back into the simulation) to real time, advanced each drawn frame by the elapsed time. Those parts are then
+smooth at any frame rate with no blending. Only physics-driven objects (cars, their wheels, physics props) keep
+blending between physics steps, as in Unity, Unreal or Source. Game speed is the same at any frame rate, 3 to 3000.
+
+**Not in scope.** Variable-timestep physics; changing the physics rate (a separate, later option, section 5.4).
+
+### 5.1 Study (Opus, read-only plus measurement)
+
+1. **Inventory** every per-frame or per-tick update the race and front-end loops run, from the decomp: name, file,
+   what it changes, whether its result feeds the simulation (AI decisions, weapons hits, pickups, lap logic, random
+   number draws) or only the picture/sound. Start from the loops' `logicPass()` gates and the 2026-12-08 draw-path
+   audit (NOTES "Draw-time animations at high frame rates").
+2. **Classify** each update as:
+   - **S, simulation:** stays on the fixed tick (AI, weapons, pickups, race rules, anything that draws from
+     `randState()` or that recordings depend on);
+   - **P, presentation:** moves to real time (camera smoothing and shake, particles and effect ageing, animated
+     textures, HUD and menu motion, fades, flashing lights, sound fades and pitch slides);
+   - **M, mixed:** a presentation part to split off from a simulation part (for example an effect that also spawns
+     a hit).
+3. **Per-frame constants.** For each P item, the conversion: per-frame steps become per-second rates; per-frame
+   multipliers (damping, `x *= 0.9`) become `pow(k, dt / tick)`; frame counters become timers; per-frame random
+   draws need a presentation-only random source so the simulation's sequence is unchanged.
+4. **Regions.** Europe steps the per-frame logic at 50 Hz: find which P items run 17% slower on Europe today
+   (a PAL quirk) and whether the developers compensated. Real time makes both regions the same; flag any item
+   where the user should choose.
+5. **Measure** how much blending remains after the move (which objects, which code), and Smooth motion's cost today.
+6. Output: `REALTIME_PACING_DESIGN.md` with the table, the conversion rules, the batches, and the decisions.
+
+### 5.2 Batches (after the study; Opus, each with a re-check)
+
+A shared clock first: `rc::frametime` with the real elapsed time per drawn frame (clamped, for example to 100 ms,
+and zero while paused) and the presentation random source. Then the P items in groups, one per batch, roughly:
+camera; particles and effects; animated textures and lights; HUD, menus and fades; sound fades and pitch. Each batch
+keeps a switch back to the tick-stepped behaviour for comparison (`RC_REALTIME=0`).
+
+### 5.3 Checks
+
+- **Simulation unchanged:** `.pad` recordings replay with the same race results, lap times and positions as before
+  each batch, at 30, 60, 144 and 240 fps (the corpus of phase 0). `randState()` untouched by presentation code.
+- **Same pace at every rate:** each converted item timed at 30 / 60 / 120 / 240 / uncapped (an effect's lifetime, a
+  fade's length, a texture's cycle) within a frame of the 60 Hz original.
+- **Looks right:** screenshots and short captures at low and high rates; the user's eye on the result.
+- **Low rates:** at 3-10 fps nothing explodes or skips (clamped elapsed time, effects that spawn per interval).
+
+### 5.4 Later option: a higher physics rate
+
+Physics stepping at 120 or 240 Hz with the same game speed: faster input response and less blending. Needs the
+step-dependent constants (`kTimestep` 0.59375 per step, damping, suspension springs, collision response) rescaled
+and the handling checked against the corpus's reference laps by behaviour. Its own decision, after 5.2.
+
+## 6. Order and size
 
 | Phase | Depends on | Size | Risk |
 |---|---|---|---|
@@ -109,14 +175,20 @@ output and the runtime leave the shipped build; the test build keeps them.
 
 Phases 2 and 3 can run alongside phase 4 (different files).
 
-## 6. Decisions for the user (before each phase starts)
+Real-time pacing (section 5) targets 0.5 or 0.6. It depends only on the phase 0 corpus and can run alongside
+phases 1-4; it touches the game code's update functions, so it is not run at the same time as a phase working on
+the same files. Its study can start any time.
+
+## 7. Decisions for the user (before each phase starts)
 
 - Phase 0: which screens must pass before Vulkan becomes the default; whether GL stays shipped as a fallback.
 - Phase 3: whether movies keep the disc's PSS files or allow replacement files (higher-quality movies).
+- Real-time pacing: the study's mixed items and any Europe items that ran slower at 50 Hz; whether to do the higher
+  physics rate (5.4).
 - Phase 5: how old saves convert. (Plain floats are in line with the thesis; the behaviour checks decide whether
   any spot needs the PS2's rounding kept for feel.)
 
-## 7. Agents
+## 8. Agents
 
 Opus by default (user, 2026-12-10: back to Opus after the streak-fix agent); ask before using Fable. Every batch gets an
 independent re-check and a row in `AGENT_USAGE.md`; one agent on the builds and the game at a time.
