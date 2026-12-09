@@ -592,8 +592,7 @@ Open points (not proven by reading):
 
 **Decided (user, 2026-12-10):** D1 a separate presentation random source (re-record the corpus after B0b); D2 and D3
 USA's 60 Hz timings in both versions, the per-frame simulation items on a fixed 60 Hz tick in both regions; D4 fix the
-B0a bugs now, ahead of 0.5; D5-D7 full real time (camera B1, particles B2, podium and credits in seconds). Still open:
-D8 (later, as planned) and D9 (the Track Editor; asked when B4 is planned).
+B0a bugs now, ahead of 0.5; D5-D7 full real time (camera B1, particles B2, podium and credits in seconds). D9 the Track Editor is in scope. Still open: D8 (later, as planned).
 
 1. **D1, MAJOR: a separate presentation random source.** With it, the AI's and pickups' random sequences come only
    from the simulation: races become independent of what is on screen, of split screen and of the frame rate. But at
