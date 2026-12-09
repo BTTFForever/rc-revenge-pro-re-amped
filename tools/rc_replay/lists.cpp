@@ -43,6 +43,8 @@ namespace rc::replay
             FrameReader::Options f;
             f.gif.seed = !o.fromReset;   // GSRG at the first keyframe (the chained replay's way); from boot nothing is seeded
             f.gif.cullOffscreen = true; // as the live reader and the chained replay
+            if (const char *v = std::getenv("RC_REPLAY_SUBPIXEL"); v && *v && *v != '0')
+                f.gif.cullKeepsSubpixel = true; // the enhanced picture's lists
             f.gif.path1Prims = true;
             f.gif.frameUploads = true;
             f.fast = fast;
@@ -328,6 +330,7 @@ namespace rc::replay
                     " (strict %" PRIu64 "), %" PRIu64 " of them from the load memo, %" PRIu64 " TEX0 writes answered by the memo; palette checks skipped %" PRIu64 "\n",
                     gf.path1Packets, gf.path1Triangles, gf.path1TrianglesWalked, gf.path1Flushes, gf.stateMemoHits, gf.path1Walked, vf.directRuns, gf.clutLoads,
                     gs.clutLoads, gf.clutLoadsFromMemo, gf.clutMemoHits, s.fast.gif().cache().stats().paletteChecksSkipped);
+        std::printf("lists: fast reader: %" PRIu64 " triangle vertices with X or Y outside the GS's 16 bits (they wrap)\n", gf.path1VerticesBeyond16);
         const rc::shape::FastStats &fst = vf.fast;
         const rc::shape::FastCounts fs = fst.total();
         std::string byProgram;

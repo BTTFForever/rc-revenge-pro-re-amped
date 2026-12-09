@@ -612,6 +612,8 @@ namespace rc::rd
             x.v = uv;
             if (adc)
                 ++m_stats.verticesNoKick;
+            if ((q[8] | q[9]) >> 16)
+                ++m_stats.path1VerticesBeyond16;
         }
         m_stats.regWrites += 9u;
         m_stats.vertices += 3u;
@@ -922,6 +924,11 @@ namespace rc::rd
                 const int64_t my = std::min({static_cast<int64_t>(v[0].y), static_cast<int64_t>(v[1].y), static_cast<int64_t>(v[2].y)}) - ofy;
                 t.minX = static_cast<int>(mx >= 0 ? mx / 16 : -((-mx + 15) / 16));
                 t.minY = static_cast<int>(my >= 0 ? my / 16 : -((-my + 15) / 16));
+            }
+            if (m_opt.cullKeepsSubpixel)
+            {
+                --t.minX;
+                --t.minY;
             }
             const int sx0 = static_cast<int>(m_state.scissor & 0x7FFu), sx1 = static_cast<int>((m_state.scissor >> 16) & 0x7FFu);
             const int sy0 = static_cast<int>((m_state.scissor >> 32) & 0x7FFu), sy1 = static_cast<int>((m_state.scissor >> 48) & 0x7FFu);

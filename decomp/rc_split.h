@@ -34,6 +34,13 @@ bool raceSideBySide();
 float zoom();
 // The GS x of the current view's centre: 2048, or 2048 -/+ 160 for a half drawn side by side.
 float centreX();
+// The limit of a VU1 shape program's screen test for the current view (the w beside the centre in its packet: a corner
+// further than this from the centre sends its triangle to the program's clipper), from the PS2's (1980, Rdr_VUShape's
+// 2046). The PS2's limits keep the GS's 12.4 coordinates inside 0-4096 for a centre at 2048 (and 1980 for its split
+// screen's y centres, 2048 -/+ 64): side by side the centre is 160 further out, so the limit is 160 less. Without
+// that a corner between the two went out unclipped at a GS x below 0 or above 4096, which the GS wraps: a triangle
+// across the half from the far side of the coordinate space (NOTES "Vulkan: near-camera streaks").
+float clipLimit(float psLimit);
 // For the 3D renderers: the x and y projection scales (the camera's dValX, dValY) of a half drawn side by side, from
 // the PS2's (4:3, full-screen) ones; the widescreen Hor+ scale included.
 void scaleProjection(float &dValX, float &dValY);

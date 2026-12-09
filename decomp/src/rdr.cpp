@@ -1063,6 +1063,7 @@ void RdrPolyInitCamera(int32_t channel)
     // Vertical split screen (rc_split.h): the half's x centre, the screen's y centre. The ring's packets keep what was
     // written last, so the x centre is always written.
     putf(0x110, ee_float(rc::split::centreX()));
+    putf(0x11c, ee_float(rc::split::clipLimit(1980.0f))); // and the screen test's limit, 160 less side by side
     if (rc::split::sideBySide())
         put(0x114, 0x45000000u);
     Rdr_UploadProg(ptr32<u32>(kShapeProgram));

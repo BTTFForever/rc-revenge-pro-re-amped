@@ -97,7 +97,10 @@ namespace rc::replay
     Live2dCheck::Live2dCheck(const Live2dOptions &options) : m(std::make_unique<Impl>())
     {
         m->opt = options;
-        m->readerPtr = std::make_unique<rc::live::Reader>(m->box, false, options.fast);
+        // RC_REPLAY_SCALE (the enhanced picture, below): the reader keeps the triangles thinner than a GS pixel, as the
+        // game's does for that picture.
+        const char *scaleEnv = std::getenv("RC_REPLAY_SCALE");
+        m->readerPtr = std::make_unique<rc::live::Reader>(m->box, false, options.fast, true, 0u, false, 0u, scaleEnv && *scaleEnv);
         m->reader = m->readerPtr.get();
         m->front = m->reader;
         if (options.thread)
@@ -523,6 +526,8 @@ namespace rc::replay
                     rs.cycles, rs.cycles ? rs.ns / rs.cycles / 1e6 : 0.0, rs.maxCycleNs / 1e6, rs.path1Kicks, rs.path1Kicks ? rs.path1Ns / rs.path1Kicks / 1e6 : 0.0,
                     rs.guarded, ps.lists, gpu, gpuMax, ps.barriers, m->drawFailures, m->readFailures, m->validationErrors, layer ? "" : " (layer off)");
         std::printf("live2d: %" PRIu64 " lists taken from the mailbox\n", m->listsTaken);
+        std::printf("live2d: %" PRIu64 " PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap; fast reader only)\n",
+                    m->reader->frame().gif().stats().path1VerticesBeyond16);
         std::printf("live2d: %" PRIu64 " cycles judged against the reference picture (%" PRIu64 " without one); %" PRIu64 " pixels, %" PRIu64
                     " of them K2's (drawn, judged), %" PRIu64 " compared: %" PRIu64 " equal; of them %" PRIu64 " not the clear colour: %" PRIu64
                     " equal; %" PRIu64 " VIF1 kicks, %" PRIu64 " clear / upload kicks; failing cycles %" PRIu64 "\n",

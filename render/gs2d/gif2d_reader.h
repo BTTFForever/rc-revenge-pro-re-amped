@@ -64,6 +64,12 @@ namespace rc::rd
             // (step 8, RENDERER_3D_DESIGN.md 8) Leave out of the list a triangle of zero area and one whose bounding box
             // (the reference's gsTriangleSetup bounds) misses the scissor: the reference's own early exits.
             bool cullOffscreen = false;
+            // (NOTES "Vulkan: gaps in far ground") With cullOffscreen, for the enhanced picture: the bounding box is
+            // every GS pixel the triangle's bounds touch (one more to the left and up, as Gs2dVk's own box when scaled),
+            // not only the GS's sample points inside them. The enhanced picture's host pixels sample between the GS's
+            // sample points, so a triangle thinner than a GS pixel that covers none of those is still drawn there; the
+            // exact picture's rule left it out of the list. False: the reference's rule (the exact picture, the checks).
+            bool cullKeepsSubpixel = false;
             // (step 7 batch 5, live 2D) false: PATH1's primitives are left out of the list (counted), their register
             // writes kept. The live picture of RC_VK_PICTURE=native draws K1 only until step 8 draws K2; this spares the
             // EE thread K2's states, texture decodes and 0.6 MB of vertices a kick.
@@ -119,6 +125,10 @@ namespace rc::rd
             // (step 8) PATH1
             uint64_t path1Packets = 0, path1Bytes = 0, path1OpenTags = 0, path1Transfers = 0, path1Guarded = 0;
             uint64_t culledZeroArea = 0, culledOffscreen = 0;
+            // (NOTES "Vulkan: near-camera streaks") Vertices of path1Triangle's packets whose PACKED X or Y word (a VU1
+            // program's FTOI4, a signed 32-bit integer) lies outside the GS's 16 bits: the GS takes the low 16 bits, so
+            // such a vertex lands a whole coordinate space (4,096 pixels) from where the program put it. 0 expected.
+            uint64_t path1VerticesBeyond16 = 0;
             uint64_t clutLoads = 0; // TEX0 writes that loaded the CLUT buffer
             uint64_t vertexQNotRgbaq = 0; // vertices whose Q (the reference's) is not the RGBAQ register's
             uint64_t path1PrimsLeftOut = 0; // Options::path1Prims false: PATH1 primitives not put in the list

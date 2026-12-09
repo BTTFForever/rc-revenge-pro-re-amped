@@ -121,7 +121,7 @@ namespace rc::live
             planThread = std::strcmp(v, "own") == 0 ? 2u : std::strcmp(v, "reader") == 0 ? 1u : 0u;
         if (!pipeline || !workers)
             planThread = 0u;
-        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline, planThread);
+        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline, planThread, g_host->enhanced);
         uint64_t every = 600;
         if (const char *v = std::getenv("RC_VK_NATIVE_REPORT"); v && *v)
             every = std::strtoull(v, nullptr, 10);
@@ -346,6 +346,8 @@ namespace rc::live
                      static_cast<unsigned long long>(r.path3Kicks), static_cast<unsigned long long>(r.guarded),
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().frameUploadsOther),
                      static_cast<unsigned long long>(g_host->box.pushed()), static_cast<unsigned long long>(g_host->box.stripped()));
+        std::fprintf(stderr, "[vk-native] PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap): %llu\n",
+                     static_cast<unsigned long long>(g_host->reader->frame().gif().stats().path1VerticesBeyond16));
         std::fprintf(stderr, "[vk-native] reader %s\n", g_host->reader->totalStagesLine().c_str());
         if (g_host->presenter)
         {

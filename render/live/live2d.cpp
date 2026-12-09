@@ -61,7 +61,7 @@ namespace rc::live
     // --- Reader ----------------------------------------------------------------------------------------------------
     namespace
     {
-        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread)
+        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel)
         {
             FrameReader::Options o;
             o.fast = fast;
@@ -70,14 +70,15 @@ namespace rc::live
             o.pipeline = fast && pipeline;
             o.planThread = static_cast<uint8_t>(planThread);
             o.gif.cullOffscreen = true;
+            o.gif.cullKeepsSubpixel = subpixel;
             o.gif.path1Prims = true;   // (step 8 batch 4) K2 is drawn
             o.gif.frameUploads = true; // uploads into the frame buffers, in order with the draws
             return o;
         }
     }
 
-    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread)
-        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline, planThread)), m_live(live)
+    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel)
+        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline, planThread, subpixel)), m_live(live)
     {
         if (live)
             m_frame.startLive();

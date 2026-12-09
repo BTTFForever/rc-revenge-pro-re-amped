@@ -718,6 +718,51 @@ what the two renderers do with those triangles' coordinates; not looked into.
   resized by hand were not run under R4 (the 4:3 / wide changes at the startup screens and movies go through the same
   resampling). `RC_OVERSCAN=0` was: the PS2's border is back, the picture one to one at 1680 x 720.
 
+## Vulkan: near-camera streaks (2026-12-10)
+
+Two separate faults of the native Vulkan picture (`RC_RENDERER=vk RC_VK_PICTURE=native`), each with its own cause.
+
+**A. Pale gaps in far ground, camera low (single player; the enhanced picture only).** Seen at the start grid of
+level 3 (USA, `RC_BOOT_LEVEL=3 RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`): pale horizontal slivers where the ground runs
+away from the camera at a grazing angle, with a far light's glow showing through. Cause: the reader's
+`cullOffscreen` early exit (`Gif2dReader::primitive`) leaves a triangle out of the list when its bounds hold none of
+the GS's sample points (integer pixel centres). That is the software GS's own rule and right for the exact picture, but
+far ground seen edge-on is rows of strips 0.4 to 1 GS pixel tall, and the enhanced picture's host pixels sample between
+the GS's points. R4 widened `Gs2dVk`'s own box for this (`grow`) but the reader had already dropped the triangle. In a
+3x replay every host row at an integer GS y matched the exact picture and the two rows between showed the glow.
+Fix: `Gif2dReader::Options::cullKeepsSubpixel` (the box one GS pixel wider to the left and up, as `Gs2dVk`'s), set by
+the live reader when the picture is the enhanced one (`Reader`'s new last argument; `live_host.cpp`) and by
+`rc_replay --consumer live2d` under `RC_REPLAY_SCALE`. The exact picture (`RC_VK_RESOLUTION=native`) and its lists are
+unchanged. Cost: the enhanced picture's lists hold about 20 to 40% more triangles (level 18 split screen: GPU 0.97 to
+1.31 ms a frame).
+- Not vertex snapping: the lists' X, Y and Z are the VU1 programs' own (check (e) equal byte for byte; the exact
+  picture equal to the emulated GS's on every pixel of the cycles compared), and the GL path draws the same snapped
+  positions for everything but the track. The grid did matter, as the cull's rounding of the bounds to it.
+- What is left at that spot is the game's own: the ground triangles under the far cars are drawn only by the shadow
+  pass (blended, after the glow), so a thin tan line shows there on the GL path and in the exact picture too.
+- A dump recorded with the enhanced picture now needs `RC_REPLAY_SUBPIXEL=1` for `rc_replay --consumer dlst` (and
+  `lists` takes it too); without it dlst reports the extra triangles as differences. Dumps recorded before this change,
+  and dumps of the exact picture, are checked as before.
+
+**B. Full-width streaks flashing in side-by-side split screen (exact and enhanced; before R4 too).** The VU1 shape
+programs send a triangle to their clipper only when a corner is further than a limit from the view centre (the w
+beside the centre in the packet: 1980, `Rdr_VUShape` 2046), which keeps the GS's 12.4 coordinates inside 0 to 4096 for
+a centre at 2048. The port's side-by-side halves put the x centre at 2048 -/+ 160 (`rc::split::centreX`) and kept the
+limit, so corners between the two went out unclipped at a GS x below 0 or above 4096. The GS keeps 16 bits: the corner
+lands 4,096 pixels away and the triangle crosses the whole half as a thin streak, with the real one missing. The
+emulated VU1 and software GS draw the same streaks (`rc_replay --consumer emu` on a split-screen dump, cycle 240: raw
+X 0xfffffff3 beside 0x1e2; picture equal to the native exact one on all 153,600 pixels), so this was the game's
+geometry, not the renderer. Fix: `rc::split::clipLimit` lowers the limit by the same 160 for a half drawn side by side
+(`writeShapeCamera`, `Rdr_VUShape`, the skin packet in `shape.cpp`; `RdrPolyInitCamera` in `rdr.cpp`). Nothing changes
+outside side-by-side split screen. The reader now counts such vertices (`path1VerticesBeyond16`; the
+`[vk-native] PATH1 triangle vertices ... outside the GS's 16 bits` line at exit, and in `lists` / `live2d`): 120,039 and
+121,148 in the two old split-screen dumps, 0 in every single-player dump and 0 in split screen after the fix.
+
+Check (e) after both: `lists --from-reset --workers 3 --pipe --plan own` PASS (every list equal byte for byte) and
+`dlst` PASS on the five earlier dumps (r3-rec-17, r3-rec-18, r3c-rec-s18, r3-rec-eu24s, r4-rec-18), on two level 3
+dumps recorded before fix A, and on new dumps of level 18 split screen (fix B) and the level 3 start (both fixes;
+dlst and lists with `RC_REPLAY_SUBPIXEL=1`, and dlst FAILs without it as it should: 584 / 617 commands in a cycle).
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

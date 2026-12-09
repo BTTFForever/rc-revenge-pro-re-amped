@@ -58,6 +58,11 @@ float centreX()
     return view() == 1 ? 2048.0f - kHalfShift : 2048.0f + kHalfShift;
 }
 
+float clipLimit(float psLimit)
+{
+    return sideBySide() ? psLimit - kHalfShift : psLimit;
+}
+
 void scaleProjection(float &dValX, float &dValY)
 {
     const float z = zoom();

@@ -18,11 +18,22 @@ using namespace rc::rd;
 
 namespace rc::replay
 {
+    namespace
+    {
+        bool subpixelEnv()
+        {
+            const char *v = std::getenv("RC_REPLAY_SUBPIXEL");
+            return v && *v && *v != '0';
+        }
+    }
+
     struct DlstCheck::Impl
     {
         DlstOptions opt;
         rc::live::Mailbox box;
-        rc::live::Reader reader{box, true}; // from reset, as in the game
+        // From reset, as in the game. RC_REPLAY_SUBPIXEL=1: for a dump recorded with the enhanced picture (the game's
+        // default), whose lists keep the triangles thinner than a GS pixel (Gif2dReader::Options::cullKeepsSubpixel).
+        rc::live::Reader reader{box, true, false, true, 0u, false, 0u, subpixelEnv()};
         std::vector<rc::live::Published> drained;
 
         bool firstCycleSeen = false, notFromBoot = false;

@@ -85,6 +85,7 @@ void writeShapeCamera(uint8_t *p, uint32_t base, const sRdrVUShape &shape, const
     putw(p, base + 0x7c, 0x3f800000); // 1.0
     putf(p, base + 0x24, camera.vertDrawOffset + ee_float(2048.0f));
     putf(p, base + 0x20, ee_float(rc::split::centreX())); // vertical split screen: the half's x centre (else 2048)
+    putf(p, base + 0x2c, ee_float(rc::split::clipLimit(1980.0f))); // ... and the screen test's limit (else the template's)
 }
 
 // The next packet of a ring.
@@ -178,6 +179,7 @@ void writeVUShapePacket(const sRdrVUShape &shape, const _sRdrCamera &camera)
     putw(p, 0x1ec, 0x3f800000);
     putf(p, 0x154, camera.vertDrawOffset + ee_float(2048.0f));
     putf(p, 0x150, ee_float(rc::split::centreX())); // vertical split screen: the half's x centre (else 2048)
+    putf(p, 0x15c, ee_float(rc::split::clipLimit(2046.0f))); // ... and the screen test's limit (else the packet's own)
 }
 
 } // namespace
@@ -592,6 +594,7 @@ void Rdr_VUSkin(ptr32<sRdrVUSkin> pSkin, ptr32<sAnimOutput> pAnimOut, ptr32<_sRd
     }
     putf(p, 0x104, camera.vertDrawOffset + ee_float(2048.0f));
     putf(p, 0x100, ee_float(rc::split::centreX())); // vertical split screen: the half's x centre (else 2048)
+    putf(p, 0x10c, ee_float(rc::split::clipLimit(1980.0f))); // ... and the screen test's limit (else the template's)
     // Side tag: the skin's chain calls, with the root bone's placement (mat then pos, contiguous at 0x8).
     float matrix[12];
     if (rc::gfx::live())
