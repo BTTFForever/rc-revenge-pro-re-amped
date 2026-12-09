@@ -9,8 +9,19 @@
 
 namespace rc::shape
 {
-    bool runTerdr(uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input)
+    bool runTerdr(uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input,
+                  const FastPre *pre)
     {
-        return detail::runFamily<detail::Family::Terdr>(mem, vf, 0u, top, sink, stats, options, input);
+        return detail::runFamily<detail::Family::Terdr>(mem, vf, 0u, top, sink, stats, options, input, pre);
+    }
+    bool planTerdr(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks)
+    {
+        return detail::planFamily<detail::Family::Terdr>(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+    }
+    void constsTerdr(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out) { detail::constsFamily<detail::Family::Terdr>(pc, mem, vf, out); }
+    void classifyTerdr(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                      const FastOptions &options, uint8_t *outcome, uint32_t *nine)
+    {
+        detail::classifyFamily<detail::Family::Terdr>(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine);
     }
 }

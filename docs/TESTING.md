@@ -29,7 +29,15 @@ present mode (`fifo`, `fifo_relaxed`, `immediate`, `mailbox`); `PS2X_FRAME_TIMES
 `RC_VK_SHOT_DIR` writes pairs; `RC_FRAME_RECORD` and `RC_VK_GS_PICTURE=always` keep it too, `RC_VK_GS=off` turns it off
 even then), `RC_VK_VU1=on` keeps the VU1 programs running with the GS off, and `RC_GS_PATH1_CHECK=1` (any renderer)
 counts the PATH1 packets, the SIGNAL / FINISH / LABEL writes in them and the EE's accesses to VU1 memory
-(`[path1-check]` lines: the evidence that VU1's output reaches nothing the game reads). With V-Sync off (and no variable refresh) the window presents once per game field,
+(`[path1-check]` lines: the evidence that VU1's output reaches nothing the game reads). The frame reader of
+`RC_VK_PICTURE=native` works on several threads inside a VIF1 kick (NOTES "Vulkan R3"; the log's `[vk-native] inside a
+VIF1 kick: ...` line says what it chose, and the `[vk-native] cycles a-b: stages ...` lines give the time by stage):
+`RC_VK_READER_PIPE=0` keeps the VIF1 reader on the reader's own thread (`=1` forces the second thread; by default on
+with 3 or more logical processors), `RC_VK_READER_WORKERS=<0-8>` sets the number of worker threads for the track's
+triangles (by default 3 with 12 or more logical processors, 2 with 8, 1 with 4, else 0); both at 0 is the reader of
+R2. `RC_TEST_AFFINITY_MASK=<hex>` (a test switch) confines the process to those logical processors when the native
+picture starts (the default counts follow it), for runs that stand in for a smaller machine. `rc_replay <dump> --consumer lists` takes `--workers <n>` and
+`--pipe` for the same threads offline. With V-Sync off (and no variable refresh) the window presents once per game field,
 half way into it, which reduces repeated and skipped pictures (`PS2X_PRESENT_PHASE=<0-0.99>` another point
 in the field, `off` the old fixed-rate cap; see NOTES "Frame pacing"). `PS2X_PAD_LIVE=<file>` drives a running game from a test: lines
 `<buttons hex> <hold ms> <gap ms> [port]` appended to the file are pressed in order on pad port 0 (or 1, player 2)

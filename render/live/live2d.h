@@ -77,7 +77,9 @@ namespace rc::live
         // live: start from reset (the game's live reader); false: from the dump's first keyframe (rc_replay).
         // fast (P2 step 9 batch 2; RC_VK_READER=fast in the game): FrameReader::Options::fast, the same lists.
         // views (P2 step 9 batch 6; RC_VK_READER_VIEWS=0 in the game turns them off): FrameReader::Options::views.
-        Reader(Mailbox &box, bool live, bool fast = false, bool views = true);
+        // (R3) workers, pipeline: FrameReader::Options::workers and pipeline (RC_VK_READER_WORKERS, RC_VK_READER_PIPE in
+        // the game): threads inside a VIF1 kick; the same lists.
+        Reader(Mailbox &box, bool live, bool fast = false, bool views = true, unsigned workers = 0, bool pipeline = false);
         // (P2 step 9 batch 6) The thread the reader runs on, for its report: "the EE thread" (default) or "the reader thread".
         void setThreadName(const char *name) { m_threadName = name; }
 
@@ -106,6 +108,19 @@ namespace rc::live
         double m_cycleNs = 0.0;
         Stats m_stats, m_window;
         uint64_t m_reportEvery = 0, m_windowFirst = 0;
+        // (R3) The report's second line: where the window's time went, and each cycle's time for the percentiles.
+        rc::rd::Vif1Reader::Stats m_vifWindow{};
+        rc::rd::FrameReader::Stats m_frameWindow{};
+        uint64_t m_poolWindow[6] = {};
+        std::vector<float> m_windowMs, m_allMs;
+
+    public:
+        // (R3) "stages ..." for cycles since `vifBefore` / `frameBefore` / `poolBefore` (the reader's counters then).
+        std::string stagesLine(const rc::rd::Vif1Reader::Stats &vifBefore, const rc::rd::FrameReader::Stats &frameBefore, const uint64_t *poolBefore,
+                               uint64_t cycles, std::vector<float> &ms) const;
+        std::string totalStagesLine();
+
+    private:
         const char *m_threadName = "the EE thread";
     };
 

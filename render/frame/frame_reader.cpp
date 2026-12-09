@@ -1,7 +1,15 @@
 #include "frame_reader.h"
 
+#include <pthread.h>
+#include <xmmintrin.h>
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
 namespace rc::rd
 {
@@ -57,8 +65,310 @@ namespace rc::rd
             v.streamHash = false; // (batch 5) never read by the reader
             v.programMemo = true;
             v.sampledTiming = true;
+            v.workers = m_opt.fastPaths && m_opt.views ? m_opt.workers : 0u;
             m_vif.setOptions(v);
         }
+    }
+
+    // --- (R3) The pipeline: the VIF1 reader on its own thread, the GIF reader on the caller's ------------------------
+    // What the VIF1 reader sends to its sink is a stream of four things in an order: a run begins (the side tags up to
+    // its offset become scope commands), a packet, a triangle (nine quadwords), and the kick's end. Nothing comes back:
+    // a triangle the GIF reader cannot take directly is sent through its walker as the packet it stands for, which the
+    // GIF side builds itself. So the stream can be written on one thread and read on another, and the list is the one
+    // the same calls make on one thread. The queue is a chain of chunks, one writer and one reader; the writer publishes
+    // its position every few kilobytes.
+    struct FrameReader::Pipe
+    {
+        static constexpr uint32_t kChunkBytes = 1u << 18, kPublishEvery = 4096u, kPartBytes = 1u << 16;
+        enum Event : uint32_t
+        {
+            kRunBegin = 1, // a: the run's stream offset
+            kPacket,       // a: bytes; the packet
+            kPacketPart,   // a: bytes; a piece of a packet too large for one event (kPacket ends it)
+            kTriangle,     // nine quadwords
+            kTriangleRef,  // a pointer to nine quadwords (a worker's, writable) and the three positions' w
+            kNextChunk,
+            kEnd,          // a: the kick's result
+        };
+        struct Header
+        {
+            uint32_t type, a, size, pad; // size: the whole event's, a multiple of 16
+        };
+        struct Chunk
+        {
+            alignas(64) std::atomic<uint32_t> published{0};
+            alignas(64) std::atomic<Chunk *> next{nullptr};
+            uint8_t *data = nullptr;
+            Chunk() { data = static_cast<uint8_t *>(_mm_malloc(kChunkBytes, 64)); }
+            ~Chunk() { _mm_free(data); }
+        };
+
+        FrameReader *self = nullptr;
+        Chunk *head = nullptr;
+        // The writer (the VIF thread, during a kick).
+        Chunk *wChunk = nullptr;
+        uint32_t wPos = 0, wPublished = 0;
+        uint64_t events = 0, bytes = 0;
+        bool direct = false; // triangles go as triangles (FrameReader::Bridge::triangle's condition)
+
+        // The job.
+        std::thread thread;
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool pending = false, stop = false;
+        const rc::rec::KickView *jobKick = nullptr;
+        const rc::rec::RamView *jobRam = nullptr;
+        uint32_t jobMxcsr = 0, callerMxcsr = 0;
+
+        explicit Pipe(FrameReader *reader) : self(reader)
+        {
+            head = new Chunk;
+            sink.pipe = this;
+            thread = std::thread(&Pipe::run, this);
+        }
+        ~Pipe()
+        {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                stop = true;
+            }
+            wake.notify_all();
+            thread.join();
+            for (Chunk *c = head; c;)
+            {
+                Chunk *n = c->next.load();
+                delete c;
+                c = n;
+            }
+        }
+
+        void publish()
+        {
+            wChunk->published.store(wPos, std::memory_order_release);
+            wPublished = wPos;
+        }
+        // Room for an event of `payload` bytes; returns its payload. The event is visible to the reader after done().
+        uint8_t *put(uint32_t type, uint32_t a, uint32_t payload)
+        {
+            const uint32_t size = 16u + ((payload + 15u) & ~15u);
+            if (wPos + size + 16u > kChunkBytes)
+            {
+                Chunk *n = wChunk->next.load(std::memory_order_relaxed);
+                if (!n)
+                {
+                    n = new Chunk;
+                    wChunk->next.store(n, std::memory_order_release);
+                }
+                n->published.store(0, std::memory_order_relaxed);
+                const Header h{kNextChunk, 0u, 16u, 0u};
+                std::memcpy(wChunk->data + wPos, &h, 16);
+                wPos += 16u;
+                publish();
+                wChunk = n;
+                wPos = wPublished = 0;
+            }
+            const Header h{type, a, size, 0u};
+            std::memcpy(wChunk->data + wPos, &h, 16);
+            ++events;
+            bytes += size;
+            return wChunk->data + wPos + 16u;
+        }
+        void done(uint32_t payload, bool now = false)
+        {
+            wPos += 16u + ((payload + 15u) & ~15u);
+            if (now || wPos - wPublished >= kPublishEvery)
+                publish();
+        }
+
+        struct Sink final : Path1Sink
+        {
+            Pipe *pipe = nullptr;
+            void runBegin(const Vu1Run &run) override
+            {
+                if (pipe->self->m_tap)
+                    pipe->self->m_tap->runBegin(run);
+                pipe->put(kRunBegin, run.streamOffset, 0u);
+                pipe->done(0u);
+            }
+            void packet(const uint8_t *data, uint32_t bytes) override
+            {
+                if (pipe->self->m_tap && !pipe->self->m_tap->packet(data, bytes))
+                    return;
+                while (bytes > kPartBytes)
+                {
+                    std::memcpy(pipe->put(kPacketPart, kPartBytes, kPartBytes), data, kPartBytes);
+                    pipe->done(kPartBytes);
+                    data += kPartBytes;
+                    bytes -= kPartBytes;
+                }
+                std::memcpy(pipe->put(kPacket, bytes, bytes), data, bytes);
+                pipe->done(bytes);
+            }
+            bool triangle(const uint32_t *nine) override
+            {
+                if (!pipe->direct)
+                    return false;
+                std::memcpy(pipe->put(kTriangle, 0u, 144u), nine, 144u);
+                pipe->done(144u);
+                return true;
+            }
+            bool triangleW(uint32_t *nine, const uint32_t tw[3]) override
+            {
+                if (!pipe->direct)
+                {
+                    nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
+                    return false;
+                }
+                uint8_t *at = pipe->put(kTriangleRef, 0u, 24u);
+                std::memcpy(at, &nine, sizeof(nine));
+                std::memcpy(at + 8, tw, 12);
+                pipe->done(24u);
+                return true;
+            }
+            void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override
+            {
+                if (pipe->self->m_tap)
+                    pipe->self->m_tap->runEnd(run, vuData, vf);
+            }
+            bool readsVuMemory() const override { return pipe->self->m_tap && pipe->self->m_tap->readsVuMemory(); }
+        } sink;
+
+        void run()
+        {
+            pthread_setname_np(pthread_self(), "rc-vif");
+            std::unique_lock<std::mutex> lock(mutex);
+            for (;;)
+            {
+                wake.wait(lock, [this] { return pending || stop; });
+                if (stop)
+                    return;
+                pending = false;
+                lock.unlock();
+                // Under the caller's MXCSR, as the VIF1 reader ran on the caller's thread (its runs set their own).
+                _mm_setcsr(callerMxcsr);
+                const bool ok = self->m_vif.kick(*jobKick, *jobRam, jobMxcsr, sink);
+                put(kEnd, ok ? 1u : 0u, 0u);
+                done(0u, true); // nothing of the reader is touched on this thread after this
+                lock.lock();
+            }
+        }
+    };
+
+    FrameReader::~FrameReader() = default;
+
+    bool FrameReader::pipedKick(const KickView &k, const RamView &ram, uint32_t mxcsr)
+    {
+        using Clock = std::chrono::steady_clock;
+        if (!m_pipe)
+            m_pipe = std::make_unique<Pipe>(this);
+        Pipe &p = *m_pipe;
+        const Clock::time_point t0 = Clock::now();
+        p.wChunk = p.head;
+        p.wPos = p.wPublished = 0;
+        p.head->published.store(0, std::memory_order_relaxed);
+        p.direct = m_opt.fast && !m_opt.collectPath1 && (!m_tap || m_tap->fastTriangles());
+        const uint64_t eventsBefore = p.events, bytesBefore = p.bytes;
+        {
+            std::lock_guard<std::mutex> lock(p.mutex);
+            p.jobKick = &k;
+            p.jobRam = &ram;
+            p.jobMxcsr = mxcsr;
+            p.callerMxcsr = _mm_getcsr();
+            p.pending = true;
+        }
+        p.wake.notify_one();
+
+        // This thread: the events, in order, into the GIF reader.
+        Pipe::Chunk *chunk = p.head;
+        uint32_t at = 0;
+        bool ok = true;
+        uint64_t waitNs = 0;
+        std::vector<uint8_t> &big = m_path1Big;
+        big.clear();
+        for (bool end = false; !end;)
+        {
+            uint32_t avail = chunk->published.load(std::memory_order_acquire);
+            if (avail == at)
+            {
+                const Clock::time_point w0 = Clock::now();
+                for (uint32_t spins = 0; (avail = chunk->published.load(std::memory_order_acquire)) == at; ++spins)
+                {
+                    if (spins < 512u)
+                        _mm_pause();
+                    else
+                        std::this_thread::yield();
+                }
+                waitNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - w0).count());
+            }
+            while (at < avail && !end)
+            {
+                Pipe::Header h;
+                std::memcpy(&h, chunk->data + at, 16);
+                uint8_t *payload = chunk->data + at + 16u;
+                at += h.size;
+                switch (h.type)
+                {
+                case Pipe::kRunBegin:
+                    scopesUntil(h.a);
+                    break;
+                case Pipe::kPacketPart:
+                    big.insert(big.end(), payload, payload + h.a);
+                    break;
+                case Pipe::kPacket:
+                    if (!big.empty())
+                    {
+                        big.insert(big.end(), payload, payload + h.a);
+                        gifPacket(big.data(), static_cast<uint32_t>(big.size()));
+                        big.clear();
+                    }
+                    else
+                        gifPacket(payload, h.a);
+                    break;
+                case Pipe::kTriangle:
+                case Pipe::kTriangleRef:
+                {
+                    uint32_t *nine = reinterpret_cast<uint32_t *>(payload);
+                    if (h.type == Pipe::kTriangleRef)
+                    {
+                        uint32_t tw[3];
+                        std::memcpy(&nine, payload, sizeof(nine));
+                        std::memcpy(tw, payload + 8, 12);
+                        nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
+                    }
+                    if (!m_gif.feedPath1Triangle(nine))
+                    {
+                        // The packet the triangle stands for, through the walker: one PACKED tag with EOP, NLOOP 3, NREG 3,
+                        // ST RGBAQ XYZ2 (the fields the fast path checked in the tag it found; the tag's other bits are
+                        // read by nothing: no PRE, three registers).
+                        alignas(16) uint8_t packet[160];
+                        const uint64_t tag[2] = {3ull | (1ull << 15) | (3ull << 60), 0x512ull};
+                        std::memcpy(packet, tag, 16);
+                        std::memcpy(packet + 16, nine, 144);
+                        gifPacket(packet, 160u);
+                        ++m_stats.pipeTrianglesWalked;
+                    }
+                    break;
+                }
+                case Pipe::kNextChunk:
+                    chunk = chunk->next.load(std::memory_order_acquire);
+                    at = 0;
+                    avail = 0;
+                    break;
+                case Pipe::kEnd:
+                    ok = h.a != 0u;
+                    end = true;
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+        ++m_stats.pipeKicks;
+        m_stats.pipeNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
+        m_stats.pipeWaitNs += waitNs;
+        m_stats.pipeEvents += p.events - eventsBefore;
+        m_stats.pipeBytes += p.bytes - bytesBefore;
+        return ok;
     }
 
     void FrameReader::setFault(VifFault f, int64_t cycle, uint32_t n)
@@ -145,6 +455,12 @@ namespace rc::rd
         FrameReader &f = *self;
         if (f.m_tap && !f.m_tap->packet(data, bytes))
             return;
+        f.gifPacket(data, bytes);
+    }
+
+    void FrameReader::gifPacket(const uint8_t *data, uint32_t bytes)
+    {
+        FrameReader &f = *this;
         if (f.m_fault == VifFault::Packet && static_cast<int64_t>(f.m_cycle) == f.m_faultCycle && stateOnly(data, bytes) && f.m_faultSeen++ == f.m_faultN)
         {
             ++f.m_stats.packetsDropped;
@@ -192,7 +508,9 @@ namespace rc::rd
             m_spanOrder[i] = i;
         std::stable_sort(m_spanOrder.begin(), m_spanOrder.end(), [&k](uint32_t a, uint32_t b) { return k.spans[a].streamOffset < k.spans[b].streamOffset; });
         m_nextSpan = 0;
-        const bool ok = m_vif.kick(k, ram, mxcsr, m_bridge);
+        // (R3) On two threads when asked for, unless a tap needs every call on this one.
+        const bool piped = m_opt.pipeline && m_opt.fast && (!m_tap || m_tap->anyThread());
+        const bool ok = piped ? pipedKick(k, ram, mxcsr) : m_vif.kick(k, ram, mxcsr, m_bridge);
         scopesUntil(~0u);
         m_kick = nullptr;
         m_gif.endPath1Kick(!ok);

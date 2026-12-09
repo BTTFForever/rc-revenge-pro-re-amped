@@ -72,26 +72,76 @@ namespace rc::shape
     }
 
     bool runFast(uint32_t program, uint32_t pc, uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options,
-                 const FastInput &input)
+                 const FastInput &input, const FastPre *pre)
     {
         if (!hasFastPath(program, pc))
             return false;
         switch (program)
         {
-        case v::kTrdr: return runTrdr(mem, vf, top, sink, stats, options, input);
-        case v::kEnv: return runEnv(mem, vf, pc, top, sink, stats, options, input);
+        case v::kTrdr: return runTrdr(mem, vf, top, sink, stats, options, input, pre);
+        case v::kEnv: return runEnv(mem, vf, pc, top, sink, stats, options, input, pre);
         case v::kSkin: return runSkin(mem, vf, sink, stats, options, input);
-        case v::kTerdr: return runTerdr(mem, vf, top, sink, stats, options, input);
+        case v::kTerdr: return runTerdr(mem, vf, top, sink, stats, options, input, pre);
         default: return false;
         }
+    }
+
+    bool planFast(uint32_t program, uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles,
+                  bool &registerBlocks)
+    {
+        switch (program)
+        {
+        case v::kTrdr: return planTrdr(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+        case v::kEnv: return planEnv(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+        case v::kTerdr: return planTerdr(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+        default: return false;
+        }
+    }
+
+    void predictConsts(uint32_t program, uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out)
+    {
+        switch (program)
+        {
+        case v::kTrdr: constsTrdr(pc, mem, vf, out); break;
+        case v::kEnv: constsEnv(pc, mem, vf, out); break;
+        case v::kTerdr: constsTerdr(pc, mem, vf, out); break;
+        default: break;
+        }
+    }
+
+    void classifyFast(uint32_t program, const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks,
+                      uint32_t blockCount, uint32_t mxcsr, const FastOptions &options, uint8_t *outcome, uint32_t *nine)
+    {
+        // As Vif1Reader::runProgram runs a path: the kick's MXCSR with round toward zero (the path adds the lean mode).
+        const uint32_t saved = _mm_getcsr();
+        _mm_setcsr(mxcsr | 0x6000u);
+        switch (program)
+        {
+        case v::kTrdr: classifyTrdr(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine); break;
+        case v::kEnv: classifyEnv(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine); break;
+        case v::kTerdr: classifyTerdr(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine); break;
+        default: break;
+        }
+        _mm_setcsr(saved);
     }
 
     uint32_t fastInputStart(uint32_t program, uint32_t top) { return program == v::kSkin ? kSkinInput : (top & 0x3FFu); }
 
     const uint8_t *fastNotReproduced(uint32_t program) { return program == v::kSkin ? kSkinFastNotReproduced : kTrdrFastNotReproduced; }
 
-    bool runTrdr(uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input)
+    bool runTrdr(uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input,
+                 const FastPre *pre)
     {
-        return detail::runFamily<detail::Family::Trdr>(mem, vf, 0u, top, sink, stats, options, input);
+        return detail::runFamily<detail::Family::Trdr>(mem, vf, 0u, top, sink, stats, options, input, pre);
+    }
+    bool planTrdr(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks)
+    {
+        return detail::planFamily<detail::Family::Trdr>(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+    }
+    void constsTrdr(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out) { detail::constsFamily<detail::Family::Trdr>(pc, mem, vf, out); }
+    void classifyTrdr(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                      const FastOptions &options, uint8_t *outcome, uint32_t *nine)
+    {
+        detail::classifyFamily<detail::Family::Trdr>(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine);
     }
 }

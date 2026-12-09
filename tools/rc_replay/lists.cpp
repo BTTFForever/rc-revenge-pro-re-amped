@@ -46,6 +46,8 @@ namespace rc::replay
             f.gif.path1Prims = true;
             f.gif.frameUploads = true;
             f.fast = fast;
+            f.workers = fast ? o.workers : 0u;
+            f.pipeline = fast && o.pipeline;
             rc::shape::FastFault path = rc::shape::FastFault::None;
             uint8_t programs = 0xFF;
             if (fast && !o.fault.empty() && rc::shape::parseFastFault(o.fault.c_str(), path, &programs))
@@ -102,6 +104,7 @@ namespace rc::replay
             bool packet(const uint8_t *, uint32_t) override { return true; }
             bool fastTriangles() const override { return true; }
             bool readsVuMemory() const override { return false; }
+            bool anyThread() const override { return true; } // (R3) the registers after a run, and this check's own counters
             void runEnd(const Vu1Run &run, uint8_t *, float (*vf)[4]) override
             {
                 ++m->runs;
@@ -351,6 +354,16 @@ namespace rc::replay
         }
         if (vf.views)
             std::printf("lists: %s\n", Vif1Reader::viewsLine(vf).c_str());
+        if (s.opt.workers || s.opt.pipeline)
+        {
+            const FrameReader::Stats &fs = s.fast.stats();
+            const rc::shape::FastCounts fc = vf.fast.total();
+            std::printf("lists: threads: %" PRIu64 " kicks on two threads (%" PRIu64 " events, %.1f MB; %" PRIu64 " triangles through the walker), %" PRIu64
+                        " kicks planned, %" PRIu64 " tasks, %" PRIu64 " runs used a worker's result, %" PRIu64 " rejected for their constants, %" PRIu64
+                        " for their input\n",
+                        fs.pipeKicks, fs.pipeEvents, static_cast<double>(fs.pipeBytes) / 1048576.0, fs.pipeTrianglesWalked, vf.planKicks, vf.planTasks,
+                        fc.preRuns, fc.preRejected, vf.planInputMismatch);
+        }
         const double tS = s.strict.vif().nsPerTick() / 1e6, tF = s.fast.vif().nsPerTick() / 1e6;
         const Vif1Reader::Stats &vs = s.strict.vif().stats();
         if (s.path1Kicks)

@@ -451,6 +451,88 @@ clock with an idle GPU and K2 rise to 10-16 ms a kick: here K2 rose from 0.59 to
 (1.26 on level 5; the list 0.94 / 1.31 ms a frame), far from mattering. The reader's ms a cycle rose slightly at 120
 on level 5 once it ran flat out (8.1 -> 8.9).
 
+## Vulkan R3: the reader at 120 (2026-12-09)
+
+RENDERER_PLAN "Restart on Windows", R3. Under `RC_RENDERER=vk RC_VK_PICTURE=native RC_VK_READER=fast` the frame
+reader's cycle on level 18 went from 12.1 ms to 5.6 ms (16 logical processors), by threads inside a VIF1 kick; the
+draw lists are the strict reader's, byte for byte, as before. The picture, the GL path and the strict reader are
+unchanged. Nothing of this runs without `RC_VK_PICTURE=native`.
+
+**Where the time went** (level 18 at 120, one thread, the new `stages` log line): cycle median 11.9 ms, 95th
+percentile 15.1; the VIF1 walk 0.9, the VU1 references 6.7 (TRdr 4.5, water 1.1, Env 0.6, skin 0.5), the sink (the
+GIF reader: register file, primitive assembly, list emission) 3.4. So two things of about equal weight had to come
+off the reader's thread: the track's triangle arithmetic and the GIF side.
+
+**What changed.**
+- *Workers for the track's triangles* (`render/vif/fast_pool.h/.cpp`, `FastPool`, threads `rc-shape-N`;
+  `render/shape/fast_run.h`, `fast_track.h`, `fast_trdr.cpp`, `fast_env.cpp`, `fast_terdr.cpp`, `fast_simd.h`;
+  `render/vif/vif1_reader.cpp`). A channel-1 kick is first decoded whole into a plan (`planData`, `planBytes`,
+  `planView`, `planRun`, then `executePlan`): the same VIF walk, but writing an op list and keeping a shadow of VU
+  memory and of the registers the track programs load, so that for each TRdr / Env / TERdr run it can predict the 20
+  constant quadwords the run will read (`FastConsts`, `predictConsts`) and the views of its input. Workers then
+  classify each run's triangles (`classifyFast`: an outcome byte per triangle and nine quadwords for a drawn one, the
+  w lanes left out), and the executor replays the ops in order. It uses a worker's result only if the constants it
+  holds at that point compare equal (memcmp) to the predicted ones and the input segments are the same; otherwise it
+  computes the run itself, as before. Hard, odd and last triangles still go through the lean reference step in
+  order. On level 18: about 1,600 tasks a cycle, all taken, none rejected for constants or input.
+- *The VIF1 reader beside the GIF reader* (`render/frame/frame_reader.h/.cpp`: `Pipe`, `pipedKick`, `gifPacket`;
+  thread `rc-vif`). For the length of one channel-1 kick the VIF1 reader runs on a helper thread and writes events
+  (run begin, packet, triangle, end) into a single-writer chunk chain; the reader's thread drains them into the GIF
+  reader in the same order. `kickPath1` returns when both are done, so nothing is deferred past the kick and PATH3
+  kicks, keyframes and the tap of the strict comparison see the order they always saw.
+- *Switches* (`render/live/live_host.cpp`): `RC_VK_READER_PIPE` (0 off, 1 forced; on by default with 3 or more
+  logical processors), `RC_VK_READER_WORKERS=<0-8>` (default 3 with 12 or more logical processors, 2 with 8, 1 with
+  4, else 0), `RC_TEST_AFFINITY_MASK=<hex>` (test: the process on those processors only). Log: `[vk-native] inside a
+  VIF1 kick: ...` once, and with each report `[vk-native] cycles a-b: stages, ms a cycle: ...` (cycle median / 95th /
+  99th, VIF walk, references by program, sink, pipeline wait, worker counts; `render/live/live2d.cpp`). `rc_replay
+  --consumer lists` takes `--workers <n>` and `--pipe` (`tools/rc_replay/lists.cpp`).
+
+**Figures** (USA, windowed, V-Sync off, demo races from `RC_BOOT_LEVEL`, steady part of a 45 s run; reader ms a cycle;
+"95th" is the worst 600-cycle window's; repeated = presents without a new picture; cores from the thread sampler).
+
+| level, rate | before: mean / max | waits | repeated | cores | after: mean / 95th / max | waits | repeated | cores |
+|---|---|---|---|---|---|---|---|---|
+| 18, 120 | 12.07 / 29.0 | 1185 of 1200 | 34.3% | 1.93 | 5.55 / 6.94 / 8.68 | 0 of 2400 | 0.7 - 1.6% | 3.31 |
+| 24, 120 | 11.47 | 1187 of 1200 | 30.8% | | 5.30 / 7.32 / 8.56 | 0 | 2.3% | 3.11 |
+| 17, 120 | 8.81 | 1805 of 2400 | 12.4% | | 4.62 / 6.07 / 7.88 | 0 | 0% | 2.33 |
+| 5, 120 | 7.19 | 477 of 2400 | 5.1% | | 3.90 / 5.72 / 7.67 | 0 | 0% | 1.99 |
+| 18, 60 | 11.18 | 0 | 0% | 1.34 | 5.05 / 5.97 / 6.50 | 0 | 0% | 1.65 |
+| 24 / 17 / 5, 60 | 9.99 / 8.72 / 7.23 | 0 | 0% | | 4.99 / 4.20 / 3.80 | 0 | 0% | |
+| 1 split, 120 | 7.77 / 13.7 | 382 of 1800 | 7.3% | 1.87 | 3.85 / 6.70 / 9.15 | 0 | 0.2% | 2.50 |
+| 18 split, 120 | | | | | 11.27 / 14.52 / 17.6 | 459 of 1200 | 29.7% | 4.76 |
+
+Other heavy levels at 120, after: 6: 4.83 / 6.83 / 7.81, 0%; 8: 3.63 / 5.10 / 7.46, 0%; 12: 5.06 / 6.56 / 7.47, 0%;
+9: 6.33 / 9.03 / 12.03, 39 waits of 2400, 4.1%. Passes are 120.0/s wherever waits are 0 (79.8/s on level 18 before).
+Level 18 at 120 after, by thread: rc-reader 0.69, main 0.67, rc-vif 0.58, GameThread 0.51, three rc-shape 0.20 each;
+stages: VIF walk 1.2 (the plan 1.05), references 3.2 (TRdr 1.4, water 1.2, skin 0.4, Env 0.15), sink 0.6, and 1.3 ms
+of the kick's 5.3 is the GIF side waiting for the VIF thread. Screenshots looked at (levels 18 and 24, split screen on level 1) are right; a GL run of level 18 (no `RC_RENDERER`)
+starts no reader thread and presents as before.
+
+**Sensitivity** (level 18 at 120). Each half alone is not enough: the second thread without workers 8.62 ms (8%
+repeated), 3 workers without it 9.23 (16%). With it: 1 worker 6.94 (7.8%), 2: 6.28 (3.9%), 3: 5.55, 4: 5.25 (0.2%),
+6: 5.62; 3 and above are within run-to-run noise. Confined by `RC_TEST_AFFINITY_MASK`: 8 logical processors on 4
+cores (0xff, 2 workers) 6.94 ms, 95th 9.7, 46 waits of 2400, 10.7% repeated; 4 processors on 4 cores (0x55, 1
+worker) 7.77, 272 waits of 1800, 8.4% (without the threads 13.74, 38%; 0 workers 8.98, 2 workers 8.06); 4 processors
+on 2 cores (0x0f) 10.46, 20.9%. So a 4-core machine gets most of the gain but not a clean 120 on level 18.
+
+**Check (e)** on live dumps recorded with the threads on, GS and VU1 off (`RC_FRAME_RECORD_DRAWLISTS=1`):
+- USA level 18 at 120, 1,500 cycles from boot: `--consumer dlst` 1,500 of 1,500 lists equal byte for byte, PASS;
+  `--consumer lists --from-reset` with `--workers 3 --pipe`, with `--workers 2` and with `--pipe`: each 1,500 lists
+  and the six lanes equal after 2,418,423 runs, PASS (2.22 M tasks, none rejected).
+- USA level 17 at 120, 1,200 cycles: `dlst` 1,200 of 1,200, PASS; `lists --workers 3 --pipe` PASS (875,469 tasks).
+- Europe level 24, two-player split screen, at 120, 1,200 cycles: `dlst` 1,200 of 1,200, PASS; `lists --workers 3
+  --pipe` PASS (3,376,805 tasks, none rejected).
+A planted fault (`--fault round-x@trdr:900 --workers 3 --pipe`) fails from cycle 900, so the check sees through the
+threads.
+
+**Left.**
+- Repeats of 1 - 4% remain on levels 18, 24 and 9 from single cycles above 8.3 ms (the maximum is 8.6 - 12 ms there).
+- Two-player split screen on level 18 is not at 120 (11.3 ms): twice the runs, and water (2.2 ms) and skin, which
+  are still on the reader's VIF thread in order, weigh more. Water and skin workers are the next step if wanted.
+- The GIF side spins while it waits for events (part of rc-reader's 0.69 of a core); the whole costs 3.3 cores at 120
+  on level 18 against 1.9 before.
+- Not run with the threads: the Track Editor and the less common screens (boot, loading and races are in the dumps).
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

@@ -17,6 +17,11 @@
 // | wrap of the packet buffer in the quick path | flush after | none | flush after |
 //
 // Each source instantiates runFamily for its program (fast_trdr.cpp, fast_env.cpp, fast_terdr.cpp).
+//
+// (R3, NOTES "Vulkan R3: the reader at 120") What a triangle's outcome is computed from is gathered in one place
+// (Classifier, from a FastConsts: twenty quadwords constant for the run), so the same transcription classifies a
+// triangle inside the run (as before) or ahead of it on a worker thread (classifyFamily, from a prediction of the
+// twenty); the run takes a worker's outcomes only when its own twenty are the predicted ones bit for bit.
 
 #include "fast_simd.h"
 
@@ -29,172 +34,191 @@ namespace rc::shape::detail
         Terdr
     };
 
-    template <Family K>
-    bool runFamily(uint8_t *mem, float (*vf)[4], uint32_t pc, uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &opt, const FastInput &in)
+    enum Walked
     {
-        constexpr uint32_t prog = K == Family::Trdr ? v::kTrdr : K == Family::Env ? v::kEnv : v::kTerdr;
-        FastCounts &st = stats.by[prog];
-        // 4.3: the count walk must stay within the input buffer, or the run is the reference's. It also finds the run's
-        // last triangle (Env: an env-mapped run hands it to the step). (Batch 5) Through a view it must also stay inside
-        // the view: if it leaves it, the views are materialised and the walk is made again on VU memory.
-        const int start = static_cast<int>(top & 0x3FFu);
+        kWalked,
+        kDecline,
+        kOutside
+    };
+
+    // 4.3: the count walk must stay within the input buffer, or the run is the reference's. It also finds the run's
+    // last triangle (Env: an env-mapped run hands it to the step). (Batch 5) Through a view it must also stay inside
+    // the view. (R3) `blocks` (or null) receives the texture blocks; `overflow` is set when there are more than
+    // `maxBlocks`; `registerBlocks` when a block of GS registers was met.
+    template <Family K>
+    Walked walkInput(const Src &s, int start, int &lastTri, uint32_t &extent, FastBlock *blocks = nullptr, uint32_t maxBlocks = 0, uint32_t *blockCount = nullptr,
+                     uint32_t *triangles = nullptr, bool *registerBlocks = nullptr, bool *overflow = nullptr)
+    {
         const int maxIn = static_cast<int>(kMaxRunInput);
-        int lastTri = -1;
-        enum Walked
+        const auto block = [&](int at, int c)
         {
-            kWalked,
-            kDecline,
-            kOutside
-        };
-        Src src = in.count ? Src::of(in) : Src::memory(mem);
-        const auto walk = [&](const Src &s) -> Walked
-        {
-            int r = start;
-            if (!s.holds(r))
-                return kOutside;
-            int c = count(s, r);
-            if constexpr (K == Family::Env)
+            if (!blocks)
+                return;
+            if (*blockCount == maxBlocks)
             {
-                // The program's loop: a texture block (whatever its count), its triangles, then register blocks.
-                if (c <= 0)
+                *overflow = true;
+                return;
+            }
+            blocks[(*blockCount)++] = {static_cast<uint32_t>(at), static_cast<uint32_t>(at + 4), static_cast<uint32_t>(c)};
+            *triangles += static_cast<uint32_t>(c);
+        };
+        int r = start;
+        if (!s.holds(r))
+            return kOutside;
+        int c = count(s, r);
+        if constexpr (K == Family::Env)
+        {
+            // The program's loop: a texture block (whatever its count), its triangles, then register blocks.
+            if (c <= 0)
+                return kDecline;
+            for (;;)
+            {
+                block(r, c);
+                r += 4;
+                lastTri = r + 10 * (c - 1);
+                r += 10 * c;
+                if (r - start >= maxIn)
                     return kDecline;
-                for (;;)
+                if (!s.holds(r))
+                    return kOutside;
+                c = count(s, r);
+                while (c < 0)
                 {
-                    r += 4;
-                    lastTri = r + 10 * (c - 1);
-                    r += 10 * c;
+                    if (registerBlocks)
+                        *registerBlocks = true;
+                    r += 1 - c;
                     if (r - start >= maxIn)
                         return kDecline;
                     if (!s.holds(r))
                         return kOutside;
                     c = count(s, r);
-                    while (c < 0)
-                    {
-                        r += 1 - c;
-                        if (r - start >= maxIn)
-                            return kDecline;
-                        if (!s.holds(r))
-                            return kOutside;
-                        c = count(s, r);
-                    }
+                }
+                if (c == 0)
+                    break;
+            }
+        }
+        else
+        {
+            // runTextureBlocks
+            for (;;)
+            {
+                while (c < 0)
+                {
+                    if (registerBlocks)
+                        *registerBlocks = true;
+                    r += 1 - c;
+                    if (r - start >= maxIn)
+                        return kDecline;
+                    if (!s.holds(r))
+                        return kOutside;
+                    c = count(s, r);
                     if (c == 0)
                         break;
                 }
+                if (c <= 0)
+                    break;
+                block(r, c);
+                r += 4 + 10 * c;
+                if (r - start >= maxIn)
+                    return kDecline;
+                if (!s.holds(r))
+                    return kOutside;
+                c = count(s, r);
             }
-            else
-            {
-                // runTextureBlocks
-                for (;;)
-                {
-                    while (c < 0)
-                    {
-                        r += 1 - c;
-                        if (r - start >= maxIn)
-                            return kDecline;
-                        if (!s.holds(r))
-                            return kOutside;
-                        c = count(s, r);
-                        if (c == 0)
-                            break;
-                    }
-                    if (c <= 0)
-                        break;
-                    r += 4 + 10 * c;
-                    if (r - start >= maxIn)
-                        return kDecline;
-                    if (!s.holds(r))
-                        return kOutside;
-                    c = count(s, r);
-                }
-            }
-            if (static_cast<uint32_t>(r - start + 1) > stats.maxExtent)
-                stats.maxExtent = static_cast<uint32_t>(r - start + 1);
-            return kWalked;
-        };
-        Walked walked = walk(src);
-        if (walked == kOutside)
-        {
-            in.materialise(in.ctx, Materialise::Walk);
-            src = Src::memory(mem);
-            walked = walk(src);
         }
-        if (walked == kDecline)
-        {
-            ++st.declinedParse;
-            return false;
-        }
-        ++st.runs;
+        extent = static_cast<uint32_t>(r - start + 1);
+        return kWalked;
+    }
 
-        const v::ScopedMode mode; // the caller's MXCSR (round toward zero) with FTZ and DAZ, restored on return or a throw
-        const v::ShapeLayout &layout = K == Family::Trdr ? v::trdrLayout() : K == Family::Env ? v::envLayout() : v::terdrLayout();
-        v::ShapeProgram p(mem, vf, layout, &onKick, &sink);
+    // (R3) The twenty quadwords of FastConsts from a run's registers (after its loadConstants) and VU memory. The ones a
+    // program's classification does not read are zero, so that a work area of another program there cannot differ.
+    template <Family K>
+    inline void gatherConsts(const v::V *r, const uint8_t *mem, FastConsts &o)
+    {
+        static const int regs[8] = {1, 2, 3, 4, 21, 23, 9, 10};
+        for (int i = 0; i < 8; ++i)
+            std::memcpy(o.q[i], r[regs[i]].f, 16);
+        std::memcpy(o.q[8], mem + 11 * 16, 16);
+        if constexpr (K == Family::Env)
+            std::memcpy(o.q[9], mem + 7 * 16, 4 * 16);
+        else
+            std::memset(o.q[9], 0, 4 * 16);
+        if constexpr (K == Family::Terdr)
+            std::memcpy(o.q[13], mem + 18 * 16, 7 * 16);
+        else
+            std::memset(o.q[13], 0, 7 * 16);
+    }
 
-        // Header packet, then the constants.
-        if constexpr (K == Family::Trdr)
-        {
-            kickPacket(p, sink, 247);
-            p.loadConstants();
-        }
-        else if constexpr (K == Family::Terdr)
-        {
-            kickPacket(p, sink, 248);
-            p.loadConstants();
-        }
-        else if (pc == 0u)
-            p.loadConstants(); // at 0x78 the constants are still in the registers
-        const bool envMap = K == Family::Env && p.loadInt(10, 2) > 0;
-        if (envMap)
-            ++st.envRuns;
-
-        const auto vec = [&](int reg) { return _mm_loadu_ps(p.r[reg].f); };
-        const __m128 M[4] = {vec(1), vec(2), vec(3), vec(4)};
-        const __m128 r21 = vec(21);
-        const __m128 tint = ld(mem, 11); // applyTint's quadword: nothing in a run writes it
-        const __m128i kXYZ = lanes(7), kXY = lanes(3), kAll = lanes(15), kZ = lanes(4);
-        const __m128 one = _mm_set1_ps(1.0f), tintW = _mm_shuffle_ps(tint, tint, 0xFF);
-        const float nearNeg = v::fsub(0.0f, p.r[23].f[2]).value; // setupTriangle's nearTest
+    // What decides a triangle's outcome, from a FastConsts; made and used under the lean mode (v::ScopedMode).
+    template <Family K>
+    struct Classifier
+    {
+        __m128 M[4], r21, tint, tintW, one, row0, row1, row2, L[7];
+        __m128i kXYZ, kXY, kAll, kZ;
+        float nearNeg = 0.0f;
         QuickCtx qc;
-        qc.r9 = vec(9);
-        qc.r10 = vec(10);
-        {
-            const uint32_t wBits = v::bits(p.r[9].f[3]);
-            qc.limit = _mm_set1_epi32((wBits & 0x7F800000u) != 0u ? static_cast<int32_t>(wBits & 0x7FFFFFFFu) : 0x007FFFFF); // clip()
-        }
-        qc.roundX = faultOn(opt, FastFault::RoundX, prog);
-        qc.edgeTwo = faultOn(opt, FastFault::EdgeTwo, prog);
-        const uint32_t tw[3] = {v::bits(p.r[layout.quickTemp[0]].f[3]), v::bits(p.r[layout.quickTemp[1]].f[3]), v::bits(p.r[layout.quickTemp[2]].f[3])};
-        const bool fBias = faultOn(opt, FastFault::Bias, prog), fFused = faultOn(opt, FastFault::Fused, prog),
-                   fHardQuick = faultOn(opt, FastFault::HardQuick, prog), fLast = faultOn(opt, FastFault::LastStep, prog),
-                   fLit = faultOn(opt, FastFault::LitRegs, prog);
-        const bool fViewHard = faultOn(opt, FastFault::ViewHard, prog), fKickCut = faultOn(opt, FastFault::KickCut, prog);
-        // (Batch 5) Before anything reads the input from VU memory: the views copied in, and the input read there from then on.
-        const auto materialise = [&](Materialise why)
-        {
-            if (!src.view())
-                return;
-            in.materialise(in.ctx, why);
-            src = Src::memory(mem);
-        };
-
-        // Env under the map: the rows and settings of VU memory 7-10 (constant for the run), and per block the colour.
-        const __m128 row0 = ld(mem, 7), row1 = ld(mem, 8), row2 = ld(mem, 9);
-        const v::V settings = p.load(10);
+        v::V settings{};
+        bool envMap = false;
+        // Env under the map: per block the colour every corner takes and the intensity (beginBlock).
         __m128i blockColour = _mm_setzero_si128();
         float intensity = 0.0f;
-        // TERdr: the light registers (lightCorners loads VF24-VF30 from VU memory 18-24 for every lit triangle).
-        const __m128 L[7] = {ld(mem, 18), ld(mem, 19), ld(mem, 20), ld(mem, 21), ld(mem, 22), ld(mem, 23), ld(mem, 24)};
-        bool lit = false; // a fast triangle was lit since the registers were last the program's
-        const auto relight = [&]
+        bool fBias = false, fFused = false, fHardQuick = false;
+
+        void init(const FastConsts &c, const FastOptions &opt)
         {
-            if (lit && !fLit)
-                for (int i = 0; i < 7; ++i)
-                    p.r[24 + i] = p.load(18 + i);
-            lit = false;
-        };
+            constexpr uint32_t prog = K == Family::Trdr ? v::kTrdr : K == Family::Env ? v::kEnv : v::kTerdr;
+            const auto q = [&](int i) { return _mm_loadu_ps(reinterpret_cast<const float *>(c.q[i])); };
+            for (int i = 0; i < 4; ++i)
+                M[i] = q(i);
+            r21 = q(4);
+            tint = q(8); // applyTint's quadword: nothing in a run writes it
+            kXYZ = lanes(7), kXY = lanes(3), kAll = lanes(15), kZ = lanes(4);
+            one = _mm_set1_ps(1.0f);
+            tintW = _mm_shuffle_ps(tint, tint, 0xFF);
+            v::V r23, r9;
+            std::memcpy(r23.f, c.q[5], 16);
+            std::memcpy(r9.f, c.q[6], 16);
+            nearNeg = v::fsub(0.0f, r23.f[2]).value; // setupTriangle's nearTest
+            qc.r9 = q(6);
+            qc.r10 = q(7);
+            {
+                const uint32_t wBits = v::bits(r9.f[3]);
+                qc.limit = _mm_set1_epi32((wBits & 0x7F800000u) != 0u ? static_cast<int32_t>(wBits & 0x7FFFFFFFu) : 0x007FFFFF); // clip()
+            }
+            qc.roundX = faultOn(opt, FastFault::RoundX, prog);
+            qc.edgeTwo = faultOn(opt, FastFault::EdgeTwo, prog);
+            fBias = faultOn(opt, FastFault::Bias, prog), fFused = faultOn(opt, FastFault::Fused, prog), fHardQuick = faultOn(opt, FastFault::HardQuick, prog);
+            // Env under the map: the rows and settings of VU memory 7-10 (constant for the run).
+            row0 = q(9), row1 = q(10), row2 = q(11);
+            std::memcpy(settings.f, c.q[12], 16);
+            int16_t mapOn;
+            std::memcpy(&mapOn, c.q[12] + 8, 2); // ShapeProgram::loadInt(10, 2)
+            envMap = K == Family::Env && mapOn > 0;
+            // TERdr: the light registers (lightCorners loads VF24-VF30 from VU memory 18-24 for every lit triangle).
+            for (int i = 0; i < 7; ++i)
+                L[i] = q(13 + i);
+        }
+
+        // Env under the map, at a texture block whose first quadword's w is `w31`: environmentCorners' intensity and the
+        // colour every corner of the block takes, tinted (applyTint).
+        void beginBlock(float w31)
+        {
+            intensity = v::fmul(settings.f[3], w31).value;
+            const float scaled = v::fmul(v::fadd(0.0f, 127.0f).value, intensity).value;
+            const float c = v::ftoi0(scaled < 127.0f ? scaled : 127.0f);
+            alignas(16) float col[4];
+            for (int l = 0; l < 3; ++l)
+            {
+                const float acc = v::fmul(v::itof0(c), lane(tint, 3)).value;
+                col[l] = v::ftoi0(v::fmadd(acc, lane(tint, l), 1.0f).value);
+            }
+            col[3] = v::ftoi0(v::fadd(1.0f, 127.0f).value);
+            blockColour = _mm_castps_si128(_mm_load_ps(col));
+        }
 
         // The env-mapped corners (environmentCorners): the textures from the normal packed in the colours' fractions and
         // the direction from VF21 to the corner; reciprocalLength as the reference's (scalar).
-        const auto envCorners = [&](Chk &k, const __m128 V[3], const uint8_t *tri, __m128 T[3])
+        void envCorners(Chk &k, const __m128 V[3], const uint8_t *tri, __m128 T[3]) const
         {
             const __m128 half = _mm_set1_ps(0.5f), two = _mm_set1_ps(2.0f), zOne = _mm_set_ps(0.0f, 1.0f, 0.0f, 0.0f);
             float scale[3];
@@ -236,15 +260,13 @@ namespace rc::shape::detail
                 t[3] = c == 0 ? intensity : 0.0f;
                 T[c] = _mm_load_ps(t);
             }
-        };
+        }
 
-        // One triangle at `reader`: true when the path drew it or found that it draws nothing; false: the step's.
-        const auto fast = [&](int reader) -> bool
+        // One triangle (its ten quadwords at `tri`): its outcome, and for kOutDrawn the packet's nine quadwords in `nine`
+        // (16-byte aligned) with `tw` as the three positions' w.
+        FastOutcome classify(const uint8_t *tri, uint32_t *nine, const uint32_t tw[3]) const
         {
-            ++st.in;
             Chk k;
-            alignas(16) uint8_t gathered[160];
-            const uint8_t *tri = src.span(reader, 10, gathered); // the triangle's ten quadwords
             const __m128 N = ldq(tri, 0), T0 = ldq(tri, 4);
             // setupTriangle: the facing test's products, the corners through the matrix, the depth bias
             const __m128 rel = chk(k, _mm_sub_ps(ldq(tri, 1), r21), kXYZ);
@@ -270,24 +292,13 @@ namespace rc::shape::detail
             if (std::signbit(sc(k, nearNeg + lane(V[2], 2))))
                 behind |= 32;
             if (k.any())
-            {
-                ++st.odd;
-                return false;
-            }
+                return kOutOdd;
             if (winding == (negative ? 128 : 0))
-            {
-                ++st.culled;
-                return true;
-            }
-            if constexpr (K == Family::Terdr)
-                lit = true; // lightCorners runs for every triangle that faces the viewer
+                return kOutCulled;
             if (behind == 224)
-            {
-                ++st.allBehind;
-                return true;
-            }
+                return kOutAllBehind;
             if (behind != 0 && !fHardQuick)
-                return false;
+                return kOutHard;
 
             // The colours and textures as drawTriangle finds them.
             __m128i colour[3];
@@ -334,16 +345,208 @@ namespace rc::shape::detail
                 }
             }
 
-            alignas(16) uint32_t nine[36];
             const float zb = fBias ? 0.0f : lane(T0, 3);
             switch (quickTriangle(k, V, T, colour, tw, qc, K == Family::Terdr ? &zb : nullptr, nine))
             {
-            case Quick::Odd: ++st.odd; return false;
-            case Quick::Hard: return false;
-            case Quick::Edge: ++st.edge; return true;
+            case Quick::Odd: return kOutQuickOdd;
+            case Quick::Hard: return kOutQuickHard;
+            case Quick::Edge: return kOutEdge;
             case Quick::Drawn: break;
             }
-            emitQuick(p, sink, st, nine);
+            return kOutDrawn;
+        }
+    };
+
+    // (R3) The count walk for a worker's task: see planFast.
+    template <Family K>
+    bool planFamily(uint32_t top, const FastInput &in, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks)
+    {
+        blockCount = 0;
+        triangles = 0;
+        registerBlocks = false;
+        if (!in.count)
+            return false;
+        int lastTri = -1;
+        uint32_t extent = 0;
+        bool overflow = false;
+        const Walked w = walkInput<K>(Src::of(in), static_cast<int>(top & 0x3FFu), lastTri, extent, blocks, maxBlocks, &blockCount, &triangles, &registerBlocks, &overflow);
+        return w == kWalked && !overflow;
+    }
+
+    // (R3) The constants a run at `pc` would find: see predictConsts.
+    template <Family K>
+    void constsFamily(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out)
+    {
+        const v::ShapeLayout &layout = K == Family::Trdr ? v::trdrLayout() : K == Family::Env ? v::envLayout() : v::terdrLayout();
+        if (K != Family::Env || pc == 0u)
+        {
+            // ShapeProgram::loadConstants (vu_shape.cpp), on the caller's registers.
+            static const int reg[9] = {1, 2, 3, 4, 9, 10, 21, 22, 23}, quad[9] = {18, 19, 20, 21, 16, 17, 15, 14, 12};
+            for (int i = 0; i < 9; ++i)
+                std::memcpy(vf[reg[i]], mem + ((quad[i] + layout.constantsOffset) & 0x3FF) * 16, 16);
+        }
+        static_assert(sizeof(v::V) == 16);
+        gatherConsts<K>(reinterpret_cast<const v::V *>(vf), mem, out);
+    }
+
+    // (R3) A planned run's triangles classified from `consts`, under the caller's MXCSR with the lean mode on top.
+    template <Family K>
+    void classifyFamily(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                        const FastOptions &opt, uint8_t *outcome, uint32_t *nine)
+    {
+        const v::ScopedMode mode;
+        Classifier<K> cls;
+        cls.init(consts, opt);
+        FastInput in;
+        in.segments = segments;
+        in.count = segmentCount;
+        const Src src = Src::of(in);
+        static const uint32_t noW[3] = {0u, 0u, 0u};
+        for (uint32_t b = 0; b < blockCount; ++b)
+        {
+            const FastBlock &blk = blocks[b];
+            if (cls.envMap)
+                cls.beginBlock(ldv(src, static_cast<int>(blk.state)).f[3]);
+            int reader = static_cast<int>(blk.first);
+            for (uint32_t i = 0; i < blk.count; ++i, reader += 10)
+            {
+                alignas(16) uint8_t gathered[160];
+                const FastOutcome o = cls.classify(src.span(reader, 10, gathered), nine, noW);
+                *outcome++ = o;
+                if (o == kOutDrawn)
+                    nine += 36;
+            }
+        }
+    }
+
+    template <Family K>
+    bool runFamily(uint8_t *mem, float (*vf)[4], uint32_t pc, uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &opt, const FastInput &in,
+                   const FastPre *pre = nullptr)
+    {
+        constexpr uint32_t prog = K == Family::Trdr ? v::kTrdr : K == Family::Env ? v::kEnv : v::kTerdr;
+        FastCounts &st = stats.by[prog];
+        // The count walk (walkInput). (Batch 5) Through a view it must also stay inside the view: if it leaves it, the
+        // views are materialised and the walk is made again on VU memory.
+        const int start = static_cast<int>(top & 0x3FFu);
+        int lastTri = -1;
+        uint32_t extent = 0;
+        Src src = in.count ? Src::of(in) : Src::memory(mem);
+        Walked walked = walkInput<K>(src, start, lastTri, extent);
+        if (walked == kOutside)
+        {
+            in.materialise(in.ctx, Materialise::Walk);
+            src = Src::memory(mem);
+            walked = walkInput<K>(src, start, lastTri, extent);
+            pre = nullptr; // (never: a worker's task is made for a walk that stays inside these views)
+        }
+        if (walked == kDecline)
+        {
+            ++st.declinedParse;
+            return false;
+        }
+        if (extent > stats.maxExtent)
+            stats.maxExtent = extent;
+        ++st.runs;
+
+        const v::ScopedMode mode; // the caller's MXCSR (round toward zero) with FTZ and DAZ, restored on return or a throw
+        const v::ShapeLayout &layout = K == Family::Trdr ? v::trdrLayout() : K == Family::Env ? v::envLayout() : v::terdrLayout();
+        v::ShapeProgram p(mem, vf, layout, &onKick, &sink);
+
+        // Header packet, then the constants.
+        if constexpr (K == Family::Trdr)
+        {
+            kickPacket(p, sink, 247);
+            p.loadConstants();
+        }
+        else if constexpr (K == Family::Terdr)
+        {
+            kickPacket(p, sink, 248);
+            p.loadConstants();
+        }
+        else if (pc == 0u)
+            p.loadConstants(); // at 0x78 the constants are still in the registers
+        const bool envMap = K == Family::Env && p.loadInt(10, 2) > 0;
+        if (envMap)
+            ++st.envRuns;
+
+        // (R3) What the triangles' outcomes are computed from, and whether a worker computed them from the same.
+        FastConsts consts;
+        gatherConsts<K>(p.r, mem, consts);
+        bool usePre = false;
+        if (pre)
+        {
+            usePre = std::memcmp(&consts, &pre->consts, sizeof(consts)) == 0;
+            ++(usePre ? st.preRuns : st.preRejected);
+        }
+        Classifier<K> cls;
+        if (!usePre)
+            cls.init(consts, opt);
+        uint32_t ordinal = 0;                         // the triangle's number in the run (the worker's order)
+        uint32_t *preNine = usePre ? pre->nine : nullptr; // the next drawn triangle's quadwords
+
+        const uint32_t tw[3] = {v::bits(p.r[layout.quickTemp[0]].f[3]), v::bits(p.r[layout.quickTemp[1]].f[3]), v::bits(p.r[layout.quickTemp[2]].f[3])};
+        const bool fLast = faultOn(opt, FastFault::LastStep, prog), fLit = faultOn(opt, FastFault::LitRegs, prog);
+        const bool fViewHard = faultOn(opt, FastFault::ViewHard, prog), fKickCut = faultOn(opt, FastFault::KickCut, prog);
+        // (Batch 5) Before anything reads the input from VU memory: the views copied in, and the input read there from then on.
+        const auto materialise = [&](Materialise why)
+        {
+            if (!src.view())
+                return;
+            in.materialise(in.ctx, why);
+            src = Src::memory(mem);
+        };
+
+        const v::V settings = p.load(10); // Env under the map: constant for the run
+        bool lit = false; // TERdr: a fast triangle was lit since the registers were last the program's
+        const auto relight = [&]
+        {
+            if (lit && !fLit)
+                for (int i = 0; i < 7; ++i)
+                    p.r[24 + i] = p.load(18 + i);
+            lit = false;
+        };
+
+        // One triangle at `reader`: true when the path drew it or found that it draws nothing; false: the step's.
+        const auto fast = [&](int reader) -> bool
+        {
+            ++st.in;
+            alignas(16) uint32_t local[36];
+            uint32_t *nine = local;
+            FastOutcome o;
+            if (usePre)
+            {
+                o = static_cast<FastOutcome>(pre->outcome[ordinal]);
+                nine = preNine;
+                if (o == kOutDrawn)
+                    preNine += 36;
+            }
+            else
+            {
+                alignas(16) uint8_t gathered[160];
+                o = cls.classify(src.span(reader, 10, gathered), local, tw); // the triangle's ten quadwords
+            }
+            if (o == kOutOdd)
+            {
+                ++st.odd;
+                return false;
+            }
+            if (o == kOutCulled)
+            {
+                ++st.culled;
+                return true;
+            }
+            if constexpr (K == Family::Terdr)
+                lit = true; // lightCorners runs for every triangle that faces the viewer
+            switch (o)
+            {
+            case kOutAllBehind: ++st.allBehind; return true;
+            case kOutHard: return false;
+            case kOutQuickOdd: ++st.odd; return false;
+            case kOutQuickHard: return false;
+            case kOutEdge: ++st.edge; return true;
+            default: break;
+            }
+            emitQuick(p, sink, st, nine, usePre ? tw : nullptr);
             return true;
         };
 
@@ -382,18 +585,8 @@ namespace rc::shape::detail
                 {
                     p.r[31].f[0] = settings.f[0];
                     p.r[31].f[1] = settings.f[1];
-                    // environmentCorners' intensity and the colour every corner of the block takes, tinted (applyTint)
-                    intensity = v::fmul(settings.f[3], p.r[31].f[3]).value;
-                    const float scaled = v::fmul(v::fadd(0.0f, 127.0f).value, intensity).value;
-                    const float c = v::ftoi0(scaled < 127.0f ? scaled : 127.0f);
-                    alignas(16) float col[4];
-                    for (int l = 0; l < 3; ++l)
-                    {
-                        const float acc = v::fmul(v::itof0(c), lane(tint, 3)).value;
-                        col[l] = v::ftoi0(v::fmadd(acc, lane(tint, l), 1.0f).value);
-                    }
-                    col[3] = v::ftoi0(v::fadd(1.0f, 127.0f).value);
-                    blockColour = _mm_castps_si128(_mm_load_ps(col));
+                    if (!usePre)
+                        cls.beginBlock(p.r[31].f[3]);
                 }
                 p.store(3, p.r[31]);
                 for (int i = 1; i < 4; ++i)
@@ -402,13 +595,15 @@ namespace rc::shape::detail
                 kickPacket(p, sink, 0, fKickCut);
                 p.vi11 = 26;
                 ++st.blocks;
-                for (; n != 0; --n, reader += 10)
+                for (; n != 0; --n, reader += 10, ++ordinal)
                 {
                     if (envMap && reader == lastTri && !fLast)
                     {
                         // The run's last triangle: its step leaves VF26-VF28 (and the rest) as the program does.
                         ++st.in;
                         ++st.lastSteps;
+                        if (usePre && pre->outcome[ordinal] == kOutDrawn)
+                            preNine += 36; // the worker classified it like the others
                         step(reader);
                     }
                     else if (!fast(reader))
@@ -457,7 +652,7 @@ namespace rc::shape::detail
                 kickPacket(p, sink, 0, fKickCut);
                 p.vi11 = layout.firstVertex;
                 ++st.blocks;
-                for (; n != 0; --n, reader += 10)
+                for (; n != 0; --n, reader += 10, ++ordinal)
                     if (!fast(reader))
                     {
                         ++st.hard;

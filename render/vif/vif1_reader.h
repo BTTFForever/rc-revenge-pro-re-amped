@@ -18,11 +18,14 @@
 #include "vu1_programs.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace rc::rd
 {
+    class FastPool;
+
     // The VIF1 registers the reader keeps (the fields of rc::rec::Vif1Regs it reads and writes).
     struct VifRegs
     {
@@ -47,6 +50,13 @@ namespace rc::rd
         // (P2 step 9 batch 3) A fast path's triangle packet (160 bytes, its tag the triangle tag with EOP) as its nine
         // data quadwords. False: not taken; the packet comes through packet() instead.
         virtual bool triangle(const uint32_t * /*nine*/) { return false; }
+        // (R3) The same for a triangle a worker classified (rc::shape::FastSink::triangleW): `nine` lacks the three
+        // positions' w lanes, which are `tw`; it is writable and stays valid until the kick ends.
+        virtual bool triangleW(uint32_t *nine, const uint32_t tw[3])
+        {
+            nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
+            return triangle(nine);
+        }
         // The state after the run. A checker beside the emulated machine may replace it (a run the machine cut short).
         virtual void runEnd(const Vu1Run &, uint8_t * /*vuData*/, float (*/*vf*/)[4]) {}
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the reader keeps it whole
@@ -134,6 +144,12 @@ namespace rc::rd
             // times, instead of two clock reads around every packet and triangle (about 1 ms a kick on level 18 in the
             // reader's own time). The whole kick's time is still measured.
             bool sampledTiming = false;
+            // (R3, NOTES "Vulkan R3") With fastPaths and views: this many worker threads (FastPool) classify the track
+            // family's triangles ahead of the runs. A kick is then decoded whole first (the plan: the UNPACKs and MSCALs
+            // as a list, a task per run whose input lies in views, its constants predicted from a shadow of VU memory),
+            // and executed from the list in order; a run takes a worker's result only when its own constants and input
+            // are the planned ones. 0: every run computes its own triangles, as before. The packets are the same.
+            unsigned workers = 0;
         };
         // Why pending views were copied into VU memory (the first three are rc::shape::Materialise's).
         enum ViewReason : uint8_t
@@ -163,10 +179,15 @@ namespace rc::rd
             // input through a view, and of them the runs that did so to the end.
             uint64_t views = 0, viewQuads = 0, viewsCopiedInstead = 0, viewsDropped = 0, viewsTrimmed = 0;
             uint64_t viewsMaterialised[kViewReasons] = {}, viewQuadsMaterialised = 0, viewRuns = 0, viewRunsTable = 0, viewRunsWhole = 0;
+            // (R3) Options::workers: kicks decoded as a plan and the plan's time (TSC ticks, part of walkNs); tasks made;
+            // runs whose input at the run was not the planned views (computed by the run).
+            uint64_t planKicks = 0, planNs = 0, planTasks = 0, planInputMismatch = 0;
         };
 
         Vif1Reader();
         explicit Vif1Reader(const Options &options);
+        ~Vif1Reader();
+
         void setOptions(const Options &options) { m_options = options; }
         const Options &options() const { return m_options; }
 
@@ -193,6 +214,8 @@ namespace rc::rd
         void setFault(VifFault f, int64_t cycle, uint32_t n) { m_fault = f; m_faultCycle = cycle; m_faultN = n; }
         // (Batch 5) One line on the TOPS views of Stats (rc_replay's vif and lists reports).
         static std::string viewsLine(const Stats &s);
+        // (R3) The workers' pool (null without Options::workers, or before the first planned kick), for its counters.
+        const FastPool *pool() const { return m_pool.get(); }
         // Off: the lanes a reference does not reproduce keep the reference's values (to measure them; vu1_programs.h).
         void setPoison(bool on) { m_poison = on; }
 
@@ -209,6 +232,36 @@ namespace rc::rd
         static void onMaterialise(void *self, rc::shape::Materialise why);
         bool guard(uint32_t g, const rc::rec::KickView &k, uint32_t offset, uint32_t code, const char *what);
         bool runProgram(const rc::rec::KickView &k, uint32_t pc, uint32_t offset, uint32_t mxcsr, Path1Sink &sink);
+        // runProgram's two halves: which program micro memory holds (guards VU_PROGRAM, VU_ENTRY), and the run itself.
+        bool identifyProgram(const rc::rec::KickView &k, uint32_t pc, uint32_t offset);
+        bool executeRun(const rc::rec::KickView &k, int program, uint32_t pc, uint32_t offset, uint32_t top, uint32_t itop, uint32_t index, uint32_t mxcsr,
+                        Path1Sink &sink, int task);
+        uint32_t gatherSegments(const std::vector<View> &views, uint32_t at);
+        // (R3) The plan (Options::workers).
+        struct Op
+        {
+            enum Kind : uint8_t { Data, Bytes, ViewAdd, Run, Stop } kind;
+            int8_t program;
+            uint8_t flags;
+            uint32_t a, b, c, d, e;
+            int32_t task;
+            const uint8_t *p;
+        };
+        void planData(uint32_t addr, uint32_t count, uint8_t flags);
+        void planBytes(const uint8_t *p, uint32_t n, uint32_t destAt);
+        void planView(uint32_t first, uint32_t count, const uint8_t *data);
+        void planOverlap(uint32_t first, uint32_t count);
+        bool planRun(const rc::rec::KickView &k, uint32_t pc, uint32_t offset);
+        bool executePlan(const rc::rec::KickView &k, uint32_t mxcsr, Path1Sink &sink);
+        std::unique_ptr<FastPool> m_pool;
+        bool m_planning = false;          // in the kick in progress
+        std::vector<Op> m_ops;
+        std::vector<uint8_t> m_shadow;    // VU data memory as the stream's UNPACKs alone leave it during the plan
+        alignas(16) float m_planVf[32][4] = {}; // the registers loadConstants loads, as the plan predicts them
+        std::vector<View> m_planViews;    // the views pending at each point of the plan, as the execution will have them
+        static constexpr uint32_t kMaxPlanBlocks = 64u;
+        rc::shape::FastBlock m_planBlocks[kMaxPlanBlocks] = {};
+        rc::shape::FastOptions m_planFast; // the kick's fast-path options (planted faults)
 
         Options m_options;
         VifRegs m_vif;

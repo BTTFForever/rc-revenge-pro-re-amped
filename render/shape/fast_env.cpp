@@ -11,8 +11,18 @@
 namespace rc::shape
 {
     bool runEnv(uint8_t *mem, float (*vf)[4], uint32_t pc, uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options,
-                const FastInput &input)
+                const FastInput &input, const FastPre *pre)
     {
-        return detail::runFamily<detail::Family::Env>(mem, vf, pc, top, sink, stats, options, input);
+        return detail::runFamily<detail::Family::Env>(mem, vf, pc, top, sink, stats, options, input, pre);
+    }
+    bool planEnv(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks)
+    {
+        return detail::planFamily<detail::Family::Env>(top, input, blocks, maxBlocks, blockCount, triangles, registerBlocks);
+    }
+    void constsEnv(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out) { detail::constsFamily<detail::Family::Env>(pc, mem, vf, out); }
+    void classifyEnv(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                      const FastOptions &options, uint8_t *outcome, uint32_t *nine)
+    {
+        detail::classifyFamily<detail::Family::Env>(consts, segments, segmentCount, blocks, blockCount, options, outcome, nine);
     }
 }

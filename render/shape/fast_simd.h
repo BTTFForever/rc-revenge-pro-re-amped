@@ -352,7 +352,8 @@ namespace rc::shape::detail
 
     // The quick triangle's packet: the slot's tag (from the shape's packet, in VU memory) and the nine quadwords; then
     // the packet buffer's position, its wrap and (QuickWrap::Flush) the flush after the triangle.
-    inline void emitQuick(v::ShapeProgram &p, FastSink &sink, FastCounts &st, const uint32_t nine[36])
+    // (R3) `preW`: `nine` is a worker's (FastPre::nine: the three positions' w not set) and these are the w lanes.
+    inline void emitQuick(v::ShapeProgram &p, FastSink &sink, FastCounts &st, uint32_t *nine, const uint32_t *preW = nullptr)
     {
         uint8_t *mem = p.mem;
         ++st.quick;
@@ -363,10 +364,12 @@ namespace rc::shape::detail
         std::memcpy(&hi, tag + 8, 8);
         if ((lo & kTagFields) == kTriangleTag && (hi & 0xFFFu) == kTriangleRegs)
         {
-            if (sink.triangle(nine))
+            if (preW ? sink.triangleW(nine, preW) : sink.triangle(nine))
                 ++st.direct;
             else
             {
+                if (preW)
+                    nine[11] = preW[0], nine[23] = preW[1], nine[35] = preW[2];
                 alignas(16) uint8_t packet[160];
                 std::memcpy(packet, tag, 16);
                 std::memcpy(packet + 16, nine, 144);
@@ -377,6 +380,8 @@ namespace rc::shape::detail
         else
         {
             // Not the triangle tag: the packet as the program sends it, from VU memory.
+            if (preW)
+                nine[11] = preW[0], nine[23] = preW[1], nine[35] = preW[2];
             for (int i = 0; i < 9; ++i)
                 std::memcpy(mem + ((slot + i) & 0x3FF) * 16, nine + 4 * i, 16);
             kickPacket(p, sink, slot - 1);

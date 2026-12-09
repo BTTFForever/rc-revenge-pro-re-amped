@@ -29,6 +29,14 @@ namespace rc::shape
         // ST RGBAQ XYZ2: 160 bytes): its nine data quadwords (36 words). False: nothing was done, and the path sends
         // the 160-byte packet through packet() instead.
         virtual bool triangle(const uint32_t *nine) = 0;
+        // (R3) The same for a triangle classified by a worker: `nine` (the worker's, writable, valid until the kick ends)
+        // lacks the three positions' w, which are `tw`. The default puts them in and calls triangle(); a sink that hands
+        // the triangle to another thread passes the pointer and the three words on instead.
+        virtual bool triangleW(uint32_t *nine, const uint32_t tw[3])
+        {
+            nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
+            return triangle(nine);
+        }
 
     protected:
         ~FastSink() = default;
@@ -77,12 +85,14 @@ namespace rc::shape
         uint64_t blocks = 0;        // texture blocks
         uint64_t envRuns = 0;       // Env: runs with the environment map on (constant 10.z)
         uint64_t staged = 0;        // (batch 5) triangles handed to the step whose ten quadwords were copied in from a view
+        uint64_t preRuns = 0;       // (R3) runs that took their triangles' outcomes from a worker (FastPre)
+        uint64_t preRejected = 0;   // (R3) runs handed a FastPre computed with other constants than the run's: computed again
 
         void add(const FastCounts &o)
         {
             runs += o.runs, declined += o.declined, declinedParse += o.declinedParse, in += o.in, culled += o.culled, allBehind += o.allBehind;
             edge += o.edge, quick += o.quick, hard += o.hard, odd += o.odd, lastSteps += o.lastSteps, direct += o.direct, rebuilt += o.rebuilt;
-            blocks += o.blocks, envRuns += o.envRuns, staged += o.staged;
+            blocks += o.blocks, envRuns += o.envRuns, staged += o.staged, preRuns += o.preRuns, preRejected += o.preRejected;
         }
     };
 
@@ -137,6 +147,61 @@ namespace rc::shape
         uint8_t faultPrograms = 0xFF; // bit per program: where the fault is planted
     };
 
+    // (R3, NOTES "Vulkan R3") A run's triangles classified ahead of the run, on another thread. What the track family's
+    // path computes per triangle up to the point where the outcomes part (culled, all behind, beyond one edge, quick with
+    // its nine quadwords, or the step's) is a function of the triangle's ten quadwords, its block's first quadword (Env
+    // under the map) and twenty quadwords that are constant for the run (FastConsts): nothing an earlier triangle or an
+    // earlier run computed, but through those twenty. So a worker can compute it from a prediction of the twenty, and the
+    // run uses the result only when the twenty it finds itself (after its own loadConstants, on the reader's registers
+    // and VU memory) are the predicted ones bit for bit and its input is the same bytes; otherwise it computes as before.
+    // The quick path's three scratch registers' w lanes (which reach the packet, and which only hard steps of earlier
+    // runs write) are not part of the classification: the run puts them into the nine quadwords itself.
+    struct FastConsts
+    {
+        // Registers VF01-VF04, VF21, VF23, VF09, VF10 (as loadConstants, or an earlier run, left them); VU memory 11 (the
+        // tint), 7-10 (Env: the map's rows and settings), 18-24 (TERdr: the lights).
+        alignas(16) uint8_t q[20][16];
+    };
+    enum FastOutcome : uint8_t
+    {
+        kOutCulled,
+        kOutAllBehind,
+        kOutEdge,
+        kOutDrawn,     // the next nine quadwords of FastPre::nine
+        kOutHard,      // one or two corners behind the near plane: the step's
+        kOutOdd,       // a value the mode cannot treat as the VU does, found before the facing test: the step's
+        kOutQuickHard, // a guard-band flag that is not "beyond one edge": the step's
+        kOutQuickOdd,  // such a value found in the quick path: the step's
+    };
+    // One block of a run's input: `count` triangles of ten quadwords from quadword `first`; `state` is the block's first
+    // quadword (its texture state: the Env program reads VF31 there).
+    struct FastBlock
+    {
+        uint32_t state, first, count;
+    };
+    struct FastPre
+    {
+        FastConsts consts;       // what the outcomes were computed with
+        const uint8_t *outcome;  // one FastOutcome a triangle, in the input's order
+        uint32_t *nine;          // 36 words a kOutDrawn triangle, in order, 16-byte aligned; words 11, 23 and 35 (the
+                                 // positions' w) are not set
+        uint32_t triangles;
+    };
+    // The count walk of a track-family run (TRdr 0, Env 0 / 0x78, TERdr 0) over `input` (views; count > 0) from TOP:
+    // true when it stays inside them and within the buffer (the run will read its input there and not be declined);
+    // then `blocks` holds its texture blocks, `triangles` their triangles and `registerBlocks` says whether it met a
+    // block of GS registers (the run copies every pending view into VU memory at one).
+    bool planFast(uint32_t program, uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount,
+                  uint32_t &triangles, bool &registerBlocks);
+    // The twenty quadwords a run of `program` at `pc` would compute with, from VU memory `mem` and the registers `vf`
+    // as they are before the run. At entry 0 the registers loadConstants loads are written into `vf` first (the caller's
+    // prediction of the registers: a shadow); Env's 0x78 takes them as they are.
+    void predictConsts(uint32_t program, uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out);
+    // The outcomes of a planned run: `mxcsr` is the kick's (round toward zero and the lean mode are set on top, and the
+    // caller's restored). Writes blocks' triangles' outcomes to `outcome` and the drawn ones' quadwords to `nine`.
+    void classifyFast(uint32_t program, const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks,
+                      uint32_t blockCount, uint32_t mxcsr, const FastOptions &options, uint8_t *outcome, uint32_t *nine);
+
     // Whether `program` (rc::vu1::Program) has a fast path at entry `pc` (a byte address).
     bool hasFastPath(uint32_t program, uint32_t pc);
 
@@ -147,8 +212,10 @@ namespace rc::shape
     // the program's later runs can read, and in the lanes fastNotReproduced names something the caller poisons. False,
     // with nothing done: the run is declined (no path, or its input does not parse within the buffer, 4.3), and the
     // caller runs the reference.
+    // (R3) `pre`: the run's triangles as a worker classified them (track family only), used when its constants are the
+    // run's; null: computed here.
     bool runFast(uint32_t program, uint32_t pc, uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats,
-                 const FastOptions &options, const FastInput &input = FastInput{});
+                 const FastOptions &options, const FastInput &input = FastInput{}, const FastPre *pre = nullptr);
     // (Batch 5) The quadword a run of `program` reads its input from: TOP, or the skin program's fixed input (512).
     // What else a fast run reads of VU memory: the track family the constants and packets below 0x100 (the layouts'
     // work areas, constants and header packets all lie there); the skin program its bones by addresses from its input,
@@ -175,9 +242,24 @@ namespace rc::shape
     constexpr uint32_t kSkinInput = 512u, kMaxSkinInput = 512u;
 
     // The paths (fast_trdr.cpp, fast_env.cpp, fast_terdr.cpp, fast_skin.cpp); runFast dispatches.
-    bool runTrdr(uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input);
+    bool runTrdr(uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input,
+                 const FastPre *pre = nullptr);
     bool runEnv(uint8_t *vuData, float (*vf)[4], uint32_t pc, uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options,
-                const FastInput &input);
-    bool runTerdr(uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input);
+                const FastInput &input, const FastPre *pre = nullptr);
+    bool runTerdr(uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input,
+                  const FastPre *pre = nullptr);
+    // (R3) Per program: the count walk, the constants and the classification (fast_trdr.cpp, fast_env.cpp, fast_terdr.cpp).
+    bool planTrdr(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks);
+    bool planEnv(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks);
+    bool planTerdr(uint32_t top, const FastInput &input, FastBlock *blocks, uint32_t maxBlocks, uint32_t &blockCount, uint32_t &triangles, bool &registerBlocks);
+    void constsTrdr(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out);
+    void constsEnv(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out);
+    void constsTerdr(uint32_t pc, const uint8_t *mem, float (*vf)[4], FastConsts &out);
+    void classifyTrdr(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                      const FastOptions &options, uint8_t *outcome, uint32_t *nine);
+    void classifyEnv(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                     const FastOptions &options, uint8_t *outcome, uint32_t *nine);
+    void classifyTerdr(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
+                       const FastOptions &options, uint8_t *outcome, uint32_t *nine);
     bool runSkin(uint8_t *vuData, float (*vf)[4], FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input);
 }

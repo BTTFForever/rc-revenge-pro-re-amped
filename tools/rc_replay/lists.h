@@ -31,6 +31,9 @@ namespace rc::replay
         bool fromReset = false;  // --from-reset: both readers from reset, no keyframe but one after a state load (the live reader's way)
         std::string fault;       // adc, clut-memo, state-memo (empty: none)
         int64_t faultCycle = 0;
+        // (R3) The fast reader's threads (FrameReader::Options::workers, pipeline): --workers <n>, --pipe.
+        unsigned workers = 0;
+        bool pipeline = false;
     };
 
     class ListsCheck final : public rc::rec::Consumer

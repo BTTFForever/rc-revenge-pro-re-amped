@@ -13,7 +13,18 @@
 #include <cstring>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace rc::live
 {
@@ -63,7 +74,33 @@ namespace rc::live
         // (P2 step 9 batch 6, RENDERER_P2_DESIGN.md 8) The reader on its own thread behind a KickQueue (the default);
         // RC_VK_READER_THREAD=0 keeps it on the EE thread, as in P1: the same lists either way.
         const bool threaded = !on("RC_VK_READER_THREAD", "0");
-        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views);
+        // (R3, NOTES "Vulkan R3: the reader at 120") Threads inside a VIF1 kick, with the fast reader: RC_VK_READER_PIPE
+        // (default 1; 0 off) runs the VIF1 reader and the GIF reader side by side, RC_VK_READER_WORKERS=<n> (default by
+        // the processors this process may use; 0 none) classifies the track's triangles ahead of the runs on n threads.
+        // The lists are the same with any setting. RC_TEST_AFFINITY_MASK=<hex> (a test) restricts the process to those
+        // logical processors first, to see how a smaller machine does.
+        unsigned processors = std::max(1u, std::thread::hardware_concurrency());
+#ifdef _WIN32
+        if (const char *v = std::getenv("RC_TEST_AFFINITY_MASK"); v && *v)
+        {
+            const DWORD_PTR mask = static_cast<DWORD_PTR>(std::strtoull(v, nullptr, 16));
+            if (mask && SetProcessAffinityMask(GetCurrentProcess(), mask))
+                std::fprintf(stderr, "[vk-native] RC_TEST_AFFINITY_MASK: the process runs on logical processors 0x%llx only\n",
+                             static_cast<unsigned long long>(mask));
+            else
+                std::fprintf(stderr, "[vk-native] RC_TEST_AFFINITY_MASK=%s could not be set\n", v);
+        }
+        {
+            DWORD_PTR mine = 0, all = 0;
+            if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) && mine)
+                processors = static_cast<unsigned>(__builtin_popcountll(static_cast<unsigned long long>(mine)));
+        }
+#endif
+        const bool pipeline = fast && !on("RC_VK_READER_PIPE", "0") && (processors >= 3u || on("RC_VK_READER_PIPE", "1"));
+        unsigned workers = !fast || !views ? 0u : processors >= 12u ? 3u : processors >= 8u ? 2u : processors >= 4u ? 1u : 0u;
+        if (const char *v = std::getenv("RC_VK_READER_WORKERS"); v && *v && fast && views)
+            workers = std::min(8u, static_cast<unsigned>(std::strtoul(v, nullptr, 10)));
+        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline);
         uint64_t every = 600;
         if (const char *v = std::getenv("RC_VK_NATIVE_REPORT"); v && *v)
             every = std::strtoull(v, nullptr, 10);
@@ -106,6 +143,10 @@ namespace rc::live
         std::fprintf(stderr, "[vk-native] RC_VK_PICTURE=native: the %s frame reader%s runs on %s; the native picture (K2 and K1) is "
                              "presented (F7 toggles the emulated GS picture)\n", fast ? "fast" : "strict", fast && !views ? " (no TOPS views)" : "",
                      threaded ? "its own thread (the EE thread queues kicks and changed pages; RC_VK_READER_THREAD=0: on the EE thread)" : "the EE thread");
+        if (fast)
+            std::fprintf(stderr, "[vk-native] inside a VIF1 kick: %s, %u worker thread%s for the track's triangles (%u logical processors; "
+                                 "RC_VK_READER_PIPE, RC_VK_READER_WORKERS)\n",
+                         pipeline ? "the VIF1 reader on its own thread beside the GIF reader" : "one thread", workers, workers == 1u ? "" : "s", processors);
         return true;
     }
 
@@ -262,6 +303,7 @@ namespace rc::live
                      static_cast<unsigned long long>(r.path3Kicks), static_cast<unsigned long long>(r.guarded),
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().frameUploadsOther),
                      static_cast<unsigned long long>(g_host->box.pushed()), static_cast<unsigned long long>(g_host->box.stripped()));
+        std::fprintf(stderr, "[vk-native] reader %s\n", g_host->reader->totalStagesLine().c_str());
         if (g_host->presenter)
         {
             const Presenter::Stats &s = g_host->presenter->stats();

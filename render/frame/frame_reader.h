@@ -20,6 +20,7 @@
 #include "../vif/vif1_reader.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,10 @@ namespace rc::rd
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the VIF1 reader keeps no TOPS
         // views in the kick. False: they read the registers only.
         virtual bool readsVuMemory() const { return true; }
+        // (R3) True: the tap's calls may come from the reader's VIF thread (FrameReader::Options::pipeline) while the
+        // GIF reader works on the caller's: it reads nothing of the GIF reader, and does not need the packet of a triangle
+        // the GIF reader sends through its walker after all. False (the default): the kick is not pipelined.
+        virtual bool anyThread() const { return false; }
         virtual ~Path1Tap() = default;
     };
 
@@ -63,15 +68,28 @@ namespace rc::rd
             // (P2 step 9 batch 5, RENDERER_P2_DESIGN.md 4.5) With fast and fastPaths: TOPS views (Vif1Reader::Options::views)
             // and no hash of the VIF1 stream in the chain walk. Off: batch 4's fast reader (to time the views).
             bool views = true;
+            // (R3, NOTES "Vulkan R3: the reader at 120") With fast: a channel 1 kick's two halves on two threads. The
+            // VIF1 reader (the walk, the VU1 arithmetic) runs on a thread of its own and writes what it sends (packets,
+            // triangles, the runs' starts) into a queue; the caller's thread feeds the GIF reader from the queue, in the
+            // same order, and kickPath1 returns when both are done. The list is the same; nothing is deferred past the
+            // kick. Not with a tap that is not anyThread().
+            bool pipeline = false;
+            // (R3) Vif1Reader::Options::workers: threads that classify the track family's triangles ahead of the runs.
+            unsigned workers = 0;
         };
         struct Stats
         {
             uint64_t path1Kicks = 0, path3Kicks = 0, guardedKicks = 0, seeds = 0, seedMissing = 0;
             uint64_t packetsDropped = 0; // by the planted fault
+            // (R3) Options::pipeline: kicks run on two threads; their time and the part of it the caller's thread spent
+            // waiting for the VIF thread (steady-clock ns); events and bytes through the queue; triangles the GIF reader
+            // did not take directly (sent through its walker as a packet).
+            uint64_t pipeKicks = 0, pipeNs = 0, pipeWaitNs = 0, pipeEvents = 0, pipeBytes = 0, pipeTrianglesWalked = 0;
         };
 
         FrameReader();
         explicit FrameReader(const Options &options);
+        ~FrameReader();
 
         // (step 7 batch 5) Live: start from the machine's reset state with the game (RENDERER_3D_DESIGN.md 5.1), no
         // keyframe: VU1 and VIF1 reset, GS memory blank, every register unknown until written.
@@ -119,6 +137,11 @@ namespace rc::rd
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override;
             bool readsVuMemory() const override;
         } m_bridge;
+        // (R3) Options::pipeline: the VIF thread, its queue and the sink that fills it (frame_reader.cpp).
+        struct Pipe;
+        std::unique_ptr<Pipe> m_pipe;
+        bool pipedKick(const rc::rec::KickView &k, const rc::rec::RamView &ram, uint32_t mxcsr);
+        void gifPacket(const uint8_t *data, uint32_t bytes); // a PATH1 packet to the GIF reader (hash, collection, the planted fault)
 
         static Options resolve(Options o); // fast: the GIF reader's options it implies
         Options m_opt;
@@ -132,6 +155,7 @@ namespace rc::rd
         std::vector<uint8_t> m_path1Bytes;
         std::vector<uint32_t> m_path1Packets;
         std::vector<uint32_t> m_path1Ranges;
+        std::vector<uint8_t> m_path1Big; // (R3) a packet that came through the pipeline in pieces
         // The kick's side tags in stream order, placed as scope commands before the run at or after their offset.
         const rc::rec::KickView *m_kick = nullptr;
         std::vector<uint32_t> m_spanOrder;

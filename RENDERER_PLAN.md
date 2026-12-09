@@ -610,6 +610,12 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   and the less common screens not run with VU1 off. The reader thread is now the only limit (R3).
 - **R3, 120 fps races:** the reader under 8 ms on the heavy levels (threads, or the GPU compute option of
   RENDERER_P2_DESIGN), or per-tick lists redrawn with interpolated cars and cameras between ticks.
+  **Done 2026-12-09 with threads** (NOTES "Vulkan R3"): inside each VIF1 kick the VIF1 reader runs on its own thread
+  (`rc-vif`) beside the GIF reader, and worker threads (`rc-shape-N`) classify the track's triangles ahead of it
+  from a decoded plan of the kick; the lists stay equal to the strict reader's (check (e) on three live dumps
+  recorded with the threads on). Level 18 at 120: reader 12.1 -> 5.6 ms a cycle, repeated pictures 34% -> about 1%,
+  3.3 cores; levels 5, 6, 8, 12 and 17 at 0%, 24 at 2%, 9 at 4%. Left: two-player split screen on level 18 (11 ms),
+  machines with 4 logical processors (7.8 - 10.5 ms on level 18), water and skin still on one thread.
 - **R4, picture features:** resolution from the window, then anti-aliasing, then texture and HUD filters, as on GL.
 - Then `vk` as the default; GL stays the reference and fallback.
 

@@ -506,7 +506,7 @@ namespace
                              "            [--fault depth|clear|texture|flip:<cycle>[:<cycles>]]\n"
                              "       dlst (a dump from boot with RC_FRAME_RECORD_DRAWLISTS=1): the live reader's lists against the recorded DLST chunks\n"
                              "            [--fault list:<cycle>[:<byte>]]\n"
-                             "       lists (check (e)): the fast reader against the strict reader [--from-reset] [--fault adc|clut-memo|state-memo|cull|bias|fused|round-x|edge-two|hard-quick|last-step|lit-regs|view-hard|view-ref|kick-cut[@trdr|env|skin|terdr][:<cycle>]]\n"
+                             "       lists (check (e)): the fast reader against the strict reader [--from-reset] [--workers <n>] [--pipe] (R3: the fast reader's threads) [--fault adc|clut-memo|state-memo|cull|bias|fused|round-x|edge-two|hard-quick|last-step|lit-regs|view-hard|view-ref|kick-cut[@trdr|env|skin|terdr][:<cycle>]]\n"
                              "       vif, lists, vk: [--vu1 strict|lean] (vif) [--reader strict|fast|fast-nopaths|fast-noviews] (vif: the reader timed; vk: strict|fast, the reader drawn)\n");
     }
 }
@@ -863,6 +863,8 @@ int main(int argc, char **argv)
     bool verify = false, quiet = false, withEmu = false, noGpu = false, validation = false, noTables = false, vk = false, vifRoundNearest = false,
          vifNoPoison = false;
     bool vkBoxes = false, vkNoFill = false, faultHasCount = false, fromReset = false;
+    unsigned readerWorkers = 0;
+    bool readerPipe = false;
     bool readerThread = false; // (P2 step 9 batch 6) live2d: the reader behind the KickQueue on its own thread
     std::string vkBias = "on", vkBlend = "auto", vkFaults, vkPng, vifSubstitute = "bytes", vifOut, liveShots, rereference, vu1Library = "strict", readerKind = "strict";
     uint64_t first = 0, last = ~0ull;
@@ -919,6 +921,10 @@ int main(int argc, char **argv)
             vu1Library = argv[++i];
         else if (a == "--from-reset")
             fromReset = true;
+        else if (a == "--workers" && i + 1 < argc)
+            readerWorkers = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--pipe")
+            readerPipe = true;
         else if (a == "--reader" && i + 1 < argc)
             readerKind = argv[++i];
         else if (a == "--with-emu")
@@ -1201,6 +1207,8 @@ int main(int argc, char **argv)
         rc::replay::ListsOptions o;
         o.quiet = quiet;
         o.fromReset = fromReset;
+        o.workers = readerWorkers;
+        o.pipeline = readerPipe;
         if (fromReset && (first != 0 || last != ~0ull))
         {
             std::fprintf(stderr, "rc_replay lists --from-reset: the readers start at boot, so the whole dump is read (no --cycles)\n");

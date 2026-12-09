@@ -322,7 +322,7 @@ add_library(rc_shape STATIC EXCLUDE_FROM_ALL render/shape/fast_trdr.cpp render/s
     render/shape/fast_skin.cpp)
 target_compile_options(rc_shape PRIVATE -O2 -fwrapv -fno-strict-aliasing)
 target_link_libraries(rc_shape PUBLIC rc_vu1_lean)
-add_library(rc_vif STATIC EXCLUDE_FROM_ALL render/vif/vif1_reader.cpp render/vif/vu1_programs.cpp)
+add_library(rc_vif STATIC EXCLUDE_FROM_ALL render/vif/vif1_reader.cpp render/vif/vu1_programs.cpp render/vif/fast_pool.cpp)
 target_compile_options(rc_vif PRIVATE -O2)
 target_link_libraries(rc_vif PUBLIC rc_vu1_ref rc_vu1_lean rc_shape PRIVATE rc_record)
 add_library(rc_frame STATIC EXCLUDE_FROM_ALL render/frame/frame_reader.cpp)

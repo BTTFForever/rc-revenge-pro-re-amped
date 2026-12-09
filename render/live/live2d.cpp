@@ -1,6 +1,7 @@
 #include "live2d.h"
 
 #include "../tex/gs_layout.h"
+#include "../vif/fast_pool.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -59,11 +60,13 @@ namespace rc::live
     // --- Reader ----------------------------------------------------------------------------------------------------
     namespace
     {
-        FrameReader::Options readerOptions(bool fast, bool views)
+        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline)
         {
             FrameReader::Options o;
             o.fast = fast;
             o.views = views;
+            o.workers = fast ? workers : 0u;
+            o.pipeline = fast && pipeline;
             o.gif.cullOffscreen = true;
             o.gif.path1Prims = true;   // (step 8 batch 4) K2 is drawn
             o.gif.frameUploads = true; // uploads into the frame buffers, in order with the draws
@@ -71,7 +74,8 @@ namespace rc::live
         }
     }
 
-    Reader::Reader(Mailbox &box, bool live, bool fast, bool views) : m_box(box), m_frame(readerOptions(fast, views)), m_live(live)
+    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline)
+        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline)), m_live(live)
     {
         if (live)
             m_frame.startLive();
@@ -156,6 +160,11 @@ namespace rc::live
         m_window.ns += m_cycleNs;
         m_stats.maxCycleNs = std::max(m_stats.maxCycleNs, m_cycleNs);
         m_window.maxCycleNs = std::max(m_window.maxCycleNs, m_cycleNs);
+        if (m_reportEvery)
+        {
+            m_windowMs.push_back(static_cast<float>(m_cycleNs / 1e6));
+            m_allMs.push_back(static_cast<float>(m_cycleNs / 1e6));
+        }
         if (m_reportEvery && m_window.cycles >= m_reportEvery)
         {
             const Stats &w = m_window;
@@ -165,9 +174,71 @@ namespace rc::live
                          static_cast<unsigned long long>(m_windowFirst), static_cast<unsigned long long>(info.end.cycle), w.ns / w.cycles / 1e6, m_threadName,
                          w.maxCycleNs / 1e6, static_cast<unsigned long long>(w.path1Kicks), w.path1Kicks ? w.path1Ns / w.path1Kicks / 1e6 : 0.0,
                          w.maxPath1Ns / 1e6, static_cast<unsigned long long>(w.path3Kicks), static_cast<unsigned long long>(w.guarded));
+            std::fprintf(stderr, "[vk-native] cycles %llu-%llu: %s\n", static_cast<unsigned long long>(m_windowFirst),
+                         static_cast<unsigned long long>(info.end.cycle), stagesLine(m_vifWindow, m_frameWindow, m_poolWindow, w.cycles, m_windowMs).c_str());
+            m_vifWindow = m_frame.vif().stats();
+            m_frameWindow = m_frame.stats();
+            if (const rc::rd::FastPool *pool = m_frame.vif().pool())
+            {
+                const rc::rd::FastPool::Stats &ps = pool->stats();
+                const uint64_t now[6] = {ps.tasks, ps.taken, ps.waited, ps.own, ps.timeouts, ps.cancelled};
+                std::copy(now, now + 6, m_poolWindow);
+            }
+            m_windowMs.clear();
             m_window = Stats{};
             m_windowFirst = info.end.cycle + 1u;
         }
+    }
+
+    std::string Reader::stagesLine(const rc::rd::Vif1Reader::Stats &vb, const rc::rd::FrameReader::Stats &fb, const uint64_t *pb, uint64_t cycles,
+                                   std::vector<float> &ms) const
+    {
+        // Per cycle. The VIF1 reader's times are TSC ticks; its split between the references and its sink (the GIF
+        // reader, or the pipeline's queue) is sampled (one sink call in eight). With the pipeline the VIF thread's parts
+        // and the GIF reader's run side by side: "kick" is what the cycle waits for.
+        const rc::rd::Vif1Reader::Stats &v = m_frame.vif().stats();
+        const rc::rd::FrameReader::Stats &f = m_frame.stats();
+        const double n = cycles ? static_cast<double>(cycles) : 1.0, t = m_frame.vif().nsPerTick() / 1e6;
+        std::sort(ms.begin(), ms.end());
+        const auto pct = [&](double q) { return ms.empty() ? 0.0 : static_cast<double>(ms[std::min(ms.size() - 1, static_cast<size_t>(q * static_cast<double>(ms.size())))]); };
+        char line[1024];
+        int at = std::snprintf(line, sizeof line, "stages, ms a cycle: cycle median %.2f, 95th percentile %.2f, 99th %.2f; VIF walk %.2f (plan %.2f), "
+                               "references %.2f (", pct(0.5), pct(0.95), pct(0.99), static_cast<double>(v.walkNs - vb.walkNs) * t / n,
+                               static_cast<double>(v.planNs - vb.planNs) * t / n, static_cast<double>(v.refNs - vb.refNs) * t / n);
+        bool first = true;
+        for (uint32_t p = 0; p < rc::rd::kVu1ProgramCount; ++p)
+            if (v.refNsByProgram[p] != vb.refNsByProgram[p])
+            {
+                at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), "%s%s %.2f", first ? "" : ", ", rc::rd::vu1Program(p).name,
+                                    static_cast<double>(v.refNsByProgram[p] - vb.refNsByProgram[p]) * t / n);
+                first = false;
+            }
+        at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), "), sink %.2f", static_cast<double>(v.sinkNs - vb.sinkNs) * t / n);
+        if (f.pipeKicks != fb.pipeKicks)
+            at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at),
+                                "; pipeline: kick %.2f, of it the GIF side waiting for the VIF thread %.2f; %.2f MB of events",
+                                static_cast<double>(f.pipeNs - fb.pipeNs) / 1e6 / n, static_cast<double>(f.pipeWaitNs - fb.pipeWaitNs) / 1e6 / n,
+                                static_cast<double>(f.pipeBytes - fb.pipeBytes) / 1048576.0 / n);
+        if (const rc::rd::FastPool *pool = m_frame.vif().pool())
+        {
+            const rc::rd::FastPool::Stats &ps = pool->stats();
+            const rc::shape::FastCounts fc = v.fast.total(), fcb = vb.fast.total();
+            at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at),
+                                "; workers %u: %.0f tasks a cycle, %.0f taken (%.0f after a wait), %.0f the reader's own, %.0f timed out, %.0f other input, "
+                                "%.1f other constants; %.0f of %.0f fast runs used a worker's result",
+                                pool->workers(), static_cast<double>(ps.tasks - pb[0]) / n, static_cast<double>(ps.taken - pb[1]) / n,
+                                static_cast<double>(ps.waited - pb[2]) / n, static_cast<double>(ps.own - pb[3]) / n,
+                                static_cast<double>(ps.timeouts - pb[4]) / n, static_cast<double>(ps.cancelled - pb[5]) / n,
+                                static_cast<double>(fc.preRejected - fcb.preRejected) / n, static_cast<double>(fc.preRuns - fcb.preRuns) / n,
+                                static_cast<double>(fc.runs - fcb.runs) / n);
+        }
+        return line;
+    }
+
+    std::string Reader::totalStagesLine()
+    {
+        const uint64_t none[6] = {};
+        return stagesLine(rc::rd::Vif1Reader::Stats{}, rc::rd::FrameReader::Stats{}, none, m_stats.cycles, m_allMs);
     }
 
     // --- Presenter -------------------------------------------------------------------------------------------------
