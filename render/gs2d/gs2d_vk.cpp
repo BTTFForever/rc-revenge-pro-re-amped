@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_set>
 
@@ -1288,6 +1289,73 @@ namespace rc::rd
                     for (uint32_t p = 0; p < cmd.b; ++p)
                     {
                         ++m_stats.prims;
+                        if (m_scaled && cmd.a == kKindLines && !state.tme())
+                        {
+                            // (Vulkan, screens before default) In the enhanced picture an untextured line is a quad one
+                            // GS pixel wide from the centre of its first pixel to the centre of its last, half a pixel
+                            // longer at each end (the GL path's rule, gs_hw_backend.cpp), so a slanted line (the Track
+                            // Editor's grid) is a smooth band at the window's resolution instead of a staircase of GS
+                            // pixel cells. Colour and Z are the end points' (interpolated; the last one's when flat).
+                            const GsVertex *lv = v + p * 2u;
+                            const int ex0 = static_cast<int>(static_cast<float>(lv[0].x) / 16.0f), ey0 = static_cast<int>(static_cast<float>(lv[0].y) / 16.0f);
+                            const int ex1 = static_cast<int>(static_cast<float>(lv[1].x) / 16.0f), ey1 = static_cast<int>(static_cast<float>(lv[1].y) / 16.0f);
+                            m_stats.linePixels += static_cast<uint64_t>(std::max(std::abs(ex1 - ex0), std::abs(ey1 - ey0)) + 1);
+                            const double cx0 = ex0 * 16.0 + 8.0, cy0 = ey0 * 16.0 + 8.0, cx1 = ex1 * 16.0 + 8.0, cy1 = ey1 * 16.0 + 8.0;
+                            double dx = cx1 - cx0, dy = cy1 - cy0;
+                            const double len = std::sqrt(dx * dx + dy * dy);
+                            if (len < 1e-6)
+                                dx = 1.0, dy = 0.0;
+                            else
+                                dx /= len, dy /= len;
+                            GsVertex q[4] = {lv[0], lv[0], lv[1], lv[1]}; // start -/+ half a pixel across, end -/+
+                            for (int k = 0; k < 4; ++k)
+                            {
+                                const double along = k < 2 ? -8.0 : 8.0, across = (k & 1) ? 8.0 : -8.0;
+                                const double qx = (k < 2 ? cx0 : cx1) + dx * along - dy * across;
+                                const double qy = (k < 2 ? cy0 : cy1) + dy * along + dx * across;
+                                q[k].x = static_cast<uint16_t>(std::clamp(std::lround(qx), 0l, 65535l));
+                                q[k].y = static_cast<uint16_t>(std::clamp(std::lround(qy), 0l, 65535l));
+                                if (!state.iip())
+                                {
+                                    q[k].r = lv[1].r;
+                                    q[k].g = lv[1].g;
+                                    q[k].b = lv[1].b;
+                                    q[k].a = lv[1].a;
+                                }
+                            }
+                            const GsVertex tris[2][3] = {{q[0], q[2], q[1]}, {q[2], q[3], q[1]}};
+                            bool first = true;
+                            for (const auto &tv : tris)
+                            {
+                                GsTri t;
+                                if (!gsTriSetup(tv, ofx, ofy, t))
+                                    continue;
+                                const Box box{std::max(t.minX - 1, sbox.x0), std::max(t.minY - 1, sbox.y0), std::min(t.maxX, sbox.x1), std::min(t.maxY, sbox.y1)};
+                                if (box.x1 < box.x0 || box.y1 < box.y0)
+                                    continue;
+                                Item it{};
+                                baseRecord(it.r);
+                                for (int k = 0; k < 3; ++k)
+                                {
+                                    it.r.px[k] = static_cast<int32_t>(t.x[k]);
+                                    it.r.py[k] = static_cast<int32_t>(t.y[k]);
+                                    it.r.rgba[k] = colourOf(tv[k]);
+                                    it.r.q[k] = 1.0f;
+                                    it.r.z[k] = tv[k].z;
+                                    it.r.ea[k] = static_cast<int32_t>(t.a[k]);
+                                    it.r.eb[k] = static_cast<int32_t>(t.b[k]);
+                                    doubleBits(static_cast<double>(t.c[k]), it.r.ec[2 * k], it.r.ec[2 * k + 1]);
+                                    it.r.flags |= static_cast<uint32_t>(t.bias[k]) << (kPrimEdgeBiasShift + k);
+                                }
+                                doubleBits(t.invArea, it.r.invArea[0], it.r.invArea[1]);
+                                it.box = box;
+                                it.alpha = knownAlpha(tv, 3u);
+                                it.pairWithPrevious = !first;
+                                first = false;
+                                items.push_back(it);
+                            }
+                            continue;
+                        }
                         px.clear();
                         if (cmd.a == kKindLines)
                             expandLine(v + p * 2u, state.iip(), ofx, ofy, px);

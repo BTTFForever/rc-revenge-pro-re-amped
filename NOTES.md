@@ -763,6 +763,47 @@ Check (e) after both: `lists --from-reset --workers 3 --pipe --plan own` PASS (e
 dumps recorded before fix A, and on new dumps of level 18 split screen (fix B) and the level 3 start (both fixes;
 dlst and lists with `RC_REPLAY_SUBPIXEL=1`, and dlst FAILs without it as it should: 584 / 617 commands in a cycle).
 
+## Vulkan: the screens before default (2026-12-10)
+
+Phase 0 of TRUE_NATIVE_PLAN.md: the screens the native Vulkan picture had never been run on
+(`RC_RENDERER=vk RC_VK_PICTURE=native RC_VK_READER=fast`, the enhanced picture), each run on GL as the reference, USA
+throughout and Europe as a spot check. Driven by virtual pads only, 1680 x 720 window, 21:9, `PS2X_VRR=0
+PS2X_VSYNC=off`. Every Vulkan run ended with 0 validation errors, 0 failed lists, 0 guarded VIF1 kicks and 0 PATH1
+vertices beyond the GS's 16 bits; no crash or hang that GL does not share.
+
+| Screen | Vulkan | GL |
+| --- | --- | --- |
+| Track Editor: build, "Track is complete", test race to results, save, load | right (after the line fix below) | right |
+| Championship (Bronze Cup, 6 races): results, rankings after each race | right; 225,500 lists, 0 failed | right |
+| After the cup's last race | castle camera over empty pedestals, then the front end with no menu (see below) | the same |
+| Single race results ("Press X to continue", position table) | right | right |
+| Time trial ("Trials from the Crypt", target time, laps 1-3) | right; no ghost on a first run | the same |
+| Pause menu; Display and Graphics changed mid-race (AA Off/FXAA/2x/4x, HUD filter, texture filter to Aniso 16x, aspect 21:9 -> 16:10 -> 16:9 -> 4:3 and back) | all live; render scale follows (`render scale ... window changed, targets resampled`) | all live |
+| Memory card: Save Game, overwrite prompt, "Save successful", Load Game | right | right |
+| Credits | right | right |
+| Boot movies (Acclaim logos, intro), loading screen, main menu | right | right |
+| Attract-mode demo (idle at the main menu) | right (the demo's level is random) | right |
+| Two players, side by side and over-under, to the results | right; level 1 split GPU 1.2 - 1.6 ms a frame | right |
+| Europe: language select, main menu, Track Editor race; level 18 split screen | right | right |
+
+**Fixed: GS lines in the enhanced picture were staircases.** The Track Editor's grid (untextured GS lines) was drawn as
+a run of GS-pixel cells scaled up, so slanted lines were thin, broken staircases beside GL's smooth ones. `Gs2dVk`
+(`render/gs2d/gs2d_vk.cpp`, `kOpScreenPrims`) now draws an untextured line in the enhanced picture as GL does
+(`gs_hw_backend.cpp`): a quad one GS pixel wide from the centre of its first pixel to the centre of its last, half a
+pixel longer at each end, with the end points' colours and Z (the last one's when flat). The exact picture and the
+lists are unchanged, so check (e) is not affected: re-run on r3-rec-18, `dlst` PASS (1500 / 1500 equal byte for byte)
+and `lists --from-reset --workers 3 --pipe --plan own` PASS. Textured lines keep the cell path. Europe rebuilt and
+its editor grid checked against GL.
+
+**Not the renderer, both paths: no menu after the cup.** After the Bronze Cup's last race the autopilot finished 4th
+(Vulkan) and 5th (GL); the castle camera showed the position over empty pedestals, then the front end sat at the trophy
+stand with no menu for over six minutes while X was pressed every 5 s. GL does the same, so it is the game or the port
+(a camera path or front-end state that does not end when the player is off the podium), not the picture. The podium
+with cars (a top-3 finish) was not reached: the autopilot does not win.
+
+Not covered: a ghost car in time trial (needs a saved best time first), the podium with cars, the Europe championship.
+Screenshots and logs: scratchpad `b8/vd-*` (runs) and `b8/vd/*.png` (montages).
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

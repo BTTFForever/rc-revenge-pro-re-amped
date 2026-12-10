@@ -633,6 +633,12 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   in 8.3 ms falls behind instead of slowing gently, and streaks in split screen on level 18 that the exact picture
   has too and GL has not.
 - Then `vk` as the default; GL stays the reference and fallback.
+  **Screens checked 2026-12-10** (NOTES "Vulkan: the screens before default"): Track Editor (build, race, save,
+  load), championship with results and rankings, single race results, time trial, pause menu with Display and
+  Graphics changed mid-race (aspect ratio, anti-aliasing, filters), memory card, credits, boot movies, attract demo,
+  both split-screen layouts and a Europe spot check all match GL, with 0 validation errors and 0 failed lists; one
+  fix (GS lines in the enhanced picture). Left before the switch: the podium with cars and a time-trial ghost (the
+  autopilot reaches neither), the no-menu state after a cup (GL has it too), and a GPU too slow for a list in 8.3 ms.
 
 ### P3: PC features on the native renderer (see "PC features")
 
