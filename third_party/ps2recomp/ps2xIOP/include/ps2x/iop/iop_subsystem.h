@@ -36,6 +36,9 @@ namespace ps2x::iop
         // nothing serves fails loudly (unknownRpcSid). Kept across reset(); set it before the game starts.
         void setHostMode(bool host);
         [[nodiscard]] bool hostMode() const noexcept;
+        // RC: false when the library was built without the emulator (CMake PS2X_IOP_EMULATOR=OFF): the subsystem is
+        // then in host mode from construction, and setHostMode(false) is refused with a log line.
+        [[nodiscard]] static bool emulatorAvailable() noexcept;
         // RC: host mode only: logs (once per SID) that nothing serves this SID. Returns true in host mode.
         bool reportUnknownRpcSid(uint32_t sid, std::string_view call);
         [[nodiscard]] ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);

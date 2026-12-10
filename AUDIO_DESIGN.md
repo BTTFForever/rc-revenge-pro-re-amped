@@ -31,16 +31,21 @@ game code (native C++)            SfxPlay, SfxDoSfx, RevSfx*, BBTransferSRAM, Ba
 ```
 
 The IOP runs the disc's own modules. `ps2_main` (`decomp/src/main.cpp`) reboots the IOP and loads seven IRX from
-`\IRX\`; the session log shows all seven as `load-emulated` (run on the interpreter, not HLE):
+`\IRX\`. In 0.3 the session log showed all seven as `load-emulated` (run on the interpreter, not HLE). Where each runs
+since 0.4 (corrected in PADS_CARD_DESIGN batch I2; the `[SIF module]` lines in session.log say which):
 
-| module | size | role | sound? |
-|---|---|---|---|
-| SIO2MAN.IRX | 8 KB | serial bus for pads and cards | no |
-| PADMAN.IRX | 42 KB | pads: loaded, then never called (libpad is replaced by the runtime's host code; PADS_CARD_DESIGN.md) | no |
-| MCMAN.IRX, MCSERV.IRX | 82 KB, 6 KB | memory card: loaded, then never called (libmc is host code) | no |
-| LIBSD.IRX | 25 KB | Sony's SPU2 library (register writes, transfers, effects) | yes |
-| SDRDRV.IRX | 7 KB | "sdr driver 1.4.0": the RPC server behind `sceSdRemote` (SID 0x80000701) | yes |
-| MUSICIRX.IRX | 395 KB (mostly stabs) | the game's music streamer (SID 0x12345): CD stream into SPU2 voices | yes |
+| module | size | role | sound? | 0.4 default (`RC_IOP=host`, native sound) | `RC_IOP=emu`, native sound | `RC_AUDIO=emu` (0.3's path) |
+|---|---|---|---|---|---|---|
+| SIO2MAN.IRX | 8 KB | serial bus for pads and cards | no | not run: answered as loaded (`load-hle`) | emulator, idle | emulator, idle |
+| PADMAN.IRX | 42 KB | pads: never called (libpad is the runtime's host code; PADS_CARD_DESIGN.md) | no | not run (`load-hle`) | emulator, idle | emulator, idle |
+| MCMAN.IRX, MCSERV.IRX | 82 KB, 6 KB | memory card: never called (libmc is host code) | no | not run (`load-hle`) | emulator, idle | emulator, idle |
+| LIBSD.IRX | 25 KB | Sony's SPU2 library (register writes, transfers, effects) | yes | native sound host (`load-host`) | native sound host | emulator |
+| SDRDRV.IRX | 7 KB | "sdr driver 1.4.0": the RPC server behind `sceSdRemote` (SID 0x80000701) | yes | native sound host (`load-host`) | native sound host | emulator |
+| MUSICIRX.IRX | 395 KB (mostly stabs) | the game's music streamer (SID 0x12345): CD stream into SPU2 voices | yes | native sound host (`load-host`) | native sound host | emulator |
+
+In the default no IOP emulator runs at all (the host IOP mode, PADS_CARD_DESIGN batch I1: IOP RAM a plain block, no
+EE cycles forwarded); `RC_AUDIO=emu` implies `RC_IOP=emu`. A build with `RC_IOP_EMULATOR=OFF` has the default column
+only. The rest of this section describes the emulated path, 0.3's and today's reference.
 
 The SPU2 is advanced from the EE's cycle count (`PS2Runtime::advanceIopEeCycles` -> `IopSpu2::advanceTo`), so the
 whole SPU2 render (48 voices, Gaussian interpolation, per output sample) runs on the game's thread, inside the frame.

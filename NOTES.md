@@ -5007,6 +5007,81 @@ the game runs without the IOP emulator. Runtime changes marked "RC:".
   `iop mode=` line was not run either.
 - I2: the `RC_IOP_EMULATOR=OFF` build (host mode no longer calls the emulator for memory, RPCs, modules or cycles; the
   `IopEmulator` object is still constructed), AUDIO_DESIGN's IRX table.
+## Pads and card I2: release (2026-12-10)
+
+PADS_CARD_DESIGN.md batch I2: the `RC_IOP_EMULATOR=OFF` build, the defaults, the docs and the final A/B.
+
+- **`RC_IOP_EMULATOR=OFF`** (CMake, default ON; it sets the runtime's own `PS2X_IOP_EMULATOR`, game-neutral): the
+  `ps2_iop` library is built without `src/emulator` (R3000 interpreter, kernel imports, SIO2, DualShock 2 and card
+  devices, emulated SPU2, CDVD, module loader, RPC) apart from `core/iop_memory.cpp` (the host mode's RAM block; its
+  SIO2/SPU2 hooks are compiled out, `PS2X_IOP_EMULATOR=0`). `IopSubsystem::emulatorAvailable()` reports it; the
+  subsystem is in host mode from construction and `setHostMode(false)` is refused with a log line; `PS2Runtime`
+  mirrors the subsystem's mode. Game side (`rc_settings.cpp`): `RC_IOP=emu` / `iop=emu` and `RC_AUDIO=emu` /
+  `audio_engine=emu` fall back to host and native sound, one `[settings] ... unavailable (built without the IOP
+  emulator, RC_IOP_EMULATOR=OFF): using ...` line each. There is no Sound engine menu row (audio_engine is
+  settings.ini only), so nothing to hide in the menus.
+- `tools/version.ps1`: `RC_GAME_BUILD=<folder>` makes `tools\play.ps1` run another build folder (its own `play`
+  sandbox), used to test `build-iopoff`.
+
+**The OFF build** (`build-iopoff`, USA; configured with `-DRC_IOP_EMULATOR=OFF`, the `_deps` of build-decomp as
+`RC_FETCH_CACHE`): `libps2_iop.a` holds 8 objects instead of 28 (268 KB against 868 KB; no `iop_emulator`, `iop_cpu`,
+`iop_sio2`, `iop_spu2`, `iop_cdvd`, loader or imports), the executable 43.70 MB against 44.08. Runs (scratch `b8`):
+- `i2-off-defaults` (no settings.ini), `i2-off-l1`: level 1 races; `[settings] sound engine: native`, `[iop] host`,
+  the four pad/card IRX `load-hle`, the three sound IRX `load-host`, `[iop-stats] mode=host (no IOP emulator)
+  instructions=0 ee_cycle_forwards=0`; racing with HUD and opponents in the shots, `0 validation error(s)`.
+- `i2-off-emu` (`RC_IOP=emu;RC_AUDIO=emu`) and `i2-off-ini` (`iop=emu`, `audio_engine=emu` in settings.ini): both
+  `[settings] sound engine emu unavailable (built without the IOP emulator, RC_IOP_EMULATOR=OFF): using native` and
+  `[settings] iop=emu unavailable (...): using host`, then the same host run; the race goes on.
+- Pads (`i2-off-pad`, the PC1 script through the front end into a championship race): against P3's `p3-pad-usa` 0 of
+  4279 snapshots differ, against I1's `i1-pad-usa` 0 of 8340; the reads after them identical.
+- Saves (`i2-m1-usa-i2off`, `i2-m3-usa-i2off`: Save Game; Track Editor save and load): card trees byte-identical to
+  C2's, I1's and 0.3's (`usa-c2b`, `usa-i1`, `usa-rel03`); card traces' commands, results and hashes identical to
+  I1's apart from the card root's build folder.
+
+**Final A/B on the normal builds** (emulator linked; build-decomp and build-eu rebuilt with this batch):
+- Defaults: with no settings.ini (`i2-defaults-usa`, `-eu`) the run is `[settings] sound engine: native` and `[iop]
+  host`. The game writes settings.ini only when a setting is changed (as before).
+- Pads, USA (`i2-pad-usa`, host): against `p3-pad-usa` 0 of 4279 snapshots differ, against `i1-pad-usa` 0 of 8340;
+  reads identical; `[iop-stats] mode=host ... instructions=0`.
+- Card, USA, the whole matrix in both modes (`i2-m<step>-usa-i2`, `-i2emu`; m1 save, m2 overwrite, m4 load, m3 Track
+  Editor, m5 card 2): all ten trees byte-identical to C2's (`usa-c2b-*`); card traces (`--card --ops`) identical to
+  I1's step by step; the emu runs logged `[iop] emu` and 1541 IOP instructions as in PC1.
+- Pads, Europe (`i2-pad-eu`, host): against `p3-pad-eu` 0 of 3560 snapshots differ, against `i1-pad-eu2` 0 of 6963;
+  reads identical (against `i1-pad-eu`, which booted a field early, the known 12 one-frame shifts).
+- Card, Europe, the whole matrix in both modes (`i2-m<step>-eu-i2`, `-i2emu`): all ten trees byte-identical to C2's
+  (`eu-c2b-*`); card traces identical to I1's quiet-machine runs (`i1-m*-eu-i1q`). Every run's `[settings]` line
+  named its own folder; no run hung or was left running.
+- A fresh settings.ini (`i2-iniw-usa` on build-decomp, `i2-iniw-off` on build-iopoff: none at start, then Game
+  Options > Display, one row changed and back): the written file holds `audio_engine=native` and `iop=host`, each
+  under its comment.
+- Sound, level 1 race with the autopilot, three host and three `RC_IOP=emu` runs per version (native sound in both;
+  `i2-snd-<usa|eu>-<host|emu>-<a|b|c>`, compared in `i2-snd-<v>-<a|b|c>.cmp`): emu against host, RMS per second
+  median / 90th percentile, against the six same-mode pairs as the floor:
+  - USA: pairs a, b, c 0.67 / 2.61, 0.98 / 2.69, 0.73 / 2.14 dB; floor host/host 0.61-0.72 / 1.98-2.18, emu/emu
+    0.56-0.72 / 2.27-2.76. Pair a: "PASS within the run-to-run floor"; pair b's median 0.01 dB over the floor's
+    allowance (0.72 + 0.25), pair c inside. The windows with the same samples (the countdown) 0.04-0.07 dB.
+  - Europe: pairs a, b, c 0.63 / 2.40, 0.88 / 2.86, 0.56 / 2.48 dB, all inside the floor's allowance (host/host
+    0.67-0.88 / 2.24-2.55, emu/emu 0.55-0.81 / 2.11-2.14; + 0.25 / + 0.5). The tool fails pair a only on isolated
+    clicks (11 against 6, the floor's spread 3). The band under 47 Hz (engine rumble), I1's open point: bias +0.05,
+    -1.57, -0.76 dB in the three pairs (USA -0.54, +1.30): it swings with the race, leaning low on host in Europe in
+    two of three pairs and in I1's; left as run-to-run spread, since no sound code differs between the modes.
+  - The isolated clicks are race content, not the IOP mode: they come in trains at one place of a race (USA host-a
+    23 between 52 and 64 s, about every 0.64 s; host-b 27 between 34 and 38 s), and their counts swing between runs
+    of either mode (I1's Europe emu run had 145, its host runs 20-23; here USA host 23/27/5, emu 3-5; Europe host
+    10-13, emu 5-7). Both modes run the same native sound path; the IOP mode changes no sound code.
+  - Verdict: the host IOP mode's sound over a whole race matches `RC_IOP=emu` within the run-to-run floor on both
+    versions (RMS and bands); I1's open point is closed.
+
+Scripts (scratch `b8`): `i2-run.sh` (run.sh with `BUILD=`, `NOINI=1` and a check that session.log's `[settings]`
+line names the run's own folder), `i2-pcrun.sh`, `i2-pcrun-emu.sh`, `i2-pcrun-off.sh`, `i2-matrix.sh`, `i2-off.sh`,
+`i2-on.sh <usa|eu>`, `i2-iniw.sh`, `i2-cmp.sh <usa|eu>`; output `i2-all.out`, `i2-post.out`.
+
+**Left open / for the user.**
+- In the OFF build a later menu change writes settings.ini with `iop=host` and `audio_engine=native` (the fallback is
+  applied to the live settings, as the env overrides are). Harmless in a build that has no emulator.
+- Release default kept ON (decision 11). Switching the release to OFF would remove `RC_AUDIO=emu`, the documented
+  fallback sound engine (docs/AUDIO.md), for players; that belongs with retiring `RC_AUDIO=emu` (0.5 or later).
+
 ## Quit Game on the main menu (2026-12-10)
 
 The game has no way to quit (a console game): only the window's close button, not available in fullscreen. The front

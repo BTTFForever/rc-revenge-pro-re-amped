@@ -10,6 +10,8 @@ function Get-RcVersion([string]$Version = '') {
         'eu' { $elf = 'SLES_500.77'; $iso = 'RC Revenge Pro (Europe).iso'; $build = 'build-eu'; $oracle = 'build-oracle-eu'; $out = 'output_eu' }
         default { throw "RC_VERSION must be usa or eu, not $Version" }
     }
+    # $env:RC_GAME_BUILD names another game build folder (for example build-iopoff, the RC_IOP_EMULATOR=OFF build).
+    if ($env:RC_GAME_BUILD) { $build = $env:RC_GAME_BUILD }
     if (-not $cardsBase) { $cardsBase = Join-Path $env:LOCALAPPDATA "rc-revenge-pro\$Version\game" }
     [pscustomobject]@{
         Id          = $Version

@@ -41,6 +41,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_link_options(-fuse-ld=lld) # The runtime is built with LTO, which GNU ld cannot read from Clang.
 endif()
 
+# The IOP emulator (PADS_CARD_DESIGN decision 11): linked but dormant in 0.4 (RC_IOP=host is the default; RC_IOP=emu
+# and RC_AUDIO=emu, the reference, run it). OFF leaves it out of the build; those then fall back to host and native
+# sound, logged (rc_settings.cpp).
+option(RC_IOP_EMULATOR "Build the IOP emulator (RC_IOP=emu, RC_AUDIO=emu)" ON)
+set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xIOP" ps2xIOP EXCLUDE_FROM_ALL)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xRuntime" ps2xRuntime EXCLUDE_FROM_ALL)
 

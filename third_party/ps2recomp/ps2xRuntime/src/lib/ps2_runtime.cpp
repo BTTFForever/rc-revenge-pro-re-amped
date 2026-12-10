@@ -913,6 +913,7 @@ PS2Runtime::PS2Runtime()
 {
     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+    m_iopHostMode = m_iopSubsystem->hostMode(); // RC: true from the start when built without the IOP emulator
 
     m_eeScheduler = std::make_unique<EeScheduler>(*this);
 
@@ -1052,8 +1053,8 @@ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
 
 void PS2Runtime::setIopHostMode(bool host)
 {
-    m_iopHostMode = host;
     m_iopSubsystem->setHostMode(host);
+    m_iopHostMode = m_iopSubsystem->hostMode(); // RC: stays host when built without the IOP emulator
 }
 
 bool PS2Runtime::reportUnknownIopRpcSid(uint32_t sid, std::string_view call)

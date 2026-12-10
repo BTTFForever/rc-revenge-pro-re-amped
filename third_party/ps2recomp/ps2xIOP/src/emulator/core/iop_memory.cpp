@@ -1,7 +1,14 @@
 #include "iop_memory.h"
 
+// RC: without the emulator (PS2X_IOP_EMULATOR=0, the host IOP mode only) no SIO2 or SPU2 device is ever attached;
+// their code is left out so the devices are not linked.
+#ifndef PS2X_IOP_EMULATOR
+#define PS2X_IOP_EMULATOR 1
+#endif
+#if PS2X_IOP_EMULATOR
 #include "../devices/iop_sio2.h"
 #include "../devices/iop_spu2.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -240,8 +247,10 @@ namespace ps2x::iop::detail
 
     uint32_t IopMemory::readHardware32(uint32_t address) const
     {
+#if PS2X_IOP_EMULATOR
         if (m_sio2 && IopSio2::owns(address))
             return m_sio2->read32(address);
+#endif
         const auto value = m_hardware.find(address);
         if (value != m_hardware.end())
             return value->second;
@@ -260,6 +269,7 @@ namespace ps2x::iop::detail
 
     void IopMemory::writeHardware32(uint32_t address, uint32_t value)
     {
+#if PS2X_IOP_EMULATOR
         if (m_sio2 && IopSio2::owns(address))
         {
             m_sio2->write32(address, value);
@@ -267,6 +277,7 @@ namespace ps2x::iop::detail
                 m_dmaStart = DmaStart{IopSio2::kIrq, completion->delayCycles};
             return;
         }
+#endif
         switch (address)
         {
         case 0x1F801070u:
@@ -318,8 +329,15 @@ namespace ps2x::iop::detail
 
     bool IopMemory::spu2Owns(uint32_t phys) const noexcept
     {
+#if PS2X_IOP_EMULATOR
         return m_spu2 && IopSpu2::owns(phys);
+#else
+        (void)phys;
+        return false;
+#endif
     }
+
+#if PS2X_IOP_EMULATOR
 
     uint16_t IopMemory::readSpu2(uint32_t phys) const
     {
@@ -354,6 +372,11 @@ namespace ps2x::iop::detail
             markOwned(madr, bytes);
         }
     }
+#else
+    uint16_t IopMemory::readSpu2(uint32_t) const { return 0u; }
+    void IopMemory::writeSpu2(uint32_t, uint16_t) {}
+    void IopMemory::startSpu2Dma(uint32_t, uint32_t) {}
+#endif
 
     std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
     {

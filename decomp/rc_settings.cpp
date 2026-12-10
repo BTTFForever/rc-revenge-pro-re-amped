@@ -6,6 +6,7 @@
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_audio.h"
 #include "ps2_host_platform.h"
+#include "ps2x/iop/iop_subsystem.h"
 
 #include <algorithm>
 #include <atomic>
@@ -579,6 +580,22 @@ __attribute__((constructor(101))) void load()
     if (int w = 0, h = 0; envSet("PS2X_WINDOW_SIZE", v) && std::sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
         ps2_host_display::setInitialWindowSize(w, h);
     applyLive(s, s, true);
+    // A build without the IOP emulator (CMake RC_IOP_EMULATOR=OFF) has neither the emulated IOP nor the emulated
+    // sound (it needs the IOP's sound modules): RC_IOP=emu / iop=emu and RC_AUDIO=emu / audio_engine=emu fall back to
+    // the host IOP and the native sound for this run, logged.
+    if (!ps2x::iop::IopSubsystem::emulatorAvailable())
+    {
+        if (!s.nativeAudio)
+            std::fprintf(stderr, "[settings] sound engine emu unavailable (built without the IOP emulator, "
+                                 "RC_IOP_EMULATOR=OFF): using native\n");
+        if (!s.hostIop)
+            std::fprintf(stderr, "[settings] iop=emu unavailable (built without the IOP emulator, "
+                                 "RC_IOP_EMULATOR=OFF): using host\n");
+        s.nativeAudio = true;
+        s.hostIop = true;
+        g_settings.nativeAudio = true;
+        g_settings.hostIop = true;
+    }
     // The sound engine is chosen once, before the runtime opens its audio (the native path has its own output).
     PS2AudioBackend::setHostOutput(s.nativeAudio);
     std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");

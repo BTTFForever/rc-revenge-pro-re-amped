@@ -108,7 +108,14 @@ is the Audio latency row for a run. `RC_AUDIO_NATIVE_GAIN=<0..4>` sets the nativ
 default is 0.6875, the level the emulated path and 0.3 play at; `1.0` is the mixer's own level, 3.25 dB louder.
 `RC_IOP=host|emu` picks the IOP for a run (`iop=` in the settings file; `host`, the default, runs without the IOP
 emulator; `emu` runs the disc's modules on it, as in 0.3, the reference; `RC_AUDIO=emu` implies it; NOTES "Pads and
-card I1"). In host mode a save state made with `RC_IOP=emu` is refused, and the reverse.
+card I1"). In host mode a save state made with `RC_IOP=emu` is refused, and the reverse. The `[iop]` line in
+session.log says which ran.
+`RC_IOP_EMULATOR=OFF` (CMake, default ON) builds the game without the IOP emulator (`cmake -S . -B build-iopoff -G
+Ninja -DRC_IOP_EMULATOR=OFF`); the release builds keep it, dormant (PADS_CARD_DESIGN decision 11). In that build
+`RC_IOP=emu`, `iop=emu`, `RC_AUDIO=emu` and `audio_engine=emu` are reported as unavailable in session.log
+(`[settings] ... unavailable (built without the IOP emulator ...): using host` / `native`) and the run uses the host
+IOP and the native sound. `RC_GAME_BUILD=<folder>` makes `tools\play.ps1` run another build folder (for example
+`build-iopoff`); its `play` sandbox is that folder's own.
 `PS2X_AUDIO_STATS=1` logs the output's state every 2 s, `PS2X_AUDIO_DUMP=<file.wav>` writes the game's sound as
 rendered, `PS2X_AUDIO_MUTE=1` plays silence; `tools/audio_compare.py` compares two dumps.
 

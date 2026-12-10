@@ -2,11 +2,17 @@
 
 #include "iop_service.h"
 #include "iop_module_manager.h"
+#ifndef PS2X_IOP_EMULATOR
+#define PS2X_IOP_EMULATOR 1
+#endif
+#if PS2X_IOP_EMULATOR
 #include "emulator/iop_emulator.h"
+#endif
 #include "emulator/core/iop_memory.h"
 #include "module_factories.h"
 #include "ps2x/iop/ps2_path.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <sstream>
 #include <unordered_map>
@@ -15,6 +21,43 @@
 
 namespace ps2x::iop
 {
+#if !PS2X_IOP_EMULATOR
+    namespace detail
+    {
+        // RC: the build without the IOP emulator (PS2X_IOP_EMULATOR=0). The subsystem stays in host mode, so none of
+        // these is reached; each answers as an emulator with nothing loaded would.
+        class IopEmulator
+        {
+        public:
+            explicit IopEmulator(IopHost &) {}
+            void reset() {}
+            ModuleLoadResult loadModule(std::string_view, const void *, uint32_t) { return {true, -1, -1}; }
+            ModuleLoadResult loadModuleBuffer(uint32_t, const void *, uint32_t) { return {true, -1, -1}; }
+            bool stopModule(int32_t, int32_t *) { return false; }
+            void runEeCycles(uint64_t) noexcept {}
+            uint64_t eeCyclesUntilBatch() const noexcept { return UINT64_MAX; }
+            RpcResult handleRpc(const RpcRequest &) { return {}; }
+            bool hasRpcServer(uint32_t) const noexcept { return false; }
+            void onSifTransfer(const SifTransfer &) {}
+            uint32_t allocateMemory(uint32_t, uint32_t) { return 0u; }
+            bool freeMemory(uint32_t) { return false; }
+            bool readMemory(uint32_t, void *, size_t) const { return false; }
+            bool writeMemory(uint32_t, const void *, size_t) { return false; }
+            bool zeroMemory(uint32_t, size_t) { return false; }
+            bool isMemoryRange(uint32_t, size_t) const { return false; }
+            uint64_t cycles() const noexcept { return 0u; }
+            uint64_t instructions() const noexcept { return 0u; }
+            uint32_t loadedModuleCount() const noexcept { return 0u; }
+            uint32_t threadCount() const noexcept { return 0u; }
+            std::vector<std::string> describeThreads() const { return {}; }
+            uint32_t rpcServerCount() const noexcept { return 0u; }
+            std::vector<std::string> statsReport(uint64_t) const { return {}; }
+            void saveState(ps2x::state::Writer &) {}
+            void loadState(ps2x::state::Reader &) {}
+        };
+    }
+#endif
+
     class IopSubsystem::Impl
     {
     public:
@@ -27,6 +70,11 @@ namespace ps2x::iop
             coreServices.emplace_back(detail::createLibSdService(host));
             refreshServiceModuleKeys();
             rebuildRoutes();
+            if (!IopSubsystem::emulatorAvailable())
+            {
+                hostMode = true; // RC: no emulator in this build: host mode from the start
+                hostMemory.reset();
+            }
         }
 
         bool serviceActive(const detail::IopService &service) const
@@ -205,8 +253,20 @@ namespace ps2x::iop
             m_impl->hostModules.emplace(std::move(key));
     }
 
+    bool IopSubsystem::emulatorAvailable() noexcept
+    {
+        return PS2X_IOP_EMULATOR != 0;
+    }
+
     void IopSubsystem::setHostMode(bool host)
     {
+        if (!host && !emulatorAvailable())
+        {
+            // RC: built without the IOP emulator: host mode is the only one.
+            m_impl->host.log(LogLevel::Warning,
+                             "[iop] emulated IOP unavailable (built with PS2X_IOP_EMULATOR=OFF): staying in host mode");
+            return;
+        }
         if (m_impl->hostMode == host)
             return;
         m_impl->hostMode = host;

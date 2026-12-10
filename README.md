@@ -46,6 +46,9 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
   as separate switches (never written to your memory card).
 - Native sound: the game's sound drivers and mixer rebuilt for the PC, the same sound with about a third of the
   delay (about 115 ms down to 35-45).
+- Safer saves: the memory card is a folder of files written whole or not at all, and a save that fails (a full disk,
+  a crash) keeps your previous one.
+- **Quit Game** at the end of the main menu, with an "Are you sure?" page.
 - A loading-screen setting (the original timing, or at least 2 seconds so each one can be seen).
 - Fixes for bugs found along the way: see the [release notes](https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases).
 
@@ -64,7 +67,9 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 ## Status
 
 All of the game's own code (1,730 functions) is native C++, checked against the original on both versions. What
-remains recompiled is the console SDK and C library. The picture is drawn by a native Vulkan renderer by default; the
+remains recompiled is the console SDK and C library. The PS2's I/O processor is no longer emulated in normal play:
+pads, memory card and sound are PC code (the emulated one stays as a reference for testing). The picture is drawn by
+a native Vulkan renderer by default; the
 emulation of the PS2's graphics chip on OpenGL stays as the fallback and the reference. The `decomp-exact` branch
 keeps the accuracy-first decompilation (tag `decomp-exact-2026-11-22`); `main` is the enhanced port. This is a work in progress: please report problems with your
 `session.log` (in `%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\logs\`).
