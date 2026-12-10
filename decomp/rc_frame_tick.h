@@ -46,5 +46,20 @@ bool videoFieldElapsed();
 void logSecond();
 void countRainStep();          // Vfx3Rain / Vfx3Glint stepped their drops / glints (for the log)
 void countGlintStep();
+// For the log's B0a columns (REALTIME_PACING_DESIGN.md): AIDoRaceOrder runs, tint-box adds, the largest target tint
+// byte at a tick's reset, shield-shimmer draws (with the clock value each used).
+void countRaceOrder();
+void countTintAdd();
+void noteTintTarget(uint32_t maxByte);
+void countShimmerDraw(uint32_t clock);
+// RC_TICK_LOG=2 also logs a hash of the race state at every logic tick (to compare runs at the original rate).
+int logLevel();
+
+// gRdr.frameNumber counted in logic ticks (the shield shimmer's clock): the passes between ticks drawn so far are taken
+// off, so the count steps once per tick at any frame rate and equals frameNumber at the video rate. Rdr_EndFrame calls
+// frameEnded(), Rdr_Init frameNumberReset().
+void frameEnded();
+void frameNumberReset();
+uint32_t tickFrameNumber(uint32_t frameNumber);
 
 } // namespace rc::frametick

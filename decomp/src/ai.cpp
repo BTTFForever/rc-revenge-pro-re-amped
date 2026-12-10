@@ -2189,6 +2189,33 @@ void AIDoRaceOrder()
     }
 }
 
+// Enhancement (RC_TICK_LOG=2): a hash of the race state AIDoRaceOrder keeps and the cars' tints, logged at every logic
+// tick to compare runs at the original frame rate.
+uint32_t RcRaceStateHash()
+{
+    uint32_t h = 2166136261u;
+    const auto mix = [&h](uint32_t v)
+    {
+        for (int b = 0; b < 4; ++b)
+            h = (h ^ ((v >> (8 * b)) & 0xffu)) * 16777619u;
+    };
+    const sObjectClass &objects = G(objectVarG);
+    for (uint32_t u = 0; u < objects.noObjects; ++u)
+    {
+        const _sObject &obj = *raceOrderAt(u).pObject;
+        mix(guest_addr(&obj));
+        mix(static_cast<uint32_t>(obj.iRacePos));
+        mix(static_cast<uint32_t>(obj.carAI.iTotalRacedDist));
+        mix(obj.carAI.bOvertaking);
+        mix(static_cast<uint32_t>(obj.iLapTime));
+        mix(static_cast<uint32_t>(obj.carAI.iTimeFinishedRace));
+        mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 4u))); // tint
+        mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 8u))); // target tint
+    }
+    mix(randState());
+    return h;
+}
+
 // Puts a car back on the track at its respawn node, moved times nodes on, and back a node at a time while any car
 // is within 200 units of it. On the levels that mix land and water (9 and 11) the car turns into a boat or back with
 // an effect. Plays the respawn sound, moves the camera behind the car for a human player and turns the car upright.

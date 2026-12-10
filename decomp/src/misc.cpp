@@ -678,7 +678,13 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
         {
             G(gEnvShield) = 1;
             if ((partFlags & 0x2000) != 0)
-                G(gEnvRamp) = ee_itof(ee_rem(static_cast<int32_t>(G(gRdr).frameNumber), 0xd)) * constantAt(sym::lit4_3279a4);
+            {
+                // Enhancement (pacing B0a): the frame count in logic ticks, so the shimmer keeps the video rate's pace
+                // above it (rc_frame_tick.h); the same as frameNumber at the video rate.
+                const uint32_t clock = frametick::tickFrameNumber(G(gRdr).frameNumber);
+                frametick::countShimmerDraw(clock); // enhancement: RC_TICK_LOG
+                G(gEnvRamp) = ee_itof(ee_rem(static_cast<int32_t>(clock), 0xd)) * constantAt(sym::lit4_3279a4);
+            }
         }
         if (doTint == 5)
         {

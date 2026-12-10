@@ -269,6 +269,58 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B0a: three high-frame-rate bugs (2026-12-10)
+
+REALTIME_PACING_DESIGN.md batch B0a, decision D4. These are plain fixes with no switch. They change only the passes
+between logic ticks; `RC_FRAME_TICK=0` makes every pass a tick, which is the old behaviour.
+- **Race order** (`MainGameProcess`, main.cpp): `AIDoRaceOrder` now runs on logic passes only. Before, it ran on
+  every pass. It does one bubble-sort pass per call and toggles `bOvertaking`, so the order's catch-up, the overtaking
+  flags, the nearest-car pointers and the race end ran at the frame rate.
+- **Tint build-up** (main.cpp `holdTints` / `releaseTints`): on passes between ticks, each object's current tint
+  (+4..7) and target tint (+8..b) are now held from before `TBoxProcess` and put back after the draw. Before, only the
+  current tint was held, from after the boxes, so `TBoxTintCallback` added to the target on every pass. The reset only
+  ran on ticks, so at 120 the target reached up to twice the box's amount (clamped at 255).
+- **Shield shimmer** (`RendObjRender`, misc.cpp): `gEnvRamp` now comes from `frametick::tickFrameNumber(frameNumber)`
+  instead of `gRdr.frameNumber`. That is frameNumber less the passes between ticks drawn since `Rdr_Init`
+  (`Rdr_EndFrame` counts them; rc_frame_tick.cpp). It is the same value whenever every pass is a tick.
+- **Logging:** `RC_TICK_LOG=1` gained columns: race order/s, tint adds/s, the largest target tint per second, the
+  shimmer clock/s, and shimmer draws and steps/s. `RC_TICK_LOG=2` adds `[tick-hash] <tick> <game ms> <hash>` per
+  logic tick. The hash covers the race order, positions, raced distance, overtaking, lap time, finish time, tints and
+  the `rand()` state (`RcRaceStateHash`, ai.cpp).
+- **The 60 setting is not the video rate.** Frame rate 60 gives a 16666 µs vblank, against USA's 16683 µs field, so
+  the USA race loop is "fast" at 60. The second pass of each race is a pass between ticks, and after that about 1 in
+  1000 passes is: 5 in a 70 s demo. Europe has no 50 setting (the settings are 60-240), so a Europe race always runs
+  gated. At USA 60 these rare passes now skip the race order and the tint add, as at higher rates.
+
+Checked (level 5 attract demo, `RC_TICK_LOG=2`, windowed, V-Sync and VRR off; the race seconds 5-55 averaged; runs in
+the scratchpad's `b8/b0a-*`):
+
+| Run | passes/s | ticks/s | race order/s | largest target tint per second | shimmer clock/s |
+|---|---|---|---|---|---|
+| USA 60, before | 60.0 | 60.0 | 60.0 | 40-140, one 160 and one 220 | 60.0 |
+| USA 120, before | 120.0 | 59.9 | 120.0 | 80-255 (mostly 140-220; 255 in 3 s) | 120.0 |
+| USA 60, after | 60.0 | 60.0 | 60.0 | 40-140 | 60.0 |
+| USA 120, after | 120.0 | 60.0 | 59.9 | 40-110 | 60.0 |
+| USA 240, after (220.8 reached) | 220.8 | 59.9 | 59.9 | 40-140 | 59.9 |
+| Europe 60, before | 60.0 | 50.0 | 60.0 | 70-255 (mostly 160-220) | 60.0 |
+| Europe 120, before | 120.0 | 50.0 | 120.0 | 70-255 (255 in 26 of 51 s) | 120.0 |
+| Europe 60, after | 60.0 | 50.0 | 50.0 | 40-140 | 50.0 |
+| Europe 120, after | 120.0 | 50.0 | 50.0 | 40-110 | 50.0 |
+
+- **Shimmer, on screen.** The demo shows a shield only now and then. USA 120 before, in one second: 6.5 draws/s and
+  6.5 clock steps/s, a new value at every draw. USA 120 after: 87.3 draws/s with 44.6 steps/s, and 70.4 with 34.7: two
+  draws per step. USA 60: one step per draw (60.0 and 60.0).
+- **Same behaviour when every pass is a tick.** The game is not deterministic run to run: game time comes from the
+  host clock, so two runs of the same build agree for the first 30-48 ticks and then drift. With
+  `RC_FRAME_TICK=0` at 60, before against after agree as far as two runs of one build do: 49 ticks, and 904 ticks for
+  one pair. At USA 60 with gating, before and after differ from tick 1 on, because of the race's second pass above.
+- **HUD.** A USA 120 race (`RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`, level 5, `b0a-post-u120-race`, a shot every 8 s): the
+  place on the HUD changes during the race (6, then 8, then 5), the lap timer runs, and the race ends with the
+  results' "Press X to continue" in 5th. "Best lap" stays blank, because the autopilot's cars run `AIControl`, which
+  records no best lap.
+- **Not checked:** the oracle (no `rc_oracle.exe` or RAM dumps on Windows). The changed decomp functions differ from
+  the original only through the host-side counter, which is 0 when every pass is a tick. Also not checked: split screen.
+
 ## Variable refresh on the field grid (2026-12-08)
 
 With DXGI presentation every picture reached the screen (117 shown a second, none dropped) but the user's monitor

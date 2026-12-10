@@ -252,6 +252,7 @@ void Rdr_Init()
     Rdr_SetupCamera(camera, 0x2aaa);
     rdr.pCamera = camera;
     rdr.frameNumber = 0;
+    frametick::frameNumberReset(); // enhancement: the tick-counted copy (rc_frame_tick.h)
     rdr.pDmaTag = nullptr;
     MemBlockAllocLo(ptr32<memHandle>(guest_addr(&rdr.pDmaTag)), 32000);
     std::memset(guest_host(rdr.pDmaTag.address), 0, 32000);
@@ -282,6 +283,7 @@ void Rdr_EndFrame()
     guest_call(kSceGsSyncPath, 0, 0);
     startVif1Chain((rdr.frameNumber & 1u) == 0 ? rdr.pDmaTag.address : rdr.pDmaTag.address + 1000u * 16u);
     rdr.frameNumber = rdr.frameNumber + 1u;
+    frametick::frameEnded(); // enhancement: frameNumber counted in logic ticks (the shield shimmer's clock)
 }
 
 // A debug line in screen space, clipped at the near plane and dropped if either end is off screen: two vertices of a

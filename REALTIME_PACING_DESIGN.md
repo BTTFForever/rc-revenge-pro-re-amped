@@ -53,7 +53,7 @@ Terms used here:
    Moving presentation to real time needs its own random source. That changes the sequence the AI sees compared with
    the PS2 (decision D1).
 
-3. **Bugs found on the way.** These are existing bugs, independent of the plan:
+3. **Bugs found on the way.** These are existing bugs, independent of the plan (the first three fixed in B0a, 2026-12-10, section 8):
    - **`AIDoRaceOrder` runs on every pass, not every tick** (`main.cpp:573`, `ai.cpp:2112`). It does one bubble-sort pass
      per call. A car that falls back drops one place per call, and finished cars stop swapping. So the race order's
      catch-up after a crash, `bOvertaking`, the nearest-car pointers the AI aims weapons with, and in a close finish the
@@ -551,13 +551,31 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 
 | Batch | Contents | Size | Risk |
 |---|---|---|---|
-| **B0a: simulation hygiene** (can ship before 0.5, behind no switch) | `AIDoRaceOrder` on the tick; `TBoxTintCallback` fix (hold obj+8..b between ticks, or reset per pass); shield shimmer on ticks | small (3 sites) | low; changes results only above 60 fps, back to the original's |
+| **B0a: simulation hygiene** (can ship before 0.5, behind no switch). **Done 2026-12-10** (below the table) | `AIDoRaceOrder` on the tick; `TBoxTintCallback` fix (hold obj+8..b between ticks, or reset per pass); shield shimmer on ticks | small (3 sites) | low; changes results only above 60 fps, back to the original's |
 | **B0b: the shared clock and presentation random source** | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
 | **B1: camera** | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
 | **B2: particles and effects** | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
 | **B4: HUD, menus and fades** | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
 | **B5: sound fades and pitch, controller** | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
+
+**B0a, done 2026-12-10** (NOTES "Pacing B0a"). Plain fixes with no switch: they change only the passes between ticks,
+so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
+- `AIDoRaceOrder` runs only on logic passes (`main.cpp`, `MainGameProcess`).
+- Tint: on passes between ticks the race loop now holds each object's target tint (obj+8..b) as well as its current
+  tint (obj+4..7). It takes the hold before `TBoxProcess` and puts both back after the draw (`holdTints` /
+  `releaseTints`), so the tint boxes add once per tick. `TBoxTintCallback` itself is unchanged.
+- Shield shimmer: `RendObjRender` (`misc.cpp`) reads `frametick::tickFrameNumber(gRdr.frameNumber)`, which is
+  frameNumber less the passes between ticks drawn since `Rdr_Init` (`Rdr_EndFrame` counts them). It steps once per
+  tick and equals frameNumber when every pass is a tick.
+- The tick is still the video period, so 50 Hz in Europe. The fixed 60 Hz tick of D3 is B0b's job. At 50 Hz Europe
+  matches the original Europe game.
+- `RC_TICK_LOG=1` gained columns: race order calls/s, tint-box adds/s, the largest target tint per second, the
+  shimmer's clock/s, and shimmer draws and steps/s. `RC_TICK_LOG=2` also prints a race-state hash per tick
+  (`[tick-hash]`).
+- Found on the way: the lowest frame-rate setting, 60, is not the video rate in either version. In USA, 16666 µs is
+  just under 16683 µs, so the race loop is "fast": the second pass of each race and then about one pass in 1000 are
+  passes between ticks. Europe has no 50 setting, so it always runs gated.
 
 Order: B0a, B0b, then B1 to B5 in any order (B3 and B4 touch `hud.cpp` both: not in parallel). Once all are done the
 tick gating in `rc_frame_tick.h` stays only for the S per-frame list in section 5.

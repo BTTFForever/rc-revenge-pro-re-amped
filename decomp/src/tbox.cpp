@@ -9,6 +9,7 @@
 #include "physics_fuzz.h"
 #include "weapon.h"
 #include "../rc_cars.h"
+#include "../rc_frame_tick.h"
 
 namespace rc {
 
@@ -255,6 +256,7 @@ void TBoxVfxCallback(ptr32<_sTBox>, ptr32<void>) {}
 void TBoxTintCallback(ptr32<_sTBox> pTBox, ptr32<void> pData)
 {
     const uint32_t data = boxData(pTBox.address);
+    frametick::countTintAdd(); // enhancement: RC_TICK_LOG
     for (uint32_t k = 0; k < 4; ++k)
         at<uint8_t>(pData.address + 8u + k) = clampByte(at<uint8_t>(pData.address + 8u + k) + at<int16_t>(data + 2u * k));
 }

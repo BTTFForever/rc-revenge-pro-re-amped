@@ -13,6 +13,8 @@
 #include "../rc_front_interp.h"
 #include "../rc_split.h"
 #include "../rc_padfx.h"
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include "../rc_cars.h"
 
@@ -31,6 +33,7 @@ RC_VERSION_VARIANT(SetFrameWindow)
 
 namespace rc {
 uint32_t &randState(); // ai.cpp: the game's rand() state
+uint32_t RcRaceStateHash(); // ai.cpp: RC_TICK_LOG=2
 
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
@@ -528,7 +531,11 @@ void MainGameProcess()
     // menus, rain and glint ageing, tint steps, animated textures, the frame counter) runs on video-rate ticks
     // (rc_frame_tick.h); the passes between them draw the race (blended by smooth motion) and send the tick's pause
     // menu again. The physics keeps its own 20 ms clock either way. RC_FRAME_TICK=0: every pass steps, as before.
-    std::vector<uint32_t> tintHold; // the objects' current tints, kept through a pass between ticks
+    // The tints (pacing B0a, REALTIME_PACING_DESIGN.md): the trigger boxes add to each object's target tint (+8..+0xb)
+    // on every pass, and only a tick resets it, so on the passes between ticks both the current tint (+4..+7) and the
+    // target are held from before the boxes and put back after the draw; the target then builds up once per tick.
+    std::vector<uint32_t> tintHold; // per object: its address, current tints, target tints
+    uint32_t raceTicks = 0;         // RC_TICK_LOG=2
     const auto holdTints = [&tintHold]()
     {
         tintHold.clear();
@@ -537,12 +544,16 @@ void MainGameProcess()
             {
                 tintHold.push_back(obj);
                 tintHold.push_back(at<uint32_t>(obj + 4u));
+                tintHold.push_back(at<uint32_t>(obj + 8u));
             }
     };
     const auto releaseTints = [&tintHold]()
     {
-        for (size_t k = 0; k + 1 < tintHold.size(); k += 2)
+        for (size_t k = 0; k + 2 < tintHold.size(); k += 3)
+        {
             at<uint32_t>(tintHold[k] + 4u) = tintHold[k + 1];
+            at<uint32_t>(tintHold[k] + 8u) = tintHold[k + 2];
+        }
         tintHold.clear();
     };
     do
@@ -559,6 +570,8 @@ void MainGameProcess()
         guest_call(kTaskProcess, time);
         RcInterpBeginCamera(static_cast<int32_t>(time)); // enhancement: the frame's cameras between physics steps
         SetFrameWindow(0, static_cast<tTime>(gameTime()));
+        if (!logic)
+            holdTints(); // the trigger boxes add to the target tints and the draws step the tints: once per tick
         call(kTBoxProcess);
         // Enhancement: the drawing below rolls the game's rand() (effects' sparkle, podium hops); on the passes between
         // logic ticks its state is put back afterwards, so the AI's random route choices do not depend on the frame rate.
@@ -570,10 +583,15 @@ void MainGameProcess()
         guest_call(kLsFrameInit, gameTime(), splitScreen(), 0);
         guest_call(kGfxP2Tex, at<uint32_t>(at<uint32_t>((sym::visFxVarG + 0x6cu)) + 0x60u));
         call(kGfxP2RenderDmaSend);
-        call(kAIDoRaceOrder);
+        // Enhancement (pacing B0a): the race order on logic ticks only, as at the video rate. It does one bubble-sort
+        // pass per call and toggles bOvertaking, so every pass made the order, overtaking flags and race end depend
+        // on the frame rate.
+        if (logic)
+        {
+            frametick::countRaceOrder();
+            call(kAIDoRaceOrder);
+        }
         RcInterpBeginDraw(static_cast<int32_t>(time)); // enhancement: cars and cameras drawn between physics steps
-        if (!logic)
-            holdTints(); // the draws step each object's tint towards its target: once per tick
         guest_call(kMemset, temp, 0, 0xc);
         {
             const uint32_t t = gameTime();
@@ -625,6 +643,19 @@ void MainGameProcess()
             call(kApplyDefaultState);
             call(kVfxRender);
             call(kApplyDefaultState);
+        }
+        if (logic && frametick::logLevel() > 0)
+        {
+            // RC_TICK_LOG: the largest target tint byte this tick's draw stepped towards, and RC_TICK_LOG=2 the race state
+            uint32_t most = 0;
+            for (uint32_t i = 0; i < at<uint32_t>(sym::objectVarG + 0x170u); ++i)
+                if (const uint32_t obj = at<uint32_t>(sym::objectVarG + 4u * i))
+                    for (uint32_t k = 0; k < 4; ++k)
+                        most = std::max<uint32_t>(most, at<uint8_t>(obj + 8u + k));
+            frametick::noteTintTarget(most);
+            if (frametick::logLevel() >= 2)
+                std::fprintf(stderr, "[tick-hash] %u %u %08x\n", raceTicks, time, RcRaceStateHash());
+            ++raceTicks;
         }
         if (logic)
             call(kObjectResetAllTint);

@@ -30,11 +30,13 @@ T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 
 uint32_t currentPeriod() { return static_cast<uint32_t>(g_runtime->eeScheduler().vblankPeriod().count()); }
 
-bool logEnabled()
+int logLevelValue()
 {
-    static const bool on = [] { const char *v = std::getenv("RC_TICK_LOG"); return v && *v && *v != '0'; }();
-    return on;
+    static const int level = [] { const char *v = std::getenv("RC_TICK_LOG"); return v && *v ? std::atoi(v) : 0; }();
+    return level;
 }
+
+bool logEnabled() { return logLevelValue() > 0; }
 
 } // namespace
 
@@ -166,9 +168,33 @@ bool videoFieldElapsed()
 
 namespace {
 uint64_t g_rainSteps = 0, g_glintSteps = 0;
+uint64_t g_raceOrders = 0, g_tintAdds = 0, g_shimmerDraws = 0;
+uint32_t g_tintTargetMax = 0, g_shimmerLast = 0;
+uint64_t g_shimmerSteps = 0;
+uint32_t g_framesBetweenTicks = 0; // passes between ticks drawn since Rdr_Init
 }
 void countRainStep() { ++g_rainSteps; }
 void countGlintStep() { ++g_glintSteps; }
+void countRaceOrder() { ++g_raceOrders; }
+void countTintAdd() { ++g_tintAdds; }
+void noteTintTarget(uint32_t maxByte) { g_tintTargetMax = std::max(g_tintTargetMax, maxByte); }
+void countShimmerDraw(uint32_t clock)
+{
+    ++g_shimmerDraws;
+    if (clock != g_shimmerLast)
+        ++g_shimmerSteps;
+    g_shimmerLast = clock;
+}
+int logLevel() { return logLevelValue(); }
+
+void frameEnded()
+{
+    if (!g_logic)
+        ++g_framesBetweenTicks;
+}
+void frameNumberReset() { g_framesBetweenTicks = 0; }
+// During a pass between ticks frameNumber is already one on from the tick's, and that pass is not yet counted.
+uint32_t tickFrameNumber(uint32_t frameNumber) { return frameNumber - g_framesBetweenTicks - (g_logic ? 0u : 1u); }
 
 void logSecond()
 {
@@ -178,7 +204,9 @@ void logSecond()
     static uint64_t passes0 = 0, ticks0 = 0;
     static uint32_t tex0 = 0, vsync0 = 0, sec = 0;
     static int32_t fade0 = 0, vol0 = 0, user0 = 0;
-    static uint64_t glint0 = 0, rain0 = 0;
+    static uint64_t glint0 = 0, rain0 = 0, order0 = 0, tint0 = 0, shimmer0 = 0, shimmerSteps0 = 0;
+    static uint32_t shimmerClock0 = 0;
+    const uint32_t shimmerClock = tickFrameNumber(at<uint32_t>(sym::gRdr + 4u)); // the shield shimmer's clock
     const uint32_t tex = at<uint32_t>(sym::framecount);
     const uint32_t vsync = at<uint32_t>(sym::displayVarG + 0x64u); // uiVSyncInc
     const int32_t fade = at<int32_t>(sym::rcmusicVarG + 0x14u), vol = at<int32_t>(sym::rcmusicVarG + 0x18u), user = at<int32_t>(sym::rcmusicVarG + 0x20u);
@@ -199,8 +227,17 @@ void logSecond()
     glint0 = g_glintSteps;
     rain0 = g_rainSteps;
     std::fprintf(stderr, "[tick] %u: %.1f passes/s, %.1f ticks/s, animated-texture frames %.1f/s, vblank counter %.1f/s, glint steps %.1f/s, rain "
-                 "steps %.1f/s, owner %d fast %d\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
-                 glintSteps, rainSteps, static_cast<int>(g_owner), fast() ? 1 : 0);
+                 "steps %.1f/s, owner %d fast %d, race order %.1f/s, tint adds %.1f/s, tint target max %u, shimmer clock %.1f/s, shimmer "
+                 "draws %.1f/s, shimmer steps %.1f/s\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
+                 glintSteps, rainSteps, static_cast<int>(g_owner), fast() ? 1 : 0, (g_raceOrders - order0) / s, (g_tintAdds - tint0) / s,
+                 g_tintTargetMax, static_cast<uint32_t>(shimmerClock - shimmerClock0) / s, (g_shimmerDraws - shimmer0) / s,
+                 (g_shimmerSteps - shimmerSteps0) / s);
+    shimmerSteps0 = g_shimmerSteps;
+    order0 = g_raceOrders;
+    tint0 = g_tintAdds;
+    shimmer0 = g_shimmerDraws;
+    g_tintTargetMax = 0;
+    shimmerClock0 = shimmerClock;
     last = now;
     passes0 = g_passes;
     ticks0 = g_ticks;
