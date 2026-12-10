@@ -409,6 +409,11 @@ libmc and libcdvd are host stubs.
 7. **Free space.** Recommendation: **fixed 8192 for 0.4**; computed in 0.5 with the importer.
 8. **sceMcFormat wiping the folder.** Recommendation: **never wipe** (ico-pc's rule; no effect on files or saves).
 9. **Atomic card writes.** Recommendation: **yes** (temporary file and rename; files stay identical).
+   *Added in batch C2 (user, 2026-12-10, "Keep a backup"):* atomic writes alone cannot keep the old save when a save
+   fails, because the game deletes the save's data file itself before writing it again (as on a PS2). So when the game
+   deletes a file the host keeps it as a hidden backup (`.<name>.rcbak`); it is removed once the rewrite closes
+   successfully and put back if the rewrite fails, the card is pulled, or the run ends first (the next `sceMcInit`
+   restores a backup whose file is missing or empty, else removes it). A failed save keeps the old one.
 10. **Second card.** Recommendation: **keep `mc1` always present and formatted**, as today.
 11. **The IOP emulator in the 0.4 release.** Recommendation: **linked but dormant** (`RC_IOP=host` default, `RC_IOP=emu`
     the reference, with `RC_AUDIO=emu`); the `RC_IOP_EMULATOR=OFF` build checked in batch I2; the emulator removed
@@ -427,8 +432,8 @@ independently. Sizes: S 1-2 h, M 2-4 h, L 4+ h.
 |---|---|---|---|---|
 | PC1 (done, NOTES "Pads and card PC1: evidence and traces") | Evidence and traces: `RC_PAD_TRACE`, `RC_CARD_TRACE`, `tools/pad_trace_diff.py`, `tools/card_tree.py`; SIO2 stats and IOP instructions per frame logged at exit; the four IRX's share of IOP time measured | Opus | S | two runs of one field-timed script give identical pad traces; SIO2 transfers 0; card trees of the save matrix recorded as the baseline |
 | PC2 (done, NOTES "Pads and card PC2: host modules") | Host mode for pads and card: SIO2MAN, PADMAN, MCMAN, MCSERV answered as loaded (HLE ids) unless `RC_AUDIO=emu`/`RC_IOP=emu` | Opus | S | pad traces and card trees identical to PC1's baseline, both versions; IOP thread count down |
-| P3 | Host libpad tidy: dead raylib fallbacks out, one snapshot per logic frame (with the throttle), `.pad` v2 (port, throttle) and `PS2X_PAD_REPLAY_EXACT`, old files read | Opus | M | traces identical to PC1 for scripted runs; old recordings replay; a two-player and a trigger session recorded and replayed exactly |
-| C2 | Host libmc hardening: atomic writes, hidden temp and `_pcsx2_*` names, Format without wipe, `RC_CARD_FAULT` states, stale temp clean-up | Opus | M | save matrix trees byte-identical to 0.3; 0.3 loads 0.4 cards and the reverse; every fault state reaches its page, both versions; old save survives `writefail` and `pull` |
+| P3 (done, NOTES "Pads and card P3: host libpad tidy") | Host libpad tidy: dead raylib fallbacks out, one snapshot per logic frame (with the throttle), `.pad` v2 (port, throttle) and `PS2X_PAD_REPLAY_EXACT`, old files read | Opus | M | traces identical to PC1 for scripted runs; old recordings replay; a two-player and a trigger session recorded and replayed exactly |
+| C2 (done, NOTES "Pads and card C2: host libmc hardening") | Host libmc hardening: atomic writes, hidden temp and `_pcsx2_*` names, Format without wipe, `RC_CARD_FAULT` states, stale temp clean-up | Opus | M | save matrix trees byte-identical to 0.3; 0.3 loads 0.4 cards and the reverse; every fault state reaches its page, both versions; old save survives `writefail` and `pull` |
 | I1 | Host IOP mode (`RC_IOP=host|emu`): `IopSubsystem` without the emulator (memory, allocator, SIF DMA, routing, boot calls answered), EE cycle forwarding off, unknown-SID failure, save-state block, debug panel. Needs audio batch 5 | **Fable** (the runtime's SIF/IOP boundary, ownership of IOP RAM, save states) | L | 5.3's run matrix, both versions; IOP time 0; `RC_IOP=emu` identical to today |
 | I2 | Release: `RC_IOP_EMULATOR=OFF` build, defaults, NOTES/README, AUDIO_DESIGN's IRX table corrected, final A/B (pads, card, sound) | Opus | S | the OFF build boots, races and saves; ON build both modes; Europe |
 

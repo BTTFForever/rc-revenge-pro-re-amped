@@ -4583,7 +4583,8 @@ not run: the launcher adds a Start menu shortcut, which a test must not do. `dis
   lights, knocks against the rumble and against the Steam Controller's speaker.
 - A long play session on native (it is what everyone gets now): clicks at loads, drop-outs, anything that differs
   from 0.3; and Dolby Surround mode on a matrix decoder if one is at hand.
-- The user's own settings file holds `audio_engine=emu` (above): remove the line to hear the default.
+- ~~The user's own settings file holds `audio_engine=emu`~~ Corrected 2026-12-10: it holds `audio_engine=native`
+  (checked), so the user hears the native path and gets PC2's host modules.
 
 Files (scratch, `b8\`): `run.sh`, `one.sh`, `mark.sh`, `series1.sh`, `series2.sh`, `<run>\session.log`, `dump.wav`,
 `shots\`, `rec\g-*.csv|txt` (the mark runs), `release.log`.
@@ -4867,6 +4868,57 @@ MCSERV's HLE service is marked loaded as before), logged `[SIF module] load-hle`
   per field, same script and build type: USA 9.3 -> 7.9 us, Europe 8.1 -> 7.0 us; what is left is `runEeCycles`
   stepping an interpreter with nothing to run (2.7e9 cycles, 0 instructions), which batch I1 turns off.
 - `RC_IOP=emu`: the four load emulated again (`load-emulated` ids 1-4), 4 threads, as before.
+- Correction (2026-12-10): the user's settings.ini holds `audio_engine=native`, not `emu` (checked), so the user's
+  game runs with these host modules already; the remark that the user would not get PC2 yet was wrong.
+
+## Pads and card C2: host libmc hardening (2026-12-10)
+
+All in `third_party/ps2recomp/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp` (marked RC:).
+
+- **Atomic writes.** A file opened for writing goes to a hidden `.<name>.rctmp`; at close it is renamed over the real
+  file (5 retries, then a logged copy). A failed write drops the temp file at once (the game never closes a file whose
+  write failed); later writes on it return -3. A real host write error is handled the same way and logged.
+- **Save backups (decision 9, user 2026-12-10: keep a backup).** The game overwrites a save by deleting the data file
+  and writing it again, as on a real card. The host moves the deleted file to a hidden `.<name>.rcbak`; a successful
+  close of the rewrite removes it, and a failed close, a failed write or an unclosed file (pull, Init, End) puts it
+  back, logged with `[MC]`. At `sceMcInit` a leftover backup is restored if its file is missing or 0 bytes, else
+  removed. The game has no erase of its own (its only delete is inside the overwrite), so a backup never brings back
+  a file the player meant to delete.
+- **Hidden names.** `.rctmp`, `.rcbak`, `_pcsx2_superblock` and `_pcsx2_index` are left out of directory listings and
+  the "folder is empty" test.
+- **Format and Unformat never delete anything.**
+- **`RC_CARD_FAULT=<port>:<state>`**: none, unformatted, new, full / `full=<kb>`, writefail, readfail, `pull@<n>`, off;
+  `RC_CARD_FAULT=@file` re-reads a file while the game runs (a card pulled live).
+- **No card root in the working directory.** The early `sceMcInit` calls before the ELF path is known used `./mc0` and
+  `./mc1`; the root is now empty until the paths are set, so a release run creates no folders where it is started.
+  The repo's old empty `mc0`/`mc1` (2026-11-09, gitignored) were left.
+
+**Checks (both versions; runs `c2-*` under the session scratchpad `b8`).**
+- Save matrix (save, overwrite, load, Track Editor save and load, save to card 2): every card tree byte-identical to
+  the 0.3 release's, before and after the backup code.
+- 0.3 loads the new build's save and the new build loads 0.3's (same data hash, "Load successful").
+- Fault pages: no card ("No memory cards ... start?"), unformatted, full (one card; both cards at boot), writefail and
+  `pull@21` ("Save failed"), readfail through Load Game ("Error loading RC Revenge Pro Saved Game"); format without
+  wipe (a stray file, `_pcsx2_*` and the save all kept). A card pulled live: the game moves to slot 2.
+- Failed overwrites (writefail, `pull@21`, `pull@19`): card trees identical before and after, no `.rcbak`/`.rctmp`
+  left, and the next run reads the full 8192-byte save with the original data hash at boot and through Load Game.
+- Leftover backup at boot: restored over a 0-byte file, removed beside a whole one.
+- The user's real Europe card, copied read-only: listed (one Track Editor track) and boots normally.
+
+## Pads and card P3: host libpad tidy (2026-12-10)
+
+- `Kernel/Stubs/Pad.cpp`: the dead raylib fallbacks are gone.
+- `ps2_host_input.cpp/.h`, `ps2_input_bindings.h`, `ps2_pad.cpp`, `decomp/src/input.cpp`: one snapshot per logic
+  frame (both pads and the throttle together, `beginLogicFrame`, `framePadState`, `frameThrottle`; decision 3).
+- `.pad` version 2 lines: `<epoch> <frame> <btn> <lx> <ly> <rx> <ry> <port> <throttle> <brake>`; version 1 (7 fields)
+  still read. `PS2X_PAD_REPLAY_EXACT=1` replays frame-exact. Pressure mode unchanged (decision 4).
+
+**Checks.**
+- The PC1 pad scripts: 0 of 4156 (USA) and 3468 (Europe) snapshots differ, reads identical.
+- Two-player race recorded (v2, both ports, throttle) and replayed exactly: 0 snapshots differ. Trigger race (player 1
+  analog throttle) the same: 0 of 3103 differ, reads identical.
+- All 14 seven-field recordings in `decomp/recordings` read; `flicker_A` and `playtest2` replay identically on the
+  pre-P3 and P3 builds. `session1.pad`/`session2.pad` (six fields) were not read by the old parser either.
 
 ## Where to resume (2026-11-12)
 

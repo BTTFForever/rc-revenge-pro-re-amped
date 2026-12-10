@@ -10,6 +10,7 @@
 // every pad call and its arguments are logged into scratch and compared.
 
 #include "input_fuzz.h"
+#include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_io_trace.h"
 
 #include <cstring>
@@ -397,6 +398,7 @@ void InputSnapshot()
 {
     GuestFrame frame(0x20);
     ps2_io_trace::beginLogicFrame(); // RC_PAD_TRACE / RC_CARD_TRACE (a test aid): a logic frame begins
+    ps2_input_bindings::beginLogicFrame(); // both pads and the analog throttle sampled once for the frame (PADS_CARD batch P3)
     InputHandler();
     inputClass &v = in();
     std::memcpy(v.inactiveBuffer, v.activeBuffer, 32);

@@ -16,7 +16,14 @@ namespace ps2_host_input
     void sample();
     void releaseMouse();
     bool liveQuit(); // test aid: a PS2X_PAD_LIVE line "quit" ends the game as the window's close button does
-    [[nodiscard]] ps2x::iop::PadInputState padState(uint32_t port);
+    [[nodiscard]] ps2x::iop::PadInputState padState(uint32_t port); // sampled now (the IOP's pad; before snapshots)
+    // RC (batch P3): one snapshot per logic frame. beginLogicFrame (the game's InputSnapshot, through
+    // ps2_input_bindings::beginLogicFrame) samples both ports and their analog throttle together, records them
+    // (PS2X_PAD_RECORD); libpad's reads (framePadState) and the throttle reads (frameThrottle) of that frame answer
+    // from it. Before the first one they sample at the call, as padState does.
+    void beginLogicFrame();
+    [[nodiscard]] ps2x::iop::PadInputState framePadState(uint32_t port);
+    bool frameThrottle(uint32_t port, float *accelerate, float *brake);
     // The game's DualShock 2 motors on a port (from the emulated pad or libpad's actuator call): to its gamepad.
     void setPadVibration(uint32_t port, uint8_t small, uint8_t large);
     // Test aid: a PS2X_PAD_LIVE line "shot <name>" asked for a screenshot (PS2X_SCREENSHOT_DIR/<name>.png).

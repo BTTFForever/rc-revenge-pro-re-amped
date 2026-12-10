@@ -457,72 +457,163 @@ namespace ps2_host_input
                 }
         }
 
-        // PS2X_PAD_RECORD=<file> writes port 0's input as it changes; PS2X_PAD_REPLAY=<file> plays such a file back instead
-        // of reading the host. Each line is "epoch frame buttons lx ly rx ry", in hex after the frame.
+        // PS2X_PAD_RECORD=<file> writes the pads' input as it changes; PS2X_PAD_REPLAY=<file> plays such a file back instead
+        // of reading the host. A line is "epoch frame buttons lx ly rx ry [port [accelerate brake]]", in hex after the
+        // frame (port decimal). Version 1 files (the first seven fields) are port 0 with no analog throttle; version 2
+        // (RC, batch P3) adds the port (0 or 1) and the analog throttle the game read (0-255 each), and is what the
+        // recorder writes, a line per port that changed, once per logic frame.
         //
         // The clock is the epoch in its high 32 bits and frames since that epoch began in its low 32: the game advances the
         // epoch at each point where the time taken varies, such as a finished level load, so that loading can't move input.
+        // A replay applies each change at most once per 35 ms of wall time, so that a press and release recorded on the
+        // same frame both reach the game (version 1 recorders wrote at every pad read); PS2X_PAD_REPLAY_EXACT=1 applies
+        // every change at the logic frame it was recorded on instead, for frame-for-frame checks.
         struct PadRecordLine
         {
             uint64_t epoch;
             uint64_t frame;
             uint16_t buttons;
             std::array<uint8_t, 4> axes;
+            uint32_t port = 0u;
+            bool hasThrottle = false; // version 2 with the throttle fields
+            std::array<uint8_t, 2> throttle{}; // accelerate, brake (0-255)
         };
 
         std::atomic<const std::atomic<uint64_t> *> g_inputFrameCounter{nullptr};
 
-        const std::vector<PadRecordLine> &padReplay()
+        struct PadReplay
         {
-            static const std::vector<PadRecordLine> lines = []
+            std::array<std::vector<PadRecordLine>, kPadPorts> lines; // each port's changes, in order
+            bool exact = false;
+        };
+
+        const PadReplay &padReplay()
+        {
+            static const PadReplay replay = []
             {
-                std::vector<PadRecordLine> out;
+                PadReplay out;
                 const char *path = std::getenv("PS2X_PAD_REPLAY");
                 if (!path || !*path)
                     return out;
+                const char *exact = std::getenv("PS2X_PAD_REPLAY_EXACT");
+                out.exact = exact && *exact && *exact != '0';
                 std::FILE *file = std::fopen(path, "r");
                 if (!file)
                 {
                     std::cerr << "[input] cannot open pad replay " << path << std::endl;
                     return out;
                 }
-                char text[128];
+                char text[160];
+                size_t count = 0, version2 = 0;
                 while (std::fgets(text, sizeof(text), file))
                 {
                     unsigned long long epoch, frame;
-                    unsigned buttons, lx, ly, rx, ry;
-                    if (std::sscanf(text, "%llu %llu %x %x %x %x %x", &epoch, &frame, &buttons, &lx, &ly, &rx, &ry) == 7)
-                        out.push_back({epoch, frame, static_cast<uint16_t>(buttons),
-                                       {static_cast<uint8_t>(lx), static_cast<uint8_t>(ly), static_cast<uint8_t>(rx), static_cast<uint8_t>(ry)}});
+                    unsigned buttons, lx, ly, rx, ry, port = 0, accelerate = 0, brake = 0;
+                    const int fields = std::sscanf(text, "%llu %llu %x %x %x %x %x %u %x %x", &epoch, &frame, &buttons, &lx, &ly,
+                                                   &rx, &ry, &port, &accelerate, &brake);
+                    if (fields < 7 || port >= kPadPorts)
+                        continue;
+                    PadRecordLine line{epoch, frame, static_cast<uint16_t>(buttons),
+                                       {static_cast<uint8_t>(lx), static_cast<uint8_t>(ly), static_cast<uint8_t>(rx), static_cast<uint8_t>(ry)}};
+                    line.port = fields >= 8 ? port : 0u;
+                    line.hasThrottle = fields >= 10;
+                    line.throttle = {static_cast<uint8_t>(accelerate), static_cast<uint8_t>(brake)};
+                    version2 += fields >= 8 ? 1u : 0u;
+                    out.lines[line.port].push_back(line);
+                    ++count;
                 }
                 std::fclose(file);
-                if (out.empty())
+                if (count == 0)
                     std::cerr << "[input] pad replay " << path << " has no usable lines (made before epochs were added?)" << std::endl;
-                std::cerr << "[input] pad replay: " << out.size() << " change(s)" << std::endl;
+                std::cerr << "[input] pad replay: " << count << " change(s), port 0 " << out.lines[0].size() << ", port 1 "
+                          << out.lines[1].size() << (version2 ? " (version 2)" : " (version 1)")
+                          << (out.exact ? ", exact (each at its frame)" : "") << std::endl;
                 return out;
             }();
-            return lines;
+            return replay;
         }
 
-        void recordPad(uint64_t frame, uint16_t buttons, const std::array<uint8_t, 4> &axes)
+        // The port is replayed (the file has lines for it).
+        bool portReplayed(uint32_t port)
         {
-            static std::mutex mutex;
+            return port < kPadPorts && !padReplay().lines[port].empty();
+        }
+
+        // Where each port's replay stands: the change being applied and the next.
+        struct ReplayCursor
+        {
+            size_t next = 0u;
+            PadRecordLine current{0u, 0u, 0u, {0x80u, 0x80u, 0x80u, 0x80u}};
+            std::chrono::steady_clock::time_point lastApplied = std::chrono::steady_clock::now();
+        };
+        std::mutex g_replayMutex;
+        std::array<ReplayCursor, kPadPorts> g_replayCursor;
+
+        // The replayed line for a port at a game clock value (port replayed only).
+        PadRecordLine replayedLine(uint32_t port, uint64_t clock)
+        {
+            const PadReplay &replay = padReplay();
+            const std::vector<PadRecordLine> &lines = replay.lines[port];
+            const uint64_t epoch = clock >> 32, epochFrame = clock & 0xFFFFFFFFull;
+            std::lock_guard<std::mutex> lock(g_replayMutex);
+            ReplayCursor &c = g_replayCursor[port];
+            // An epoch the game has moved past is skipped, input neutral.
+            while (c.next < lines.size() && lines[c.next].epoch < epoch)
+            {
+                ++c.next;
+                c.current = PadRecordLine{epoch, 0u, 0u, {0x80u, 0x80u, 0x80u, 0x80u}};
+                c.current.port = port;
+            }
+            if (replay.exact)
+            {
+                while (c.next < lines.size() && lines[c.next].epoch == epoch && lines[c.next].frame <= epochFrame)
+                    c.current = lines[c.next++];
+            }
+            else
+            {
+                // Changes are delivered in order and each is held long enough for the game to see it, so a press and
+                // release recorded on the same frame still count.
+                const auto now = std::chrono::steady_clock::now();
+                if (c.next < lines.size() && lines[c.next].epoch == epoch && lines[c.next].frame <= epochFrame &&
+                    now - c.lastApplied >= std::chrono::milliseconds(35))
+                {
+                    c.current = lines[c.next++];
+                    c.lastApplied = now;
+                }
+            }
+            return c.current;
+        }
+
+        std::FILE *padRecordFile()
+        {
             static std::FILE *const file = []() -> std::FILE *
             {
                 const char *path = std::getenv("PS2X_PAD_RECORD");
                 return path && *path ? std::fopen(path, "w") : nullptr;
             }();
-            if (file == nullptr)
+            return file;
+        }
+
+        // A version 2 line when the port's state or analog throttle changed.
+        void recordPad(uint64_t frame, uint32_t port, uint16_t buttons, const std::array<uint8_t, 4> &axes,
+                       const std::array<uint8_t, 2> &throttle)
+        {
+            std::FILE *const file = padRecordFile();
+            if (file == nullptr || port >= kPadPorts)
                 return;
-            static uint16_t lastButtons = 0u;
-            static std::array<uint8_t, 4> lastAxes{0x80u, 0x80u, 0x80u, 0x80u};
+            static std::mutex mutex;
+            static uint16_t lastButtons[kPadPorts] = {};
+            static std::array<uint8_t, 4> lastAxes[kPadPorts] = {{0x80u, 0x80u, 0x80u, 0x80u}, {0x80u, 0x80u, 0x80u, 0x80u}};
+            static std::array<uint8_t, 2> lastThrottle[kPadPorts] = {};
             std::lock_guard<std::mutex> lock(mutex);
-            if (buttons == lastButtons && axes == lastAxes)
+            if (buttons == lastButtons[port] && axes == lastAxes[port] && throttle == lastThrottle[port])
                 return;
-            lastButtons = buttons;
-            lastAxes = axes;
-            std::fprintf(file, "%llu %llu %04x %02x %02x %02x %02x\n", static_cast<unsigned long long>(frame >> 32), static_cast<unsigned long long>(frame & 0xFFFFFFFFull),
-                         buttons, axes[0], axes[1], axes[2], axes[3]);
+            lastButtons[port] = buttons;
+            lastAxes[port] = axes;
+            lastThrottle[port] = throttle;
+            std::fprintf(file, "%llu %llu %04x %02x %02x %02x %02x %u %02x %02x\n", static_cast<unsigned long long>(frame >> 32),
+                         static_cast<unsigned long long>(frame & 0xFFFFFFFFull), buttons, axes[0], axes[1], axes[2], axes[3], port,
+                         throttle[0], throttle[1]);
             std::fflush(file); // Survives the game being closed or crashing.
         }
 
@@ -1218,24 +1309,64 @@ namespace ps2_host_input
         recordMouseCameraInput({}, false);
     }
 
-    ps2x::iop::PadInputState padState(uint32_t port)
+    namespace
     {
-        if (port >= kPadPorts)
-            return {};
-        PadInputState state;
+        // The game clock the pad record and replay use (the epoch and frame; the field counter before the game set it).
+        uint64_t inputClock()
         {
-            std::lock_guard<std::mutex> lock(g_mutex);
-            state = g_state[port];
+            const std::atomic<uint64_t> *frameCounter = g_inputFrameCounter.load();
+            const std::atomic<uint64_t> *counter = g_fieldCounter.load();
+            return frameCounter ? frameCounter->load() : (counter ? counter->load() : 0u);
         }
-        if (g_suppress.load(std::memory_order_relaxed)) // rebinding: the game sees the pad released
+
+        // A port's input: the host's sample, then the script (port 0), a replay (the whole state) and the live presses
+        // on top. Nothing is recorded here.
+        PadInputState computePort(uint32_t port, uint64_t clock)
         {
-            const bool connected = state.connected;
-            state = PadInputState{};
-            state.connected = connected;
-            state.leftX = state.leftY = state.rightX = state.rightY = kAxisNeutral;
-        }
-        const auto addLive = [&]
-        {
+            PadInputState state;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                state = g_state[port];
+            }
+            if (g_suppress.load(std::memory_order_relaxed)) // rebinding: the game sees the pad released
+            {
+                const bool connected = state.connected;
+                state = PadInputState{};
+                state.connected = connected;
+                state.leftX = state.leftY = state.rightX = state.rightY = kAxisNeutral;
+            }
+            if (port == 0u)
+            {
+                const std::atomic<uint64_t> *counter = g_fieldCounter.load();
+                const ScriptedInput scripted = scriptedInput(counter ? counter->load() : 0u);
+                if (scripted.active)
+                {
+                    state.connected = true;
+                    state.buttons |= scripted.buttons;
+                    if (scripted.axes[0] != 0x80u)
+                        state.leftX = scripted.axes[0];
+                    if (scripted.axes[1] != 0x80u)
+                        state.leftY = scripted.axes[1];
+                    if (scripted.axes[2] != 0x80u)
+                        state.rightX = scripted.axes[2];
+                    if (scripted.axes[3] != 0x80u)
+                        state.rightY = scripted.axes[3];
+                    applyPressure(state);
+                }
+            }
+            if (portReplayed(port))
+            {
+                const PadRecordLine current = replayedLine(port, clock);
+                state = PadInputState{};
+                state.connected = true;
+                state.buttons = current.buttons;
+                state.leftX = current.axes[0];
+                state.leftY = current.axes[1];
+                state.rightX = current.axes[2];
+                state.rightY = current.axes[3];
+                applyPressure(state);
+            }
+            // The live presses go on top (after a replay, which sets the whole state).
             if (const uint16_t live = g_live[port].load(std::memory_order_relaxed); live != 0u)
             {
                 if (!state.connected)
@@ -1246,67 +1377,106 @@ namespace ps2_host_input
                 state.buttons |= live;
                 applyPressure(state);
             }
-        };
-        if (port != 0u)
-            addLive();
-        if (port == 0u)
-        {
-            const std::atomic<uint64_t> *counter = g_fieldCounter.load();
-            const ScriptedInput scripted = scriptedInput(counter ? counter->load() : 0u);
-            if (scripted.active)
-            {
-                state.connected = true;
-                state.buttons |= scripted.buttons;
-                if (scripted.axes[0] != 0x80u)
-                    state.leftX = scripted.axes[0];
-                if (scripted.axes[1] != 0x80u)
-                    state.leftY = scripted.axes[1];
-                if (scripted.axes[2] != 0x80u)
-                    state.rightX = scripted.axes[2];
-                if (scripted.axes[3] != 0x80u)
-                    state.rightY = scripted.axes[3];
-                applyPressure(state);
-            }
-
-            const std::atomic<uint64_t> *frameCounter = g_inputFrameCounter.load();
-            const uint64_t frame = frameCounter ? frameCounter->load() : (counter ? counter->load() : 0u);
-            const std::vector<PadRecordLine> &replay = padReplay();
-            if (!replay.empty())
-            {
-                // Changes are delivered in order and each is held long enough for the game to see it, so a press and release
-                // recorded on the same frame still count. An epoch the game has moved past is skipped, input neutral.
-                static std::mutex replayMutex;
-                static size_t next = 0u;
-                static PadRecordLine current{0u, 0u, 0u, {0x80u, 0x80u, 0x80u, 0x80u}};
-                static auto lastApplied = std::chrono::steady_clock::now();
-                const uint64_t epoch = frame >> 32, epochFrame = frame & 0xFFFFFFFFull;
-                std::lock_guard<std::mutex> replayLock(replayMutex);
-                while (next < replay.size() && replay[next].epoch < epoch)
-                {
-                    ++next;
-                    current = PadRecordLine{epoch, 0u, 0u, {0x80u, 0x80u, 0x80u, 0x80u}};
-                }
-                const auto now = std::chrono::steady_clock::now();
-                if (next < replay.size() && replay[next].epoch == epoch && replay[next].frame <= epochFrame &&
-                    now - lastApplied >= std::chrono::milliseconds(35))
-                {
-                    current = replay[next++];
-                    lastApplied = now;
-                }
-                state = PadInputState{};
-                state.connected = true;
-                state.buttons = current.buttons;
-                state.leftX = current.axes[0];
-                state.leftY = current.axes[1];
-                state.rightX = current.axes[2];
-                state.rightY = current.axes[3];
-                applyPressure(state);
-            }
-
-            addLive(); // after a replay, which sets the whole state
-            recordPad(frame, static_cast<uint16_t>(state.buttons), {state.leftX, state.leftY, state.rightX, state.rightY});
+            return state;
         }
+
+        // The analog throttle a port gives now: its replayed values when the replay holds them (none for a version 1
+        // recording), else the host's while the player drives and no rebind runs.
+        std::array<float, 2> computeThrottle(uint32_t port)
+        {
+            if (portReplayed(port))
+            {
+                std::lock_guard<std::mutex> lock(g_replayMutex);
+                const PadRecordLine &current = g_replayCursor[port].current;
+                if (!current.hasThrottle)
+                    return {0.0f, 0.0f};
+                return {current.throttle[0] / 255.0f, current.throttle[1] / 255.0f};
+            }
+            if (!isDriving(port) || g_suppress.load(std::memory_order_relaxed))
+                return {0.0f, 0.0f};
+            return {g_throttle[port][0].load(std::memory_order_relaxed), g_throttle[port][1].load(std::memory_order_relaxed)};
+        }
+
+        // RC (batch P3, design decision 3): one snapshot of both ports and their analog throttle per logic frame, taken
+        // when the game's InputSnapshot starts; libpad's reads and the throttle reads of that frame all answer from it.
+        struct FrameSnapshot
+        {
+            bool active = false; // set from the first logic frame on (else every read samples, as before)
+            std::array<PadInputState, kPadPorts> pads{};
+            std::array<std::array<float, 2>, kPadPorts> throttle{};
+        };
+        std::mutex g_snapshotMutex;
+        FrameSnapshot g_snapshot;
+    }
+
+    // Outside a logic frame's snapshot (a game without InputSnapshot's call, or the IOP's pad): sampled at the call.
+    ps2x::iop::PadInputState padState(uint32_t port)
+    {
+        if (port >= kPadPorts)
+            return {};
+        const uint64_t clock = inputClock();
+        const PadInputState state = computePort(port, clock);
+        bool snapshots = false;
+        {
+            std::lock_guard<std::mutex> lock(g_snapshotMutex);
+            snapshots = g_snapshot.active;
+        }
+        if (!snapshots && port == 0u)
+            recordPad(clock, 0u, static_cast<uint16_t>(state.buttons), {state.leftX, state.leftY, state.rightX, state.rightY}, {0u, 0u});
         return state;
+    }
+
+    ps2x::iop::PadInputState framePadState(uint32_t port)
+    {
+        if (port >= kPadPorts)
+            return {};
+        {
+            std::lock_guard<std::mutex> lock(g_snapshotMutex);
+            if (g_snapshot.active)
+                return g_snapshot.pads[port];
+        }
+        return padState(port);
+    }
+
+    void beginLogicFrame()
+    {
+        FrameSnapshot snapshot;
+        snapshot.active = true;
+        const uint64_t clock = inputClock();
+        const bool recording = padRecordFile() != nullptr;
+        for (uint32_t port = 0; port < kPadPorts; ++port)
+        {
+            const PadInputState &state = snapshot.pads[port] = computePort(port, clock);
+            std::array<float, 2> throttle = computeThrottle(port);
+            if (recording)
+            {
+                // A recorded session plays the throttle as it is written (0-255), so its replay gives the same frames.
+                const std::array<uint8_t, 2> bytes{static_cast<uint8_t>(std::lround(std::clamp(throttle[0], 0.0f, 1.0f) * 255.0f)),
+                                                   static_cast<uint8_t>(std::lround(std::clamp(throttle[1], 0.0f, 1.0f) * 255.0f))};
+                throttle = {bytes[0] / 255.0f, bytes[1] / 255.0f};
+                recordPad(clock, port, static_cast<uint16_t>(state.buttons), {state.leftX, state.leftY, state.rightX, state.rightY}, bytes);
+            }
+            snapshot.throttle[port] = throttle;
+        }
+        std::lock_guard<std::mutex> lock(g_snapshotMutex);
+        g_snapshot = snapshot;
+    }
+
+    bool frameThrottle(uint32_t port, float *accelerate, float *brake)
+    {
+        std::array<float, 2> throttle{};
+        bool snapshots = false;
+        if (port < kPadPorts)
+        {
+            std::lock_guard<std::mutex> lock(g_snapshotMutex);
+            snapshots = g_snapshot.active;
+            throttle = g_snapshot.throttle[port];
+        }
+        if (!snapshots && port < kPadPorts)
+            throttle = computeThrottle(port);
+        *accelerate = throttle[0];
+        *brake = throttle[1];
+        return throttle[0] > 0.0f || throttle[1] > 0.0f;
     }
 }
 
@@ -1665,16 +1835,14 @@ namespace ps2_input_bindings
         return player >= 0 && player < static_cast<int>(kPadPorts) && isDriving(static_cast<uint32_t>(player));
     }
 
+    void beginLogicFrame() { ps2_host_input::beginLogicFrame(); }
+
     bool throttle(int player, float *accelerate, float *brake)
     {
         using namespace ps2_host_input;
         float a = 0.0f, b = 0.0f;
-        if (player >= 0 && player < static_cast<int>(kPadPorts) && isDriving(static_cast<uint32_t>(player)) &&
-            !g_suppress.load(std::memory_order_relaxed) && !(player == 0 && !padReplay().empty()))
-        {
-            a = g_throttle[player][0].load(std::memory_order_relaxed);
-            b = g_throttle[player][1].load(std::memory_order_relaxed);
-        }
+        if (player >= 0 && player < static_cast<int>(kPadPorts))
+            frameThrottle(static_cast<uint32_t>(player), &a, &b); // RC (P3): the logic frame's snapshot
         if (accelerate)
             *accelerate = a;
         if (brake)

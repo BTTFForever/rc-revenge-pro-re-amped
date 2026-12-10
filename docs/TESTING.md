@@ -86,6 +86,20 @@ step, and `=2` a race-state hash per logic tick, `[tick-hash]` (NOTES "Pacing B0
 the attract demo on level n, `RC_DEMO_SECS=<n>` lengthens it, `tools/track_sweep.sh` measures every track's frame rate
 over a lap.
 
+Pads and card (NOTES "Pads and card PC1", "C2", "P3"): `RC_PAD_TRACE=<file>` and `RC_CARD_TRACE=<file>` log every
+libpad / libmc call by logic frame (`tools/pad_trace_diff.py`, `tools/card_tree.py` compare them).
+`PS2X_PAD_RECORD=<file.pad>` records both pads as they change, one line per change: `<epoch> <frame> <buttons> <lx>
+<ly> <rx> <ry> <port> <throttle> <brake>` (version 2; the throttle and brake are the analog triggers' 0-255).
+`PS2X_PAD_REPLAY=<file.pad>` plays one back, version 1 files (`<epoch> <frame> <buttons> <4 axes>`, port 0, and the
+oldest without the epoch) too; by default it applies at most one change per 35 ms of wall time, as the old recordings
+need, and `PS2X_PAD_REPLAY_EXACT=1` applies each change at its own logic frame (made for version 2 files: a recorded
+session then plays back frame for frame). A replayed port takes no gamepad or keyboard input (`PS2X_PAD_LIVE` presses still go on top). `RC_CARD_FAULT=<port>:<state>[,...]`
+gives a card a state the host card never has by itself, to see the game's own page for it: `none` (no card),
+`unformatted` (until the game formats it, which writes nothing), `new` (a changed card, once), `full` or `full=<KB
+free>`, `writefail` (a write fails half way; the card file keeps what it had), `readfail`, `pull@<n>` (the card is taken
+out at its n-th command; the `[MC] RC_CARD_FAULT ... pulled` line), `off`. `RC_CARD_FAULT=@<file>` reads the states
+from a file, again whenever it changes (a card taken out or put back during a run). The card host writes through a hidden `.rctmp` and keeps a hidden `.rcbak` of a save the game deletes to rewrite it, restoring it if the rewrite fails or is never closed (NOTES "Pads and card C2").
+
 ## Sound
 
 `RC_AUDIO=native|emu` picks the sound path for a run (`audio_engine=` in the settings file; `native` is the default,

@@ -101,8 +101,13 @@ namespace ps2_input_bindings
 
     // The analog throttle while the player drives: how far AnalogAccelerate and AnalogBrake are pressed, 0..1, past
     // a small dead zone (0 below it). False (and zeros) when neither is, when the player is not driving, during a
-    // rebind and while a pad recording is replayed (a recording holds the DualShock 2's state only).
+    // rebind and while a version 1 pad recording is replayed on the port (it holds the DualShock 2's state only; a
+    // version 2 recording replays the throttle it recorded). RC (batch P3): the value the logic frame's snapshot took.
     bool throttle(int player, float *accelerate, float *brake);
+
+    // RC (batch P3): a logic frame begins (the game's InputSnapshot): both pads and their analog throttle are sampled
+    // once, together, and every pad and throttle read of the frame answers from that (PADS_CARD_DESIGN.md 2.2).
+    void beginLogicFrame();
 
     // Rebinding: the next newly pressed key (when keyboard is true) or button/axis of gamepad slot pad (-1: none).
     // Escape cancels, Delete or Backspace clears; after timeoutMs it gives up. While a capture runs the game sees

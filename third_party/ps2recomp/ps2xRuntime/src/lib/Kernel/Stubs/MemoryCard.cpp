@@ -2,6 +2,16 @@
 #include "MemoryCard.h"
 #include "runtime/ps2_io_trace.h"
 
+#include <chrono>
+#include <set>
+#include <thread>
+#ifdef _WIN32
+#include <io.h> // _commit
+// RC: declared here rather than through <windows.h>, whose names clash with the host backend's.
+extern "C" __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *existing, const wchar_t *replacement,
+                                                           unsigned long flags);
+#endif
+
 namespace ps2_stubs
 {
     namespace
@@ -26,6 +36,8 @@ namespace ps2_stubs
         constexpr int32_t kMcResultSucceed = 0;
         constexpr int32_t kMcResultChangedCard = -1;
         constexpr int32_t kMcResultNoFormat = -2;
+        constexpr int32_t kMcResultFull = -3;    // RC: RC_CARD_FAULT full / writefail
+        constexpr int32_t kMcResultNoCard = -10; // RC: RC_CARD_FAULT none / pull
         constexpr int32_t kMcResultNoEntry = -4;
         constexpr int32_t kMcResultDeniedPermit = -5;
         constexpr int32_t kMcResultNotEmpty = -6;
@@ -70,17 +82,49 @@ namespace ps2_stubs
 
         static_assert(sizeof(SceMcTblGetDir) == 64, "sceMcTblGetDir size mismatch");
 
+        // RC (batch C2): a file opened for writing is written to a hidden temporary file beside it (tempPath), made at
+        // its first write from the file's bytes (none with O_TRUNC); sceMcClose renames it over the file. Until then
+        // file is the card file itself, opened for reading (an open for writing is also the game's existence test).
         struct McOpenFile
         {
             FILE *file = nullptr;
             int32_t port = 0;
             std::filesystem::path hostPath;
+            bool write = false;          // opened for writing
+            bool append = false;         // O_APPEND: the temporary file's writes go at its end
+            bool truncate = false;       // O_TRUNC: the file's new bytes start empty (committed even with no write)
+            bool writeFailed = false;    // a write failed (or RC_CARD_FAULT writefail): new bytes dropped, close fails
+            std::filesystem::path tempPath; // the temporary file, once a write made it
+            std::filesystem::path backupPath; // the deleted file's backup this write replaces (see sceMcDelete)
         };
 
         struct McPortState
         {
             std::string currentDir = "/";
             bool formatted = true;
+        };
+
+        // RC: RC_CARD_FAULT (PADS_CARD_DESIGN.md 3.4, a test aid): a card state the host card never has by itself,
+        // per port. Read from the variable once, or from the file it names after '@' whenever that file changes
+        // (so a test can arm a fault, or take it back, while the game runs).
+        enum class McFaultKind
+        {
+            Off,
+            NoCard,      // none: no card in the port
+            Unformatted, // unformatted until sceMcFormat
+            New,         // the next sceMcGetInfo answers "another card" (-1), once
+            Full,        // full[=<kb>]: that much free (0), new files and directories refused (-3)
+            WriteFail,   // writefail: a write stops half way (-3) and its close fails (-3); the old file stays
+            ReadFail,    // readfail: reads fail (-5)
+            Pull,        // pull@<n>: the n-th command (not GetInfo) fails (-10), then the port is empty
+        };
+
+        struct McFault
+        {
+            McFaultKind kind = McFaultKind::Off;
+            int32_t value = 0;     // full: free 1 KB clusters; pull: the command that fails
+            int32_t commands = 0;  // pull: commands since it was armed
+            bool spent = false;    // new: answered; unformatted: formatted; pull: pulled (the port is empty)
         };
 
         std::mutex g_mcStateMutex;
@@ -90,6 +134,7 @@ namespace ps2_stubs
         int32_t g_mcLastResult = 0;
         std::unordered_map<int32_t, McOpenFile> g_mcFiles;
         std::array<McPortState, 2> g_mcPorts{};
+        std::array<McFault, 2> g_mcFaults{};
         int32_t g_cvMcFileCursor = 0;
 
         // RC: RC_CARD_TRACE (runtime/ps2_io_trace.h): each libmc call with its arguments and guest paths, the return
@@ -231,27 +276,24 @@ namespace ps2_stubs
             cvMcKilobytes(kCvMcIconInfoBytes) +
             cvMcKilobytes(kCvMcIconFileBytes) + 11;
 
-        bool isValidMcPortSlot(int32_t port, int32_t slot)
-        {
-            return port >= 0 && port < static_cast<int32_t>(g_mcPorts.size()) && slot == 0;
-        }
-
         std::filesystem::path getMcRootPath(int32_t port)
         {
+            // RC (batch C2): the card roots are known only once the runtime has the ELF's folder (IoPaths set from it).
+            // Before that (the IOP's early sceMcInit, logic frame 0) there is no card root, never the working
+            // directory, so a run started from another folder does not make mc0/mc1 there.
             const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+            if (paths.elfPath.empty())
+            {
+                return {};
+            }
             std::filesystem::path root = paths.mcRoot;
             if (root.empty())
             {
-                if (!paths.elfDirectory.empty())
+                if (paths.elfDirectory.empty())
                 {
-                    root = paths.elfDirectory / "mc0";
+                    return {};
                 }
-                else
-                {
-                    std::error_code ec;
-                    const std::filesystem::path cwd = std::filesystem::current_path(ec);
-                    root = ec ? std::filesystem::path("mc0") : (cwd / "mc0");
-                }
+                root = paths.elfDirectory / "mc0";
             }
 
             root = root.lexically_normal();
@@ -275,10 +317,538 @@ namespace ps2_stubs
             return (parent / (leaf + "_slot" + std::to_string(port))).lexically_normal();
         }
 
+        bool isValidMcPortSlot(int32_t port, int32_t slot)
+        {
+            return port >= 0 && port < static_cast<int32_t>(g_mcPorts.size()) && slot == 0 &&
+                   !getMcRootPath(port).empty(); // RC: no card root yet, no card
+        }
+
         void ensureMcRootExists(int32_t port)
         {
+            const std::filesystem::path root = getMcRootPath(port);
+            if (root.empty())
+            {
+                return;
+            }
             std::error_code ec;
-            std::filesystem::create_directories(getMcRootPath(port), ec);
+            std::filesystem::create_directories(root, ec);
+        }
+
+        // RC (batch C2): names a card listing never shows: this stub's temporary files (".<name>.rctmp"), its backups
+        // of deleted files (".<name>.rcbak") and a PCSX2 folder card's index files, so a save directory copied out of
+        // one works as it is.
+        constexpr const char *kMcTempSuffix = ".rctmp";
+        constexpr const char *kMcBackupSuffix = ".rcbak";
+
+        bool hasMcHiddenSuffix(const std::string &name, const char *suffixText)
+        {
+            const size_t suffix = std::strlen(suffixText);
+            return name.size() > suffix + 1u && name.front() == '.' &&
+                   name.compare(name.size() - suffix, suffix, suffixText) == 0;
+        }
+
+        bool isMcTempName(const std::string &name)
+        {
+            return hasMcHiddenSuffix(name, kMcTempSuffix);
+        }
+
+        bool isMcBackupName(const std::string &name)
+        {
+            return hasMcHiddenSuffix(name, kMcBackupSuffix);
+        }
+
+        bool isMcHiddenName(const std::string &name)
+        {
+            return isMcTempName(name) || isMcBackupName(name) || name == "_pcsx2_superblock" ||
+                   name == "_pcsx2_index";
+        }
+
+        std::filesystem::path mcTempPathFor(const std::filesystem::path &hostPath)
+        {
+            return hostPath.parent_path() / ("." + hostPath.filename().string() + kMcTempSuffix);
+        }
+
+        std::filesystem::path mcBackupPathFor(const std::filesystem::path &hostPath)
+        {
+            return hostPath.parent_path() / ("." + hostPath.filename().string() + kMcBackupSuffix);
+        }
+
+        // The file a backup (".<name>.rcbak") belongs to.
+        std::filesystem::path mcBackedUpPathOf(const std::filesystem::path &backupPath)
+        {
+            const std::string name = backupPath.filename().string();
+            return backupPath.parent_path() / name.substr(1u, name.size() - 1u - std::strlen(kMcBackupSuffix));
+        }
+
+        // Backups made in this run (a file deleted, its rewrite not yet closed): sceMcInit leaves them to the save.
+        std::set<std::filesystem::path> g_mcLiveBackups;
+
+        // Moves one file over another: MoveFileEx (replace, write through) on Windows, else a rename.
+        bool moveMcFileOver(const std::filesystem::path &from, const std::filesystem::path &to)
+        {
+#ifdef _WIN32
+            if (MoveFileExW(from.wstring().c_str(), to.wstring().c_str(), 0x1u | 0x8u) != 0)
+            {
+                return true;
+            }
+#endif
+            std::error_code ec;
+            std::filesystem::rename(from, to, ec);
+            return !ec;
+        }
+
+        // Puts a deleted file back from its backup (its rewrite failed or never closed).
+        void restoreMcBackup(const std::filesystem::path &backupPath, const std::filesystem::path &hostPath,
+                             const char *why)
+        {
+            const bool ok = moveMcFileOver(backupPath, hostPath);
+            g_mcLiveBackups.erase(backupPath);
+            std::cerr << "[MC] " << why << ": " << hostPath.string()
+                      << (ok ? " restored from its backup" : " could NOT be restored; its backup stays at " +
+                                                                  backupPath.string())
+                      << std::endl;
+        }
+
+        // Whether a directory holds nothing but hidden names (an empty directory to the game).
+        bool isMcDirectoryEmpty(const std::filesystem::path &dir)
+        {
+            std::error_code ec;
+            for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
+            {
+                if (!isMcHiddenName(entry.path().filename().string()))
+                {
+                    return false;
+                }
+            }
+            return !ec;
+        }
+
+        // Removes temporary files an unfinished save left in the card's root and its directories (the files they
+        // were to replace are whole: the rename never happened), and settles backups a run left (it ended between a
+        // delete and the rewrite's close): a file missing or empty comes back from its backup, else the backup goes.
+        void removeStaleMcTempFiles(int32_t port)
+        {
+            const std::filesystem::path root = getMcRootPath(port);
+            std::error_code ec;
+            if (root.empty() || !std::filesystem::is_directory(root, ec))
+            {
+                return;
+            }
+            std::vector<std::filesystem::path> stale, backups;
+            const auto scan = [&](const std::filesystem::path &dir)
+            {
+                std::error_code dirEc;
+                for (const auto &entry : std::filesystem::directory_iterator(dir, dirEc))
+                {
+                    std::error_code entryEc;
+                    if (!entry.is_regular_file(entryEc))
+                    {
+                        continue;
+                    }
+                    const std::string name = entry.path().filename().string();
+                    if (isMcTempName(name))
+                    {
+                        stale.push_back(entry.path());
+                    }
+                    else if (isMcBackupName(name) && g_mcLiveBackups.count(entry.path()) == 0u)
+                    {
+                        backups.push_back(entry.path());
+                    }
+                }
+            };
+            scan(root);
+            for (const auto &entry : std::filesystem::directory_iterator(root, ec))
+            {
+                std::error_code entryEc;
+                if (entry.is_directory(entryEc))
+                {
+                    scan(entry.path());
+                }
+            }
+            for (const std::filesystem::path &path : stale)
+            {
+                std::error_code removeEc;
+                std::filesystem::remove(path, removeEc);
+                std::cerr << "[MC] removed a temporary file left by an unfinished save: " << path.string()
+                          << (removeEc ? " (failed: " + removeEc.message() + ")" : std::string()) << std::endl;
+            }
+            for (const std::filesystem::path &backupPath : backups)
+            {
+                const std::filesystem::path hostPath = mcBackedUpPathOf(backupPath);
+                std::error_code sizeEc;
+                const bool missing = !std::filesystem::exists(hostPath, sizeEc);
+                if (missing || std::filesystem::file_size(hostPath, sizeEc) == 0u)
+                {
+                    restoreMcBackup(backupPath, hostPath, "a save was left unfinished by the last run");
+                }
+                else
+                {
+                    std::error_code removeEc;
+                    std::filesystem::remove(backupPath, removeEc);
+                    std::cerr << "[MC] removed the backup of a save the last run rewrote: " << backupPath.string()
+                              << std::endl;
+                }
+            }
+        }
+
+        // The temporary file over the card file: MoveFileEx (replace, write through), retried a few times (an
+        // antivirus scanner or a sync client can hold the file a moment), then copied into the file in place.
+        bool commitMcTempFile(const std::filesystem::path &tempPath, const std::filesystem::path &hostPath)
+        {
+            std::error_code ec;
+            for (int attempt = 0; attempt < 5; ++attempt)
+            {
+                if (attempt > 0)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10 << attempt));
+                }
+#ifdef _WIN32
+                if (MoveFileExW(tempPath.wstring().c_str(), hostPath.wstring().c_str(), 0x1u | 0x8u) != 0)
+                {
+                    return true; // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+                }
+#else
+                std::filesystem::rename(tempPath, hostPath, ec);
+                if (!ec)
+                {
+                    return true;
+                }
+#endif
+            }
+            std::filesystem::copy_file(tempPath, hostPath, std::filesystem::copy_options::overwrite_existing, ec);
+            std::cerr << "[MC] could not rename " << tempPath.string() << " over " << hostPath.string() << "; "
+                      << (ec ? "the copy in place failed too: " + ec.message() : std::string("copied in place instead"))
+                      << std::endl;
+            if (ec)
+            {
+                return false;
+            }
+            std::filesystem::remove(tempPath, ec);
+            return true;
+        }
+
+        // Closes an open file. commit: a written file's new bytes replace the card file's; else (or after a failed
+        // write) they are dropped and the old file is left whole. Returns whether the close (and commit) worked.
+        bool closeMcOpenFile(McOpenFile &openFile, bool commit)
+        {
+            bool ok = true;
+            if (openFile.write && openFile.truncate && openFile.tempPath.empty() && commit && !openFile.writeFailed)
+            {
+                // O_TRUNC with nothing written: the file becomes empty, through an empty temporary file as well.
+                openFile.tempPath = mcTempPathFor(openFile.hostPath);
+                if (FILE *empty = std::fopen(openFile.tempPath.string().c_str(), "wb"))
+                {
+                    std::fclose(empty);
+                }
+                else
+                {
+                    openFile.tempPath.clear();
+                    ok = false;
+                }
+            }
+            if (openFile.file)
+            {
+                if (!openFile.tempPath.empty())
+                {
+                    ok = std::fflush(openFile.file) == 0 && ok;
+#ifdef _WIN32
+                    ok = _commit(_fileno(openFile.file)) == 0 && ok;
+#endif
+                }
+                ok = std::fclose(openFile.file) == 0 && ok;
+                openFile.file = nullptr;
+            }
+            if (!openFile.tempPath.empty())
+            {
+                std::error_code ec;
+                if (commit && ok && !openFile.writeFailed)
+                {
+                    ok = commitMcTempFile(openFile.tempPath, openFile.hostPath);
+                }
+                else
+                {
+                    ok = false;
+                }
+                if (std::filesystem::exists(openFile.tempPath, ec))
+                {
+                    std::filesystem::remove(openFile.tempPath, ec);
+                }
+                openFile.tempPath.clear();
+            }
+            ok = ok && !openFile.writeFailed;
+            if (!openFile.backupPath.empty())
+            {
+                // The rewrite of a deleted file: its backup goes once the new file is in place, else it comes back.
+                if (commit && ok)
+                {
+                    std::error_code ec;
+                    std::filesystem::remove(openFile.backupPath, ec);
+                    g_mcLiveBackups.erase(openFile.backupPath);
+                }
+                else
+                {
+                    restoreMcBackup(openFile.backupPath, openFile.hostPath,
+                                    commit ? "a save's rewrite failed" : "a save's rewrite was not finished");
+                }
+                openFile.backupPath.clear();
+            }
+            return ok;
+        }
+
+        // After a failed write: the temporary file goes at once, as the game may never close the file (it gives up on
+        // a file whose write failed). The card file keeps what it held when it was opened; later writes and the close
+        // fail.
+        void dropMcWrittenBytes(McOpenFile &openFile)
+        {
+            if (openFile.file)
+            {
+                std::fclose(openFile.file);
+                openFile.file = nullptr;
+            }
+            if (!openFile.tempPath.empty())
+            {
+                std::error_code ec;
+                std::filesystem::remove(openFile.tempPath, ec);
+                openFile.tempPath.clear();
+            }
+            if (!openFile.backupPath.empty())
+            {
+                restoreMcBackup(openFile.backupPath, openFile.hostPath, "a save's rewrite failed");
+                openFile.backupPath.clear();
+            }
+        }
+
+        // A file opened for writing gets its temporary file at its first write: the card file's bytes (none with
+        // O_TRUNC) copied, the position kept. False if it cannot be made (the write fails, the file is untouched).
+        bool ensureMcTempFile(McOpenFile &openFile)
+        {
+            if (!openFile.write || !openFile.tempPath.empty())
+            {
+                return true;
+            }
+            const long position = openFile.file ? std::ftell(openFile.file) : 0L;
+            const std::filesystem::path tempPath = mcTempPathFor(openFile.hostPath);
+            std::error_code ec;
+            if (openFile.truncate)
+            {
+                if (FILE *empty = std::fopen(tempPath.string().c_str(), "wb"))
+                {
+                    std::fclose(empty);
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            else if (!std::filesystem::copy_file(openFile.hostPath, tempPath,
+                                                 std::filesystem::copy_options::overwrite_existing, ec) ||
+                     ec)
+            {
+                std::filesystem::remove(tempPath, ec);
+                return false;
+            }
+            FILE *temp = std::fopen(tempPath.string().c_str(), "r+b");
+            if (!temp)
+            {
+                std::filesystem::remove(tempPath, ec);
+                return false;
+            }
+            if (openFile.file)
+            {
+                std::fclose(openFile.file);
+            }
+            openFile.file = temp;
+            openFile.tempPath = tempPath;
+            if (openFile.append)
+            {
+                std::fseek(temp, 0L, SEEK_END);
+            }
+            else
+            {
+                std::fseek(temp, std::max(position, 0L), SEEK_SET);
+            }
+            return true;
+        }
+
+        // ---- RC_CARD_FAULT ----
+
+        void parseMcFaultSpec(const std::string &spec, std::array<McFault, 2> &out)
+        {
+            out = {};
+            size_t start = 0;
+            while (start < spec.size())
+            {
+                size_t end = spec.find_first_of(",;\r\n", start);
+                if (end == std::string::npos)
+                {
+                    end = spec.size();
+                }
+                std::string item = spec.substr(start, end - start);
+                start = end + 1;
+                const size_t first = item.find_first_not_of(" \t");
+                if (first == std::string::npos)
+                {
+                    continue;
+                }
+                item = item.substr(first, item.find_last_not_of(" \t") + 1 - first);
+                const size_t colon = item.find(':');
+                const std::string portText = colon == std::string::npos ? std::string() : item.substr(0, colon);
+                const std::string state = colon == std::string::npos ? item : item.substr(colon + 1);
+                if (portText != "0" && portText != "1")
+                {
+                    std::cerr << "[MC] RC_CARD_FAULT: '" << item << "' needs a port, 0 or 1 (as 0:none)" << std::endl;
+                    continue;
+                }
+                McFault fault;
+                if (state == "none")
+                    fault.kind = McFaultKind::NoCard;
+                else if (state == "unformatted")
+                    fault.kind = McFaultKind::Unformatted;
+                else if (state == "new")
+                    fault.kind = McFaultKind::New;
+                else if (state == "full" || state.rfind("full=", 0) == 0)
+                {
+                    fault.kind = McFaultKind::Full;
+                    fault.value = state.size() > 5u ? std::max(0, std::atoi(state.c_str() + 5)) : 0;
+                }
+                else if (state == "writefail")
+                    fault.kind = McFaultKind::WriteFail;
+                else if (state == "readfail")
+                    fault.kind = McFaultKind::ReadFail;
+                else if (state.rfind("pull@", 0) == 0 && std::atoi(state.c_str() + 5) > 0)
+                {
+                    fault.kind = McFaultKind::Pull;
+                    fault.value = std::atoi(state.c_str() + 5);
+                }
+                else if (state != "off")
+                {
+                    std::cerr << "[MC] RC_CARD_FAULT: unknown state '" << state << "'" << std::endl;
+                    continue;
+                }
+                out[portText == "1" ? 1u : 0u] = fault;
+            }
+        }
+
+        void applyMcFaultFormatLocked(size_t port)
+        {
+            const McFault &fault = g_mcFaults[port];
+            if (fault.kind == McFaultKind::Unformatted && !fault.spent)
+            {
+                g_mcPorts[port].formatted = false;
+            }
+        }
+
+        void closeMcFilesForPortLocked(int32_t port, bool commit);
+
+        // Reads RC_CARD_FAULT once, or the file it names after '@' (at most every 100 ms, and arms again when its text
+        // changes). Called at the start of every libmc call, under g_mcStateMutex.
+        void refreshMcFaultsLocked()
+        {
+            static const std::string variable = []
+            {
+                const char *value = std::getenv("RC_CARD_FAULT");
+                return std::string(value ? value : "");
+            }();
+            if (variable.empty())
+            {
+                return;
+            }
+            static bool first = true;
+            static std::string lastSpec;
+            std::string spec;
+            if (variable.front() == '@')
+            {
+                static auto lastRead = std::chrono::steady_clock::time_point{};
+                const auto now = std::chrono::steady_clock::now();
+                if (!first && now - lastRead < std::chrono::milliseconds(100))
+                {
+                    return;
+                }
+                lastRead = now;
+                std::ifstream file(variable.substr(1), std::ios::binary);
+                spec.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            else
+            {
+                if (!first)
+                {
+                    return;
+                }
+                spec = variable;
+            }
+            if (!first && spec == lastSpec)
+            {
+                return;
+            }
+            first = false;
+            lastSpec = spec;
+            std::array<McFault, 2> faults{};
+            parseMcFaultSpec(spec, faults);
+            static const char *const names[] = {"off", "none", "unformatted", "new", "full", "writefail", "readfail", "pull"};
+            for (size_t port = 0; port < g_mcFaults.size(); ++port)
+            {
+                const McFault old = g_mcFaults[port];
+                g_mcFaults[port] = faults[port];
+                if (old.kind == McFaultKind::Unformatted && !old.spent)
+                {
+                    g_mcPorts[port].formatted = true; // taken back before a format
+                }
+                if (faults[port].kind == McFaultKind::NoCard)
+                {
+                    closeMcFilesForPortLocked(static_cast<int32_t>(port), false); // the card left: unwritten bytes lost
+                }
+                applyMcFaultFormatLocked(port);
+                std::cerr << "[MC] RC_CARD_FAULT port " << port << ": " << names[static_cast<int>(faults[port].kind)];
+                if (faults[port].kind == McFaultKind::Full)
+                    std::cerr << " (" << faults[port].value << " KB free)";
+                if (faults[port].kind == McFaultKind::Pull)
+                    std::cerr << " at command " << faults[port].value;
+                std::cerr << std::endl;
+            }
+        }
+
+        // The port has no card (none, or pulled).
+        bool mcPortEmptyLocked(int32_t port)
+        {
+            if (port < 0 || port >= static_cast<int32_t>(g_mcFaults.size()))
+            {
+                return false;
+            }
+            const McFault &fault = g_mcFaults[static_cast<size_t>(port)];
+            return fault.kind == McFaultKind::NoCard || (fault.kind == McFaultKind::Pull && fault.spent);
+        }
+
+        // A card command (any but GetInfo, whose polls follow the wall clock) on a port: false, with *result -10, if
+        // the port is empty or this is the command pull@<n> fails (the port then stays empty and its open files lose
+        // what was written to them).
+        bool mcCommandAllowedLocked(int32_t port, int32_t *result)
+        {
+            if (port < 0 || port >= static_cast<int32_t>(g_mcFaults.size()))
+            {
+                return true;
+            }
+            McFault &fault = g_mcFaults[static_cast<size_t>(port)];
+            if (fault.kind == McFaultKind::Pull && !fault.spent && ++fault.commands >= fault.value)
+            {
+                fault.spent = true;
+                std::cerr << "[MC] RC_CARD_FAULT port " << port << ": pulled at command " << fault.commands << std::endl;
+                closeMcFilesForPortLocked(port, false);
+            }
+            if (mcPortEmptyLocked(port))
+            {
+                *result = kMcResultNoCard;
+                return false;
+            }
+            return true;
+        }
+
+        McFaultKind mcFaultLocked(int32_t port)
+        {
+            if (port < 0 || port >= static_cast<int32_t>(g_mcFaults.size()))
+            {
+                return McFaultKind::Off;
+            }
+            return g_mcFaults[static_cast<size_t>(port)].kind;
         }
 
         std::vector<std::string> splitMcPathComponents(const std::string &value)
@@ -497,29 +1067,24 @@ namespace ps2_stubs
             g_mcCommandPending = true;
         }
 
+        // RC: closing files outside sceMcClose (Init, End, Format, a pulled card) drops what was written to them; the
+        // card files stay as they were.
         void closeMcFilesLocked()
         {
             for (auto &[fd, openFile] : g_mcFiles)
             {
-                if (openFile.file)
-                {
-                    std::fclose(openFile.file);
-                    openFile.file = nullptr;
-                }
+                closeMcOpenFile(openFile, false);
             }
             g_mcFiles.clear();
         }
 
-        void closeMcFilesForPortLocked(int32_t port)
+        void closeMcFilesForPortLocked(int32_t port, bool commit)
         {
             for (auto it = g_mcFiles.begin(); it != g_mcFiles.end();)
             {
                 if (it->second.port == port)
                 {
-                    if (it->second.file)
-                    {
-                        std::fclose(it->second.file);
-                    }
+                    closeMcOpenFile(it->second, commit);
                     it = g_mcFiles.erase(it);
                 }
                 else
@@ -529,9 +1094,9 @@ namespace ps2_stubs
             }
         }
 
-        int32_t allocateMcFdLocked(FILE *file, int32_t port, const std::filesystem::path &hostPath)
+        int32_t allocateMcFdLocked(McOpenFile &&openFile)
         {
-            if (!file)
+            if (!openFile.file)
             {
                 return kMcResultDeniedPermit;
             }
@@ -553,58 +1118,47 @@ namespace ps2_stubs
                     continue;
                 }
 
-                g_mcFiles.emplace(fd, McOpenFile{file, port, hostPath});
+                g_mcFiles.emplace(fd, std::move(openFile));
                 return fd;
             }
 
             return kMcResultUpLimitHandle;
         }
 
-        FILE *openMcHostFile(const std::filesystem::path &hostPath, uint32_t flags)
+        // RC (batch C2): opens the card file itself; nothing in it changes here. A new file is made empty (as on a
+        // card); an existing one opened for writing is opened for update, so a read-only file still refuses, and its
+        // writes go to the temporary file (ensureMcTempFile), O_TRUNC and O_APPEND included.
+        McOpenFile openMcHostFile(const std::filesystem::path &hostPath, uint32_t flags, int32_t port)
         {
             const uint32_t access = flags & PS2_FIO_O_RDWR;
-            const bool read = (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
             const bool write = (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
-            const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
             const bool create = (flags & PS2_FIO_O_CREAT) != 0u;
-            const bool truncate = (flags & PS2_FIO_O_TRUNC) != 0u;
 
             std::error_code ec;
             const bool exists = std::filesystem::exists(hostPath, ec) && !ec;
 
+            McOpenFile openFile;
+            openFile.port = port;
+            openFile.hostPath = hostPath;
+            openFile.write = write;
+            openFile.append = write && (flags & PS2_FIO_O_APPEND) != 0u;
+            openFile.truncate = write && (flags & PS2_FIO_O_TRUNC) != 0u;
             const char *mode = "rb";
-            if (read && write)
+            if (write)
             {
-                if (append)
+                mode = (create && !exists) ? "w+b" : "r+b";
+            }
+            openFile.file = std::fopen(hostPath.string().c_str(), mode);
+            if (openFile.file && write)
+            {
+                // RC (batch C2): writing a file the game deleted in this run: the rewrite owns its backup.
+                const std::filesystem::path backupPath = mcBackupPathFor(hostPath);
+                if (g_mcLiveBackups.count(backupPath) != 0u && std::filesystem::exists(backupPath, ec))
                 {
-                    mode = exists ? "a+b" : "w+b";
-                }
-                else if (truncate || (create && !exists))
-                {
-                    mode = "w+b";
-                }
-                else
-                {
-                    mode = "r+b";
+                    openFile.backupPath = backupPath;
                 }
             }
-            else if (write)
-            {
-                if (append)
-                {
-                    mode = exists ? "ab" : "wb";
-                }
-                else if (truncate || (create && !exists))
-                {
-                    mode = "wb";
-                }
-                else
-                {
-                    mode = "r+b";
-                }
-            }
-
-            return std::fopen(hostPath.string().c_str(), mode);
+            return openFile;
         }
     }
 
@@ -659,7 +1213,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 currentDir = state.currentDir;
@@ -700,13 +1255,26 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             auto it = g_mcFiles.find(fd);
-            if (it != g_mcFiles.end())
+            if (it != g_mcFiles.end() && mcCommandAllowedLocked(it->second.port, &result))
             {
-                if (!it->second.file || std::fclose(it->second.file) == 0)
+                // RC (batch C2): a written file's temporary file replaces it now (a failed write: -3, the old file
+                // stays).
+                const bool writeFailed = it->second.writeFailed;
+                if (closeMcOpenFile(it->second, true))
                 {
                     result = kMcResultSucceed;
                 }
+                else
+                {
+                    result = writeFailed ? kMcResultFull : kMcResultDeniedPermit;
+                }
+                g_mcFiles.erase(it);
+            }
+            else if (it != g_mcFiles.end())
+            {
+                closeMcOpenFile(it->second, false); // the card is gone: the descriptor goes with it
                 g_mcFiles.erase(it);
             }
             setMcCommandResultLocked(kMcCmdClose, result);
@@ -724,7 +1292,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -740,13 +1309,24 @@ namespace ps2_stubs
                         std::error_code ec;
                         if (std::filesystem::exists(hostPath, ec) && !ec)
                         {
-                            if (std::filesystem::is_directory(hostPath, ec) &&
-                                !std::filesystem::is_empty(hostPath, ec))
+                            const bool isDirectory = std::filesystem::is_directory(hostPath, ec);
+                            if (isDirectory && !isMcDirectoryEmpty(hostPath))
                             {
                                 result = kMcResultNotEmpty;
                             }
-                            else if (std::filesystem::remove(hostPath, ec) && !ec)
+                            else if (isDirectory)
                             {
+                                // RC (batch C2): a directory the game sees as empty may still hold hidden names (a
+                                // PCSX2 index, a temporary file): they go with it.
+                                std::filesystem::remove_all(hostPath, ec);
+                                result = ec ? kMcResultDeniedPermit : kMcResultSucceed;
+                            }
+                            else if (moveMcFileOver(hostPath, mcBackupPathFor(hostPath)))
+                            {
+                                // RC (batch C2, the user's choice of 2026-12-10): the game deletes a save's file before
+                                // writing it again; the file is kept as a hidden backup until the rewrite closes, and
+                                // comes back if it fails or never closes (sceMcClose, a pulled card, the next start).
+                                g_mcLiveBackups.insert(mcBackupPathFor(hostPath));
                                 result = kMcResultSucceed;
                             }
                             else
@@ -790,9 +1370,11 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             auto it = g_mcFiles.find(fd);
-            if (it != g_mcFiles.end() && it->second.file)
+            if (it != g_mcFiles.end() && mcCommandAllowedLocked(it->second.port, &result) && it->second.file)
             {
+                // RC: the temporary file's bytes to the host (it replaces the card file at the close).
                 result = (std::fflush(it->second.file) == 0) ? kMcResultSucceed : kMcResultDeniedPermit;
             }
             setMcCommandResultLocked(kMcCmdFlush, result);
@@ -809,19 +1391,24 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
-                closeMcFilesForPortLocked(port);
+                // RC (batch C2, design decision 8): a format never deletes anything. The card folder may hold other
+                // files, and the host card is always formatted: this only clears the unformatted mark.
+                closeMcFilesForPortLocked(port, false);
                 const std::filesystem::path root = getMcRootPath(port);
                 std::error_code ec;
-                std::filesystem::remove_all(root, ec);
-                ec.clear();
                 std::filesystem::create_directories(root, ec);
-                if (!ec)
+                if (std::filesystem::is_directory(root, ec))
                 {
                     McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                     state.currentDir = "/";
                     state.formatted = true;
+                    if (g_mcFaults[static_cast<size_t>(port)].kind == McFaultKind::Unformatted)
+                    {
+                        g_mcFaults[static_cast<size_t>(port)].spent = true;
+                    }
                     result = kMcResultSucceed;
                 }
             }
@@ -844,7 +1431,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -939,7 +1527,7 @@ namespace ps2_stubs
                         for (const auto &entry : dirEntries)
                         {
                             const std::string name = entry.path().filename().string();
-                            if (!wildcardMatch(pattern, name))
+                            if (isMcHiddenName(name) || !wildcardMatch(pattern, name)) // RC: temporary, PCSX2 files
                             {
                                 continue;
                             }
@@ -1011,13 +1599,28 @@ namespace ps2_stubs
 
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcPortEmptyLocked(port))
+            {
+                result = kMcResultNoCard; // RC: no card: type 0
+            }
+            else if (isValidMcPortSlot(port, slot))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 cardType = kMcTypePs2;
                 freeBlocks = state.formatted ? kMcFreeClusters : 0;
                 format = state.formatted ? kMcFormatted : kMcUnformatted;
                 result = state.formatted ? kMcResultSucceed : kMcResultNoFormat;
+                McFault &fault = g_mcFaults[static_cast<size_t>(port)];
+                if (fault.kind == McFaultKind::Full && state.formatted)
+                {
+                    freeBlocks = fault.value; // RC: RC_CARD_FAULT full
+                }
+                if (fault.kind == McFaultKind::New && !fault.spent && state.formatted)
+                {
+                    fault.spent = true; // RC: RC_CARD_FAULT new: another card, once
+                    result = kMcResultChangedCard;
+                }
             }
 
             setMcCommandResultLocked(kMcCmdGetInfo, result);
@@ -1062,19 +1665,26 @@ namespace ps2_stubs
         McTraceCall mcTraceCall("sceMcInit", 0, rdram, ctx);
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             closeMcFilesLocked();
             g_mcNextFd = 1;
             g_mcLastCmd = 0;
             g_mcLastResult = 0;
             g_mcCommandPending = false;
-            for (McPortState &state : g_mcPorts)
+            for (size_t port = 0; port < g_mcPorts.size(); ++port)
             {
-                state.currentDir = "/";
-                state.formatted = true;
+                g_mcPorts[port].currentDir = "/";
+                g_mcPorts[port].formatted = true;
+                applyMcFaultFormatLocked(port);
+            }
+            // RC (batch C2): the roots are made only once known (never under the working directory), and a temporary
+            // file an unfinished save left behind is removed (the file it was to replace is whole).
+            for (int32_t port = 0; port < static_cast<int32_t>(g_mcPorts.size()); ++port)
+            {
+                ensureMcRootExists(port);
+                removeStaleMcTempFiles(port);
             }
         }
-        ensureMcRootExists(0);
-        ensureMcRootExists(1);
         setReturnS32(ctx, 0);
     }
 
@@ -1088,7 +1698,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -1104,6 +1715,10 @@ namespace ps2_stubs
                     if (std::filesystem::exists(hostPath, ec) && !ec)
                     {
                         result = std::filesystem::is_directory(hostPath, ec) ? kMcResultSucceed : kMcResultDeniedPermit;
+                    }
+                    else if (mcFaultLocked(port) == McFaultKind::Full)
+                    {
+                        result = kMcResultFull; // RC: RC_CARD_FAULT full
                     }
                     else if (std::filesystem::create_directory(hostPath, ec) && !ec)
                     {
@@ -1134,7 +1749,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -1164,16 +1780,21 @@ namespace ps2_stubs
                     {
                         result = kMcResultNoEntry;
                     }
+                    else if (!exists && mcFaultLocked(port) == McFaultKind::Full)
+                    {
+                        result = kMcResultFull; // RC: RC_CARD_FAULT full
+                    }
                     else
                     {
-                        FILE *file = openMcHostFile(hostPath, flags);
-                        if (!file)
+                        McOpenFile openFile = openMcHostFile(hostPath, flags, port);
+                        if (!openFile.file)
                         {
                             result = exists ? kMcResultDeniedPermit : kMcResultNoEntry;
                         }
                         else
                         {
-                            result = allocateMcFdLocked(file, port, hostPath);
+                            FILE *file = openFile.file;
+                            result = allocateMcFdLocked(std::move(openFile));
                             if (result < 0)
                             {
                                 std::fclose(file);
@@ -1198,8 +1819,12 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             auto it = g_mcFiles.find(fd);
-            if (size <= 0)
+            if (it != g_mcFiles.end() && !mcCommandAllowedLocked(it->second.port, &result))
+            {
+            }
+            else if (size <= 0)
             {
                 result = 0;
             }
@@ -1210,6 +1835,10 @@ namespace ps2_stubs
             else if (!dst)
             {
                 result = kMcResultDeniedPermit;
+            }
+            else if (mcFaultLocked(it->second.port) == McFaultKind::ReadFail)
+            {
+                result = kMcResultDeniedPermit; // RC: RC_CARD_FAULT readfail
             }
             else
             {
@@ -1237,7 +1866,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -1275,8 +1905,9 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             auto it = g_mcFiles.find(fd);
-            if (it != g_mcFiles.end() && it->second.file)
+            if (it != g_mcFiles.end() && mcCommandAllowedLocked(it->second.port, &result) && it->second.file)
             {
                 int whence = SEEK_SET;
                 if (origin == PS2_FIO_SEEK_CUR)
@@ -1314,7 +1945,8 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
                 McPortState &state = g_mcPorts[static_cast<size_t>(port)];
                 if (!state.formatted)
@@ -1392,21 +2024,16 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
-            if (isValidMcPortSlot(port, slot))
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
+            if (isValidMcPortSlot(port, slot) && mcCommandAllowedLocked(port, &result))
             {
-                closeMcFilesForPortLocked(port);
-                const std::filesystem::path root = getMcRootPath(port);
-                std::error_code ec;
-                std::filesystem::remove_all(root, ec);
-                ec.clear();
-                std::filesystem::create_directories(root, ec);
-                if (!ec)
-                {
-                    McPortState &state = g_mcPorts[static_cast<size_t>(port)];
-                    state.currentDir = "/";
-                    state.formatted = false;
-                    result = kMcResultSucceed;
-                }
+                // RC (batch C2): marks the card unformatted until sceMcFormat or sceMcInit, deleting nothing (the
+                // game never calls it; it used to delete the whole card folder).
+                closeMcFilesForPortLocked(port, false);
+                McPortState &state = g_mcPorts[static_cast<size_t>(port)];
+                state.currentDir = "/";
+                state.formatted = false;
+                result = kMcResultSucceed;
             }
 
             setMcCommandResultLocked(kMcCmdUnformat, result);
@@ -1425,10 +2052,18 @@ namespace ps2_stubs
         int32_t result = kMcResultNoEntry;
         {
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+            refreshMcFaultsLocked(); // RC: RC_CARD_FAULT
             auto it = g_mcFiles.find(fd);
-            if (size <= 0)
+            if (it != g_mcFiles.end() && !mcCommandAllowedLocked(it->second.port, &result))
+            {
+            }
+            else if (size <= 0)
             {
                 result = 0;
+            }
+            else if (it != g_mcFiles.end() && it->second.writeFailed)
+            {
+                result = kMcResultFull; // RC: a write already failed on this file (its new bytes were dropped)
             }
             else if (it == g_mcFiles.end() || !it->second.file)
             {
@@ -1438,17 +2073,38 @@ namespace ps2_stubs
             {
                 result = kMcResultDeniedPermit;
             }
+            else if (!it->second.write)
+            {
+                result = kMcResultDeniedPermit; // opened for reading only
+            }
+            else if (!ensureMcTempFile(it->second))
+            {
+                result = kMcResultDeniedPermit; // RC: no temporary file; the card file is untouched
+            }
+            else if (mcFaultLocked(it->second.port) == McFaultKind::WriteFail)
+            {
+                // RC: RC_CARD_FAULT writefail: half the bytes reach the temporary file, then the write fails and they
+                // are dropped; the close fails too.
+                std::fwrite(src, 1u, static_cast<size_t>(size) / 2u, it->second.file);
+                it->second.writeFailed = true;
+                dropMcWrittenBytes(it->second);
+                result = kMcResultFull;
+            }
             else
             {
                 const size_t bytesWritten = std::fwrite(src, 1u, static_cast<size_t>(size), it->second.file);
-                result = std::ferror(it->second.file) ? kMcResultDeniedPermit : static_cast<int32_t>(bytesWritten);
-                if (!std::ferror(it->second.file))
+                if (!std::ferror(it->second.file) && std::fflush(it->second.file) == 0)
                 {
-                    std::fflush(it->second.file);
+                    result = static_cast<int32_t>(bytesWritten);
                 }
                 else
                 {
-                    std::clearerr(it->second.file);
+                    // RC: the host write failed (a full disk, say): as on a card that fills up mid-write.
+                    std::cerr << "[MC] a write to " << it->second.hostPath.string()
+                              << " failed; the save's new bytes are dropped" << std::endl;
+                    it->second.writeFailed = true;
+                    dropMcWrittenBytes(it->second);
+                    result = kMcResultFull;
                 }
             }
 

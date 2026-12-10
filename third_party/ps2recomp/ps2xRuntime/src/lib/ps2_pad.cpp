@@ -12,7 +12,8 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
     if (!data || size < 32)
         return false;
 
-    const ps2x::iop::PadInputState state = ps2_host_input::padState(static_cast<uint32_t>(port));
+    // RC (batch P3): the logic frame's snapshot (ps2_host_input::beginLogicFrame).
+    const ps2x::iop::PadInputState state = ps2_host_input::framePadState(static_cast<uint32_t>(port));
     const uint16_t btns = static_cast<uint16_t>(~state.buttons);
 
     std::memset(data, 0, 32);
