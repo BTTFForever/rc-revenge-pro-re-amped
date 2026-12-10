@@ -99,6 +99,7 @@ namespace ps2x::iop
         std::string lastError;
         detail::IopModuleManager moduleManager;
         detail::IopEmulator emulator;
+        std::unordered_set<std::string> hostModules; // RC: setHostModules (batch PC2)
     };
 
     IopSubsystem::IopSubsystem(IopHost &host)
@@ -136,7 +137,9 @@ namespace ps2x::iop
         if (!parsed)
             return {true, -1, -1};
 
-        if (parsed.device != Ps2PathDevice::Rom0)
+        // RC: a host module (setHostModules) never reaches the interpreter: the HLE id below.
+        const bool hostModule = m_impl->hostModules.contains(ps2PathLeafKey(parsed));
+        if (parsed.device != Ps2PathDevice::Rom0 && !hostModule)
         {
             ModuleLoadResult physical = m_impl->emulator.loadModule(path, arguments, argumentSize);
             if (physical.moduleId > 0)
@@ -159,6 +162,13 @@ namespace ps2x::iop
             m_impl->recordLoadOutcome(path, false);
         }
         return hle;
+    }
+
+    void IopSubsystem::setHostModules(std::vector<std::string> keys)
+    {
+        m_impl->hostModules.clear();
+        for (std::string &key : keys)
+            m_impl->hostModules.emplace(std::move(key));
     }
 
     ModuleLoadResult IopSubsystem::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
@@ -298,6 +308,12 @@ namespace ps2x::iop
             snapshot.services.push_back(std::move(row));
         }
         return snapshot;
+    }
+
+    std::vector<std::string> IopSubsystem::statsReport(uint64_t fields) const
+    {
+        m_impl->flushEeCycles();
+        return m_impl->emulator.statsReport(fields);
     }
 
     void IopSubsystem::saveState(ps2x::state::Writer &out)

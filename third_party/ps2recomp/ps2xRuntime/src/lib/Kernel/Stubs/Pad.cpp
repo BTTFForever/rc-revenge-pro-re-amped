@@ -1,6 +1,7 @@
 #include "../../ps2_host_input.h"
 #include "Common.h"
 #include "Pad.h"
+#include "runtime/ps2_io_trace.h"
 
 namespace ps2_stubs
 {
@@ -67,6 +68,53 @@ namespace ps2_stubs
         PadInputState g_padOverrideState{};
         PadPortState g_padPorts[kPadPortCount]{};
         int g_padReadLogCount = 0;
+
+        // RC: RC_PAD_TRACE (runtime/ps2_io_trace.h): each libpad call with its arguments ($a0-$a3) and return value;
+        // scePadRead's 32 bytes when it answered 1.
+        class PadTraceCall
+        {
+        public:
+            // argCount: the arguments the function takes (the others are left over in the registers, not logged).
+            PadTraceCall(const char *name, int argCount, uint8_t *rdram, R5900Context *ctx, bool readBuffer = false)
+                : m_name(name), m_argCount(argCount), m_rdram(rdram), m_ctx(ctx), m_readBuffer(readBuffer)
+            {
+                if (!ps2_io_trace::padOn())
+                    return;
+                for (int i = 0; i < argCount && i < 4; ++i)
+                    m_args[i] = getRegU32(ctx, 4 + i);
+            }
+            ~PadTraceCall()
+            {
+                if (!ps2_io_trace::padOn())
+                    return;
+                const int32_t ret = static_cast<int32_t>(getRegU32(m_ctx, 2));
+                char bytes[66] = "";
+                const uint8_t *data = (m_readBuffer && ret == 1) ? getConstMemPtr(m_rdram, m_args[2]) : nullptr;
+                if (data)
+                {
+                    static const char digits[] = "0123456789abcdef";
+                    bytes[0] = ' ';
+                    for (int i = 0; i < 32; ++i)
+                    {
+                        bytes[1 + i * 2] = digits[data[i] >> 4];
+                        bytes[2 + i * 2] = digits[data[i] & 15];
+                    }
+                    bytes[65] = '\0';
+                }
+                char args[48] = "";
+                for (int i = 0, used = 0; i < m_argCount && i < 4; ++i)
+                    used += std::snprintf(args + used, sizeof(args) - used, " %x", m_args[i]);
+                ps2_io_trace::padLine("C %s%s = %d%s", m_name, args, ret, bytes);
+            }
+
+        private:
+            const char *m_name;
+            int m_argCount;
+            uint8_t *m_rdram;
+            R5900Context *m_ctx;
+            bool m_readBuffer;
+            uint32_t m_args[4]{};
+        };
 
         uint8_t axisToByte(float axis)
         {
@@ -338,11 +386,13 @@ namespace ps2_stubs
 
     void PadSyncCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("PadSyncCallback", 0, rdram, ctx);
         setReturnS32(ctx, 0);
     }
 
     void scePadEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadEnd", 0, rdram, ctx);
         (void)rdram;
         (void)runtime;
         {
@@ -354,6 +404,7 @@ namespace ps2_stubs
 
     void scePadEnterPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadEnterPressMode", 2, rdram, ctx);
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
         PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
@@ -372,6 +423,7 @@ namespace ps2_stubs
 
     void scePadExitPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadExitPressMode", 2, rdram, ctx);
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
         PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
@@ -390,6 +442,7 @@ namespace ps2_stubs
 
     void scePadGetButtonMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetButtonMask", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -401,6 +454,7 @@ namespace ps2_stubs
 
     void scePadGetDmaStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetDmaStr", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -412,6 +466,7 @@ namespace ps2_stubs
 
     void scePadGetFrameCount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetFrameCount", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         static std::atomic<uint32_t> frameCount{0};
@@ -420,6 +475,7 @@ namespace ps2_stubs
 
     void scePadGetModVersion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetModVersion", 0, rdram, ctx);
         (void)rdram;
         (void)runtime;
         // Arbitrary non-zero module version.
@@ -428,6 +484,7 @@ namespace ps2_stubs
 
     void scePadGetPortMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetPortMax", 0, rdram, ctx);
         (void)rdram;
         (void)runtime;
         setReturnS32(ctx, 2);
@@ -435,6 +492,7 @@ namespace ps2_stubs
 
     void scePadGetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetReqState", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -445,6 +503,7 @@ namespace ps2_stubs
 
     void scePadGetSlotMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetSlotMax", 1, rdram, ctx);
         (void)rdram;
         (void)runtime;
         // Most games use one slot unless multitap is active.
@@ -453,6 +512,7 @@ namespace ps2_stubs
 
     void scePadGetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadGetState", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -476,6 +536,7 @@ namespace ps2_stubs
 
     void scePadInfoAct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInfoAct", 3, rdram, ctx);
         const int32_t act = static_cast<int32_t>(getRegU32(ctx, 6));
         std::lock_guard<std::mutex> lock(g_padStateMutex);
         const PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
@@ -496,6 +557,7 @@ namespace ps2_stubs
 
     void scePadInfoComb(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInfoComb", 3, rdram, ctx);
         (void)rdram;
         (void)runtime;
         // No combined modes reported.
@@ -504,6 +566,7 @@ namespace ps2_stubs
 
     void scePadInfoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInfoMode", 4, rdram, ctx);
         (void)rdram;
         (void)runtime;
 
@@ -552,6 +615,7 @@ namespace ps2_stubs
 
     void scePadInfoPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInfoPressMode", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -562,6 +626,7 @@ namespace ps2_stubs
 
     void scePadInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInit", 1, rdram, ctx);
         (void)rdram;
         (void)runtime;
         {
@@ -573,11 +638,13 @@ namespace ps2_stubs
 
     void scePadInit2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadInit2", 1, rdram, ctx);
         scePadInit(rdram, ctx, runtime);
     }
 
     void scePadPortClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadPortClose", 2, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -598,6 +665,7 @@ namespace ps2_stubs
 
     void scePadPortOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadPortOpen", 3, rdram, ctx);
         (void)runtime;
         const uint32_t dmaAddr = getRegU32(ctx, 6);
         uint8_t *dmaStr = getMemPtr(rdram, dmaAddr);
@@ -627,6 +695,7 @@ namespace ps2_stubs
 
     void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadRead", 3, rdram, ctx, true);
         const int port = static_cast<int>(getRegU32(ctx, 4));
         const int slot = static_cast<int>(getRegU32(ctx, 5));
         const uint32_t dataAddr = getRegU32(ctx, 6);
@@ -670,6 +739,7 @@ namespace ps2_stubs
 
     void scePadReqIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadReqIntToStr", 2, rdram, ctx);
         (void)runtime;
         const uint32_t state = getRegU32(ctx, 4);
         const uint32_t strAddr = getRegU32(ctx, 5);
@@ -688,6 +758,7 @@ namespace ps2_stubs
 
     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetActAlign", 3, rdram, ctx);
         (void)rdram;
         (void)runtime;
         setReturnS32(ctx, 1);
@@ -695,6 +766,7 @@ namespace ps2_stubs
 
     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetActDirect", 3, rdram, ctx);
         (void)runtime;
         // RC: the motors (with the usual alignment: byte 0 the small motor, on/off; byte 1 the large one, 0-255) to the
         // port's gamepad.
@@ -709,6 +781,7 @@ namespace ps2_stubs
 
     void scePadSetButtonInfo(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetButtonInfo", 3, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -725,6 +798,7 @@ namespace ps2_stubs
 
     void scePadSetMainMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetMainMode", 4, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -744,6 +818,7 @@ namespace ps2_stubs
 
     void scePadSetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetReqState", 3, rdram, ctx);
         (void)rdram;
         (void)runtime;
         std::lock_guard<std::mutex> lock(g_padStateMutex);
@@ -759,6 +834,7 @@ namespace ps2_stubs
 
     void scePadSetVrefParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetVrefParam", 3, rdram, ctx);
         (void)rdram;
         (void)runtime;
         setReturnS32(ctx, 1);
@@ -766,6 +842,7 @@ namespace ps2_stubs
 
     void scePadSetWarningLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadSetWarningLevel", 1, rdram, ctx);
         (void)rdram;
         (void)runtime;
         setReturnS32(ctx, 0);
@@ -773,6 +850,7 @@ namespace ps2_stubs
 
     void scePadStateIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PadTraceCall padTraceCall("scePadStateIntToStr", 2, rdram, ctx);
         (void)runtime;
         const uint32_t state = getRegU32(ctx, 4);
         const uint32_t strAddr = getRegU32(ctx, 5);

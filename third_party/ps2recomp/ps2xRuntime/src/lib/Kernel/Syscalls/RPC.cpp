@@ -234,7 +234,8 @@ namespace ps2_syscalls
         }
 
         trackSifModuleLoadExternal(modulePath, loaded.moduleId);
-        logSifModuleAction("load-emulated", loaded.moduleId, modulePath, 1u);
+        // RC: an id from 0x40000000 is IopModuleManager's HLE id (a host module, batch PC2): nothing runs on the IOP.
+        logSifModuleAction(loaded.moduleId >= 0x40000000 ? "load-hle" : "load-emulated", loaded.moduleId, modulePath, 1u);
         setReturnS32(ctx, loaded.moduleId);
     }
 

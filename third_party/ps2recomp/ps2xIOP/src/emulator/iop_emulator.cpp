@@ -22,7 +22,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -56,6 +58,23 @@ namespace ps2x::iop::detail
         int32_t sign16(uint32_t value)
         {
             return static_cast<int16_t>(value & 0xFFFFu);
+        }
+
+        // RC: RC_IOP_PROFILE=1 (a test aid, PADS_CARD_DESIGN batch PC1): IOP instructions counted by the module their
+        // pc lies in, and the host time spent running the IOP, for the exit report (IopEmulator::statsReport).
+        const bool g_iopProfile = []
+        {
+            const char *value = std::getenv("RC_IOP_PROFILE");
+            return value && *value && *value != '0';
+        }();
+        constexpr uint32_t kProfilePageShift = 8u;
+        constexpr uint32_t kProfilePages = kRamSize >> kProfilePageShift;
+
+        uint64_t profileNowNs() noexcept
+        {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
         }
 
         bool iequals(std::string_view lhs, std::string_view rhs)
@@ -505,6 +524,8 @@ namespace ps2x::iop::detail
             }
             if (checkInterrupt(cpu))
                 return true;
+            if (g_iopProfile) [[unlikely]]
+                ++profileCounts[profileOwner[physicalAddress(cpu.pc) >> kProfilePageShift]];
 
             if (const auto import = imports.decode(cpu.pc))
             {
@@ -824,6 +845,8 @@ namespace ps2x::iop::detail
             module.entry = loaded.entry;
             module.gp = loaded.gp;
 
+            if (g_iopProfile)
+                profileModule(module); // before module_start runs
             uint32_t args = 0u;
             if (arguments && argumentSize)
             {
@@ -973,6 +996,26 @@ namespace ps2x::iop::detail
         GuestCallback secrMcCommandHandler;
         GuestCallback secrMcDevIdHandler;
         GuestCallback checkKelfPathCallback;
+
+        // RC: RC_IOP_PROFILE (not saved in states). Slot 0: code outside every module; slots 1+ the modules in load order.
+        std::vector<uint8_t> profileOwner = std::vector<uint8_t>(kProfilePages, 0u);
+        std::vector<uint64_t> profileCounts = std::vector<uint64_t>(256u, 0u);
+        std::vector<std::string> profileNames{"(outside modules)"};
+        uint64_t profileRunNs = 0u;     // runEeCycles batches
+        uint64_t profileRpcNs = 0u;     // RPC calls into the IOP
+        uint64_t profileLoadNs = 0u;    // module loads (module_start)
+
+        void profileModule(const Module &module)
+        {
+            if (profileNames.size() >= profileCounts.size())
+                return;
+            const uint8_t slot = static_cast<uint8_t>(profileNames.size());
+            profileNames.push_back(module.name);
+            const uint32_t first = physicalAddress(module.base) >> kProfilePageShift;
+            const uint32_t last = std::min<uint32_t>(kProfilePages, (physicalAddress(module.base) + module.size + 255u) >> kProfilePageShift);
+            for (uint32_t page = first; page < last; ++page)
+                profileOwner[page] = slot;
+        }
     };
 
     IopEmulator::IopEmulator(IopHost &host)
@@ -989,7 +1032,11 @@ namespace ps2x::iop::detail
 
     ModuleLoadResult IopEmulator::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
     {
-        return m_impl->loadModule(path, arguments, argumentSize);
+        const uint64_t profileStart = g_iopProfile ? profileNowNs() : 0u;
+        ModuleLoadResult result = m_impl->loadModule(path, arguments, argumentSize);
+        if (g_iopProfile)
+            m_impl->profileLoadNs += profileNowNs() - profileStart;
+        return result;
     }
 
     ModuleLoadResult IopEmulator::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
@@ -1010,8 +1057,11 @@ namespace ps2x::iop::detail
             return;
         AudioTrace *const trace = g_audioTrace;
         const uint64_t started = trace ? AudioTrace::nowNs() : 0u;
+        const uint64_t profileStart = g_iopProfile ? profileNowNs() : 0u;
         m_impl->runCycles(static_cast<uint64_t>(m_impl->eeCycleCarry) / 8u);
         m_impl->accountEeCycles();
+        if (g_iopProfile)
+            m_impl->profileRunNs += profileNowNs() - profileStart;
         if (trace)
             trace->addIopNs(AudioTrace::nowNs() - started);
     }
@@ -1019,6 +1069,13 @@ namespace ps2x::iop::detail
     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
     {
         AudioTrace *const trace = g_audioTrace;
+        if (g_iopProfile) [[unlikely]]
+        {
+            const uint64_t profileStart = profileNowNs();
+            RpcResult result = m_impl->rpc.handleRpc(request, *m_impl);
+            m_impl->profileRpcNs += profileNowNs() - profileStart;
+            return result;
+        }
         if (!trace)
             return m_impl->rpc.handleRpc(request, *m_impl);
         const uint64_t started = AudioTrace::nowNs();
@@ -1110,6 +1167,53 @@ namespace ps2x::iop::detail
     uint32_t IopEmulator::rpcServerCount() const noexcept
     {
         return static_cast<uint32_t>(m_impl->rpc.serverCount());
+    }
+
+    std::vector<std::string> IopEmulator::statsReport(uint64_t fields) const
+    {
+        // RC: the exit report (PADS_CARD_DESIGN batch PC1): instructions per field, the SIO2's counters, the modules
+        // and threads on the interpreter; with RC_IOP_PROFILE=1 also each module's share and the host time.
+        const Impl &impl = *m_impl;
+        std::vector<std::string> lines;
+        char line[512];
+        const double perField = fields ? static_cast<double>(impl.totalInstructions) / static_cast<double>(fields) : 0.0;
+        std::snprintf(line, sizeof(line), "instructions=%llu cycles=%llu fields=%llu instructions/field=%.1f",
+                      static_cast<unsigned long long>(impl.totalInstructions), static_cast<unsigned long long>(impl.totalCycles),
+                      static_cast<unsigned long long>(fields), perField);
+        lines.emplace_back(line);
+        const IopSio2::Stats &sio2 = impl.sio2.stats();
+        std::snprintf(line, sizeof(line), "sio2 transfers=%llu pad_commands=%llu card_commands=%llu unanswered=%llu",
+                      static_cast<unsigned long long>(sio2.transfers), static_cast<unsigned long long>(sio2.padCommands),
+                      static_cast<unsigned long long>(sio2.cardCommands), static_cast<unsigned long long>(sio2.unansweredCommands));
+        lines.emplace_back(line);
+        std::string modules = "modules=" + std::to_string(impl.modules.size());
+        for (const auto &[id, module] : impl.modules)
+            modules += " " + std::to_string(id) + ":" + module.name;
+        lines.push_back(modules);
+        lines.push_back("threads=" + std::to_string(impl.kernel.threadCount()) + " rpc_servers=" + std::to_string(impl.rpc.serverCount()));
+        for (std::string &thread : impl.kernel.describeThreads())
+            lines.push_back("  " + std::move(thread));
+        if (!g_iopProfile)
+            return lines;
+        uint64_t counted = 0u;
+        for (size_t slot = 0; slot < impl.profileNames.size(); ++slot)
+            counted += impl.profileCounts[slot];
+        for (size_t slot = 0; slot < impl.profileNames.size(); ++slot)
+        {
+            const uint64_t count = impl.profileCounts[slot];
+            std::snprintf(line, sizeof(line), "profile %-24s instructions=%llu share=%.2f%% per_field=%.1f",
+                          impl.profileNames[slot].c_str(), static_cast<unsigned long long>(count),
+                          counted ? 100.0 * static_cast<double>(count) / static_cast<double>(counted) : 0.0,
+                          fields ? static_cast<double>(count) / static_cast<double>(fields) : 0.0);
+            lines.emplace_back(line);
+        }
+        const uint64_t steadyNs = impl.profileRunNs + impl.profileRpcNs;
+        std::snprintf(line, sizeof(line),
+                      "profile time run_ms=%.1f rpc_ms=%.1f load_ms=%.1f us/field=%.2f (run+rpc; load counted apart)",
+                      impl.profileRunNs / 1e6, impl.profileRpcNs / 1e6, impl.profileLoadNs / 1e6,
+                      fields ? static_cast<double>(steadyNs) / 1e3 / static_cast<double>(fields) : 0.0);
+        lines.emplace_back(line);
+        return lines;
     }
 
     void IopEmulator::saveState(ps2x::state::Writer &out)

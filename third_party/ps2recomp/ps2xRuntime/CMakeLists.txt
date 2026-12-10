@@ -406,6 +406,7 @@ add_library(ps2_runtime STATIC
     src/lib/ps2_async_vif.cpp
     src/lib/ps2_memory.cpp
     src/lib/ps2_pad.cpp
+    src/lib/ps2_io_trace.cpp
     src/lib/ps2_host_input.cpp
     src/lib/static_mutex.cpp
     src/lib/ps2_host_gamepad.cpp

@@ -4,6 +4,7 @@
 #include "runtime/ps2_save_state.h"
 #include "runtime/ps2_display_options.h"
 #include "runtime/ps2_perf_overlay.h"
+#include "runtime/ps2_io_trace.h"
 #include "ps2_log.h"
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
@@ -987,6 +988,11 @@ ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, con
 {
     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
     return m_iopSubsystem->loadModule(path, arguments, argumentSize);
+}
+
+void PS2Runtime::setIopHostModules(std::vector<std::string> keys)
+{
+    m_iopSubsystem->setHostModules(std::move(keys));
 }
 
 ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
@@ -3342,6 +3348,7 @@ void PS2Runtime::run()
 
     std::atomic<bool> gameThreadFinished{false};
     ps2_host_input::setFieldCounter(&m_memory.gs().vsyncTick);
+    ps2_io_trace::setFieldCounter(&m_memory.gs().vsyncTick); // RC: RC_PAD_TRACE, RC_CARD_TRACE
     ps2_host_input::sample();
 
     std::thread gameThread([&]()
@@ -3749,6 +3756,13 @@ void PS2Runtime::run()
     if (gameThread.joinable())
     {
         gameThread.join();
+    }
+    // RC: the IOP's exit report (PADS_CARD_DESIGN batch PC1): instructions per field, SIO2 counters, modules, threads.
+    if (m_iopSubsystem)
+    {
+        for (const std::string &line : m_iopSubsystem->statsReport(m_memory.gs().vsyncTick.load()))
+            std::fprintf(stderr, "[iop-stats] %s\n", line.c_str());
+        std::fflush(stderr);
     }
 
     if (m_debugUiInitialized && m_debugUiShutdownCallback)

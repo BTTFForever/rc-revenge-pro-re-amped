@@ -9,6 +9,7 @@
 #include "../decomp/rc_widescreen.h"
 #include "../decomp/rc_frame_tick.h"
 #include "../decomp/rc_front_interp.h"
+#include "../decomp/rc_settings.h"
 #include "game_overrides.h"
 #include "ps2_recompiled_functions.h"
 #include "ps2_runtime.h"
@@ -30,6 +31,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
 #include <cctype>
@@ -49,6 +51,26 @@ namespace ps2_host_input
 void registerGeneratedVu1Programs();
 void rcInstallAudioShadow(); // rc_audio_shadow.cpp
 void rcInstallNativeAudio(PS2Runtime &runtime); // rc_audio_native.cpp
+
+// PADS_CARD_DESIGN batch PC2: SIO2MAN, PADMAN, MCMAN and MCSERV answered as loaded (HLE ids, sceSifLoadModule logs
+// "load-hle") without running them on the IOP interpreter. libpad and libmc are host stubs (Kernel/Stubs/Pad.cpp,
+// MemoryCard.cpp) that never reach these modules, so they only sat idle (PC1: no SIO2 transfer in any run).
+// RC_IOP=emu, or the emulated sound (RC_AUDIO=emu / audio_engine=emu, which implies it), loads all seven IRX as before.
+static void rcInstallHostIopModules(PS2Runtime &runtime)
+{
+    const char *iop = std::getenv("RC_IOP");
+    const bool emuIop = iop && std::strcmp(iop, "emu") == 0;
+    if (iop && *iop && !emuIop && std::strcmp(iop, "host") != 0)
+        std::fprintf(stderr, "[iop] RC_IOP=%s ignored (host or emu)\n", iop);
+    if (emuIop || !rc::settings::get().nativeAudio)
+    {
+        std::fprintf(stderr, "[iop] %s: SIO2MAN, PADMAN, MCMAN, MCSERV run on the IOP\n",
+                     emuIop ? "RC_IOP=emu" : "emulated sound");
+        return;
+    }
+    runtime.setIopHostModules({"sio2man", "padman", "mcman", "mcserv"});
+    std::fprintf(stderr, "[iop] host: SIO2MAN, PADMAN, MCMAN, MCSERV answered as loaded (RC_IOP=emu runs them)\n");
+}
 
 namespace rc
 {
@@ -791,6 +813,7 @@ namespace
         registerGeneratedVu1Programs();
         rcInstallAudioShadow(); // RC_AUDIO_SHADOW only
         rcInstallNativeAudio(runtime); // unless RC_AUDIO=emu / audio_engine=emu
+        rcInstallHostIopModules(runtime); // unless RC_IOP=emu or the emulated sound
         rc::vu1::installChecks();
         rc::vu1::installTrackDraw();
         rc::installDecomp(runtime);

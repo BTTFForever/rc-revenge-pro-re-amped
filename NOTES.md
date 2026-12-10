@@ -1332,6 +1332,16 @@ Debugging:
   device at that time as if removed; `RC_AUDIO_BURST_WAIT=0` lets a render fall between the sound RPCs of one frame
   again ("Native sound batch 6"). `PS2X_AUDIO_DUMP=<file.wav>`, `PS2X_AUDIO_STATS=1` and `PS2X_AUDIO_MUTE=1` work
   on both paths.
+- `RC_PAD_TRACE=<file>`, `RC_CARD_TRACE=<file>`: every libpad call per logic frame (arguments, return, the 32 bytes
+  read), the input snapshot and the throttle reads; every libmc call (arguments, paths, results, data hashes, directory
+  entries). `tools/pad_trace_diff.py A B` compares two pad traces (`--card` two card traces, `--summary` one);
+  `tools/card_tree.py <folder> [-o file]` lists a card folder as path, size, SHA-256 (`--diff A B`). Section "Pads and
+  card PC1: evidence and traces".
+- `RC_IOP_PROFILE=1`: the exit report (`[iop-stats]` lines, always printed) adds each IOP module's share of the
+  interpreter's instructions and the host time the IOP took per field.
+- `RC_IOP=host|emu` (default host): host answers SIO2MAN, PADMAN, MCMAN and MCSERV as loaded without running them;
+  `emu` (also implied by `RC_AUDIO=emu` / `audio_engine=emu`) runs them on the IOP as before. Section "Pads and card
+  PC2: host modules".
 - `tools/audio_compare.py EMU.wav NATIVE.wav [--floor X.wav Y.wav]... [-v]` compares two `PS2X_AUDIO_DUMP` files
   against AUDIO_DESIGN.md 4.1 (per-second RMS, octave bands, clicks); "Native sound batch 6" below.
 - `RC_SOUND_MODE=0|1|2` (test aid): the game's sound mode (mono, stereo, Dolby Surround) set at start-up, as a fresh
@@ -4771,6 +4781,92 @@ Original / Sharp / Nearest, 2x zoom), `cmp2/hud_lap_orig_sharp_nearest.png`, `cm
 `cmp2/hud_map_orig_sharp_nearest.png` (race HUD, 3x and 2x zoom), `ftint18/shots/r1.png` and `ftintsp/shots/r2.png`
 (the overlay marking, green), `gmenu/shots/gm.png` (Display and Graphics pages). Europe: `eu18/shots/r1.png` (marking, green),
 `eusplit/shots/r2.png` (2x, Sharp, Anisotropic 8x).
+
+## Pads and card PC1: evidence and traces (2026-12-10)
+
+PADS_CARD_DESIGN.md batch PC1: the traces and tools the pad and card batches are checked with, and the IOP's cost today.
+
+**Traces** (`runtime/ps2_io_trace.h`, `src/lib/ps2_io_trace.cpp`; both off unless set, a null test per call):
+- `RC_PAD_TRACE=<file>`: per logic frame (one `InputSnapshot`, `decomp/src/input.cpp`) an `F <frame> <field>` line, every
+  libpad stub call (`Kernel/Stubs/Pad.cpp`, `PadTraceCall`: name, its real arguments only, return value, the 32 bytes
+  of a `scePadRead`), the snapshot's state line `S <state0> <state1> k=<inputVarG's 32 key bytes> a=<8 analog bytes>
+  p=<32 pressure bytes>`, and the throttle reads `T <player> <accelerate> <brake>` (`ps2_input_bindings::throttle`).
+- `RC_CARD_TRACE=<file>`: every libmc stub call (`Kernel/Stubs/MemoryCard.cpp`, `McTraceCall`) as `M <frame> <field>
+  <name> <args> ['paths'] = <ret> [cmd= res=]` plus details: Sync's command and result, GetInfo's type/free/format,
+  Init's two card roots, an FNV-1a hash of the data written or read, GetDir's entries `[name size attr]`.
+- `tools/pad_trace_diff.py A B` compares pad traces: the snapshots frame by frame (`--align frame|field|first-input`),
+  the reads after them (PlayerGetInput's `scePadInfoPressMode` and throttle reads run per race tick, so how many land
+  in a given snapshot frame varies between runs while the values do not) as one collapsed sequence (`--strict`: frame
+  by frame). `--card A B` compares card traces without the frame stamps and with repeats collapsed; `--ops` also drops
+  the status polls (GetInfo, Sync), whose place between the commands follows the wall clock of a `PS2X_PAD_LIVE` run.
+  `--summary` describes a trace. `tools/card_tree.py <folder> [-o file]` lists a card folder (path, size, SHA-256;
+  junctions followed, mtimes ignored); `--diff A B` compares two folders or listings.
+
+**IOP report at exit** (`[iop-stats]` lines in session.log, always; `IopEmulator::statsReport`): instructions, cycles,
+fields and instructions per field; SIO2 transfers, pad and card commands, unanswered; the modules; threads and RPC
+servers. With `RC_IOP_PROFILE=1`, each module's instructions (by the 256-byte page it was loaded at), share and per
+field, and the host time of `runEeCycles` batches, RPCs and module loads.
+
+**Results** (USA and Europe, Vulkan, `PS2X_VRR=0`, `PS2X_VSYNC=off`):
+- Pad determinism: a field-timed `PS2X_PAD_SCRIPT` from boot through the front end into a championship race and
+  driving (USA 4156 logic frames, Europe 3468, which needs one more cross for the language screen), run twice:
+  0 snapshots differ, the reads after them identical. The scripts: scratch `b8\pc-script1.txt`, `pc-script1-eu.txt`.
+- SIO2: transfers 0, pad commands 0, card commands 0, unanswered 0 in every run (as section 0 of the design said:
+  libpad and libmc never reach the IOP).
+- IOP cost with native sound (the default): 1541 instructions per run, all at module start (SIO2MAN 123, PADMAN 145,
+  MCMAN 1205, MCSERV 68), 0.2 per field after that; 4 threads (SIO2MAN 1, PADMAN 2, MCSERV 1), 3 RPC servers; host
+  time 5 to 9 us per field (the idle interpreter's `runEeCycles` loop), module loads 0.8 ms once. With
+  `RC_AUDIO=emu`: 2268 instructions per field, LIBSD 94.35 %, SDRDRV 4.28 %, MUSICIRX 1.35 %, the four pad and card
+  IRX together 0.015 % (all at boot); 288 us per field; 7 threads, 5 RPC servers.
+- Save matrix, scripted with `PS2X_PAD_LIVE` plans on fresh scratch cards (`RC_FRESH_CARD=0`, `RC_CARDS` in the
+  scratchpad): autoload at each boot, Save Game, overwrite (the game erases and writes the data file again), Load Game,
+  Track Editor (Complete Track, Save Track "AAA", Load Track), Save Game to card 2. Card trees after each step:
+  `BASLUS-20153G` / `BESLES-50077G` (8192-byte data file, icon.sys 964, three icons) and `...TAAA` for the track; the
+  same bytes in USA and Europe apart from the folder names. The game offers no rename or erase of its own; its erase
+  runs inside the overwrite, its rename path was not reached.
+- The 0.3.0 release (`dist\RC_Revenge_Pro_Re-Amped-v0.3.0-windows-x86_64.zip`, extracted to scratch, the version
+  executables run directly beside a copy of the ELF with scratch cards, not through the launcher): every tree of the
+  matrix byte-identical to this build's, both versions. These trees are the baseline (scratch `pc-cards\trees`).
+  The card 2 step was added after this build had been replaced by PC2's, so its baseline is 0.3's alone.
+
+**Found on the way.** The first `sceMcInit` calls (logic frame 0, before `PS2Runtime::IoPaths` is set) see the card
+roots under the working directory (`fork\mc0`, `fork\mc1` when started by `tools\play.ps1`); the later ones see the
+real ones. Nothing is written there (the folders in the repository are empty, from November, and ignored), but a
+release run from another working directory would create empty `mc0`, `mc1` folders there. For batch C2.
+
+Files (scratch, `b8\`): `pcrun.sh` (run.sh with the traces and the profile), `pc-matrix.sh`, `pcrun-rel.sh`,
+`run-rel03.ps1`, the plans `pc-m1.plan` (save), `pc-m2.plan` (overwrite), `pc-m4.plan` (load), `pc-m3.plan` (Track
+Editor), `pc-m5.plan` (card 2), `pc-eu-pre.plan` (Europe's language screen); runs `pc-pad1a|b`, `pc-pad1eua|b`,
+`pc-iop-native`, `pc-iop-emu`, `pc-m<step>-<usa|eu>-<head|rel03>`.
+
+## Pads and card PC2: host modules (2026-12-10)
+
+PADS_CARD_DESIGN.md batch PC2. SIO2MAN, PADMAN, MCMAN and MCSERV are answered as loaded and not run on the IOP: their
+`sceSifLoadModule` gets an HLE id from `IopModuleManager` (0x40000000 on; the four are among its built-in modules, and
+MCSERV's HLE service is marked loaded as before), logged `[SIF module] load-hle`. Nothing used them (PC1).
+
+- Runtime (RC): `IopSubsystem::setHostModules(keys)` (kept across reset; a listed module skips the interpreter's
+  loader and takes the HLE id), `PS2Runtime::setIopHostModules`, and `load-hle` in `RPC.cpp`'s log.
+- Game side: `rcInstallHostIopModules` (`overrides/rc_revenge_pro_overrides.cpp`, after `rcInstallNativeAudio`).
+  `RC_IOP=host|emu` for a run (default host; another value is reported and ignored). `emu`, or the emulated sound
+  (`RC_AUDIO=emu` / `audio_engine=emu`, which implies it as the design says), loads all seven IRX on the IOP as
+  before. One `[iop]` line in session.log says which. settings.ini `iop=` is not read yet (batch I1, with the full
+  host IOP mode).
+- Save states: the module records are in the IOP block as before; a state from before this batch carries the four
+  idle modules in IOP RAM and loads as it did.
+
+**Checks** (both versions):
+- Pad traces: the PC1 scripts on host mode against PC1's runs: 0 snapshots differ, the reads after them identical
+  (USA `pc2-pad-usa-b`, Europe `pc2-pad-eu`); `RC_IOP=emu` on this build (`pc2-pad-usa-emu`) the same. The first
+  USA run (`pc2-pad-usa`, made while Europe was compiling) booted one field later (logic frame 1 at field 119, not
+  118), so its script presses fell one frame later in 8 frames; not the modules: the rerun without the compile matched.
+- Card: the whole matrix again (`pc-m<step>-<usa|eu>-pc2`): every tree byte-identical to PC1's and 0.3's (card 2: to 0.3's); the card
+  traces' commands, paths, results and data hashes identical step by step (`--card --ops`); with the polls kept the
+  traces differ only in where a GetInfo/Sync poll falls between commands (wall-clock plans).
+- IOP: threads 4 -> 0, RPC servers 3 -> 0, instructions 1541 per run -> 0, module load time 0.8 ms -> 0. Host time
+  per field, same script and build type: USA 9.3 -> 7.9 us, Europe 8.1 -> 7.0 us; what is left is `runEeCycles`
+  stepping an interpreter with nothing to run (2.7e9 cycles, 0 instructions), which batch I1 turns off.
+- `RC_IOP=emu`: the four load emulated again (`load-emulated` ids 1-4), 4 threads, as before.
 
 ## Where to resume (2026-11-12)
 

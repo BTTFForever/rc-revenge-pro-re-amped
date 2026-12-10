@@ -4,6 +4,7 @@
 #include "ps2_host_platform.h"
 #include "ps2_host_gamepad.h"
 #include "runtime/ps2_input_bindings.h"
+#include "runtime/ps2_io_trace.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -1678,6 +1679,8 @@ namespace ps2_input_bindings
             *accelerate = a;
         if (brake)
             *brake = b;
+        if (ps2_io_trace::padOn()) // RC: RC_PAD_TRACE
+            ps2_io_trace::padLine("T %d %.4f %.4f", player, a, b);
         return a > 0.0f || b > 0.0f;
     }
 

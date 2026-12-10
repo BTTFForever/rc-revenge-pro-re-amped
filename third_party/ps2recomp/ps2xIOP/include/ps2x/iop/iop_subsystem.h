@@ -25,6 +25,10 @@ namespace ps2x::iop
         void reset();
 
         [[nodiscard]] ModuleLoadResult loadModule(std::string_view path, const void *arguments = nullptr, uint32_t argumentSize = 0);
+        // RC: modules answered as loaded (an HLE id from IopModuleManager) without running them on the interpreter
+        // (PADS_CARD_DESIGN batch PC2): leaf keys as ps2PathLeafKey gives them ("sio2man", "padman", ...). Kept
+        // across reset(); empty (the default) loads every module as before.
+        void setHostModules(std::vector<std::string> keys);
         [[nodiscard]] ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
         [[nodiscard]] bool stopModule(int32_t moduleId, int32_t *result = nullptr);
         void runEeCycles(uint64_t eeCycles) noexcept;
@@ -43,6 +47,10 @@ namespace ps2x::iop
         [[nodiscard]] bool isMemoryRange(uint32_t address, size_t size) const;
 
         [[nodiscard]] DebugSnapshot debugSnapshot() const;
+        // RC: the exit report (PADS_CARD_DESIGN batch PC1): the interpreter's instructions per field, SIO2 counters,
+        // modules and threads (and with RC_IOP_PROFILE=1 each module's share and the host time). fields: the video
+        // fields the run lasted.
+        [[nodiscard]] std::vector<std::string> statsReport(uint64_t fields) const;
 
         void saveState(ps2x::state::Writer &out);
         void loadState(ps2x::state::Reader &in);

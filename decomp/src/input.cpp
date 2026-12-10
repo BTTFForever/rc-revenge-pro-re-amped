@@ -10,6 +10,7 @@
 // every pad call and its arguments are logged into scratch and compared.
 
 #include "input_fuzz.h"
+#include "runtime/ps2_io_trace.h"
 
 #include <cstring>
 #include <optional>
@@ -395,11 +396,19 @@ void InputResetHit(uint8 key)
 void InputSnapshot()
 {
     GuestFrame frame(0x20);
+    ps2_io_trace::beginLogicFrame(); // RC_PAD_TRACE / RC_CARD_TRACE (a test aid): a logic frame begins
     InputHandler();
     inputClass &v = in();
     std::memcpy(v.inactiveBuffer, v.activeBuffer, 32);
     for (uint8 &key : v.activeBuffer)
         key = static_cast<uint8>(key & 0xfd);
+    if (ps2_io_trace::padOn())
+    {
+        const uint8_t analog[8] = {static_cast<uint8_t>(v.analog1A), static_cast<uint8_t>(v.analog1B), static_cast<uint8_t>(v.analog1C),
+                                   static_cast<uint8_t>(v.analog1D), static_cast<uint8_t>(v.analog2A), static_cast<uint8_t>(v.analog2B),
+                                   static_cast<uint8_t>(v.analog2C), static_cast<uint8_t>(v.analog2D)};
+        ps2_io_trace::padState(v.padState[0], v.padState[1], v.inactiveBuffer, analog, v.pressureBuffer);
+    }
 }
 
 bool_ InputPadPresent(eInputPad ePad)

@@ -44,6 +44,8 @@ namespace ps2x::iop::detail
         [[nodiscard]] uint32_t threadCount() const noexcept;
         [[nodiscard]] std::vector<std::string> describeThreads() const;
         [[nodiscard]] uint32_t rpcServerCount() const noexcept;
+        // RC: the exit report's lines (instructions per field, SIO2 counters, modules, threads; RC_IOP_PROFILE).
+        [[nodiscard]] std::vector<std::string> statsReport(uint64_t fields) const;
 
         void saveState(ps2x::state::Writer &out);
         void loadState(ps2x::state::Reader &in);
