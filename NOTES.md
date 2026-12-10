@@ -269,6 +269,102 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B0b: the shared clock and presentation random source (2026-12-10)
+
+REALTIME_PACING_DESIGN.md batch B0b, decisions D1 (a presentation random source), D2/D3 (USA's 60 Hz timings and a
+fixed logic tick in both versions) and D9 (the Track Editor in scope). `RC_REALTIME=0` gives the behaviour before B0b.
+- **`rc::frametime`** (`decomp/rc_frame_tick.h`): `dt()` is the elapsed time of the drawn frame in seconds, clamped to
+  0.1, 0 on a loop's first frame and while the race timer is stopped (paused); `seconds()` is its sum for the loop,
+  `frames()` the count. One clock per loop (race, front end, Track Editor), stepped by `frametick::beginPass(paused)`;
+  it is the emulated vblank's time, as the tick clock's, so it agrees with the ticks and `blend()`, or the host clock's
+  when a pass outlasts the vblanks it counts (a slow machine). Nothing reads it
+  yet (B1-B5 will). `RC_TICK_LOG=1` adds its per-second sum and largest frame; `RC_TEST_PASS_SLEEP_MS=<ms>` (test aid)
+  sleeps at the top of each loop pass to see low frame rates.
+- **Fixed logic tick:** 16683 us (USA's video period, 59.94 Hz) in both versions. `frametick::logicPeriodUs()`; the
+  race ticks on it above the tick rate as before. While a loop runs, Europe's vblank is at least that rate: the front
+  end without Smooth motion (and its card, load/save, credits and exit-fade passes), and the Track Editor
+  (`MainTrackEdProcess` now calls `setFast(Owner::Editor, false)` and `beginPass()` per pass) run at 59.94 Hz instead of
+  50. `frametick::leave()` puts the video mode's rate back when a loop ends (it was `setFast(owner, false)`). In Europe
+  the front end's vblank counter (`uiVSyncInc`: menu border shimmer, credits) and animated textures follow (USA's rate).
+  USA: nothing changes (its video period is the tick).
+- **`rc::prand`** (`decomp/rc_realtime.h/.cpp`): `prand()`, `prand15()`, `prandND()`, `prandNDRange()`, `prandRange()`,
+  newlib's LCG on a state of its own, seeded from the host clock or `RC_PRAND_SEED=<n>`. With `RC_REALTIME=0` each calls
+  the original generator. Routed (see the list below).
+- **`RC_RAND_AUDIT=1`**: counts every draw of `rand()`, `RandomGet*`, `RandomGetND*` and `prand*` by caller, a
+  `[rand-audit]` line per caller per second; `tools/rand_audit.py` names the callers.
+
+**Routed to `rc::prand*`** (everything classed P in REALTIME_PACING_DESIGN.md 2.5, 2.6, 2.8 and 2.3's shake):
+- `visfx*.cpp`: every draw. `visfx.h`'s `random15()` (and visfx12.cpp's own copy) now calls `prand15()`, and the 65
+  direct `rand()` calls became `prand()`; with the per-file `rnd()` helpers on `random15()` that is about 360 call
+  sites in about 95 effect handlers, renderers and helpers (the 37 + 38 P handlers, the M handlers' visual parts, the
+  ~30 per-draw renderers, the podium's fireworks and hop, rain, glint). None of these draws reaches the simulation: the
+  M handlers' simulation parts (2.5 A) use no random number except the spin pickup's rounds (below).
+- `VfxRenderer_CarHeatRayBlast` (visfx11.cpp): its 3 `RandomGetNDRange` per draw -> `prandNDRange`.
+- The camera shake (`lookAtCar`, camera.cpp): `rand()` per physics step -> `prand()`.
+- Sounds: `RevSfxUpdateAmbient` and its helpers (revsfx.cpp, 5 `RandomGetND`), `ObjectUpdateScrape`'s sound choice
+  (object2.cpp), `ObjectWeaponAffect`'s water-balloon sound chance and pitch (object.cpp; the force it applies has no
+  random part), the music's odd/even variant (`rcmusic.cpp`, front end and race tunes) -> `prandND*`.
+- Front end: the carousel's hop (`RandomGetRange`, carousel.cpp) -> `prandRange`; the credits' fireworks (3 `rand()`)
+  -> `prand()`.
+
+**Left on the simulation's streams** (S): `rand()`: `AINodeChooseNodeRoute` (route choice), `AINodeCreateLinkInfo`
+(load), `MainSetCars` and the demo choice (front.cpp; both through `guest_call`), `Math_Test` (start-up, result
+unused). `RandomGet*`: `AIWeaponDecideToFire`, `PickupGiveWeapon`/pickup tables, the Track Editor's random track and
+cursor (`tedit_autocomp.cpp`, `tedit_level.cpp`: content, seeded by the editor). `RandomGetND*`: `AIWeaponDecideToFire`
+and `ai.cpp:2044`, `PickupAllSpawn`'s delays, `WeaponHitCar` (bouncy bomb force point), `pickupRounds` (spin pickup's
+weapon rounds, visfx10.cpp). The ND stream keeps its name but is now simulation only. No site was both S and P.
+`RC_SHADOW`, `RC_SHADOW_FUZZ` and the oracle turn real time off (their comparisons expect the original draws).
+
+**Checks** (runs in the scratchpad's `b8/b0b-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, each run's `[settings]` line
+naming its own folder; races `RC_BOOT_LEVEL=5 RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1 RC_TICK_LOG=2 RC_RAND_AUDIT=1`, ~30 fps
+by `RC_TEST_PASS_SLEEP_MS=30` at the 60 setting):
+- **Tick rates.** Races: 59.9 ticks/s at 60, 144, 240 in both versions (Europe was 50.0); at ~30 fps one tick per pass
+  (28.6/s). Europe front end without Smooth motion: 60.0 passes and ticks/s (`RC_REALTIME=0`: 50.0). Europe Track
+  Editor (`tools/tedit_walk.py 1 7000 eu`): 59.3 passes and ticks/s over 98 s (`RC_REALTIME=0`: 49.5). Europe's
+  front-end vblank counter (`uiVSyncInc`, menu border shimmer) and animated textures now step at the 60 Hz rate too.
+- **One pad snapshot per logic frame (P3)**: every pad trace checked has exactly one snapshot per frame (USA 60 race
+  13766 frames, Europe 60 race 13789, Europe front end 2082, Europe Track Editor 7800, USA 120 demo 3547).
+- **Random audit.** After B0b the simulation's streams are drawn only by the S callers listed above, at every rate and
+  in split screen (`b0b-u240-split`, level 4, 4 cars). Per second of game time (USA 60 x2 / 240; Europe 60 / 240 /
+  ~30): route choice `rand()` 3.68, 3.57 / 3.86; 4.26 / 3.24 / 3.59. Fixed counts per race identical at every rate:
+  `AINodeCreateLinkInfo` 168, `MainSetCars` 27, `PickupAllSpawn` 22. `AIWeaponDecideToFire` varies with the race
+  (3.9-9.7/s) between runs at one rate as much as between rates. With `RC_REALTIME=0` (USA 240) the effects come back on
+  the simulation's streams: `RevSfxUpdateAmbient` 726 ND draws/s, `VfxRenderer_Kaboom` 1017 `rand()`/s, and so on.
+- **Same results across frame rates: not provable run by run.** Game time comes from the host clock, so two runs at
+  the same rate already finish in different orders (USA 60, three runs: winners 0bc0, 24c0, fe80; winner's time
+  147-160 s). The 30/60/144/240 runs in both versions fall in the same spread (winners at 151-165 s, last cars
+  183-216 s); no rate stands out. The tick hashes include the lap timers, so they part at the start (tick ~535) in
+  any two runs. Before the start they now agree across rates (60, 144, 240: equal to tick 535; ~30 fps: to its start,
+  tick 274), where before B0b the effects' draws parted them after 30-48 ticks.
+- **`RC_REALTIME=0` against the pre-B0b executables** (attract demo, level 5, the 60 setting, two runs each, tick hashes):
+  USA pre/pre agree for 66 ticks, rt0/rt0 30, pre/rt0 30, 783, 66, 30 (as far as two runs of one build agree).
+  Europe (50 Hz ticks in both): pre/pre 35, rt0/rt0 35, pre/rt0 35, 35, **all 2731** and 1835. Real time on, two
+  USA runs agree for 1624 ticks (27 s), against pre-B0b from tick 0 (the AI's sequence differs, D1).
+- **Shots.** Low rate (`b0b-u-low150`, 150 ms sleep, 6.6 fps), high rate (`b0b-u240-shots`, 225 fps), split screen at
+  240 (`b0b-u240-split`, 187 fps): HUD, spray, wakes, minimap right; no stuck or bursting effects seen. The low-rate run
+  showed that the emulated vblank does not catch up when passes are slow (its count gave 33 ms frames at 150 ms
+  passes), so `frametime` takes the host clock's time when a pass outlasts the vblanks it counts.
+  After that change (`b0b-u-low150b`, `b0b-e-low150`): 6.6 frames/s, frametime 0.70 s a second, every frame at the
+  100 ms clamp; at 240 (`b0b-u240-ft`) 1.000-1.004 s a second, largest frame 4.2 ms.
+
+**Corpus (D1).** The recordings the tools and NOTES use are `decomp/recordings/playtest2.pad` (`tools/play.sh replay
+playtest2`, the scene and live checks, both versions) and `flicker_A.pad` (P3's replay check); the rest are history.
+Both are version 1 files replayed on wall time (one change per 35 ms), and all epoch 0, so only their menu walk applies:
+the level load starts epoch 1 and the later lines never play (known, above). Re-recorded on the B0b build with the
+project's recorder (the old file replayed while `PS2X_PAD_RECORD` wrote version 2): `playtest2.b0b-usa.pad`,
+`playtest2.b0b-eu.pad` (Europe's walk differs: the language page), `flicker_A.b0b-usa.pad`. Replayed with
+`PS2X_PAD_REPLAY_EXACT=1`, each reaches the same scenes at the same frames as its recording run (USA playtest2: 1020 at
+551, race 3020 at 552; flicker_A: 3020 at 810; Europe playtest2: 3020 at 773). The old files stay in place under their
+names: `tools/play.sh replay <name>` expects them, they serve both versions, and they are the `RC_REALTIME=0`
+reference. Being wall-time menu walks they do not drift with B0b; what drifts is any frame-exact version 2 recording
+of a race made before B0b (the AI's sequence changes, and in Europe the logic frames are now 60 a second), such as P3's
+two-player and trigger recordings in the scratchpad: re-record those before using them as references.
+
+**Open, for later batches:** the same race does not repeat run to run (game time from the host clock), so frame-rate
+independence of results can only be judged statistically; a deterministic test clock would make it exact. Below the
+tick rate there is still one tick per pass (never two), so at ~30 fps the S items (input, race order, menus) run at
+the frame rate, as before B0b.
+
 ## Pacing B0a: three high-frame-rate bugs (2026-12-10)
 
 REALTIME_PACING_DESIGN.md batch B0a, decision D4. These are plain fixes with no switch. They change only the passes

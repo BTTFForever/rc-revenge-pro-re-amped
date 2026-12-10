@@ -5,6 +5,7 @@
 
 #include "front.h"
 #include "front_fuzz.h"
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -122,9 +123,10 @@ void CreditsDisplay(ptr32<sAMenuHeader>)
         if ((fields & 0xfu) == 0 && endPhase < 7)
         {
             const _visFxClass &v = G(visFxVarG);
-            f.sh(0x0, static_cast<uint32_t>(static_cast<uint16_t>(v.svCamPos.vx) + (guest_call<uint32_t>(sym::rand) & 0x7ffu) - 0x400u));
-            f.sh(0x2, static_cast<uint32_t>(static_cast<uint16_t>(v.svCamPos.vy) + (guest_call<uint32_t>(sym::rand) & 0x7ffu) - 0x400u));
-            const uint32_t z = static_cast<uint16_t>(v.svCamPos.vz) + (guest_call<uint32_t>(sym::rand) & 0x7ffu) - 0x400u;
+            // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
+            f.sh(0x0, static_cast<uint32_t>(static_cast<uint16_t>(v.svCamPos.vx) + (static_cast<uint32_t>(prand()) & 0x7ffu) - 0x400u));
+            f.sh(0x2, static_cast<uint32_t>(static_cast<uint16_t>(v.svCamPos.vy) + (static_cast<uint32_t>(prand()) & 0x7ffu) - 0x400u));
+            const uint32_t z = static_cast<uint16_t>(v.svCamPos.vz) + (static_cast<uint32_t>(prand()) & 0x7ffu) - 0x400u;
             const auto half = [](int16 m) { return static_cast<uint32_t>(static_cast<int32_t>(m) >> 1); };
             const uint32_t x = f.lhu(0x0) + half(v.mCamInverseRot.m[0][2]);
             const uint32_t y = f.lhu(0x2) + half(v.mCamInverseRot.m[1][2]);

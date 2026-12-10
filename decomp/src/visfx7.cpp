@@ -297,7 +297,7 @@ void Vfx2Renderer_PirateLava(ptr32<_sVfx_TSFX> mem)
         at<float>(s + vfx::spr::kPos) = ee_itof(centre[0] + (at<int16_t>(p) >> 2));
         at<float>(s + vfx::spr::kPos + 4) = ee_itof(centre[1] + (at<int16_t>(p + 2) >> 2));
         at<float>(s + vfx::spr::kPos + 8) = ee_itof(centre[2] + (at<int16_t>(p + 4) >> 2));
-        (void)rand(); // the original draws a number it does not use
+        (void)prand(); // the original draws a number it does not use
         const int32_t dim = atLeastZero(0x10 - at<uint16_t>(p + 0x14)) * 8;
         const int32_t blue = atLeastZero(at<uint8_t>(m + 0x64a) - dim);
         const int32_t red = atLeastZero(at<uint8_t>(m + 0x648) - dim);
@@ -503,7 +503,7 @@ void Vfx3Glint()
             if (nearLast || !step)
                 continue;
             at<uint16_t>(glint + 0x12) = static_cast<uint16_t>((vfx::random15() & 0x3f) + 0x3c);
-            const int32_t r = rand();
+            const int32_t r = prand();
             at<float>(offset.address + 4) = 500.0f;
             at<float>(offset.address + 8) = 4000.0f;
             at<float>(offset.address) = ee_itof(r) * ee_float(at<float>(sym::lit4_3278fc)) - ee_float(at<float>(sym::lit4_327900));

@@ -322,7 +322,7 @@ void FrontEndProcess()
     // pass (the memory card), the load/save screens, the automatic load, the credits, the exit fade.
     struct RateGuard
     {
-        ~RateGuard() { frametick::setFast(frametick::Owner::Front, false); }
+        ~RateGuard() { frametick::leave(); }
     } rateGuard;
     do
     {

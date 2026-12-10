@@ -82,16 +82,16 @@ void spoutSpawn(uint32_t mem, int32_t baseY)
     at<uint16_t>(p) = 0;
     at<uint16_t>(p + 2) = 0;
     at<uint16_t>(p + 4) = 0;
-    int32 r = rand();
+    int32 r = prand();
     at<uint16_t>(p + 8) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 2)) >> 6) - 0x10);
-    r = rand();
+    r = prand();
     at<uint16_t>(p + 0xa) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 8)) >> 6) + baseY);
-    r = rand();
+    r = prand();
     at<int32_t>(p + 0x10) = 0x3e;
     at<uint16_t>(p + 0xc) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 0xe)) >> 6) - 0x10);
-    r = rand();
+    r = prand();
     at<uint16_t>(p + 0x14) = static_cast<uint16_t>(r >> 15);
-    r = rand();
+    r = prand();
     at<uint16_t>(p + 0x16) = static_cast<uint16_t>(((r >> 15) & 0xff) - 0x80);
     ringPush(mem);
 }
@@ -195,7 +195,7 @@ void Vfx2Handler_TumbleWeed(ptr32<_sVfx_TSFX> mem)
     if (static_cast<int16_t>(newY) < 0)
     {
         at<uint16_t>(m + 0x42) = 0;
-        const int32 r = rand();
+        const int32 r = prand();
         at<uint16_t>(m + 0x52) = 0xf0;
         at<uint16_t>(m + 0x4a) = static_cast<uint16_t>(((r >> 15) & 0x1f) + 0x1e);
     }
@@ -248,14 +248,14 @@ void Vfx2Handler_Gargoyle(ptr32<_sVfx_TSFX> mem)
         at<uint16_t>(p) = 0;
         at<uint16_t>(p + 2) = 0;
         at<uint16_t>(p + 4) = 0;
-        int32 r = rand();
+        int32 r = prand();
         at<uint16_t>(p + 8) = static_cast<uint16_t>(((r >> 15) & 0xf) + 0x20);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0xa) = static_cast<uint16_t>(((r >> 15) & 0xf) - 0x20);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0x10) = 0x28;
         at<uint16_t>(p + 0xc) = static_cast<uint16_t>(((r >> 15) & 0xf) - 8);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0x12) = static_cast<uint16_t>(r >> 15);
         ringPush(m);
     }
@@ -319,7 +319,7 @@ void Vfx2Handler_SciFiSteam(ptr32<_sVfx_TSFX> mem)
     if (countdown == 0)
     {
         at<uint16_t>(m + 0x184) = static_cast<uint16_t>(at<uint16_t>(m + 0x184) + 1);
-        const int32 r = rand();
+        const int32 r = prand();
         at<uint16_t>(m + 0x186) = static_cast<uint16_t>(((r >> 15) & 0xf) + 0x10);
     }
     if ((at<uint16_t>(m + 0x184) & 1) != 0 && at<uint8_t>(m + kRing + 1) < 0xf)
@@ -329,14 +329,14 @@ void Vfx2Handler_SciFiSteam(ptr32<_sVfx_TSFX> mem)
         at<uint16_t>(p) = 0;
         at<uint16_t>(p + 2) = 0;
         at<uint16_t>(p + 4) = 0;
-        int32 r = rand();
+        int32 r = prand();
         at<uint16_t>(p + 8) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 2)) >> 5) - 0x10);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0xa) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 8)) >> 5) - 0x10);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0x10) = 0x28;
         at<uint16_t>(p + 0xc) = static_cast<uint16_t>(((r >> 15) & 0x1f) + (static_cast<int16_t>(at<uint16_t>(tob + 0xe)) >> 5) - 0x10);
-        r = rand();
+        r = prand();
         at<uint16_t>(p + 0x12) = static_cast<uint16_t>(r >> 15);
         ringPush(m);
     }

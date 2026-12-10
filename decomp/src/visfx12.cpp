@@ -125,7 +125,7 @@ inline void put3(uint32_t address, int32_t x, int32_t y, int32_t z)
     at<int16_t>(address + 2) = static_cast<int16_t>(y);
     at<int16_t>(address + 4) = static_cast<int16_t>(z);
 }
-inline int32_t random15() { return rand() >> 15; }
+inline int32_t random15() { return prand() >> 15; }
 
 // Makes the effect of the given type and puts it on the end of the effect list. A type above 0x400 is a placed effect:
 // the first three arguments are then its position (x, y, z) instead of a car and two parameters. Effects that follow a
@@ -857,7 +857,7 @@ void holdPodiumCar(uint32_t obj, uint32_t hop, bool spinToo)
     const bool touching = VfxIsWheelTouching(ptr32<_sObject>(obj), 0) != 0;
     if (touching && frametick::logicPass()) // enhancement: one roll per logic tick (rc_frame_tick.h)
     {
-        const int32_t r = rand();
+        const int32_t r = prand();
         const uint32_t physics = at<uint32_t>(obj + 0x20);
         if (((r >> 15) & 0x1f) == 0)
             at<float>(physics + 0x24) = at<float>(hop);
@@ -1105,50 +1105,50 @@ void Vfx2PodiumPlay()
 
         int32_t spread = trigger < 0xe75 ? 0xf : 0x3f; // the chance of a firework; becomes its x once one goes up
         bool tail = false;
-        if (((rand() >> 15) & spread) == 0)
+        if (((prand() >> 15) & spread) == 0)
         {
             if (trigger < 0x100)
                 tail = true;
             else
             {
-                const int32_t rx = rand();
+                const int32_t rx = prand();
                 spread = sh16(at<uint32_t>(at<uint32_t>(kLvl) + 0x30) + 0x28) + ((rx >> 15) & 0x7ff) - 0x400;
-                const int32_t ry = rand();
+                const int32_t ry = prand();
                 const int32_t fy = sh16(at<uint32_t>(at<uint32_t>(kLvl) + 0x30) + 0x2a) + ((ry >> 15) & 0x3ff) + 0x384;
-                const int32_t rz = rand();
+                const int32_t rz = prand();
                 const int32_t fz = sh16(at<uint32_t>(at<uint32_t>(kLvl) + 0x30) + 0x2c) + ((rz >> 15) & 0xfff) - 0x7e8;
                 VfxAddNewPlace(spread, fy, fz, 0x23);
                 const int32_t distance = fz < 0 ? -fz : fz;
                 const int32_t volume = (6000 - distance) / 0x7d + 0x60;
-                const int32_t pitch = (rand() >> 15) % 64 + 0x100;
+                const int32_t pitch = (prand() >> 15) % 64 + 0x100;
                 guest_call(kSfxPlay, 0x3f, volume, 0xf, 0xf, pitch, 0, 0);
             }
         }
         if (!tail && trigger >= 0x100)
         {
-            const int32_t bang = rand() >> 15;
+            const int32_t bang = prand() >> 15;
             if (spread < 0)
                 spread = -spread;
             // The original divides with a trap on zero (a firework at x = -60).
             if (spread + 0x3c != 0 && bang % (spread + 0x3c) == 0)
             {
-                const int32_t a = (rand() >> 15) % 32 + 0x40;
-                const int32_t b = (rand() >> 15) % 32 + 0x100;
+                const int32_t a = (prand() >> 15) % 32 + 0x40;
+                const int32_t b = (prand() >> 15) % 32 + 0x100;
                 guest_call(kSfxPlay, 0x41, a, 0xf, 0xf, b, 0, 0);
             }
             int32_t &crackle = at<int32_t>(kCrackle);
             if (crackle < 0x20)
             {
-                if ((rand() >> 15) % 3 == 0)
+                if ((prand() >> 15) % 3 == 0)
                 {
-                    const int32_t a = (rand() >> 15) % 32 + 0x60;
+                    const int32_t a = (prand() >> 15) % 32 + 0x60;
                     guest_call(kSfxPlay, 0x40, a, 0xf, 0xf, 0x100, 0, 0);
                     crackle = crackle + 1;
                 }
             }
             else
             {
-                const int32_t r = rand() >> 15;
+                const int32_t r = prand() >> 15;
                 if (spread + 0x50 != 0 && r % (spread + 0x50) == 0)
                     crackle = 0;
             }
@@ -1379,11 +1379,11 @@ void Vfx3Rain()
             if (starts >= 2)
                 continue;
             at<float>(vu + 4) = 1024.0f;
-            at<int16_t>(p + 0x12) = static_cast<int16_t>(((rand() >> 15) & 0x3f) + 0x1e);
-            const ee_float ahead = ee_itof(rand()) * float_from_bits(0x35bb8000u) + ee_float(150.0f);
+            at<int16_t>(p + 0x12) = static_cast<int16_t>(((prand() >> 15) & 0x3f) + 0x1e);
+            const ee_float ahead = ee_itof(prand()) * float_from_bits(0x35bb8000u) + ee_float(150.0f);
             const ee_float spread = ahead - ee_float(140.0f);
             at<float>(vu + 8) = ahead;
-            const ee_float across = ee_itof(rand());
+            const ee_float across = ee_itof(prand());
             at<float>(vu) = spread * float_from_bits(0x30000000u) * (across * ee_float(1.5f)) - spread * ee_float(0.75f);
             sceVu0ApplyMatrix(ptr32<ee_float>(vu), ptr32<ee_float>(mat), ptr32<ee_float>(vu));
             vfx::vu0Add(vu, vu, kCameraPos);
@@ -1452,7 +1452,7 @@ void Vfx3Rain()
         sceVu0CopyVector(ptr32<ee_float>(G(visFxVarG).sprite.address + 0x10), ptr32<ee_float>(p));
         at<float>(G(visFxVarG).sprite.address + 0x14) = at<float>(p + 0x18);
         const ee_float scatter = float_from_bits(0x32c80000u), twentyFive = 25.0f;
-        const auto random = [&]() { return step ? rand() : static_cast<int32_t>(jitter() & 0x7fffffffu); };
+        const auto random = [&]() { return step ? prand() : static_cast<int32_t>(jitter() & 0x7fffffffu); };
         {
             const ee_float r = ee_itof(random());
             const uint32_t s = G(visFxVarG).sprite.address;

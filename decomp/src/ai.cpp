@@ -13,6 +13,7 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_input_bindings.h"
 #include "../rc_cars.h"
+#include "../rc_realtime.h"
 
 // Europe variant: AINodeGetReSpawnNode differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -63,6 +64,8 @@ void srand(uint32 seed)
 
 int32 rand()
 {
+    if (randaudit::enabled()) // enhancement: RC_RAND_AUDIT (rc_realtime.h)
+        randaudit::note(randaudit::Stream::Rand, __builtin_return_address(0));
     uint32_t &state = randState();
     state = state * 0x41C64E6Du + 0x3039u;
     return static_cast<int32>(state & 0x7FFFFFFFu);
@@ -2214,6 +2217,33 @@ uint32_t RcRaceStateHash()
     }
     mix(randState());
     return h;
+}
+
+// RC_TICK_LOG (pacing B0b's checks): a [race-result] line as each car finishes (its place, finishing time, the object's
+// slot), and with `all` every car's place, raced distance and finishing time (0: not finished), in race order.
+void RcRaceResultLog(bool all)
+{
+    static uint32_t finished[64] = {};
+    const sObjectClass &objects = G(objectVarG);
+    if (objects.noObjects == 0)
+        return;
+    for (uint32_t u = 0; u < objects.noObjects && u < 64; ++u)
+    {
+        const _sObject &obj = *raceOrderAt(u).pObject;
+        const uint32_t slot = (guest_addr(&obj) & 0xffffu);
+        const uint32_t done = static_cast<uint32_t>(obj.carAI.iTimeFinishedRace);
+        uint32_t &seen = finished[u];
+        if (all)
+            std::fprintf(stderr, "[race-result] order %u: place %d, distance %d, finished %u ms (object %04x)\n", u, static_cast<int>(obj.iRacePos),
+                         static_cast<int>(obj.carAI.iTotalRacedDist), done, slot);
+        else if (done != 0u && seen == 0u)
+            std::fprintf(stderr, "[race-result] finished: place %d at %u ms (object %04x)\n", static_cast<int>(obj.iRacePos), done, slot);
+    }
+    if (all)
+        std::fill(std::begin(finished), std::end(finished), 0u);
+    else
+        for (uint32_t u = 0; u < objects.noObjects && u < 64; ++u)
+            finished[u] = finished[u] != 0u ? finished[u] : static_cast<uint32_t>(raceOrderAt(u).pObject->carAI.iTimeFinishedRace);
 }
 
 // Puts a car back on the track at its respawn node, moved times nodes on, and back a node at a time while any car

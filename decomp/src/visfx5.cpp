@@ -670,7 +670,7 @@ void Vfx2Renderer_LavaSpit(ptr32<_sVfx_TSFX> mem)
         at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
         at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 2));
         at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
-        rand();
+        prand();
         const int32_t age = std::max(0x10 - static_cast<int32_t>(at<uint16_t>(p + 0x14)), 0);
         const int32_t blue = atLeastZero(at<uint8_t>(m + 0x34a) - age * 8);
         const int32_t red = atLeastZero(at<uint8_t>(m + 0x348) - age * 8);

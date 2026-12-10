@@ -34,6 +34,7 @@ RC_VERSION_VARIANT(SetFrameWindow)
 namespace rc {
 uint32_t &randState(); // ai.cpp: the game's rand() state
 uint32_t RcRaceStateHash(); // ai.cpp: RC_TICK_LOG=2
+void RcRaceResultLog(bool all); // ai.cpp: RC_TICK_LOG
 
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
@@ -348,8 +349,17 @@ void MainTrackEdProcess()
     guest_call(kCameraSetMode, kCamera, 0xc);
     call(kInputReset);
     uint32_t frameCount = 0;
+    struct RateGuard
+    {
+        ~RateGuard() { frametick::leave(); } // after the music's fade, as the front end's
+    } rateGuard;
     do
     {
+        // Enhancement (pacing B0b, rc_frame_tick.h): the editor's per-pass logic at the logic tick's rate, so 59.94 Hz
+        // in Europe too (its vblank otherwise at 50 Hz); the editor never draws faster.
+        frametick::setFast(frametick::Owner::Editor, false);
+        frametick::beginPass();
+        frametick::logSecond();
         call(kRdrStartFrame);
         call(kApplyDefaultState);
         call(kGfxP2ZWriteEnable);
@@ -558,7 +568,7 @@ void MainGameProcess()
     };
     do
     {
-        const bool logic = frametick::beginPass();
+        const bool logic = frametick::beginPass((at<uint32_t>(kTimer) & 1u) != 0u); // paused: the race timer stopped
         frametick::logSecond();
         call(kRdrStartFrame);
         call(kApplyDefaultState);
@@ -573,8 +583,10 @@ void MainGameProcess()
         if (!logic)
             holdTints(); // the trigger boxes add to the target tints and the draws step the tints: once per tick
         call(kTBoxProcess);
-        // Enhancement: the drawing below rolls the game's rand() (effects' sparkle, podium hops); on the passes between
+        // Enhancement: the drawing below rolled the game's rand() (effects' sparkle, podium hops); on the passes between
         // logic ticks its state is put back afterwards, so the AI's random route choices do not depend on the frame rate.
+        // Since pacing B0b the drawing uses the presentation random source (rc_realtime.h) and this only matters with
+        // RC_REALTIME=0.
         const uint32_t randHeld = randState();
         if (logic)
             call(kRdrParticleProcess);
@@ -653,6 +665,7 @@ void MainGameProcess()
                     for (uint32_t k = 0; k < 4; ++k)
                         most = std::max<uint32_t>(most, at<uint8_t>(obj + 8u + k));
             frametick::noteTintTarget(most);
+            RcRaceResultLog(false);
             if (frametick::logLevel() >= 2)
                 std::fprintf(stderr, "[tick-hash] %u %u %08x\n", raceTicks, time, RcRaceStateHash());
             ++raceTicks;
@@ -707,6 +720,8 @@ void MainGameProcess()
         call(kRdrEndFrame);
         frames() = frames() + 1;
     } while (status() == 1 || status() == 0x20 || status() == 0x10);
+    if (frametick::logLevel() > 0)
+        RcRaceResultLog(true);
     RcRefreshRace(false);
     call(kSfxDoSfx);
     if (status() != 2)

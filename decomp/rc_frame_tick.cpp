@@ -2,6 +2,7 @@
 #include "rc_frame_tick.h"
 
 #include "rc_decomp.h"
+#include "rc_realtime.h"
 #include "rc_settings.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 namespace rc::frametick {
 
@@ -17,7 +19,15 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 Owner g_owner = Owner::None;
-std::atomic<uint32_t> g_normalPeriod{0}; // the video mode's vblank period, while the vblank runs faster
+std::atomic<uint32_t> g_normalPeriod{0}; // the video mode's vblank period, while the vblank runs at another rate
+std::atomic<bool> g_fast{false};         // the vblank runs faster than the logic tick
+constexpr uint32_t kLogicPeriodUs = 16683; // USA's video period (59.94 Hz): the logic tick in both versions (B0b)
+// frametime (one clock per loop; beginPass steps it)
+Owner g_ftOwner = Owner::None;
+uint64_t g_ftLastUs = 0, g_ftFrames = 0;
+Clock::time_point g_ftLastHost{};
+float g_ftDt = 0.0f, g_ftMaxDt = 0.0f;
+double g_ftSeconds = 0.0, g_ftSecondsLogged = 0.0;
 
 // the tick clock
 bool g_started = false, g_logic = true;
@@ -46,43 +56,56 @@ uint32_t videoPeriodUs()
     return normal != 0u ? normal : currentPeriod();
 }
 
+uint32_t logicPeriodUs() { return realtime() ? kLogicPeriodUs : videoPeriodUs(); }
+
 uint32_t raceHz()
 {
     const uint32_t hz = static_cast<uint32_t>(settings::raceRefreshHz()); // Game Options > Display
-    if (hz == 0u || 1000000u / hz >= videoPeriodUs())                    // not faster than the video mode
+    if (hz == 0u || 1000000u / hz >= logicPeriodUs())                    // not faster than the logic tick
         return 0u;
     return hz;
 }
 
 Owner owner() { return g_owner; }
-bool fast() { return g_normalPeriod.load(std::memory_order_relaxed) != 0u; }
+bool fast() { return g_fast.load(std::memory_order_relaxed); }
+
+namespace {
+
+// The vblank at `period` (the video mode's own when they are equal); `fast`: faster than the logic tick.
+void applyPeriod(uint32_t period, bool fast)
+{
+    const uint32_t video = videoPeriodUs();
+    const bool wasFast = g_fast.load(std::memory_order_relaxed);
+    if (currentPeriod() == period && wasFast == fast)
+        return;
+    g_normalPeriod.store(period == video ? 0u : video, std::memory_order_relaxed);
+    g_runtime->eeScheduler().setVBlankPeriodMicroseconds(period);
+    g_fast.store(fast, std::memory_order_relaxed);
+    if (fast)
+        resync();
+    else
+        g_logic = true;
+    if (logEnabled())
+    {
+        static constexpr const char *kNames[] = {"none", "race", "front end", "track editor"};
+        std::fprintf(stderr, "[tick] %s: vblank %u us, logic every %u us%s\n", kNames[static_cast<int>(g_owner)], period,
+                     logicPeriodUs(), fast ? " (fast)" : "");
+    }
+}
+
+} // namespace
 
 void setFast(Owner owner, bool want)
 {
-    EeScheduler &scheduler = g_runtime->eeScheduler();
-    const uint32_t hz = want ? raceHz() : 0u;
-    const uint32_t normal = videoPeriodUs();
-    if (hz == 0u)
-    {
-        if (fast())
-        {
-            scheduler.setVBlankPeriodMicroseconds(normal);
-            g_normalPeriod.store(0u, std::memory_order_relaxed);
-            g_logic = true;
-        }
-        g_owner = want ? owner : Owner::None;
-        return;
-    }
     g_owner = owner;
-    const uint32_t period = 1000000u / hz;
-    if (fast() && currentPeriod() == period)
-        return;
-    g_normalPeriod.store(normal, std::memory_order_relaxed);
-    scheduler.setVBlankPeriodMicroseconds(period);
-    resync();
-    if (logEnabled())
-        std::fprintf(stderr, "[tick] %s: vblank %u us -> %u us, logic every %u us\n", owner == Owner::Race ? "race" : "front end", normal,
-                     period, normal);
+    const uint32_t hz = want ? raceHz() : 0u;
+    applyPeriod(hz != 0u ? 1000000u / hz : logicPeriodUs(), hz != 0u);
+}
+
+void leave()
+{
+    g_owner = Owner::None;
+    applyPeriod(videoPeriodUs(), false);
 }
 
 void reapply()
@@ -97,15 +120,40 @@ void resync() { g_started = false; }
 // The clock is the emulated vblank's: each pass starts at a vblank and its picture is shown at the next, so the
 // vblanks counted (times their period) are exactly the times the pictures stand for. The vblank is paced to the host
 // clock, so ticks keep real time.
-bool beginPass()
+bool beginPass(bool paused)
 {
+    static const int testSleepMs = [] { const char *v = std::getenv("RC_TEST_PASS_SLEEP_MS"); return v ? std::atoi(v) : 0; }();
+    if (testSleepMs > 0 && g_owner != Owner::None)
+        std::this_thread::sleep_for(std::chrono::milliseconds(testSleepMs));
     ++g_passes;
+    randaudit::second();
     EeScheduler &scheduler = g_runtime->eeScheduler();
     const uint64_t vsync = scheduler.currentVSyncTick();
     static uint64_t lastVsync = 0;
     static uint64_t emulatedUs = 0;
     emulatedUs += (vsync - lastVsync) * currentPeriod();
     lastVsync = vsync;
+    // frametime: the time since this loop's previous frame
+    if (g_ftOwner != g_owner || g_ftFrames == 0)
+    {
+        g_ftOwner = g_owner;
+        g_ftDt = 0.0f;
+        g_ftSeconds = g_ftSecondsLogged = 0.0;
+    }
+    else
+    {
+        // The emulated vblanks stand for the picture's time while the game keeps up; when a pass takes longer than
+        // they count (a slow machine: the vblank does not catch up), the host clock's time instead.
+        const float emulated = static_cast<float>(emulatedUs - g_ftLastUs) * 1e-6f;
+        const float host = std::chrono::duration<float>(Clock::now() - g_ftLastHost).count();
+        const float elapsed = host > emulated + static_cast<float>(currentPeriod()) * 1e-6f ? host : emulated;
+        g_ftDt = paused ? 0.0f : std::min(elapsed, frametime::kMaxDt);
+    }
+    g_ftLastUs = emulatedUs;
+    g_ftLastHost = Clock::now();
+    g_ftSeconds += g_ftDt;
+    g_ftMaxDt = std::max(g_ftMaxDt, g_ftDt);
+    ++g_ftFrames;
     if (!fast() || (g_owner == Owner::Race && !raceGating()))
     {
         g_logic = true;
@@ -114,7 +162,7 @@ bool beginPass()
         ++g_ticks;
         return true;
     }
-    const uint64_t period = g_normalPeriod.load(std::memory_order_relaxed);
+    const uint64_t period = logicPeriodUs();
     if (!g_started || emulatedUs >= g_nextTickUs)
     {
         if (!g_started || emulatedUs - g_nextTickUs > period) // the first pass, or passes stopped for longer than a tick
@@ -206,6 +254,7 @@ void logSecond()
     static int32_t fade0 = 0, vol0 = 0, user0 = 0;
     static uint64_t glint0 = 0, rain0 = 0, order0 = 0, tint0 = 0, shimmer0 = 0, shimmerSteps0 = 0;
     static uint32_t shimmerClock0 = 0;
+    static uint64_t ftFrames0 = 0;
     const uint32_t shimmerClock = tickFrameNumber(at<uint32_t>(sym::gRdr + 4u)); // the shield shimmer's clock
     const uint32_t tex = at<uint32_t>(sym::framecount);
     const uint32_t vsync = at<uint32_t>(sym::displayVarG + 0x64u); // uiVSyncInc
@@ -228,10 +277,14 @@ void logSecond()
     rain0 = g_rainSteps;
     std::fprintf(stderr, "[tick] %u: %.1f passes/s, %.1f ticks/s, animated-texture frames %.1f/s, vblank counter %.1f/s, glint steps %.1f/s, rain "
                  "steps %.1f/s, owner %d fast %d, race order %.1f/s, tint adds %.1f/s, tint target max %u, shimmer clock %.1f/s, shimmer "
-                 "draws %.1f/s, shimmer steps %.1f/s\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
+                 "draws %.1f/s, shimmer steps %.1f/s, frametime %.3f s (largest %.1f ms, %.1f frames/s)\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
                  glintSteps, rainSteps, static_cast<int>(g_owner), fast() ? 1 : 0, (g_raceOrders - order0) / s, (g_tintAdds - tint0) / s,
                  g_tintTargetMax, static_cast<uint32_t>(shimmerClock - shimmerClock0) / s, (g_shimmerDraws - shimmer0) / s,
-                 (g_shimmerSteps - shimmerSteps0) / s);
+                 (g_shimmerSteps - shimmerSteps0) / s, g_ftSeconds - g_ftSecondsLogged, g_ftMaxDt * 1000.0f,
+                 static_cast<double>(g_ftFrames - ftFrames0) / s);
+    ftFrames0 = g_ftFrames;
+    g_ftSecondsLogged = g_ftSeconds;
+    g_ftMaxDt = 0.0f;
     shimmerSteps0 = g_shimmerSteps;
     order0 = g_raceOrders;
     tint0 = g_tintAdds;
@@ -246,3 +299,9 @@ void logSecond()
 }
 
 } // namespace rc::frametick
+
+namespace rc::frametime {
+float dt() { return frametick::g_ftDt; }
+double seconds() { return frametick::g_ftSeconds; }
+uint64_t frames() { return frametick::g_ftFrames; }
+} // namespace rc::frametime

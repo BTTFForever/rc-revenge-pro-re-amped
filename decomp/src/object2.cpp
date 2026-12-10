@@ -4,6 +4,7 @@
 #include "object_fuzz.h"
 
 #include <algorithm>
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -368,7 +369,8 @@ void ObjectUpdateScrape(ptr32<_sObject> pObject, int32)
             }
             else if (type == 2)
             {
-                first = RandomGetNDRange(0, 200) < 100 ? 0x54 : 0x55;
+                // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
+                first = prandNDRange(0, 200) < 100 ? 0x54 : 0x55;
                 if (pObject->playerType == 2)
                     pObject->bodgeRearLightOn = 0x14;
             }

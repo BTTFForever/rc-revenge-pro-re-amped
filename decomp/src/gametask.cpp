@@ -372,7 +372,10 @@ float jumpLimit()
 // motion); the other screens keep the video mode's rate.
 void RcRefreshRace(bool racing)
 {
-    frametick::setFast(frametick::Owner::Race, racing);
+    if (racing)
+        frametick::setFast(frametick::Owner::Race, true);
+    else
+        frametick::leave();
     static bool logged = false;
     if (racing && frametick::fast() && !logged && std::getenv("RC_INTERP_LOG"))
     {

@@ -8,6 +8,7 @@
 #include "front.h"
 #include "front_fuzz.h"
 #include "ee_math.h"
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -226,7 +227,8 @@ uint32 CarouselRender(tTime time)
         if (i == c.segment) // the highlighted car spins, and hops now and then when at rest
         {
             ee_float &velY = at<ee_float>(phys + 0x24u);
-            if (ee_float(std::fabs(float(velY))) < ee_float(1.0f) && guest_call<int32_t>(sym::RandomGetRange, 0, 10) == 0)
+            // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
+            if (ee_float(std::fabs(float(velY))) < ee_float(1.0f) && prandRange(0, 10) == 0)
                 velY = velY + ee_float(800.0f);
             e.angle = static_cast<::rc::angle>(static_cast<uint16_t>(static_cast<uint16_t>(e.angle) + G(carouselRotateRateG) * dt));
         }

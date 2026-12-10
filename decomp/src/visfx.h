@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ee_math.h"
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -88,8 +89,9 @@ constexpr uint32_t kScale = 0, kPos = 0x10, kTexture = 0x20, kCode = 0x24, kFlip
 inline uint32_t sprite() { return G(visFxVarG).sprite.address; }
 // The effects' textures: word `index` of the level's effects resource.
 inline uint32_t vfxTexture(uint32_t index) { return at<uint32_t>(G(visFxVarG).pVfxRes.address + 4 * index); }
-// rand() >> 15, the bits the effects use of the game's random numbers.
-inline int32_t random15() { return rand() >> 15; }
+// rand() >> 15, the bits the effects use of the game's random numbers. Enhancement (pacing B0b, rc_realtime.h): the
+// effects draw from the presentation random source, so they no longer move the AI's rand() sequence.
+inline int32_t random15() { return prand15(); }
 
 // The scenery object instance's position, in whole units, becomes the sort position.
 inline void sortAtScenery(uint32_t mem, uint32_t frameSize, uint32_t localOffset = 0)

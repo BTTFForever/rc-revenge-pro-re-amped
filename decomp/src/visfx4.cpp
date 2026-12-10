@@ -929,11 +929,11 @@ void VfxRenderer_SpeedUp(ptr32<_sVfx_Object> mem)
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3);)
     {
         const uint32_t p = m + kParticles + index * 0x18;
-        const ee_float dx = ee_itof(rand()) * unit - twenty;
+        const ee_float dx = ee_itof(prand()) * unit - twenty;
         at<float>(sp + vfx::spr::kPos) = dx + ee_itof(G(svVelTemp).vx + (at<int16_t>(p) >> 3));
-        const ee_float dy = ee_itof(rand()) * unit - twenty;
+        const ee_float dy = ee_itof(prand()) * unit - twenty;
         at<float>(sp + vfx::spr::kPos + 4) = dy + ee_itof(G(svVelTemp).vy + (at<int16_t>(p + 2) >> 3));
-        const ee_float dz = ee_itof(rand()) * unit - twenty;
+        const ee_float dz = ee_itof(prand()) * unit - twenty;
         at<float>(sp + vfx::spr::kPos + 8) = dz + ee_itof(G(svVelTemp).vz + (at<int16_t>(p + 4) >> 3));
         at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(vfx::random15());
         VfxPS2SpriteRotated3D(ee_float(0.0f));

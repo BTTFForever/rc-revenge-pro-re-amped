@@ -15,6 +15,7 @@
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
 #include "../rc_speaker.h"
+#include "../rc_realtime.h"
 
 // Europe variant: RevSfxUpdateAmbient differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -344,8 +345,8 @@ void RevSfxUpdateAmbient(int32 split)
             }
             else if (a.timer < now())
             {
-                randomTime(a, RandomGetND());
-                const uint32_t random = RandomGetND();
+                randomTime(a, prandND()); // enhancement: the presentation random source (rc_realtime.h, pacing B0b)
+                const uint32_t random = prandND();
                 const int32_t variance = a.pitchVariance;
                 a.pitchVariance = static_cast<int16>(remu(random, static_cast<uint32_t>(variance >> 1)) - ((variance >> 2) - 0x100));
             }
@@ -366,7 +367,7 @@ void RevSfxUpdateAmbient(int32 split)
             else if (variance >= 0x101)
                 pitch = variance - 0x100;
             else
-                pitch = static_cast<int32_t>(remu(RandomGetND(), static_cast<uint32_t>(variance)) + 0x100u) - (variance >> 1);
+                pitch = static_cast<int32_t>(remu(prandND(), static_cast<uint32_t>(variance)) + 0x100u) - (variance >> 1);
             if (a.timer < now())
             {
                 if (a.timer != 0)
@@ -375,7 +376,7 @@ void RevSfxUpdateAmbient(int32 split)
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, with(a, 5u), a.range);
                 }
-                randomTime(a, RandomGetND());
+                randomTime(a, prandND());
             }
         }
         else if (type == 2)
@@ -487,7 +488,7 @@ void RevSfxUpdateAmbient(int32 split)
                     RevSfxPlay3D(sample, volume, 0x100, ptr32<vec32_>(at<uint32_t>(entry) + 0x10u), 0x44, a.range);
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, 0x100, ptr32<vec32_>(at<uint32_t>(entry) + 0x10u), 0x45, a.range);
-                    randomTime(a, RandomGetND());
+                    randomTime(a, prandND());
                 }
             }
             else

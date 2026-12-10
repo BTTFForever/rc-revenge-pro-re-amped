@@ -20,6 +20,7 @@
 #include "rc_decomp.h"
 #include "stream_fuzz.h"
 #include "../rc_audio_mark.h"
+#include "../rc_realtime.h"
 
 // Europe variant: RCMusicFadeControl differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -132,7 +133,8 @@ void RCMusicPlayTrackEdit(int32 which)
         else
         {
             static constexpr uint32_t kOdd[7] = {0, 8, 0xc, 0x10, 0x16, 0x1a, 0x20}, kEven[7] = {0, 0xa, 0xe, 0x12, 0x18, 0x1c, 0x22};
-            file = (RandomGetNDRange(1, 100) & 1u) != 0u ? kOdd[which] : kEven[which];
+            // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
+            file = (prandNDRange(1, 100) & 1u) != 0u ? kOdd[which] : kEven[which];
         }
     }
     rcmusicClass &r = music();

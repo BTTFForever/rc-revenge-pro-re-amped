@@ -552,7 +552,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 | Batch | Contents | Size | Risk |
 |---|---|---|---|
 | **B0a: simulation hygiene** (can ship before 0.5, behind no switch). **Done 2026-12-10** (below the table) | `AIDoRaceOrder` on the tick; `TBoxTintCallback` fix (hold obj+8..b between ticks, or reset per pass); shield shimmer on ticks | small (3 sites) | low; changes results only above 60 fps, back to the original's |
-| **B0b: the shared clock and presentation random source** | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
+| **B0b: the shared clock and presentation random source**. **Done 2026-12-10** (below the table) | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
 | **B1: camera** | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
 | **B2: particles and effects** | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
@@ -576,6 +576,16 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
 - Found on the way: the lowest frame-rate setting, 60, is not the video rate in either version. In USA, 16666 µs is
   just under 16683 µs, so the race loop is "fast": the second pass of each race and then about one pass in 1000 are
   passes between ticks. Europe has no 50 setting, so it always runs gated.
+
+**B0b, done 2026-12-10** (NOTES "Pacing B0b"). Behind `RC_REALTIME` (default on; `=0` the behaviour before B0b).
+- `rc::frametime` (`decomp/rc_frame_tick.h`): `dt()`, `seconds()`, `frames()`, per loop, clamped to 100 ms, 0 while the
+  race timer is stopped. Nothing reads it yet.
+- `rc::prand*` (`decomp/rc_realtime.h`): every random draw in `visfx*.cpp`, `CarHeatRayBlast`'s ND draws, the camera
+  shake, the ambient sounds, the scrape and water-balloon sounds, the music variant, the carousel hop and the credits'
+  fireworks. Left on the simulation's streams: the AI, pickups, the bomb's force point, the spin pickup's rounds,
+  `MainSetCars`, the demo choice, `Math_Test`, the Track Editor's random track (`RandomGetRange`, S).
+- The logic tick is 16683 us (USA's) in both versions; Europe's front end (also without Smooth motion) and Track Editor
+  run their vblank at that rate. `RC_RAND_AUDIT=1` and `tools/rand_audit.py`.
 
 Order: B0a, B0b, then B1 to B5 in any order (B3 and B4 touch `hud.cpp` both: not in parallel). Once all are done the
 tick gating in `rc_frame_tick.h` stays only for the S per-frame list in section 5.

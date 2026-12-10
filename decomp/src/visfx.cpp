@@ -434,11 +434,11 @@ void wheelPosition(ptr32<_sObject> pObj, int32 iWheel)
     }
     else
     {
-        int32 r = rand();
+        int32 r = prand();
         sOPhysLibIntegerCarState *state = pObj->pPhysics->pInteger.get();
         out.vx = static_cast<int16>((state->renderPos.x >> 8) + ((r >> 15) & 0x3f) - 0x20);
         out.vy = static_cast<int16>((state->renderPos.y >> 8) - 0x10);
-        r = rand();
+        r = prand();
         out.vz = static_cast<int16>((pObj->pPhysics->pInteger->renderPos.z >> 8) + ((r >> 15) & 0x3f) - 0x20);
     }
 }
@@ -492,11 +492,11 @@ void VfxHandler_AerialLightning(ptr32<_sVfx_Object> mem)
     std::memcpy(&at<uint8_t>(m + 0x58), &t, 8);
     std::memcpy(&t, &at<uint8_t>(m + 0x48), 8);
     std::memcpy(&at<uint8_t>(m + 0x50), &t, 8);
-    int32 r = rand();
+    int32 r = prand();
     at<int16_t>(m + 0x48) = static_cast<int16_t>((r >> 15) % 15 - 7);
-    r = rand();
+    r = prand();
     at<int16_t>(m + 0x4a) = static_cast<int16_t>((r >> 15) % 15 - 7);
-    r = rand();
+    r = prand();
     const sVec32 &pos = integerState(ptr32<_sObject>(at<uint32_t>(m + 0x78))).renderPos;
     const int32_t x = pos.x >> 8, y = pos.y >> 8, z = pos.z >> 8;
     at<int16_t>(m + 0x4c) = static_cast<int16_t>((r >> 15) % 15 - 8);
@@ -517,11 +517,11 @@ void VfxHandler_DamageLightning(ptr32<_sVfx_Object> mem)
     }
     std::memcpy(&t, &at<uint8_t>(m + 0x68), 8);
     std::memcpy(&at<uint8_t>(m + 0x60), &t, 8);
-    int32 r = rand();
+    int32 r = prand();
     at<int16_t>(m + 0x68) = static_cast<int16_t>((r >> 15) % 0x3f - 0x20);
-    r = rand();
+    r = prand();
     at<int16_t>(m + 0x6a) = static_cast<int16_t>((r >> 15) % 0x3f - 0x20);
-    r = rand();
+    r = prand();
     const sVec32 &pos = integerState(ptr32<_sObject>(car)).renderPos;
     const int32_t x = pos.x >> 8, y = pos.y >> 8, z = pos.z >> 8;
     at<int16_t>(m + 0x6c) = static_cast<int16_t>((r >> 15) % 0x3f - 0x20);
@@ -608,11 +608,11 @@ void VfxCreate_Sparks(ptr32<_sVfx_Object> mem, ptr32<vec32> vPos)
             at<uint16_t>(p) = static_cast<uint16_t>((px >> 4) - (bodyX << 4));
             at<uint16_t>(p + 2) = static_cast<uint16_t>((py >> 4) - (static_cast<int32_t>(static_cast<uint16_t>(vel.vy)) << 4));
             at<uint16_t>(p + 4) = static_cast<uint16_t>((pz >> 4) - (static_cast<int32_t>(static_cast<uint16_t>(vel.vz)) << 4));
-            int32 r = rand();
+            int32 r = prand();
             at<uint16_t>(p + 8) = static_cast<uint16_t>(((r >> 15) & 0xff) - ((state.vel.x >> 5) + 0x80));
-            r = rand();
+            r = prand();
             at<uint16_t>(p + 0xa) = static_cast<uint16_t>(((r >> 15) & 0xff) - ((state.vel.y >> 5) + 0x80));
-            r = rand();
+            r = prand();
             at<uint16_t>(p + 0xc) = static_cast<uint16_t>(((r >> 15) & 0xff) - ((state.vel.z >> 5) + 0x80));
             at<uint16_t>(p + 0x10) = 7;
             footer = static_cast<uint8_t>(totalAnd & (footer + 1));

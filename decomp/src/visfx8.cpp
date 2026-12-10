@@ -300,7 +300,7 @@ void Vfx2Handler_Butterflies(ptr32<_sVfx_Object> mem)
             face(p + 0x20, at<int16_t>(t + 8), at<int16_t>(t + 0xc));
             const int32_t r1 = vfx::random15(), r2 = vfx::random15(), r3 = vfx::random15();
             at<uint32_t>(p + 0x60) = static_cast<uint32_t>((r1 & 0x7f) + (((r2 & 0x7f) + 0x7f) << 16) + (((r3 & 0x7f) + 0x7f) << 8) + 0x7f);
-            const int32_t s1 = rand(), s2 = rand(), s3 = rand();
+            const int32_t s1 = prand(), s2 = prand(), s3 = prand();
             at<uint32_t>(p + 0x64) = static_cast<uint32_t>(((s1 >> 15) & 0x3f) + ((s2 >> 7) & 0x3f00) + (((s3 >> 15) & 0x3f) << 16));
         }
         ringCount(m) = 0xf;
@@ -440,7 +440,7 @@ void VfxHandler_OilSlick(ptr32<_sVfx_Object> mem)
                 at<uint16_t>(p + 0x10) = static_cast<uint16_t>(vfx::random15());
                 at<uint16_t>(p + 0x14) = rnd16(0x3f, 0x80);
                 at<uint8_t>(p + 0x16) = static_cast<uint8_t>((vfx::random15() & 0x1f) + 0x10);
-                const int32_t c1 = rand(), c2 = rand();
+                const int32_t c1 = prand(), c2 = prand();
                 at<uint16_t>(p + 0x12) = static_cast<uint16_t>(((c1 >> 15) & 0x3f) + ((c2 >> 7) & 0x3f00));
                 at<uint8_t>(p + 0x17) = static_cast<uint8_t>(vfx::random15() & 0x3f);
                 pushTail(m);
@@ -539,7 +539,7 @@ uint32_t startDrop(uint32_t m, const GuestFrame &frame, const int32_t centre[3],
 {
     const uint32_t p = m + 0x50 + ringTail(m) * 0x30u;
     for (uint32_t axis = 0; axis < 3; ++axis)
-        at<float>(p + 4 * axis) = (ee_itof(rand()) * scale - half) + ee_itof(centre[axis]);
+        at<float>(p + 4 * axis) = (ee_itof(prand()) * scale - half) + ee_itof(centre[axis]);
     const ptr32<_sColCellVecPSX> hit = frame.local<_sColCellVecPSX>(0x10);
     if (AColDownCast(ptr32<_sColCellVecPSX>(p), hit, frame.local<_sColNormalPSX>(0x20), frame.local<uint8>(0x50)))
         at<uint32_t>(p + 0x20) = at<uint32_t>(hit.address + 4);

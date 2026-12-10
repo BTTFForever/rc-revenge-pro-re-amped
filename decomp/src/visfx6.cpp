@@ -394,10 +394,10 @@ void VfxRenderer_OilSlick(ptr32<_sVfx_Object> mem)
             red = std::max(red - 8 - (vfx::random15() & 0x1f), 0);
             green = std::max(green - 8 - (vfx::random15() & 0x1f), 0);
             blue = std::max(blue - 8 - (vfx::random15() & 0x1f), 0);
-            const int32_t rx = rand();
+            const int32_t rx = prand();
             const ee_float dx = ee_itof(rx) * scale;
             at<float>(vfx::sprite() + vfx::spr::kPos) = ee_float(at<float>(vfx::sprite() + vfx::spr::kPos)) + ((dx + dx) - ee_float(1.0f));
-            const int32_t rz = rand();
+            const int32_t rz = prand();
             const ee_float dz = ee_itof(rz) * scale;
             s3 = vfx::sprite();
             at<float>(s3 + vfx::spr::kPos + 8) = ee_float(at<float>(s3 + vfx::spr::kPos + 8)) + ((dz + dz) - ee_float(1.0f));
@@ -569,8 +569,8 @@ void VfxHandler_CarAerialRibbon(ptr32<_sVfx_Object> mem)
             if ((vfx::random15() & 7) == 0)
             {
                 const uint32_t entry = trail + static_cast<uint32_t>(index * 4);
-                at<uint8_t>(entry) = static_cast<uint8_t>(at<uint8_t>(entry) - 1 + ((rand() >> 14) & 2));
-                at<uint8_t>(entry + 2) = static_cast<uint8_t>(at<uint8_t>(entry + 2) - 1 + ((rand() >> 14) & 2));
+                at<uint8_t>(entry) = static_cast<uint8_t>(at<uint8_t>(entry) - 1 + ((prand() >> 14) & 2));
+                at<uint8_t>(entry + 2) = static_cast<uint8_t>(at<uint8_t>(entry + 2) - 1 + ((prand() >> 14) & 2));
             }
             at<uint16_t>(p + 0x14) = static_cast<uint16_t>(at<uint16_t>(p + 0x14) - 1);
             index = static_cast<int8_t>(at<uint8_t>(ring) & static_cast<uint8_t>(index + 1));
@@ -642,9 +642,9 @@ void VfxHandler_WaterBallFlying(ptr32<_sVfx_Object> mem)
         if (!(at<uint8_t>(ring + 1) < at<uint8_t>(m + 0x40)))
             continue;
         const uint32_t p = particles + tail * 0x30;
-        at<float>(p) = (ee_itof(rand()) * spread - half) + ee_itof(at<int16_t>(m + 0x14));
-        at<float>(p + 4) = (ee_itof(rand()) * spread - half) + ee_itof(at<int16_t>(m + 0x16));
-        const ee_float z = (ee_itof(rand()) * spread - half) + ee_itof(at<int16_t>(m + 0x18));
+        at<float>(p) = (ee_itof(prand()) * spread - half) + ee_itof(at<int16_t>(m + 0x14));
+        at<float>(p + 4) = (ee_itof(prand()) * spread - half) + ee_itof(at<int16_t>(m + 0x16));
+        const ee_float z = (ee_itof(prand()) * spread - half) + ee_itof(at<int16_t>(m + 0x18));
         at<float>(p + 8) = z;
         const bool found = AColDownCast(ptr32<_sColCellVecPSX>(p), ptr32<_sColCellVecPSX>(hit.address), ptr32<_sColNormalPSX>(normal.address),
                                         frame.local<uint8>(0x30));
@@ -955,9 +955,9 @@ void VfxHandler_CarRocket(ptr32<_sVfx_Object> mem)
         const ee_float spread(2.3283064e-08f), centre(25.0f), scatter(at<float>(sym::lit4_327888));
         const ee_float push(at<float>(sym::lit4_32788c)), drag(at<float>(sym::lit4_327890));
         const uint32_t p = particles + tail * 0x30;
-        at<float>(p) = (ee_itof(rand()) * spread - centre) * scatter;
-        at<float>(p + 4) = (ee_itof(rand()) * spread - centre) * scatter;
-        at<float>(p + 8) = (ee_itof(rand()) * spread - centre) * scatter;
+        at<float>(p) = (ee_itof(prand()) * spread - centre) * scatter;
+        at<float>(p + 4) = (ee_itof(prand()) * spread - centre) * scatter;
+        at<float>(p + 8) = (ee_itof(prand()) * spread - centre) * scatter;
         const uint32_t column[3] = {4, 0xa, 0x10}; // the matrix's last column (Xz, Yz, Zz)
         for (uint32_t axis = 0; axis < 3; ++axis)
         {

@@ -370,6 +370,7 @@ void usage()
 
 int main(int argc, char **argv)
 {
+    setenv("RC_REALTIME", "0", 0); // pacing B0b: the natives draw the original random numbers (rc_realtime.h)
     Options options;
     for (int i = 1; i < argc; ++i)
     {

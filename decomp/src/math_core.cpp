@@ -2,6 +2,7 @@
 // Each function behaves exactly as the shipped one; the names come from the game's own debug data.
 
 #include "rc_decomp.h"
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -27,11 +28,15 @@ void RandomSetSeed(uint32 seed)
 
 uint32 RandomGet()
 {
+    if (randaudit::enabled()) // enhancement: RC_RAND_AUDIT (rc_realtime.h)
+        randaudit::note(randaudit::Stream::Random, __builtin_return_address(0));
     return nextRandom(G(randomVarG).seed);
 }
 
 uint16 RandomGetRange(uint16 lower, uint16 upper)
 {
+    if (randaudit::enabled()) // enhancement: RC_RAND_AUDIT (rc_realtime.h)
+        randaudit::note(randaudit::Stream::Random, __builtin_return_address(0));
     return scaleRandom(nextRandom(G(randomVarG).seed), lower, upper);
 }
 
@@ -42,11 +47,15 @@ void RandomSetNDSeed(uint32 seedND)
 
 uint32 RandomGetND()
 {
+    if (randaudit::enabled()) // enhancement: RC_RAND_AUDIT (rc_realtime.h)
+        randaudit::note(randaudit::Stream::RandomND, __builtin_return_address(0));
     return nextRandom(G(randomVarG).seedND);
 }
 
 uint16 RandomGetNDRange(uint16 lower, uint16 upper)
 {
+    if (randaudit::enabled()) // enhancement: RC_RAND_AUDIT (rc_realtime.h)
+        randaudit::note(randaudit::Stream::RandomND, __builtin_return_address(0));
     return scaleRandom(nextRandom(G(randomVarG).seedND), lower, upper);
 }
 

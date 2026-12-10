@@ -12,6 +12,7 @@
 #include "rc_decomp.h"
 #include "../rc_cars.h"
 #include <cstdlib>
+#include "../rc_realtime.h"
 
 // Europe variant: ObjectInitRendObj differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -817,9 +818,9 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
         force->y = 0;
         force->z = 0;
         guest_call(kPhysicsApplyIntForce, o.pPhysics, force, offset, 3);
-        if (RandomGetNDRange(1, 0x19) == 1)
+        if (prandNDRange(1, 0x19) == 1) // enhancement: the presentation random source (rc_realtime.h, pacing B0b)
         {
-            const int32_t pitch = static_cast<int16_t>(RandomGetNDRange(0, 100) + 0xc4);
+            const int32_t pitch = static_cast<int16_t>(prandNDRange(0, 100) + 0xc4);
             sfx3D(0x1f, 0xc4, pitch, rendPos(pObject), o.playerType + 4, 2000);
         }
         o.carAI.iSlowSpeedAccum = 0;

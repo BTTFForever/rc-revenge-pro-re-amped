@@ -8,6 +8,7 @@
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_cars.h"
+#include "../rc_realtime.h"
 
 namespace rc {
 
@@ -162,12 +163,13 @@ void VfxRenderer_CarHeatRayBlast(ptr32<_sVfx_Object> mem)
         return;
     const uint64_t aerial = VfxCarAerialVal(ptr32<_sObject>(car), 5);
     const uint32_t aim = frame.local<SVECTOR>(0xd0).address, turned = frame.local<SVECTOR>(0xc0).address;
-    at<uint16_t>(aim) = static_cast<uint16_t>(RandomGetNDRange(0, 0x80) - 0x40);
+    // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
+    at<uint16_t>(aim) = static_cast<uint16_t>(prandNDRange(0, 0x80) - 0x40);
     const uint32_t type = at<uint32_t>(at<uint32_t>(car + 0xc) + 4);
     if (type < 0x10 || type == 0x1a)
-        at<uint16_t>(aim + 2) = static_cast<uint16_t>(RandomGetNDRange(0, 0x80) - 0x40);
+        at<uint16_t>(aim + 2) = static_cast<uint16_t>(prandNDRange(0, 0x80) - 0x40);
     else
-        at<uint16_t>(aim + 2) = static_cast<uint16_t>(RandomGetNDRange(0, 0x80) - 0x238);
+        at<uint16_t>(aim + 2) = static_cast<uint16_t>(prandNDRange(0, 0x80) - 0x238);
     at<uint16_t>(aim + 4) = aimZ;
     guest_call(kNormalMulMatPsx, ptr32<SVECTOR>(aim), ptr32<uint8>(rendObj + 0x18), ptr32<SVECTOR>(turned));
     const uint32_t start = frame.local<float>(0x70).address, dir = frame.local<float>(0x80).address, point = frame.local<float>(0x90).address,

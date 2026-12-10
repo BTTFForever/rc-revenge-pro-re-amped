@@ -8,6 +8,7 @@
 #include "camera_fuzz.h"
 
 #include "rc_decomp.h"
+#include "../rc_realtime.h"
 
 // Europe variant: CameraFree differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -1182,7 +1183,6 @@ void CameraProcess(int32 time, int32 split)
 namespace {
 
 const uint32_t kPointInPolyTable = sym::AColPointInPoly_NCLIP_DWO; // AColPointInPoly_NCLIP_DWO: one point-in-poly test per poly axis (ma)
-const uint32_t kRand = sym::rand;
 const ee_float kSpinLimit = float_from_bits(0x453b8000u);    // 3000.0 at 0x3275d4: |angular velocity| of a spin
 const ee_float kThirdSplit = float_from_bits(0x3eaa7efau);    // 0.333 at 0x3275d8: look-at scale, split screen, near
 const ee_float kTwoThirdsSplit = float_from_bits(0x3f2a7efau); // 0.666 at 0x3275dc: the same for the far settings
@@ -1567,7 +1567,7 @@ void lookAtCar(Follow &f)
     if (target.weaponAffect == 9)
         for (int32 *axis : {&camera.targetPos.x, &camera.targetPos.y, &camera.targetPos.z})
         {
-            const int32_t shake = guest_call<int32_t>(kRand) % 0xff;
+            const int32_t shake = prand() % 0xff; // enhancement: the presentation random source (rc_realtime.h, pacing B0b)
             *axis = ee_ftoi(ee_itof(*axis) + ee_itof(shake) * target.shakeCameraStrength);
         }
     CameraSetMatrixFromLookAt(f.pCamera, ptr32<vec32_>(f.pCamera.address + 0x58cu));
