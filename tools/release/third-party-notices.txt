@@ -1,0 +1,38 @@
+RC Revenge Pro: Re-Amped - third-party components in this release
+==================================================================
+
+The programs in this folder are licensed under the GNU General Public License version 3 (LICENSE.txt). They include
+or ship with the following third-party components, each under its own licence. The licence texts are in the
+licenses folder.
+
+FFmpeg 7.1.1 (https://ffmpeg.org/)
+  Licence: GNU Lesser General Public License version 2.1 or later (licenses\LGPL-2.1.txt).
+  Used for: decoding the game's movies (MPEG-2 video).
+  How it is included: built from the official, signature-checked source release and linked statically into
+  rc_revenge_pro_usa.exe and rc_revenge_pro_eu.exe, unmodified, configured with only what the movies need:
+    --enable-static --disable-shared --disable-programs --disable-doc --disable-autodetect --disable-network
+    --disable-everything --disable-x86asm --enable-decoder=mpeg2video --enable-parser=mpegvideo --enable-swscale
+    --enable-swresample
+  No GPL or non-free FFmpeg parts are enabled.
+  Source: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+  The build script is tools/release/ffmpeg-windows.sh in this project's repository
+  (https://github.com/BTTFForever/rc-revenge-pro-re-amped). To use a modified FFmpeg, build it with that script's
+  options (or your own) and rebuild the game with tools\release\build.ps1, setting RC_FFMPEG_PREFIX to its folder;
+  the project's full source and build instructions (docs/BUILDING.md) are in the repository.
+
+SDL 3 (https://www.libsdl.org/) - SDL3.dll
+  Licence: zlib licence (licenses\SDL3-LICENSE.txt). Used for: sound output, gamepads, the Vulkan window.
+
+zlib (https://zlib.net/) - libz-1.dll
+  Licence: zlib licence (licenses\zlib-LICENSE.txt).
+
+GNU libiconv (https://www.gnu.org/software/libiconv/) - libiconv-2.dll
+  Licence: GNU Lesser General Public License version 2.1 or later (licenses\LGPL-2.1.txt). Shipped unmodified as a
+  separate DLL from MSYS2 (https://packages.msys2.org/base/mingw-w64-libiconv); its source is available there and
+  at https://ftp.gnu.org/pub/gnu/libiconv/.
+
+mingw-w64 winpthreads - libwinpthread-1.dll
+  Licence: MIT and BSD 3-clause (licenses\winpthreads-COPYING.txt).
+
+Code in the programs from the project's repository keeps its own licence as listed in the repository's README:
+PS2Recomp (GPL-3.0), and from ico-pc and ps2-port-engine (MIT; SMAA, MIT; minicoro, MIT or Unlicense).

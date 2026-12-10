@@ -1,6 +1,7 @@
 # Builds the Windows release (the counterpart of tools/release/build.sh) and packs it:
 #   dist\rc-revenge-pro-windows\  rc-launcher.exe, rc_revenge_pro_usa.exe, rc_revenge_pro_eu.exe (each version set up),
-#                                 the DLLs they need (SDL3, zlib, winpthread), README.txt, LICENSE.txt
+#                                 the DLLs they need (SDL3, zlib, iconv, winpthread), README.txt, LICENSE.txt,
+#                                 THIRD-PARTY-NOTICES.txt and licenses\ (FFmpeg's LGPL and the DLLs' licences)
 #   dist\RC_Revenge_Pro_Re-Amped-<git describe>-windows-x86_64.zip and its .sha256
 # Needs MSYS2 as for tools\setup.ps1 (plus make and diffutils: pacman -S --needed make diffutils), and tools\setup.ps1
 # run for each version to include (the recompiled code and generated headers come from your own disc; the release
@@ -87,6 +88,16 @@ foreach ($f in Get-ChildItem $dist -Filter rc_revenge_pro_*.exe) {
 }
 Copy-Item LICENSE (Join-Path $dist 'LICENSE.txt')
 Copy-Item (Join-Path $PSScriptRoot 'windows-readme.txt') (Join-Path $dist 'README.txt')
+Copy-Item (Join-Path $PSScriptRoot 'third-party-notices.txt') (Join-Path $dist 'THIRD-PARTY-NOTICES.txt')
+$licenses = Join-Path $dist 'licenses'
+New-Item -ItemType Directory -Force $licenses | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'LGPL-2.1.txt') (Join-Path $licenses 'LGPL-2.1.txt')
+$msysLicenses = Join-Path $msys 'mingw64\share\licenses'
+foreach ($l in @(@('SDL3\LICENSE.txt', 'SDL3-LICENSE.txt'), @('zlib\LICENSE', 'zlib-LICENSE.txt'), @('libwinpthread\COPYING', 'winpthreads-COPYING.txt'))) {
+    $src = Join-Path $msysLicenses $l[0]
+    if (-not (Test-Path $src)) { throw "licence file not found: $src" }
+    Copy-Item $src (Join-Path $licenses $l[1])
+}
 
 Write-Host "== $dist"
 Get-ChildItem $dist | Format-Table Name, Length -AutoSize | Out-String | Write-Host

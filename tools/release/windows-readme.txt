@@ -36,3 +36,5 @@ you can restore it and allow this folder.
 
 Licence: GPL-3.0 (LICENSE.txt). RC Revenge Pro is a trademark of its owners; this project is not affiliated with them.
 SDL3.dll is SDL (https://www.libsdl.org/, zlib licence): the sound output and the gamepads.
+The movies are decoded by FFmpeg (https://ffmpeg.org/, LGPL-2.1-or-later), linked statically. See
+THIRD-PARTY-NOTICES.txt and the licenses folder for every third-party component, its licence and its source.

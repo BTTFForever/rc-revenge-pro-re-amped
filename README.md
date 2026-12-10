@@ -89,6 +89,11 @@ The Windows release zip also ships these DLLs, unmodified, from MSYS2:
 - `libiconv-2.dll`: GNU libiconv, LGPL-2.1-or-later.
 - `libwinpthread-1.dll`: the mingw-w64 winpthreads library, MIT and BSD 3-clause.
 
+The game executables link a minimal FFmpeg 7.1.1 statically (only the MPEG-2 decoder the movies need), under the
+LGPL-2.1-or-later, built unmodified from the signature-checked source release by `tools/release/ffmpeg-windows.sh`.
+The release zip includes `THIRD-PARTY-NOTICES.txt` (sources, build options, how to rebuild with a modified FFmpeg)
+and a `licenses` folder with the LGPL-2.1 text and the DLLs' licences.
+
 ## Credits
 
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and contributors: the static recompiler and runtime.
@@ -100,6 +105,7 @@ The Windows release zip also ships these DLLs, unmodified, from MSYS2:
 - [ps2-port-engine](https://github.com/danielgomesvieira2000/ps2-port-engine): the experimental Vulkan GS renderer.
 - [SDL](https://www.libsdl.org/) (SDL3, zlib licence) by Sam Lantinga and contributors: the sound output and the
   gamepads.
+- [FFmpeg](https://ffmpeg.org/) (LGPL-2.1-or-later) by the FFmpeg developers: the movies' MPEG-2 decoding.
 - ghidra-emotionengine-reloaded: Ghidra support for the Emotion Engine, used during analysis (not needed to build).
 
 ## Disclaimer
