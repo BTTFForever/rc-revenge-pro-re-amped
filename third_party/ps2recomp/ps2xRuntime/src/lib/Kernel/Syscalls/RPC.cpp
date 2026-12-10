@@ -342,6 +342,19 @@ namespace ps2_syscalls
             client->server = 0;
             client->buf = 0;
             client->cbuf = 0;
+            // RC: host IOP mode (batch I1): no IRX will ever register this SID, so the SDK's retry loop would spin
+            // for good. Fail loudly instead: one log line per SID and -1 (the bind's error return).
+            if (runtime && runtime->reportUnknownIopRpcSid(rpcId, "sceSifBindRpc"))
+            {
+                SifRpcDebugEvent event = makeRpcDebugEvent("BindRpc", ctx, runtime);
+                event.clientPtr = clientPtr;
+                event.sid = rpcId;
+                event.mode = mode;
+                event.result = -1;
+                pushSifRpcDebugEvent(event);
+                setReturnS32(ctx, -1);
+                return;
+            }
         }
 
         SifRpcDebugEvent event = makeRpcDebugEvent("BindRpc", ctx, runtime);
@@ -658,6 +671,11 @@ namespace ps2_syscalls
                 {
                     rpcCopyToRdram(rdram, receiveBuffer, resultPointer, receiveSize);
                 }
+                else if (iopResult.failed)
+                {
+                    rpcZeroRdram(rdram, receiveBuffer, receiveSize); // RC: host IOP mode's unknown SID
+                    zeroedFallback = true;
+                }
                 else if (!handled && sendBuf != 0u && sendSize != 0u && sendBuf != receiveBuffer)
                 {
                     rpcCopyToRdram(rdram, receiveBuffer, sendBuf, std::min(sendSize, receiveSize));
@@ -722,7 +740,7 @@ namespace ps2_syscalls
                 pushSifRpcDebugEvent(event);
             };
 
-            setReturnS32(&parent, 0);
+            setReturnS32(&parent, iopResult.failed ? -1 : 0); // RC: -1: the host IOP mode's unknown SID
             if (endFunction == 0u || iopResult.callbackPolicy == ps2x::iop::CallbackPolicy::Suppress)
             {
                 completeClient(parent, endFunction != 0u);

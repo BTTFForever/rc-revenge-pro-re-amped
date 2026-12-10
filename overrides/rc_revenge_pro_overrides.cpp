@@ -55,21 +55,24 @@ void rcInstallNativeAudio(PS2Runtime &runtime); // rc_audio_native.cpp
 // PADS_CARD_DESIGN batch PC2: SIO2MAN, PADMAN, MCMAN and MCSERV answered as loaded (HLE ids, sceSifLoadModule logs
 // "load-hle") without running them on the IOP interpreter. libpad and libmc are host stubs (Kernel/Stubs/Pad.cpp,
 // MemoryCard.cpp) that never reach these modules, so they only sat idle (PC1: no SIO2 transfer in any run).
-// RC_IOP=emu, or the emulated sound (RC_AUDIO=emu / audio_engine=emu, which implies it), loads all seven IRX as before.
+// Batch I1: the host IOP mode (PS2Runtime::setIopHostMode): no IOP emulator at all (not reset, booted or run, no EE
+// cycles forwarded), IOP RAM a plain block with the same allocator, every module an HLE id, an RPC to a SID nothing
+// serves fails loudly. RC_IOP=host|emu, else settings.ini iop=, else host (rc_settings). RC_IOP=emu, or the emulated
+// sound (RC_AUDIO=emu / audio_engine=emu, which implies it), runs all seven IRX on the emulator as before.
 static void rcInstallHostIopModules(PS2Runtime &runtime)
 {
-    const char *iop = std::getenv("RC_IOP");
-    const bool emuIop = iop && std::strcmp(iop, "emu") == 0;
-    if (iop && *iop && !emuIop && std::strcmp(iop, "host") != 0)
-        std::fprintf(stderr, "[iop] RC_IOP=%s ignored (host or emu)\n", iop);
-    if (emuIop || !rc::settings::get().nativeAudio)
+    const rc::settings::Settings &settings = rc::settings::get();
+    if (!settings.hostIop || !settings.nativeAudio)
     {
-        std::fprintf(stderr, "[iop] %s: SIO2MAN, PADMAN, MCMAN, MCSERV run on the IOP\n",
-                     emuIop ? "RC_IOP=emu" : "emulated sound");
+        std::fprintf(stderr, "[iop] emu (%s): the IOP emulator runs SIO2MAN, PADMAN, MCMAN, MCSERV%s\n",
+                     !settings.hostIop ? "RC_IOP / iop=emu" : "the emulated sound implies it",
+                     settings.nativeAudio ? "" : ", LIBSD, SDRDRV, MUSICIRX");
         return;
     }
     runtime.setIopHostModules({"sio2man", "padman", "mcman", "mcserv"});
-    std::fprintf(stderr, "[iop] host: SIO2MAN, PADMAN, MCMAN, MCSERV answered as loaded (RC_IOP=emu runs them)\n");
+    runtime.setIopHostMode(true);
+    std::fprintf(stderr, "[iop] host: no IOP emulator (modules answered as loaded, RPCs on the host, EE cycles not "
+                         "forwarded; RC_IOP=emu runs it)\n");
 }
 
 namespace rc
@@ -784,7 +787,7 @@ namespace
                 }
             }
             const ps2x::iop::DebugSnapshot iop = runtime->iopDebugSnapshot();
-            out << "iop cycles=" << iop.emulatorCycles << " instr=" << iop.emulatorInstructions
+            out << "iop mode=" << (iop.hostMode ? "host" : "emu") << " cycles=" << iop.emulatorCycles << " instr=" << iop.emulatorInstructions
                 << " modules=" << iop.emulatorLoadedModules << " threads=" << iop.emulatorThreads
                 << " rpcServers=" << iop.emulatorRpcServers << "\n";
             for (const ps2x::iop::DebugService &service : iop.services)

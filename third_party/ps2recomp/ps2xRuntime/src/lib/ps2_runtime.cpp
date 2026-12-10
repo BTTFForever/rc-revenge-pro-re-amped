@@ -1045,7 +1045,20 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
 
 void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
 {
+    if (m_iopHostMode)
+        return; // RC: host IOP mode (batch I1): no emulator to run
     m_iopSubsystem->runEeCycles(eeCycles);
+}
+
+void PS2Runtime::setIopHostMode(bool host)
+{
+    m_iopHostMode = host;
+    m_iopSubsystem->setHostMode(host);
+}
+
+bool PS2Runtime::reportUnknownIopRpcSid(uint32_t sid, std::string_view call)
+{
+    return m_iopSubsystem && m_iopSubsystem->reportUnknownRpcSid(sid, call);
 }
 
 void PS2Runtime::resetIop()

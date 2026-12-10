@@ -4920,6 +4920,93 @@ All in `third_party/ps2recomp/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp` (
 - All 14 seven-field recordings in `decomp/recordings` read; `flicker_A` and `playtest2` replay identically on the
   pre-P3 and P3 builds. `session1.pad`/`session2.pad` (six fields) were not read by the old parser either.
 
+## Pads and card I1: host IOP mode (2026-12-10)
+
+PADS_CARD_DESIGN.md batch I1 (run on Opus, the user's choice). With the native sound and `RC_IOP=host` (the default)
+the game runs without the IOP emulator. Runtime changes marked "RC:".
+
+- `IopSubsystem::setHostMode` (`ps2xIOP/src/iop_subsystem.cpp`, kept across reset; `PS2Runtime::setIopHostMode`):
+  the `IopEmulator` (R3000 interpreter, SIO2, SPU2, CDVD, module loader) is not reset, booted or run. IOP RAM is its
+  own `IopMemory` block (2 MB, the same allocator from 0xA0000, so `sceSifAllocIopHeap` gives the same addresses;
+  `isMemoryRange` the same KUSEG/KSEG0/KSEG1 test the CD stub's `isIopMemoryRange` uses); SIF DMA, `sceSdTransToIOP`
+  and `sceCdReadIOPm` write it as before. Reset clears it (and the emulated SPU2's PCM queue, as the emulator's reset
+  did). Every module load takes an HLE id (`load-hle`; the native sound's three stay `load-host`); a
+  `sceSifLoadModuleBuffer` is refused with a log line. RPCs go to the HLE services (the native sound host answers its
+  SIDs before the transport, as before).
+- EE cycles: `PS2Runtime::advanceIopEeCycles` returns at once (and `runEeCycles` / `flushEeCycles` do nothing).
+- Unknown SID: `sceSifBindRpc` to a SID nothing serves returns -1 with one `[ps2xIOP:error] [iop] host mode:
+  sceSifBindRpc to SID 0x........ failed: no host server ...` line per SID (in emu mode the SDK would retry for good
+  while waiting for an IRX); a `sceSifCallRpc` that reaches one anyway returns -1, its reply zeroed
+  (`RpcResult::failed`).
+- Save states (decision 13): a host-mode state is version 2 with an `IOPH` block (module records and the RAM block);
+  emu-mode states stay version 1 with `IOPS` (unchanged). The other mode's state is refused before anything is
+  replaced: "Load refused: this state was made with the emulated IOP; load it with RC_IOP=emu" (or "... in the host
+  IOP mode; load it without RC_IOP=emu"); the game goes on.
+- Debug panel's IOP/SIF tab: "IOP: host mode (RC_IOP=host) - no IOP emulator ..." (else "IOP: emulated"); the
+  snapshot's `hostMode` and a diagnostics line; the panel dump writes `iop mode=host|emu`. `[iop-stats]` at exit in
+  host mode: `mode=host (no IOP emulator) instructions=0 ee_cycle_forwards=0 ...` and the host's module loads, HLE
+  RPCs, SIF transfers and unknown SIDs.
+- Selection (`decomp/rc_settings.cpp`): `RC_IOP=host|emu`, else settings.ini `iop=host|emu` (written with a comment,
+  no menu row), else host; another value is reported and ignored. `RC_AUDIO=emu` / `audio_engine=emu` implies emu.
+  `rcInstallHostIopModules` (overrides) logs one `[iop] host: ...` or `[iop] emu (...)` line.
+
+**Checks** (runs `i1-*` under the session scratchpad `b8`; scripts `i1-all.sh`, `i1-extra.sh`, `i1-matrix.sh`,
+`i1-pcrun-emu.sh`; `run.sh` now also waits while a compiler or linker runs).
+
+- Both builds compile. A first USA level 1 race in host mode: the seven modules `load-hle` / `load-host` as in PC2,
+  `[iop-stats] mode=host ... instructions=0 ee_cycle_forwards=0`, 6658 SIF transfers to the host block, no unknown SID.
+- Pads, USA (`i1-pad-usa`, the PC1 script): against P3's run (`p3-pad-usa`) 0 of 4279 snapshots differ, reads
+  identical; IOP: `instructions=0 ee_cycle_forwards=0`, 0 unknown SIDs. `RC_IOP=emu` on this build (`i1-pad-usa-emu`):
+  1541 instructions, 4 modules, 4 threads, 3 RPC servers, 10.7 us a field of host time (as PC1/PC2); its trace has 8
+  snapshots one frame late because that run booted one field later (logic frame 1 at field 119, not 118: PC2's same
+  boot jitter); reads identical.
+- Save states, USA: host save (field 1500) writes version 2; an emu-mode state in host mode: "Load refused: this state
+  was made with the emulated IOP; load it with RC_IOP=emu" and the race goes on (6430 fields); a host state with
+  `RC_IOP=emu`: refused the same way, the race goes on. A state of the same mode loads ("State loaded (field 1500)")
+  in both modes, but then the game does not advance (fields stay 1500 at exit, the picture stops) - in emu mode too
+  (`i1-st-usa-emuload`) and with the whole 0.3 path (`RC_AUDIO=emu`, `i1-st2-usa-audemu`), so it predates this batch
+  (left open: the field counter stays at the state's field and no frame is drawn after the load).
+- Card, USA: the save matrix (`i1-m<step>-usa-i1`, and `-i1emu` with `RC_IOP=emu`): every tree byte-identical to C2's
+  (`usa-c2b-*`, and m3 to 0.3's), both modes; card traces' commands, paths, results and hashes identical to C2's
+  (`--card --ops`), both modes.
+- USA runs in host mode, no hang, no unknown SID, no IOP error: intro boot (`i1-intro-usa`), races on levels 1, 4, 18
+  (`i1-snd-usa-*`, `i1-l4-usa`, `i1-l18-usa`), split screen (`i1-split-usa`), Track Editor (matrix m3), Load/Save
+  (matrix), the front end into a championship race (pad script).
+- Sound, USA level 1 race (`PS2X_AUDIO_DUMP`, `tools/audio_compare.py`), `RC_IOP=emu` against host with two host runs
+  as the floor: the 4 same-sample windows (the countdown) RMS max 0.17 dB, PASS; elsewhere RMS median 1.18 / 90th
+  3.19 dB against the floor's 0.91 / 2.45 (batch 6's level 1 native-vs-native floor: 0.87-1.00 / 2.46-2.92), no extra
+  clicks. A single live race pair is inside batch 6's run-to-run spread but not a verdict; more runs follow.
+- Sound, USA boot with the intro, front end and attract demo (113 s; `i1-sndi-usa-<host|emu>-<a|b>`), emu-IOP
+  against host with both paths' pairs as floors: 66 same-sample windows, RMS median 0.00 / 90th 0.01 / max 0.32 dB,
+  bands 90th 0.26 dB, PASS on the written limits; the tool's verdict: PASS within the run-to-run floor. (These and the
+  races in `i1-x-*` ran on the executables built at 20:14 with the other agent's Quit Game change; it touches no sound
+  or IOP code.) Race shots in host mode (`i1-x-l1|l4|l18|split-usa\shots`): racing, HUD, opponents.
+- Europe, host mode, no hang, no unknown SID: intro boot, levels 1, 4, 18, split screen, Load/Save and Track Editor
+  (matrix m1, m3). Pads (`i1-pad-eu`, `i1-pad-eu-emu`): host against `RC_IOP=emu` 0 of 6954 snapshots differ, reads
+  identical; against P3's run both are one frame early in 12 snapshots (both booted at field 99, P3 at 100; rerun
+  `i1-pad-eu2`: host mode, booted at field 100 like P3's, 0 of 3560 snapshots differ, reads identical). Save states as in USA (saved, refused both ways with the race going on, same-mode loads freeze
+  in both modes). Sound, level 1 race, emu-IOP against host with two host runs as the floor: same-sample windows 8/8
+  PASS (RMS max 0.05 dB); RMS median 1.03 / 90th 2.51 dB inside the floor's 1.38 / 3.17; no extra clicks; the
+  tool's verdict fails only on the band under 47 Hz (bias -2.16 dB, floor +-1.53 + 0.5).
+- Europe card matrix: all five steps in both modes (`i1-m*-eu-i1q`, `-i1qemu`, run by the orchestrator on a quiet
+  machine): every tree byte-identical to C2's (`eu-c2b-*`). Earlier attempts failed for two test reasons, not I1:
+  runs collided with another agent's and with the user's game in the shared `build-eu\play` sandbox that
+  `tools\play.ps1` deletes at each start; and the save plans reached Game Options by pressing Up once from Race!,
+  which now wraps to the new Quit Game item (the plans quit the game; `pc-m1/m2/m4/m5.plan` now press Up twice, the
+  old ones kept as `.preqg`). A run is valid only if its session.log's `[settings]` path names its own folder.
+- Sound over a whole race (not the same-sample windows, which pass): one live pair per version; USA median 1.18 dB
+  against a two-run floor of 0.91 (inside batch 6's native-vs-native spread), Europe inside its floor except the band
+  under 47 Hz. The IOP mode does not touch the native sound path, so this is read as run-to-run spread; more pairs in
+  I2's final A/B.
+
+**Left open.**
+- A second `RC_IOP=emu` USA pad run on a quiet machine (the first was one field late at boot, as in PC2).
+- Loading a save state (same mode) leaves the game stopped at the state's field, in both modes and with `RC_AUDIO=emu`:
+  older than this batch; for the renderer or save-state owner.
+- The debug panel's host-mode line was not looked at on screen (no keyboard input in tests); `RC_DEBUG_DUMP`'s
+  `iop mode=` line was not run either.
+- I2: the `RC_IOP_EMULATOR=OFF` build (host mode no longer calls the emulator for memory, RPCs, modules or cycles; the
+  `IopEmulator` object is still constructed), AUDIO_DESIGN's IRX table.
 ## Quit Game on the main menu (2026-12-10)
 
 The game has no way to quit (a console game): only the window's close button, not available in fullscreen. The front

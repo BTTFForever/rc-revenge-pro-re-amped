@@ -294,6 +294,12 @@ public:
     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModule(std::string_view path, const void *arguments = nullptr, uint32_t argumentSize = 0);
     // RC: modules answered as loaded without running them on the IOP interpreter (IopSubsystem::setHostModules).
     void setIopHostModules(std::vector<std::string> keys);
+    // RC: the host IOP mode (RC_IOP=host, PADS_CARD_DESIGN batch I1; IopSubsystem::setHostMode): no IOP emulator, no
+    // EE cycles forwarded. Set before run().
+    void setIopHostMode(bool host);
+    [[nodiscard]] bool iopHostMode() const noexcept { return m_iopHostMode; }
+    // RC: host mode: logs once per SID that nothing serves it; true in host mode (the caller then fails the call).
+    bool reportUnknownIopRpcSid(uint32_t sid, std::string_view call);
     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
     [[nodiscard]] bool stopIopModule(int32_t moduleId, int32_t *result = nullptr);
     [[nodiscard]] ps2x::iop::DebugSnapshot iopDebugSnapshot() const;
@@ -518,6 +524,7 @@ private:
     uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
     uint32_t m_guestHeapSuggestedBase = 0x00100000u;
     bool m_guestHeapConfigured = false;
+    bool m_iopHostMode = false; // RC: setIopHostMode (batch I1)
     uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
 

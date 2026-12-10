@@ -29,6 +29,15 @@ namespace ps2x::iop
         // (PADS_CARD_DESIGN batch PC2): leaf keys as ps2PathLeafKey gives them ("sio2man", "padman", ...). Kept
         // across reset(); empty (the default) loads every module as before.
         void setHostModules(std::vector<std::string> keys);
+        // RC: the host IOP mode (PADS_CARD_DESIGN batch I1, RC_IOP=host): the IOP emulator (R3000 interpreter, SIO2,
+        // SPU2, CDVD, module loader) is not reset, booted or run. IOP RAM is a plain 2 MB block with the same allocator
+        // (same addresses), SIF transfers and RPCs go to the HLE services (the native sound host answers its own SIDs
+        // before this), every module load gets an HLE id, runEeCycles does nothing, and an RPC bind or call to a SID
+        // nothing serves fails loudly (unknownRpcSid). Kept across reset(); set it before the game starts.
+        void setHostMode(bool host);
+        [[nodiscard]] bool hostMode() const noexcept;
+        // RC: host mode only: logs (once per SID) that nothing serves this SID. Returns true in host mode.
+        bool reportUnknownRpcSid(uint32_t sid, std::string_view call);
         [[nodiscard]] ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
         [[nodiscard]] bool stopModule(int32_t moduleId, int32_t *result = nullptr);
         void runEeCycles(uint64_t eeCycles) noexcept;

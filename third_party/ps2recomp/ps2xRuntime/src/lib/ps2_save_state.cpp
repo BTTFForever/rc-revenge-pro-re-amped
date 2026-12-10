@@ -32,6 +32,10 @@ namespace ps2x::savestate
     {
         constexpr uint64_t kMagic = 0x3145544154535832ull;
         constexpr uint32_t kVersion = 1u;
+        // RC: a state made in the host IOP mode (RC_IOP=host, PADS_CARD_DESIGN decision 13): its IOP block is the
+        // host one (IopSubsystem "IOPH"). A version-1 state loads only with RC_IOP=emu, a version-2 one only in host
+        // mode; the other is refused with a message and the game goes on.
+        constexpr uint32_t kHostIopVersion = 2u;
 
         struct Extension
         {
@@ -798,7 +802,7 @@ bool EeScheduler::serviceStateRequests()
         {
             ps2x::state::Writer out;
             uint64_t magic = kMagic;
-            uint32_t version = kVersion;
+            uint32_t version = m_runtime.iopHostMode() ? kHostIopVersion : kVersion; // RC: decision 13
             uint64_t tick = field;
             ps2x::state::fields(out, magic, version, tick);
             serializeMachine(out);
@@ -869,7 +873,17 @@ bool EeScheduler::serviceStateRequests()
         uint32_t version = 0;
         uint64_t tick = 0;
         ps2x::state::fields(in, magic, version, tick);
-        if (magic != kMagic || version != kVersion)
+        // RC: decision 13: refused before anything is replaced, so the run goes on.
+        if (magic == kMagic && (version == kVersion || version == kHostIopVersion) &&
+            (version == kHostIopVersion) != m_runtime.iopHostMode())
+        {
+            const char *text = version == kVersion
+                                   ? "Load refused: this state was made with the emulated IOP; load it with RC_IOP=emu"
+                                   : "Load refused: this state was made in the host IOP mode; load it without RC_IOP=emu";
+            notify(text);
+            return false;
+        }
+        if (magic != kMagic || (version != kVersion && version != kHostIopVersion))
             throw ps2x::state::Error("not a compatible save state");
         // RC frame record (batch 4): the record closes its cycle before the machine is replaced, and starts a new
         // segment with a keyframe after it.

@@ -1032,6 +1032,12 @@ namespace
                                { return row.sid == sid; });
         };
 
+        // RC: the host IOP mode (batch I1).
+        if (iopSnapshot.hostMode)
+            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f),
+                               "IOP: host mode (RC_IOP=host) - no IOP emulator; modules and RPCs answered on the host");
+        else
+            ImGui::TextUnformatted("IOP: emulated (RC_IOP=emu)");
         ImGui::SeparatorText("IOP / SIF modules");
         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
                     modules.size(),

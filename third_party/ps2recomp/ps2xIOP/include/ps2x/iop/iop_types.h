@@ -104,6 +104,8 @@ namespace ps2x::iop
         uint32_t guestFunction = 0;
         uint32_t guestArguments[4]{};
         uint32_t guestDefaultResultAddress = 0;
+        // RC: the host IOP mode's unknown SID (batch I1): sceSifCallRpc returns -1 and the reply is zeroed.
+        bool failed = false;
     };
 
     enum class SifTransferKind : uint32_t
@@ -149,6 +151,7 @@ namespace ps2x::iop
         uint32_t emulatorLoadedModules = 0;
         uint32_t emulatorThreads = 0;
         uint32_t emulatorRpcServers = 0;
+        bool hostMode = false; // RC: RC_IOP=host (batch I1): no IOP emulator; the counters above stay 0
         std::vector<DebugService> services;
         std::vector<std::string> diagnostics;
     };

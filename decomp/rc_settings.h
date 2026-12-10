@@ -19,6 +19,9 @@
 //   audio_engine=native|emu (the sound: the host drivers, mixer and SDL3 output, AUDIO_DESIGN.md, the default; or
 //   the disc's IRX on the emulated IOP and SPU2, kept as the reference; anything but emu is native; not in the
 //   menus; applies at the next start)
+//   iop=host|emu (PADS_CARD_DESIGN batch I1: host, the default, runs without the IOP emulator; emu runs the disc's
+//   modules on it, as in 0.3, the reference; audio_engine=emu implies emu; RC_IOP overrides; not in the menus;
+//   applies at the next start)
 //   loading_screens=2s|original (a loading movie stays at least 2 seconds, or ends as soon as the load does)
 //   cars_single=0|2..12, cars_multi=0|2..12 (cars in a race, Game Setup's Number of Cars; 0: the memory card's; rc_cars.h)
 //   p1_device=auto|keyboard|pad1..pad4|keyboard+pad1|keyboard+pad2|none, p1_key_cross=F, p1_pad_cross=a, ... (players 1
@@ -86,6 +89,7 @@ struct Settings
     int split = SplitHorizontal; // two-player split screen
     bool lowLatencyAudio = false; // audio_latency=low: less sound queued (native: the lead; emu: PS2AudioBackend::setLowLatency)
     bool nativeAudio = true;  // audio_engine: the native sound path (overrides/rc_audio_native.cpp) unless emu; at start-up
+    bool hostIop = true;      // iop=: the host IOP mode (overrides/rc_revenge_pro_overrides.cpp) unless emu; at start-up
     bool loadingHold = true;  // loading_screens=2s: a loading movie shown at least 2 seconds (mpegOnInterruptTERM)
     int carsSingle = 0;       // cars in a single-player race, 2..12 (rc_cars.h); 0: the game's own (memory card) count
     int carsMulti = 0;        // cars in a two-player race, 2..12; 0: the game's own
