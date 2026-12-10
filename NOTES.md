@@ -4920,6 +4920,45 @@ All in `third_party/ps2recomp/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp` (
 - All 14 seven-field recordings in `decomp/recordings` read; `flicker_A` and `playtest2` replay identically on the
   pre-P3 and P3 builds. `session1.pad`/`session2.pad` (six fields) were not read by the old parser either.
 
+## Quit Game on the main menu (2026-12-10)
+
+The game has no way to quit (a console game): only the window's close button, not available in fullscreen. The front
+end's main menu now ends with **Quit Game** (Quitter le jeu, Spiel beenden, Salir del juego), after Game Options. It
+opens a page in the main menu's own look asking "Are you sure?" with **No** (selected each time the page opens) and
+**Yes**. No, or Triangle, goes back to the main menu (whose highlight goes back to its first item, as the game does on
+leaving any of its pages); Yes ends the game.
+
+- **Texts.** The question follows the game's own Track Editor prompt in each language ("Etes-vous sûr de vouloir
+  ...", the Du-form of "Möchtest Du wirklich ...", "¿Seguro que quieres ...?"): Are you sure? / Etes-vous sûr? /
+  Bist Du sicher? / ¿Seguro?. No and Yes are copied at each install from the front end's own (the memory card messages' items, tags
+  0x10000626 and 0x10000625). The front end's font: Latin-1's accented small letters 0x40 lower (0xF9-0xFC 0x3F
+  lower), 0xC1 the inverted question mark; the game writes "¡" as "i".
+- **How (`rc_enhance_menu.cpp`, PageQuit).** At each front-end install the main menu (the menu one of whose items opens
+  Game Options) gets a link item (a copy of its Game Options item) to a page modelled on the main menu. No is an item
+  flagged 0x10, which the menu code takes as Back; Yes is an item with only a tag (0x10000ff0, in none of the game's
+  tables: ParseSelectionTags and SelectionTest ignore it), left as the execute code until the menu's next pass;
+  `enhance::poll()` sees it at the start of the next front-end frame and calls `ps2_host_display::requestQuit()`.
+- **Same way out as the window's close button** (`ps2_runtime.cpp`, `ps2_display_options.h`): both window loops (the
+  host platform's, Vulkan, and raylib's, OpenGL) check `quitRequested()` beside `WindowShouldClose()` / the platform's
+  close event / the `PS2X_PAD_LIVE` "quit" line (and in their minimized branches), so the same teardown runs: runtime
+  stop, game thread joined, IOP report, hosts shut down, exit code 0, `[run] window close requested` and
+  `[run] exiting loop`. Settings are saved when changed, not at exit; the main menu runs no card operation (the
+  load/save screens stop the menus); the card host's writes are atomic with backups ("Pads and card C2").
+- Not added to the pause menu, the Track Editor's menus or the two-player menus.
+- `RC_MENU_DUMP` also prints each page's dialog text, whole, in its four languages (`front_menu.cpp`).
+
+Checked (runs `qg-*` under the session scratchpad `b8`; virtual pads, scratch APPDATA, `PS2X_VRR=0;PS2X_VSYNC=off`):
+- Quit (`qg-usa-vk`, `qg-usa-gl`, `qg-eu-de-vk`, `qg-eu-fr-gl`, `qg-eu-es-vk`): Quit Game is the main menu's last
+  row; its page opens on No; No goes back to the main menu; the page opens on No again after Yes was highlighted and
+  Triangle went back; Yes ends the game within a second: `[enhance] Quit Game: Yes`, `[vk-host] closed ... 0
+  validation error(s)` (Vulkan), `[run] window close requested`, `[run] exiting loop`, process exit code 0 (taken
+  from the process itself), settings.ini byte-identical to the one the run started with. Vulkan and OpenGL
+  (`RC_RENDERER=gs`) in both versions; Europe in German, French and Spanish shows the translated item and page.
+- Not changed (`qg-reg-usa`, `qg-reg-eu` in German): Game Options (Display page and the others), Race! > Multiplayer
+  Race into the two-player car select, the Track Editor's own "Are you sure you want to go to the ... Track Editor?"
+  (OK/Cancel) and the editor itself.
+- The confirmation page shows the main menu's prompts (Select, Move): the main menu has no Back prompt; Triangle works.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;

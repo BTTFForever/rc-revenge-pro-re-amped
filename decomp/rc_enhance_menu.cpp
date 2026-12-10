@@ -9,6 +9,15 @@
 // (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
 // developers' hidden "Debug Menus" item is shown.
 //
+// Quit Game (2026-12-10): the last item of the front end's main menu (the menu whose item opens Game Options; after
+// Game Options). It opens a page modelled on the main menu itself: "Are you sure?" with No (selected each time the page
+// opens) and Yes. No is an item flagged 0x10, which the menu code takes as Back (Triangle does the same); Yes is an item
+// with only a tag (kQuitTag, in none of the game's tables), which the menu code leaves as its execute code until its
+// next pass, where poll() sees it and asks the window loop to stop (ps2_host_display::requestQuit): the same way out
+// as the window's close button and the PS2X_PAD_LIVE "quit" line. The settings are saved when changed, not at exit;
+// the main menu runs no card operation (the load/save screens stop the menus), and the card host's writes are atomic
+// with backups (NOTES "Pads and card C2"). Not in the pause menu, the Track Editor's menus or the two-player menus.
+//
 // Pause menu (a race's, and a cup's, which shares its items): the race's own items (Resume, Restart, Quit / Quit
 // Championship, Show Track Directions), then "Game Options", which mirrors the front end's: Audio Setup (the pause
 // menu's own volume bars), Display, Controls (the vibration settings, the PC controls pages and the controller
@@ -41,6 +50,7 @@
 #include "rc_speaker.h"
 #include "rc_settings.h"
 #include "rc_unlock.h"
+#include "runtime/ps2_display_options.h"
 #include "runtime/ps2_input_bindings.h"
 
 #include <algorithm>
@@ -63,6 +73,9 @@ namespace B = ps2_input_bindings;
 
 constexpr uint32_t kHeaderBytes = 0x80, kItemBytes = 0x18, kVarBytes = 0x1c;
 constexpr uint32_t kDebugMenusTag = 0x10000208u;
+// The Quit Game page's Yes: an item tag in none of the game's tables (ParseSelectionTags and SelectionTest ignore it),
+// left by the menu code as the execute code until its next pass; poll() acts on it.
+constexpr uint32_t kQuitTag = 0x10000ff0u;
 constexpr uint32_t kTextBytes = 96, kDeviceChoicesBytes = 768;
 constexpr int kPadFirst = 4; // the Controls page's first controller effect row (after two vibration items, two links)
 
@@ -201,8 +214,10 @@ bool &cheatOf(settings::Settings &s, int i)
 // Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
-enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx };
+// Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+// RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
+enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
 // The controls of the two control pages, in the order shown.
@@ -251,6 +266,10 @@ struct Built
     int choicePage[kEnhanceCount]{}, choiceRow[kEnhanceCount]{}; // where each Display setting is (Display or Graphics)
     uint32_t cheatsText = 0;                    // "Cheats..."              // Display after the front end's last item, should Screen Adjust not be found
     uint32_t frontPlayerLinks[2]{};             // the player pages' links in the game's Controller configuration page
+    uint32_t quitText = 0;                      // "Quit Game" in the four languages
+    uint32_t frontQuitLink = 0;                 // Quit Game at the end of the front end's main menu
+    uint32_t mainMenu = 0;                      // that menu (this front end's)
+    bool quitting = false;                      // Yes chosen: the window loop stops the game
     uint32_t moved[MovedCount]{};               // the pause menu's moved items (this level's)
     // a rebind waiting for its input
     int capturePlayer = -1, captureControl = -1;
@@ -521,6 +540,17 @@ bool makeDefs()
     g.cheatsText = textGroup("Cheats...");
     for (const Choice &ch : kCheatChoices)
         u.items.push_back({textGroup(ch.text), textGroup(ch.choices), ch.count, -1});
+    // Quit Game: its page asks "Are you sure?" with No (the default) and Yes. The question in the words of the game's own
+    // Track Editor prompt ("Are you sure you want to go to the RC Revenge Pro Track Editor?", "Etes-vous s\xbcr de
+    // vouloir ...", "M\xb6chtest Du wirklich ...", "\xc1Seguro que quieres ...?"), in the front end's font: Latin-1's
+    // accented small letters 0x40 lower (0xF9-0xFC 0x3F lower), \xc1 the inverted question mark. No and Yes are copied from
+    // the front end's own (its memory card messages' items) at each install; these are the same words should they not be
+    // found.
+    PageDef &q = g.defs[PageQuit];
+    g.quitText = textGroup4({"Quit Game", "Quitter le jeu", "Spiel beenden", "Salir del juego"}, 32);
+    q.title = textGroup4({"Are you sure?", "Etes-vous s\xbcr?", "Bist Du sicher?", "\xc1Seguro?"}, 32);
+    q.items.push_back({textGroup4({"No", "Non", "Nein", "No"}, 16), 0, 0, -1, RoleAnswer, 0, 0});
+    q.items.push_back({textGroup4({"Yes", "Oui", "Ja", "S\xad"}, 16), 0, 0, -1, RoleAnswer, 0, 1});
     for (int player = 0; player < 2; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -543,7 +573,7 @@ bool makeDefs()
         if (!d.title)
             return false;
         for (const Item &item : d.items)
-            if (!item.text || (item.link < 0 && item.role != RoleMoved && !item.choices))
+            if (!item.text || (item.link < 0 && item.role != RoleMoved && item.role != RoleAnswer && !item.choices))
                 return false;
         d.feedback = alloc(static_cast<uint32_t>(d.items.size()) * 4u);
         d.last.assign(d.items.size(), 0);
@@ -573,10 +603,11 @@ bool allocate(Instance &inst, const PageDef &d)
         return false;
     for (size_t i = 0; i < d.items.size(); ++i)
     {
-        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved;
-        inst.items.push_back(choice || d.items[i].link >= 0 ? alloc(kItemBytes) : 0u);
+        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved && d.items[i].role != RoleAnswer;
+        const bool plain = d.items[i].link >= 0 || d.items[i].role == RoleAnswer; // an item without a variable
+        inst.items.push_back(choice || plain ? alloc(kItemBytes) : 0u);
         inst.vars.push_back(choice ? alloc(kVarBytes) : 0u);
-        if ((choice || d.items[i].link >= 0) && !inst.items.back())
+        if ((choice || plain) && !inst.items.back())
             return false;
         if (choice && !inst.vars.back())
             return false;
@@ -653,6 +684,16 @@ void fill(Instance (&set)[PageCount], int id, ptr32<sAMenuHeader> modelPage, ptr
         if (it.link >= 0)
         {
             makeLink(inst.items[i], linkItem, it.text, set[it.link].header);
+            continue;
+        }
+        if (it.role == RoleAnswer)
+        {
+            // No: an item flagged 0x10, which the menu code takes as Back (to the page it was entered from). Yes: an
+            // item with only a tag, which stays on the page with the tag as the execute code.
+            makeLink(inst.items[i], linkItem, it.text, 0u);
+            ptr32<sMenuItemStd> answer(inst.items[i]);
+            answer->flags = it.control == 0 ? 0x10u : 0u;
+            answer->selectionTag = it.control == 0 ? 0u : kQuitTag;
             continue;
         }
         std::memcpy(guest_host(inst.items[i]), guest_host(choiceItem.address), kItemBytes);
@@ -835,6 +876,20 @@ void copyFrontTexts(ptr32<sUIgroup> pUIGroup, ptr32<sAMenuHeader> options, ptr32
                 break;
             }
     }
+}
+
+// The front end's main menu: the menu one of whose items opens Game Options (that item, through item).
+ptr32<sAMenuHeader> mainMenuOf(ptr32<sUIgroup> pUIGroup, ptr32<sAMenuHeader> options, ptr32<sMenuItemStd> *item)
+{
+    for (ptr32<sUIgroup> grp = pUIGroup; grp->pSourceHeader.address != 0xffffffffu; grp = grp + 1)
+        if (const ptr32<sAMenuHeader> h = grp->pSourceHeader; h && h != options)
+            for (ptr32<sMenuItemStd> p = h->pMenuStart; p; p = p->pNext)
+                if (p->pLinkMenu == options)
+                {
+                    *item = p;
+                    return h;
+                }
+    return nullptr;
 }
 
 // Which of the pause menu's items moves into its Game Options pages (-1: stays).
@@ -1032,6 +1087,31 @@ void install(ptr32<sUIgroup> pUIGroup)
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
         }
+        // Quit Game, the last item of the main menu (after Game Options): its page, in the main menu's look, asks
+        // "Are you sure?"; No goes back, Yes ends the game as the window's close button does (poll()).
+        g.mainMenu = 0;
+        g.quitting = false;
+        ptr32<sMenuItemStd> optionsItem = nullptr;
+        if (const ptr32<sAMenuHeader> mainMenu = mainMenuOf(pUIGroup, menu, &optionsItem))
+        {
+            // The game's own No and Yes (the memory card messages' items 0x10000626 and 0x10000625).
+            for (ptr32<sUIgroup> grp = pUIGroup; grp->pSourceHeader.address != 0xffffffffu; grp = grp + 1)
+                if (const ptr32<sAMenuHeader> h = grp->pSourceHeader)
+                    for (ptr32<sMenuItemStd> p = h->pMenuStart; p; p = p->pNext)
+                        if (p->selectionTag == 0x10000625u || p->selectionTag == 0x10000626u)
+                            copyText4(g.defs[PageQuit].items[p->selectionTag == 0x10000626u ? 0 : 1].text, p->pTextGroup, 16);
+            fill(set, PageQuit, mainMenu, choiceItem, optionsItem, mainMenu);
+            if (g.frontQuitLink || (g.frontQuitLink = alloc(kItemBytes)))
+            {
+                makeLink(g.frontQuitLink, optionsItem, g.quitText, set[PageQuit].header);
+                if (const ptr32<sMenuItemStd> last = lastItem(mainMenu); last && last.address != g.frontQuitLink)
+                {
+                    last->pNext = ptr32<sMenuItemStd>(g.frontQuitLink);
+                    mainMenu->menuItems = static_cast<uint8>(mainMenu->menuItems + 1);
+                }
+                g.mainMenu = mainMenu.address;
+            }
+        }
         return;
     }
     // The pause menu: the race's own items, then Game Options. In a cup the pause menu is another one, the first
@@ -1091,6 +1171,23 @@ void poll()
             for (ptr32<sMenuItemStd> p = a->pMenuStart; p; p = p->pNext)
                 std::fprintf(stderr, "[enhance-debug]   item %08x flags %04x status %02x var %08x\n", p.address, p->flags, p->statusFlags, p->pMenuVar.address);
         }
+    }
+    // Quit Game (the front end's main menu): Yes leaves kQuitTag as the execute code until the menu's next pass.
+    if (g.mainMenu && g.front[PageQuit].made)
+    {
+        const ptr32<sMenuSystem> ms = G(pMenuSystemG);
+        const ptr32<sAMenuHeader> page(g.front[PageQuit].header);
+        if (ms && ms->pActiveMenu == page)
+        {
+            if (ms->executeCode == kQuitTag && !g.quitting)
+            {
+                g.quitting = true;
+                std::fprintf(stderr, "[enhance] Quit Game: Yes; the game ends as for the window's close button\n");
+                ps2_host_display::requestQuit();
+            }
+        }
+        else
+            page->selection = 0; // No again the next time the page opens
     }
     settings::Settings s = settings::get();
     bool changed = false;

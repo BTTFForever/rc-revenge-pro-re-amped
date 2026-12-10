@@ -21,6 +21,10 @@ namespace ps2_host_display
     // and the window loop's frame cap.
     void requestFullscreen(bool fullscreen);
     void requestTargetFps(int fps);
+    // RC: from any thread, ends the game as the window's close button does (Quit Game on the front end's main menu): the
+    // window loop sees it at its next frame and stops the runtime.
+    void requestQuit();
+    bool quitRequested();
     // The window's swap interval (0 off, 1 v-sync, -1 adaptive: late swaps tear instead of waiting, where the driver
     // has GLX_EXT_swap_control_tear, else 1), applied by the window loop.
     void requestSwapInterval(int interval);

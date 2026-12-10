@@ -1028,6 +1028,10 @@ void dumpMenus(ptr32<sUIgroup> pUIGroup, int32_t flag)
         std::fprintf(stderr, "[menu]   header %08x \"%s\" flags %04x more %04x even %04x items %u xywh %d %d %u %u colour %08x border %08x ui %08x\n",
                      h.address, menuText(h->pTitleText).c_str(), h->flags, h->moreFlags, h->evenMoreFlags, h->menuItems, h->x, h->y, h->width,
                      h->height, h->pColourSet.address, h->pBorderSet.address, h->pUIgroup.address);
+        if (h->pDialogTxt) // the dialog text, whole
+            for (int i = 0; i < 4; ++i)
+                if (const ptr32<char> t = h->pDialogTxt->pText[i])
+                    std::fprintf(stderr, "[menu]   dialog %d \"%s\"\n", i, static_cast<const char *>(guest_host(t.address)));
         int k = 0;
         for (ptr32<sMenuItemStd> p = h->pMenuStart; p && k < 40; p = p->pNext, ++k)
         {

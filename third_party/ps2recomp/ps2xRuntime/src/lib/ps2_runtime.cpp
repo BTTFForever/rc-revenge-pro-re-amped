@@ -141,6 +141,19 @@ namespace ps2_host_display
         targetFpsRequest.store(fps, std::memory_order_release);
     }
 
+    // RC (Quit Game on the main menu, 2026-12-10): the window loops stop as for the window's close button.
+    std::atomic<bool> quitRequest{false};
+
+    void requestQuit()
+    {
+        quitRequest.store(true, std::memory_order_release);
+    }
+
+    bool quitRequested()
+    {
+        return quitRequest.load(std::memory_order_acquire);
+    }
+
     std::atomic<int> swapIntervalRequest{0x7fff}; // 0x7fff: none
     std::atomic<bool> variableRefresh{false};
     int hostTargetFps = 60; // the window loop's frame cap without variable refresh (PS2X_REFRESH_HZ, race frame rate)
@@ -3177,7 +3190,7 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
     {
         if (platform.minimized())
         {
-            if (!platform.pumpEvents())
+            if (!platform.pumpEvents() || ps2_host_display::quitRequested())
             {
                 runtime.requestStop();
                 break;
@@ -3314,7 +3327,7 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
             ps2x::savestate::requestQuickLoad();
         if (const ps2x::capture::Hooks *hooks = ps2x::capture::g_hooks; hooks && hooks->hotkey && platform.keyPressed(KEY_F10))
             hooks->hotkey(); // RC frame record (batch 4)
-        if (!open || ps2_host_input::liveQuit())
+        if (!open || ps2_host_input::liveQuit() || ps2_host_display::quitRequested())
         {
             RUNTIME_LOG("[run] window close requested, breaking out of loop");
             runtime.requestStop();
@@ -3408,7 +3421,7 @@ void PS2Runtime::run()
         {
             PollInputEvents();
             ps2_host_input::sample();
-            if (WindowShouldClose())
+            if (WindowShouldClose() || ps2_host_display::quitRequested())
             {
                 requestStop();
                 break;
@@ -3744,7 +3757,7 @@ void PS2Runtime::run()
         if (const ps2x::capture::Hooks *hooks = ps2x::capture::g_hooks; hooks && hooks->hotkey && IsKeyPressed(KEY_F10))
             hooks->hotkey(); // RC frame record (batch 4)
 
-        if (WindowShouldClose() || ps2_host_input::liveQuit())
+        if (WindowShouldClose() || ps2_host_input::liveQuit() || ps2_host_display::quitRequested())
         {
             RUNTIME_LOG("[run] window close requested, breaking out of loop");
             requestStop();
