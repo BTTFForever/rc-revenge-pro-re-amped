@@ -59,6 +59,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 | [Environment variables and test aids](docs/TESTING.md) | One-run overrides, logs and the test hooks |
 | [Building from source](docs/BUILDING.md) | How the port works, building, the launcher, release builds, checking the decompilation, repository layout |
 | [NOTES.md](NOTES.md) | The working notes: how everything works, findings and history |
+| [Using this project for your own PS2 port](docs/PORTING_FROM_THIS_PROJECT.md) | What other ports can take from this one, how the work was done, and a starting `CLAUDE.md`; with the [reuse audit](PORTING_REUSE_AUDIT.md) |
 
 ## Status
 
