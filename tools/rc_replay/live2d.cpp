@@ -81,6 +81,9 @@ namespace rc::replay
         uint64_t rewriteKicks = 0;
         std::vector<rc::live::Published> lists;
         bool pngFirstFailWritten = false;
+        // (stale lists) RC_REPLAY_BATCH=<n>: the lists are drawn n at a time (the cycles a multiple of n close a frame),
+        // as a presenter behind the game takes them; RC_REPLAY_DROP=1: with the presenter's dropSuperseded.
+        uint32_t batch = 1;
 
         uint64_t cyclesJudged = 0, cyclesNoRef = 0, cyclesFailing = 0, pixels = 0, k2Pixels = 0, compared = 0, equal = 0, k1Pixels = 0, k1Equal = 0;
         uint64_t k2Kicks = 0, drawFailures = 0, readFailures = 0;
@@ -164,6 +167,16 @@ namespace rc::replay
             m->scaleDir = v;
         if (const char *v = std::getenv("RC_REPLAY_SCALE_EVERY"); v && *v)
             m->scaleEvery = std::max(1, std::atoi(v));
+        if (const char *v = std::getenv("RC_REPLAY_BATCH"); v && *v)
+            m->batch = static_cast<uint32_t>(std::max(1, std::atoi(v)));
+        if (const char *v = std::getenv("RC_REPLAY_DROP"); v && (*v == '1' || *v == '2'))
+        {
+            o.dropSuperseded = true;
+            o.testHeldBackDrawn = *v == '2'; // the held-back list always drawn, the list after it drawn again
+        }
+        if (m->batch > 1u || o.dropSuperseded)
+            std::printf("live2d: lists drawn %u at a time (RC_REPLAY_BATCH), stale lists %s (RC_REPLAY_DROP)\n", m->batch,
+                        o.dropSuperseded ? "dropped" : "drawn");
         if (!m->presenter.create(o, why))
             return false;
         m->up = true;
@@ -304,9 +317,13 @@ namespace rc::replay
             m->presentPublished();
             return;
         }
-        m->lists.clear();
+        if (m->batch <= 1u)
+            m->lists.clear();
         m->box.take(m->lists);
+        if (m->batch > 1u && info.end.cycle % m->batch != 0u)
+            return;
         m->present(m->lists, info.end, refRgba, m->k2);
+        m->lists.clear();
     }
 
     void Live2dCheck::Impl::presentPublished()
@@ -525,7 +542,8 @@ namespace rc::replay
                     "; validation errors %u%s\n",
                     rs.cycles, rs.cycles ? rs.ns / rs.cycles / 1e6 : 0.0, rs.maxCycleNs / 1e6, rs.path1Kicks, rs.path1Kicks ? rs.path1Ns / rs.path1Kicks / 1e6 : 0.0,
                     rs.guarded, ps.lists, gpu, gpuMax, ps.barriers, m->drawFailures, m->readFailures, m->validationErrors, layer ? "" : " (layer off)");
-        std::printf("live2d: %" PRIu64 " lists taken from the mailbox\n", m->listsTaken);
+        std::printf("live2d: %" PRIu64 " lists taken from the mailbox; %" PRIu64 " frames had more than one, %" PRIu64 " lists dropped as stale, %" PRIu64 " held back a frame (%" PRIu64 " with the list after drawn again)\n",
+                    m->listsTaken, ps.framesWithSeveral, ps.dropped, ps.deferred, ps.redrawn);
         std::printf("live2d: %" PRIu64 " PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap; fast reader only)\n",
                     m->reader->frame().gif().stats().path1VerticesBeyond16);
         std::printf("live2d: %" PRIu64 " cycles judged against the reference picture (%" PRIu64 " without one); %" PRIu64 " pixels, %" PRIu64

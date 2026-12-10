@@ -3,6 +3,7 @@
 
 #include "ps2_host_platform.h"
 #include "runtime/gs/gs_backend.h"
+#include "runtime/gs/gs_backend_state.h"
 #include "runtime/gs/gs_threaded_backend.h"
 #include "runtime/gs/gs_track_batch.h"
 
@@ -19,7 +20,12 @@ namespace
     std::atomic<bool> g_revert{false};
 
     // Drops everything, or (after revert) hands everything to the default backend made then.
-    class GsOffBackend final : public GSRasterBackend
+    // (Save states on the OpenGL fall-back, 2026-12-10) After a fall-back to OpenGL this wrapper stays the GS's
+    // backend, so what the runtime finds by dynamic_cast must be forwarded too: the save state's backend part
+    // (ps2_save_state.cpp, GSBackendStateAccess; the recording backend's the same) goes to the real backend. With the
+    // emulated GS off there is none to save: ExportState says so (false) and ImportState keeps nothing, as the
+    // default backend does when its rasteriser has no such state (GSHwBackend).
+    class GsOffBackend final : public GSRasterBackend, public GSBackendStateAccess
     {
         uint8_t *m_vram = nullptr;
         uint32_t m_vramSize = 0u;
@@ -143,6 +149,16 @@ namespace
         {
             GSRasterBackend *r = real();
             return r ? r->GetTransferSnapshot() : GSTransferSnapshot{};
+        }
+        bool ExportState(GSBackendState &out) override
+        {
+            auto *access = dynamic_cast<GSBackendStateAccess *>(real());
+            return access && access->ExportState(out);
+        }
+        bool ImportState(const GSBackendState &state) override
+        {
+            auto *access = dynamic_cast<GSBackendStateAccess *>(real());
+            return access && access->ImportState(state);
         }
     };
 

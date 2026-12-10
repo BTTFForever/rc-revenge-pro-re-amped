@@ -44,6 +44,7 @@ namespace rc::live
             std::unique_ptr<Presenter> presenter;
             bool gpu = false;
             bool enhanced = true; // (Vulkan R4) RC_VK_RESOLUTION is not native
+            bool dropStale = true; // (stale lists) Presenter::Options::dropSuperseded; RC_VK_DROP_STALE=0 turns it off
             std::vector<Published> pending;
             std::string shotDir;
             std::vector<uint64_t> shotAt; // sorted
@@ -205,6 +206,10 @@ namespace rc::live
         else if (on("RC_VK_BLEND", "read"))
             o.blend = rc::rd::Gs2dVk::kBlendRead;
         o.scaled = g_host->enhanced;
+        // (Vulkan: the presenter drops stale lists, 2026-12-10) A frame that has several lists (the GPU fell behind)
+        // draws only those the newest picture needs; RC_VK_DROP_STALE=0 draws every one, as before.
+        o.dropSuperseded = !on("RC_VK_DROP_STALE", "0");
+        g_host->dropStale = o.dropSuperseded;
         g_host->presenter = std::make_unique<Presenter>();
         if (!g_host->presenter->create(o, why))
         {
@@ -256,12 +261,12 @@ namespace rc::live
             // (step 8 batch 4) The presenter's window: GPU time of the frames' lists and K2's (U3).
             const Presenter::Stats w = g_host->presenter->takeWindow();
             std::fprintf(stderr,
-                         "[vk-native] presenter cycles %llu-%llu: %llu frames with lists, %llu lists; GPU %.3f ms a frame (largest %.3f); K2 %.3f ms "
+                         "[vk-native] presenter cycles %llu-%llu: %llu frames with lists, %llu lists drawn, %llu dropped, %llu held back; GPU %.3f ms a frame (largest %.3f); K2 %.3f ms "
                          "a VIF1 kick (largest %.3f, %llu timed, %llu not), %.3f ms a frame (largest %.3f); %.1f barriers, %.0f draws a frame; "
                          "the window's pass %.3f ms (largest %.3f); targets %ux%u\n",
                          static_cast<unsigned long long>(g_host->windowFirstCycle), static_cast<unsigned long long>(v.cycle),
                          static_cast<unsigned long long>(w.framesWithLists), static_cast<unsigned long long>(w.lists),
-                         w.gpuSamples ? w.gpuMs / w.gpuSamples : 0.0, w.maxGpuMs, w.k2KicksTimed ? w.k2Ms / w.k2KicksTimed : 0.0,
+                         static_cast<unsigned long long>(w.dropped), static_cast<unsigned long long>(w.deferred), w.gpuSamples ? w.gpuMs / w.gpuSamples : 0.0, w.maxGpuMs, w.k2KicksTimed ? w.k2Ms / w.k2KicksTimed : 0.0,
                          w.maxK2KickMs, static_cast<unsigned long long>(w.k2KicksTimed), static_cast<unsigned long long>(w.k2KicksUntimed),
                          w.k2FramesTimed ? w.k2FrameMs / w.k2FramesTimed : 0.0, w.maxK2FrameMs,
                          w.framesWithLists ? static_cast<double>(w.barriers) / w.framesWithLists : 0.0,
@@ -380,12 +385,16 @@ namespace rc::live
                          static_cast<unsigned long long>(g.splitPrims), static_cast<unsigned long long>(g.splitGroups),
                          static_cast<unsigned long long>(g.linePixels), static_cast<unsigned long long>(g.points), static_cast<unsigned long long>(g.culled));
             std::fprintf(stderr,
-                         "[vk-native] presenter: %llu frames, %llu with lists, %llu lists drawn (%llu failed), %llu "
-                         "other FBP; GPU %.3f ms a frame with lists on average (largest %.3f, %llu samples); K2 %.3f ms a VIF1 kick (largest %.3f, "
+                         "[vk-native] presenter: %llu frames, %llu with lists, %llu lists drawn (%llu failed), %llu lists dropped (a later list "
+                         "redrew all they drew; %llu held back a frame, %llu of them with the list after drawn again; %llu frames had more than "
+                         "one list; %s), %llu other FBP; GPU %.3f ms a frame with lists on average (largest %.3f, %llu samples); K2 %.3f ms a VIF1 kick (largest %.3f, "
                          "%llu timed), %.3f ms a frame (largest %.3f); %llu draws, %llu reading primitives, "
                          "%llu barriers; Gs2dVk: %llu primitives, %llu clears, %llu textures, %llu unsupported states; %llu screenshots\n",
                          static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.framesWithLists),
                          static_cast<unsigned long long>(s.lists), static_cast<unsigned long long>(s.failures),
+                         static_cast<unsigned long long>(s.dropped), static_cast<unsigned long long>(s.deferred),
+                         static_cast<unsigned long long>(s.redrawn), static_cast<unsigned long long>(s.framesWithSeveral),
+                         g_host->dropStale ? "RC_VK_DROP_STALE=0 draws them" : "RC_VK_DROP_STALE=0: every list drawn",
                          static_cast<unsigned long long>(s.otherFbp),
                          s.gpuSamples ? s.gpuMs / s.gpuSamples : 0.0, s.maxGpuMs, static_cast<unsigned long long>(s.gpuSamples),
                          s.k2KicksTimed ? s.k2Ms / s.k2KicksTimed : 0.0, s.maxK2KickMs, static_cast<unsigned long long>(s.k2KicksTimed),

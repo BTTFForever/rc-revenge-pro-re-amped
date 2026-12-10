@@ -894,9 +894,66 @@ LOCALAPPDATA, virtual pads; runs in scratchpad `b8/vdef-*`). Every Vulkan run: 0
   `--consumer lists --from-reset --workers 3 --pipe --plan own` PASS (1500 lists equal); rc_replay rebuilt.
 
 Left open: the presenter's catch-up (it draws every list a backlog holds, so a falling-behind GPU gets further behind;
-the guard avoids it rather than fixing it); after a step down at a race start the guard steps back up only with 10 s
+the guard avoids it rather than fixing it; since fixed, see "The presenter drops stale lists"); after a step down at a race start the guard steps back up only with 10 s
 under 40% of the budget, so 4x + Aniso 16x on this card usually stays at 2x for the race; a fresh player's race_fps is
 60, not the screen's rate.
+
+## Vulkan: the presenter drops stale lists (2026-12-10)
+
+The presenter (`render/live/live2d.cpp`, `Presenter::record`) used to draw every list a backlog held, so a GPU that fell
+behind fell further behind: at the level 18 race start with 4x + Aniso 16x it showed 4 - 16 pictures a second for
+10 - 20 s. It now skips lists that a newer one has wholly redrawn.
+
+- How a list is judged (`dropSuperseded` / `analyse`): for each of the two colour targets (FBP 0x0, 0x50) and the shared
+  depth (ZBP 0xa0) the presenter works out the box a list writes, the box it reads or writes, and how it first touches
+  the target: not at all, a covering overwrite (an opaque no-blend CLEAR or sprite with the colour or depth mask fully on,
+  or a frame upload), or anything else. Draw boxes are the vertex bounds +-2 px cut by the scissor; the scissor alone made
+  70% of lists look like they wrote rows 253-255. A list is dropped when, for every target it writes, the next list that
+  touches that target starts with an overwrite holding everything it wrote. A list that a later one reads (render to
+  texture, half of a split screen, a blend over the old picture) is never dropped. A dropped list's TEXTURE commands are
+  still applied, so texture uploads carry on.
+- Dropping alone left two lists a frame (the newest and the other buffer's last one, which the newest does not touch), and
+  the guard then saw each list's cost inside the budget and stayed at 45 - 60 pictures a second. So the list before the
+  newest is held back a frame when its target is not the one shown, nothing later in the frame touches it, it and the
+  newest are self-contained, no later list uploads a texture, and it was not held back already. Next frame it goes first
+  and the new list's clear normally drops it; if it has to be drawn and its depth writes would be read, the previous
+  newest list is drawn again after it, which gives the exact same picture.
+- `RC_VK_DROP_STALE=0` draws every list as before. The exit line counts them: "N lists dropped (... M held back a frame,
+  K of them with the list after drawn again; F frames had more than one list ...)", and the periodic presenter line has
+  dropped / held back. The guard (`platform/gpu_guard.h`) still sees the cost of one list; its lists count is lists drawn.
+- rc_replay draws every list as before. `RC_REPLAY_BATCH=<n>` draws n lists a frame (a backlog), `RC_REPLAY_DROP=1` turns
+  the dropping on, `RC_REPLAY_DROP=2` is a test that never drops a held-back list and always draws the list after it again.
+  On r3-rec-18 (`live2d`, fast reader, a picture every 12 cycles, 125 pictures) against batch 1: batch 12 without dropping,
+  batch 4 / 12 at scale 2 with dropping (1017 / 1328 dropped, 271 / 90 held back), batch 3 exact (856 dropped, 359 held
+  back) and the forced test (batch 4, 150 held back and all 150 drawn with the list after again) are all identical byte for byte.
+
+Measured (USA, level 18 demo from boot, 4x + Aniso 16x, 1680 x 720 at 120, RTX 2070 SUPER; `pb-*` runs in the b8 scratch
+folder; "under 100" counts seconds after the first 4 s with fewer than 100 presents, including the 4 s level reload at 60):
+
+| Run | Before (every list) | After |
+| --- | --- | --- |
+| Fake slow GPU x2.5 | first race start 4 - 15/s for 5 - 23 s, back to 120 at 29 s; 36 s under 100, 32.7/s in them; GPU largest 110 ms | worst second 49/s, mostly 55 - 120; 27 s under 100, 71.6/s in them; GPU largest 9.9 ms; 975 dropped, 820 held back |
+| Fake slow GPU x6 | 4 - 5/s for 6 - 10 s, again 9 - 32/s at 15 - 18 s; 28 s under 100, 31.8/s; GPU largest 76 ms | worst second 41/s, mostly 60 - 120; 39 s under 100, 73.1/s; 1364 dropped, 1103 held back |
+| Guard off | 7 - 24/s at 5 - 13 s, 10 - 29/s at 17 - 19 s, 6 - 11/s at 38 - 48 s; 36 s under 100, 36.7/s; GPU largest 160 ms | worst second 89/s; 13 s under 100, 83.7/s; GPU largest 19.5 ms; 279 dropped |
+
+With the fake slow GPU the guard still steps (2 steps at x2.5, 3 at x6), since its fake cost per list is real; the pictures
+a second no longer collapse while it does. Without slowness: level 18 (`pb-n18`) 214 dropped of 5395, split screen
+(`pb-s18`) 96, the front end through the menus (`pb-fe`) 109. Those are not 0 because at 120 the reader sometimes
+publishes two lists between presents (352 / 90 / 16 frames had two); the older one is dropped or held back exactly as above,
+which is the point. 0 failed lists, 0 validation errors, and the screenshots (g1-g3, f1-f7) are right.
+Check (e) on r3-rec-18: `--consumer dlst` PASS (1500 / 1500 DLST chunks equal) and `--consumer lists --from-reset --workers 3 --pipe --plan own` PASS.
+
+Save states on the OpenGL fall-back: after Vulkan fails and `revert()` runs, `GsOffBackend` (`platform/gs_off.cpp`)
+wraps the real backend, and `ps2_save_state.cpp` casts the backend to `GSBackendStateAccess`, which the wrapper was not.
+It now forwards `ExportState` / `ImportState` to the backend it wraps. F5 / F9 and `PS2X_STATE_SAVE_AT` / `_LOAD_AT` reach
+it in normal play. In practice it changed nothing yet, since the release's GL backend (`PS2X_GS_HW=1`, `GSHwBackend`
+under the threaded backend) does not export its state either. gs_frontend.cpp's check (is the backend already a
+`GSRecordingBackend`) is fine, and the recording backend's casts on its inner backend go through the forwarding too.
+Tested with `RC_VK_TEST_FAIL=init` (`pb-state-gl`), on Vulkan (`pb-state-vk`) and on OpenGL by choice (`pb-state-gs`):
+save at field 1200 and load at 2400 log "State saved" / "State loaded" and the picture after the load is textured and
+right on all three (no blank VRAM on Vulkan). On all three the picture then stays frozen (three screenshots 12 and 5 s apart are
+identical and the pad effects stop), so loading a state mid-race does not resume the game on any renderer; that predates
+this work and is left open.
 
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):

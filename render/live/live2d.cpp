@@ -1,5 +1,7 @@
 #include "live2d.h"
 
+#include "../gs2d/gs_model.h"
+#include "../gs2d/gs_plan.h"
 #include "../tex/gs_layout.h"
 #include "../vif/fast_pool.h"
 
@@ -13,17 +15,222 @@ namespace rc::live
     using namespace rc::rec;
     using namespace rc::rd;
 
-    void appendList(DrawList &to, const DrawList &from, bool persistentOnly)
+    void appendList(DrawList &to, const DrawList &from, bool persistentOnly, bool texturesOnly)
     {
         for (const DrawCmd &c : from.cmds)
         {
             if (persistentOnly && c.op != kOpTexture && c.op != kOpImageBlit)
+                continue;
+            if (texturesOnly && c.op != kOpTexture)
                 continue;
             DrawCmd &n = to.add(c.op, from.data(c), c.payloadBytes);
             const uint32_t offset = n.payloadOffset;
             n = c;
             n.payloadOffset = offset;
         }
+    }
+
+    // --- Stale lists ---------------------------------------------------------------------------------------------
+    namespace
+    {
+        // GS pixel rectangles, inclusive; empty when x1 < x0.
+        struct Rect
+        {
+            int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+            bool empty() const { return x1 < x0 || y1 < y0; }
+            void add(const Rect &r)
+            {
+                if (r.empty())
+                    return;
+                if (empty())
+                {
+                    *this = r;
+                    return;
+                }
+                x0 = std::min(x0, r.x0);
+                y0 = std::min(y0, r.y0);
+                x1 = std::max(x1, r.x1);
+                y1 = std::max(y1, r.y1);
+            }
+            bool holds(const Rect &r) const { return r.empty() || (!empty() && x0 <= r.x0 && y0 <= r.y0 && x1 >= r.x1 && y1 >= r.y1); }
+            Rect cut(const Rect &r) const
+            {
+                Rect o{std::max(x0, r.x0), std::max(y0, r.y0), std::min(x1, r.x1), std::min(y1, r.y1)};
+                return o.empty() ? Rect{} : o;
+            }
+        };
+        // What one list does to the three things lists draw into (0: colour FBP 0x0, 1: colour FBP 0x50, 2: depth).
+        enum : uint32_t
+        {
+            kTargets = 3u, kDepth = 2u
+        };
+        enum : uint8_t
+        {
+            kTouchNone = 0, kTouchOverwrite = 1, kTouchOther = 2
+        };
+        struct Touches
+        {
+            Rect accessed[kTargets];  // every pixel the list may read or write
+            uint32_t textures = 0;    // TEXTURE commands
+            Rect written[kTargets];   // every pixel the list may write
+            uint8_t first[kTargets]{}; // its first command touching the target: an overwrite of `overwrite`, or anything else
+            Rect overwrite[kTargets];
+        };
+
+        Touches touchesOf(const DrawList &list)
+        {
+            Touches t;
+            const Rect whole{0, 0, static_cast<int>(Gs2dVk::kWidth) - 1, static_cast<int>(Gs2dVk::kHeight) - 1};
+            const auto touch = [&t](uint32_t target, const Rect &r, bool writes, bool overwrites)
+            {
+                if (r.empty())
+                    return;
+                if (t.first[target] == kTouchNone)
+                {
+                    t.first[target] = overwrites ? kTouchOverwrite : kTouchOther;
+                    if (overwrites)
+                        t.overwrite[target] = r;
+                }
+                if (writes)
+                    t.written[target].add(r);
+                t.accessed[target].add(r);
+            };
+            GsState state{};
+            GsPlan plan{};
+            bool haveState = false, seenState = false;
+            Rect sbox;
+            for (const DrawCmd &c : list.cmds)
+            {
+                switch (c.op)
+                {
+                case kOpTexture:
+                    ++t.textures;
+                    break;
+                case kOpState:
+                {
+                    state = list.state(c);
+                    plan = planState(state);
+                    haveState = !(plan.unsupported || (c.a & 1u));
+                    seenState = true;
+                    const int sx0 = static_cast<int>(state.scissor & 0x7FFu), sx1 = static_cast<int>((state.scissor >> 16) & 0x7FFu);
+                    const int sy0 = static_cast<int>((state.scissor >> 32) & 0x7FFu), sy1 = static_cast<int>((state.scissor >> 48) & 0x7FFu);
+                    sbox = Rect{sx0, sy0, sx1, sy1}.cut(whole);
+                    break;
+                }
+                case kOpImageBlit:
+                {
+                    // Gs2dVk's test: CT32 words into FBP 0x0 or 0x50 inside 640 x 256, else not drawn.
+                    const uint32_t x = c.b & 0xFFFFu, y = c.b >> 16, w = c.c & 0xFFFFu, h = c.c >> 16;
+                    if (!w || !h || c.payloadBytes < w * h * 4u || x + w > Gs2dVk::kWidth || y + h > Gs2dVk::kHeight || (c.a != 0u && c.a != 0x50u))
+                        break;
+                    touch(c.a == 0x50u ? 1u : 0u, Rect{static_cast<int>(x), static_cast<int>(y), static_cast<int>(x + w - 1u), static_cast<int>(y + h - 1u)},
+                          true, true);
+                    break;
+                }
+                case kOpClear:
+                case kOpScreenPrims:
+                {
+                    if (!seenState)
+                    {
+                        // Never made by the reader (each cycle's list states before it draws); drawn after a merge with
+                        // the list before's state: kept, and it keeps everything before it.
+                        for (uint32_t r = 0; r < kTargets; ++r)
+                            touch(r, whole, true, false);
+                        break;
+                    }
+                    if (!haveState)
+                        break;
+                    const uint32_t target = plan.target ? 1u : 0u;
+                    if (c.op == kOpClear)
+                    {
+                        // Gs2dVk: the sprite's pixels inside the scissor, the plan's passing masks (a clear has no alpha
+                        // test, no blend, ZTST ALWAYS).
+                        const GsVertex *v = list.vertices(c);
+                        const GsRect g = coverSprite(v, static_cast<uint32_t>(state.xyoffset & 0xFFFFu), static_cast<uint32_t>((state.xyoffset >> 32) & 0xFFFFu));
+                        const Rect r = Rect{g.x0, g.y0, g.x1, g.y1}.cut(sbox);
+                        if (plan.passColorMask)
+                            touch(target, r, true, plan.passColorMask == kMaskRgba && plan.blend == kBlendOff);
+                        if (plan.passDepthWrite)
+                            touch(kDepth, r, true, true);
+                        break;
+                    }
+                    // Any other draw (sprites too, though Gs2dVk skips them): it may read and write its target anywhere
+                    // in its vertices' box (two pixels wider: the enhanced picture's lines are half a pixel longer at
+                    // each end, points and line pixels a whole GS pixel) inside the scissor, and the depth when it tests
+                    // or writes it.
+                    const GsVertex *v = list.vertices(c);
+                    const uint32_t count = c.b * verticesPerPrim(c.a);
+                    if (!count || c.payloadBytes < count * sizeof(GsVertex))
+                        break;
+                    int mx0 = v[0].x, my0 = v[0].y, mx1 = v[0].x, my1 = v[0].y;
+                    for (uint32_t k = 1; k < count; ++k)
+                    {
+                        mx0 = std::min(mx0, static_cast<int>(v[k].x));
+                        mx1 = std::max(mx1, static_cast<int>(v[k].x));
+                        my0 = std::min(my0, static_cast<int>(v[k].y));
+                        my1 = std::max(my1, static_cast<int>(v[k].y));
+                    }
+                    const int ofx = static_cast<int>(state.xyoffset & 0xFFFFu), ofy = static_cast<int>((state.xyoffset >> 32) & 0xFFFFu);
+                    const auto lo = [](int q) { return (q >= 0 ? q / 16 : -((-q + 15) / 16)) - 2; };
+                    const auto hi = [](int q) { return (q >= 0 ? (q + 15) / 16 : -((-q) / 16)) + 2; };
+                    const Rect r = Rect{lo(mx0 - ofx), lo(my0 - ofy), hi(mx1 - ofx), hi(my1 - ofy)}.cut(sbox);
+                    touch(target, r, true, false);
+                    if (plan.depthCompare != kDepthAlways || plan.passDepthWrite || plan.failDepthWrite)
+                        touch(kDepth, r, plan.passDepthWrite || plan.failDepthWrite, false);
+                    break;
+                }
+                default:
+                    break;
+                }
+            }
+            return t;
+        }
+    }
+
+    namespace
+    {
+        // The list touches target r, and its first command there overwrites everything it does there.
+        bool touches(const Touches &t, uint32_t r) { return t.first[r] != kTouchNone; }
+        bool selfContained(const Touches &t, uint32_t r)
+        {
+            return t.first[r] == kTouchNone || (t.first[r] == kTouchOverwrite && t.overwrite[r].holds(t.accessed[r]));
+        }
+        // The first list after i that touches target r begins there by overwriting all of `box`.
+        bool overwrittenAfter(const std::vector<Touches> &t, size_t i, uint32_t r, const Rect &box)
+        {
+            size_t j = i + 1u;
+            while (j < t.size() && t[j].first[r] == kTouchNone)
+                ++j;
+            return j < t.size() && t[j].first[r] == kTouchOverwrite && t[j].overwrite[r].holds(box);
+        }
+
+        uint32_t analyse(const std::vector<Published> &lists, std::vector<uint8_t> &drop, std::vector<Touches> &t)
+        {
+            const size_t n = lists.size();
+            drop.assign(n, 0u);
+            t.resize(n);
+            for (size_t i = 0; i < n; ++i)
+                t[i] = touchesOf(lists[i].list);
+            uint32_t dropped = 0;
+            for (size_t i = 0; i + 1u < n; ++i)
+            {
+                bool stale = true;
+                for (uint32_t r = 0; r < kTargets && stale; ++r)
+                    stale = t[i].written[r].empty() || overwrittenAfter(t, i, r, t[i].written[r]);
+                if (stale)
+                {
+                    drop[i] = 1u;
+                    ++dropped;
+                }
+            }
+            return dropped;
+        }
+    }
+
+    uint32_t dropSuperseded(const std::vector<Published> &lists, std::vector<uint8_t> &drop)
+    {
+        std::vector<Touches> t;
+        return lists.size() < 2u ? (drop.assign(lists.size(), 0u), 0u) : analyse(lists, drop, t);
     }
 
     // --- Mailbox -------------------------------------------------------------------------------------------------
@@ -445,28 +652,123 @@ namespace rc::live
             return m_view;
         ++m_stats.framesWithLists;
         ++m_window.framesWithLists;
-        m_stats.lists += lists.size();
-        m_window.lists += lists.size();
+        // (stale lists) The list held back from the last frame goes first; with several lists, those a later one wholly
+        // redraws are left out but for their textures, and the one before the newest may be held back (see the header).
+        const bool hadDeferred = m_haveDeferred;
+        if (m_haveDeferred)
+        {
+            lists.insert(lists.begin(), std::move(m_deferred));
+            m_deferred = Published{};
+            m_haveDeferred = false;
+        }
+        const size_t n = lists.size();
+        uint32_t dropped = 0;
+        bool redraw = false;
+        size_t deferIndex = n;
+        if (n > 1u)
+        {
+            ++m_stats.framesWithSeveral;
+            ++m_window.framesWithSeveral;
+            if (m_opt.dropSuperseded)
+            {
+                std::vector<Touches> t;
+                dropped = analyse(lists, m_drop, t);
+                if (hadDeferred && m_opt.testHeldBackDrawn && m_drop[0])
+                {
+                    m_drop[0] = 0u;
+                    --dropped;
+                }
+                if (hadDeferred && !m_drop[0] && m_opt.testHeldBackDrawn)
+                    redraw = true;
+                if (hadDeferred && !m_drop[0])
+                {
+                    // Drawn now, after the list that came after it last frame: where both touched a target, the
+                    // pixels it writes must be overwritten before anything reads them, or that list is drawn again.
+                    for (uint32_t r = 0; r < kTargets && !redraw; ++r)
+                        redraw = m_deferredAfter[r] && touches(t[0], r) && !overwrittenAfter(t, 0, r, t[0].written[r]);
+                }
+                // The list before the newest that is drawn, held back when the newest picture does not need it.
+                size_t k = n - 1u;
+                while (k > 0u && m_drop[k - 1u])
+                    --k;
+                if (k > 0u && !(hadDeferred && k - 1u == 0u))
+                {
+                    const size_t d = k - 1u, last = n - 1u;
+                    const uint32_t shown = lists[last].fbp == 0x50u ? 1u : 0u;
+                    bool ok = !redraw;
+                    for (size_t j = d + 1u; j < n && ok; ++j)
+                        ok = t[j].textures == 0u;
+                    for (uint32_t r = 0; r < kTargets && ok; ++r)
+                    {
+                        if (!touches(t[d], r))
+                            continue;
+                        bool later = false;
+                        for (size_t j = d + 1u; j < n; ++j)
+                            later |= touches(t[j], r);
+                        ok = selfContained(t[d], r) && selfContained(t[last], r) &&
+                             (r == kDepth ? !later || overwrittenAfter(t, d, r, t[d].written[r]) : r != shown && !later);
+                    }
+                    for (uint32_t r = 0; r < kTargets && ok; ++r)
+                        ok = selfContained(t[last], r);
+                    if (ok)
+                    {
+                        deferIndex = d;
+                        for (uint32_t r = 0; r < kTargets; ++r)
+                        {
+                            m_deferredAfter[r] = false;
+                            for (size_t j = d + 1u; j < n; ++j)
+                                m_deferredAfter[r] |= touches(t[j], r);
+                        }
+                    }
+                }
+            }
+            else
+                m_drop.assign(n, 0u);
+        }
+        const uint32_t drawn = static_cast<uint32_t>(n) - dropped - (deferIndex < n ? 1u : 0u) + (redraw ? 1u : 0u);
+        for (Stats *s : {&m_stats, &m_window})
+        {
+            s->lists += drawn;
+            s->dropped += dropped;
+            s->deferred += deferIndex < n ? 1u : 0u;
+            s->redrawn += redraw ? 1u : 0u;
+        }
         const DrawList *one = &lists.front().list;
         const std::vector<uint32_t> *ranges = &lists.front().k2Ranges;
-        if (lists.size() > 1u)
+        if (n > 1u)
         {
             m_merged.clear();
             m_ranges.clear();
-            for (const Published &p : lists)
+            const auto whole = [this](const Published &p)
             {
                 const uint32_t shift = static_cast<uint32_t>(m_merged.cmds.size());
                 appendList(m_merged, p.list);
                 for (uint32_t r : p.k2Ranges)
                     m_ranges.push_back(r + shift);
+            };
+            for (size_t i = 0; i < n; ++i)
+            {
+                const Published &p = lists[i];
+                if (m_drop[i] || i == deferIndex)
+                    appendList(m_merged, p.list, false, true); // its TEXTURE commands: later lists name those textures
+                else
+                    whole(p);
+                if (i == 0u && redraw)
+                    whole(m_redraw);
             }
             one = &m_merged;
             ranges = &m_ranges;
+            if (deferIndex < n)
+            {
+                m_deferred = std::move(lists[deferIndex]);
+                m_redraw = lists[n - 1u];
+                m_haveDeferred = true;
+            }
         }
         if (m_vk.record(*one, cl, m_opt.timestamps, ranges))
         {
             m_stamped[slot] = m_opt.timestamps && rhi_timestamps_supported();
-            m_slotLists[slot] = static_cast<uint32_t>(lists.size());
+            m_slotLists[slot] = drawn;
             const Gs2dVk::ListStats &l = m_vk.lastList();
             m_k2Stamps[slot] = m_stamped[slot] ? l.rangeStamps : 0u;
             for (Stats *s : {&m_stats, &m_window})

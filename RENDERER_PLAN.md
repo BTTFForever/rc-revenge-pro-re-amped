@@ -649,8 +649,9 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   and back up to the settings with hysteresis; the exact picture is not guarded. Found doing it: on the RTX 2070 SUPER
   at 1680 x 720 and 120, 4x anti-aliasing with Aniso 16x is over the budget from the race starts of levels 18 and 24
   (4x alone on one stretch of level 24), where the presenter without the guard fell to 6 - 16 pictures a second for
-  30 - 37 s; the guard steps to 2x there. Left: podium with cars and time-trial ghost (not reached), the presenter's catch-up (it draws every list,
-  so a backlog costs as much as it took to build).
+  30 - 37 s; the guard steps to 2x there. Left: podium with cars and time-trial ghost (not reached), the presenter's catch-up (it drew every list,
+  so a backlog cost as much as it took to build; it now drops lists a newer one has wholly redrawn and holds the other
+  buffer's last list back a frame, see NOTES.md "Vulkan: the presenter drops stale lists", 2026-12-10).
 
 ### P3: PC features on the native renderer (see "PC features")
 

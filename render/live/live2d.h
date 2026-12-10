@@ -14,7 +14,8 @@
 // shows every picture (RENDERER_3D_DESIGN.md 19.7, 20.1).
 //
 // Presenter (main thread, the vk host's present): every list published since the last frame, in order, is recorded
-// through Gs2dVk (render/gs2d) into its two targets (FBP 0x0, 0x50) in the caller's command list; the picture to show is
+// (with Options::dropSuperseded, the live default since 2026-12-10, but for those a later list of the frame wholly
+// redraws: their TEXTURE commands only) through Gs2dVk (render/gs2d) into its two targets (FBP 0x0, 0x50) in the caller's command list; the picture to show is
 // target[DISPFB2.FBP] (the top rows of 640 x 256). Never waits for the GPU (the lists of two frames may be in flight:
 // Gs2dVk keeps one record buffer a frame slot). With timestamps on it times the whole of each frame's lists and each
 // VIF1 kick's draws (U3, RENDERER_3D_DESIGN.md 20.4).
@@ -137,6 +138,13 @@ namespace rc::live
             // (Vulkan R4, NOTES "Vulkan R4") The enhanced picture: Gs2dVk::Options::scaled, the targets at the size
             // record()'s Request asks for. False: the exact picture, 640 x 256 targets, as before.
             bool scaled = false;
+            // (Vulkan: the presenter drops stale lists, 2026-12-10) With several lists in one frame (the GPU fell behind),
+            // a list that a later one of the same frame wholly redraws is not drawn: dropSuperseded() below. Its TEXTURE
+            // commands are still applied. Off: every list is drawn (rc_replay's default).
+            bool dropSuperseded = false;
+            // (stale lists, a test: rc_replay RC_REPLAY_DROP=2) a held-back list is never dropped at the next frame and
+            // the list after it is always drawn again, so those paths are exercised; the pictures must not change.
+            bool testHeldBackDrawn = false;
         };
         // (Vulkan R4, scaled) What the host wants this frame: the size in pixels the whole picture (640 x the version's
         // lines) should have (the window's render request, ps2_display_options.h; 0: as it is), the supersampling
@@ -163,6 +171,12 @@ namespace rc::live
         struct Stats
         {
             uint64_t frames = 0, lists = 0, framesWithLists = 0, otherFbp = 0, failures = 0;
+            // (stale lists) lists not drawn because a later list of the same frame redraws everything they drew (`lists`
+            // counts the drawn ones), and the frames that had more than one list
+            uint64_t dropped = 0, framesWithSeveral = 0;
+            // (stale lists) lists held back to the next frame (see record()), and of them those whose depth then had to
+            // be restored by drawing the list after them again
+            uint64_t deferred = 0, redrawn = 0;
             uint64_t gpuSamples = 0, readPrims = 0, barriers = 0, draws = 0;
             double gpuMs = 0.0, maxGpuMs = 0.0;
             // (step 8 batch 4, U3) K2 on the GPU: each VIF1 kick's draws between two timestamps, and per frame their sum.
@@ -197,6 +211,16 @@ namespace rc::live
         void destroy();
         // In the caller's frame (after rhi_wait_frame): collects the GPU time of the frame slot just recycled, records
         // `lists` (oldest first) into cl and puts the picture to show in a sampled state.
+        // (stale lists, Options::dropSuperseded) Lists a later one of the frame wholly redraws are not drawn
+        // (dropSuperseded). Of the rest, the one before the newest is held back to the next frame (its TEXTURE commands
+        // applied now) when nothing this frame needs it: it draws into the other colour target, which the newest picture
+        // and the lists after it do not touch; every target it touches it first overwrites whole (a clear holding all it
+        // does there), so it does not depend on when it is drawn; where a later list touches the same target (the depth)
+        // that list first overwrites all it wrote; the newest list is likewise self-contained, and no list after it
+        // uploads a texture. At the next frame it goes first: normally the next list's clear drops it; if it must be
+        // drawn and the depth it writes is not then overwritten before it is read, the newest list of this frame is
+        // drawn again after it (it is self-contained, so that restores exactly what it left). `lists` gets the held-back
+        // list put in front of it.
         View record(RhiCommandList cl, std::vector<Published> &lists, const Request *request = nullptr);
         const View &view() const { return m_view; }
         // The shown picture read back as RGBA8 (width x height). Waits for the GPU; outside a frame (it starts its own).
@@ -220,6 +244,12 @@ namespace rc::live
         Stats m_stats, m_window;
         rc::rd::DrawList m_merged;
         std::vector<uint32_t> m_ranges;
+        std::vector<uint8_t> m_drop;
+        // (stale lists) The list held back from the last frame, the list drawn after it then (drawn again if the depth
+        // it left is still needed), and which of the three targets that list touched.
+        bool m_haveDeferred = false;
+        Published m_deferred, m_redraw;
+        bool m_deferredAfter[3] = {};
         bool m_stamped[RHI_FRAMES_IN_FLIGHT] = {};
         uint32_t m_k2Stamps[RHI_FRAMES_IN_FLIGHT] = {}; // K2 ranges timed in the slot's frame
         uint32_t m_slotLists[RHI_FRAMES_IN_FLIGHT] = {}; // lists recorded in the slot's frame
@@ -233,6 +263,17 @@ namespace rc::live
         bool applyRequest(RhiCommandList cl, const Request &request);
     };
 
-    // Appends `from`'s commands (payloads rebased) to `to`; persistentOnly: TEXTURE and IMAGE_BLIT commands only.
-    void appendList(rc::rd::DrawList &to, const rc::rd::DrawList &from, bool persistentOnly = false);
+    // Appends `from`'s commands (payloads rebased) to `to`; persistentOnly: TEXTURE and IMAGE_BLIT commands only;
+    // texturesOnly: TEXTURE commands only.
+    void appendList(rc::rd::DrawList &to, const rc::rd::DrawList &from, bool persistentOnly = false, bool texturesOnly = false);
+
+    // (Vulkan: the presenter drops stale lists, 2026-12-10) Which of `lists` (oldest first, drawn in that order into the
+    // same targets) need not be drawn: drop[i] = 1 where every pixel list i writes, in each of the three things a list
+    // draws into (colour target FBP 0x0, colour target FBP 0x50, the depth), is overwritten before anything reads it by
+    // a later list of `lists`: the first command of the later lists that touches that target is a clear (or a frame
+    // upload) with every channel written whose rectangle holds all of list i's writes there. Everything else a list does
+    // is kept by the caller (its TEXTURE commands). The last list is never dropped (it is the picture), nor a list that
+    // writes a target no later list redraws (its pixels outlive this frame). Mirrors Gs2dVk::build's rules (a draw
+    // without a supported state draws nothing), counting any other access as a read. Returns how many are dropped.
+    uint32_t dropSuperseded(const std::vector<Published> &lists, std::vector<uint8_t> &drop);
 }
