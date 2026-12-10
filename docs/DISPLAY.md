@@ -14,6 +14,7 @@ The screen settings are in **Game Options > Display** (the game's Screen Adjust 
 | Graphics... > Anti-aliasing | Off, FXAA, 2x, 4x | The game is drawn at the size of its picture in the window or on the monitor (inside the black bars, recomputed when the window, fullscreen, monitor or aspect ratio changes). FXAA smooths edges after drawing (cheap); 2x and 4x draw at 1.41 and 2 times that size per axis and filter down (sharper edges and textures, more GPU time: 4x is four times the pixels). Saved as `antialias` (off, fxaa, 2x, 4x) |
 | Graphics... > Text and HUD filter | Original, Sharp, Nearest | How text, the HUD and the menus are filtered: the game's (soft), sharp bilinear (crisp at any window size, edges one pixel soft) or nearest (blocky). Saved as `hud_filter` (original, sharp, nearest) |
 | Graphics... > Texture filter | Original, Nearest, Anisotropic 2x to 16x | The 3D world's textures: the game's bilinear, nearest, or anisotropic filtering (2 to 16 samples per pixel spread over its footprint in the texture) for ground, walls and floors seen at a distance or at a grazing angle; 16x is costly at 4K with 4x anti-aliasing. Saved as `texture_filter` (original, nearest, aniso2, aniso4, aniso8, aniso16) |
+| Graphics... > Renderer (next start) | Vulkan, OpenGL | Vulkan (the default): the native renderer, which draws the game's 3D and 2D on the graphics card from the game's own data. OpenGL: the emulation of the PS2's graphics chip, the fallback (and the reference the native renderer is checked against). Applies at the next start. If Vulkan cannot start (no Vulkan driver, no suitable device), the game uses OpenGL for that run by itself and keeps the setting, so the next start tries Vulkan again. Saved as `renderer` (vulkan, opengl); `RC_RENDERER=vk|gs` overrides it for a run |
 | Frame rate | 60, 90, 120, 144, 165, 240 | Races run up to this rate (match your screen), and with Smooth motion on the menus too; game speed and timing unchanged (the game's logic keeps its 60 Hz ticks, 50 in Europe; the extra pictures are drawn between them). Saved as `race_fps` |
 | Smooth motion | On, Off | Cars, wheels and camera drawn between the game's 50 Hz physics steps: even motion at any frame rate (also at 60). In the menus (above 60/50 Hz): the fly-by camera, the turntable and podium cars and the animated scenery drawn between the menus' 60 Hz ticks (the 2D menus themselves step at 60, as on the PS2). Off: the menus keep the original rate |
 | V-Sync | Off, On, Adaptive | The window's swap interval. Adaptive: a late frame tears instead of waiting for the next refresh |
@@ -27,6 +28,23 @@ The screen settings are in **Game Options > Display** (the game's Screen Adjust 
 ## Window-based render resolution
 
 The PS2 game draws half-height fields (640x224 in the USA version, 640x256 in Europe) and the old integer scale stretched them 2x vertically. The picture is now drawn at the full size it takes up in the window or on the monitor, so vertical detail is no longer halved. Details: NOTES.md "Window-based render resolution and anti-aliasing".
+
+## Renderer: Vulkan and OpenGL
+
+The native Vulkan renderer is the default. It draws from the game's own draw data, so the emulated graphics chip and
+its thread are not running; the picture features (resolution from the window, anti-aliasing, the texture filters, no
+black border, 4:3 movies) are the same on both renderers. **Graphics... > Renderer** switches to OpenGL at the next
+start (the emulated chip, as in 0.3), for a graphics card or driver that has trouble with Vulkan. When Vulkan cannot
+start at all, the game starts on OpenGL by itself and says so in `session.log` (`Vulkan could not start`); the setting
+is left as it was.
+
+**A graphics card too slow for the settings.** On Vulkan, when the card needs longer to draw a frame than the frame
+rate allows (8.3 ms at 120), the game steps the anti-aliasing down (4x, 2x, FXAA, off) and then the render
+resolution (to 75%, then 50% of the window's), one step at a time, until it keeps up; when the card has had plenty of
+room for a while it steps back up, never above your settings. Your settings are not changed, and each step is written
+to `session.log` (`[vk-guard]`). Without this a too-slow card fell behind, and the picture dropped to a few frames a
+second instead of the frame rate easing off. 4x anti-aliasing draws four times the pixels: at 120 fps it is heavy
+even for a fast card on the busiest tracks (NOTES.md "Vulkan as the default").
 
 ## No black border
 

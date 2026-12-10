@@ -46,7 +46,18 @@ one, with FXAA, the supersampling resolve, or scaled): `RC_VK_RESOLUTION=native`
 240, 256 in Europe, as the PS2 draws it; the Anti-aliasing and texture filter settings do not apply to it),
 `PS2X_GS_HW_TARGET=<w>x<h>`, `RC_ANTIALIAS`, `RC_HUD_FILTER`, `RC_TEXTURE_FILTER` and `RC_OVERSCAN=0` act as on the GL
 path, and `RC_VK_BLEND=read` keeps the exact blend at the larger size (slow: a barrier a triangle). The `[vk-native]
-presenter cycles ...` line ends with the time of the window's own pass and the targets' size. `rc_replay <dump>
+presenter cycles ...` line ends with the time of the window's own pass and the targets' size. The renderer (NOTES
+"Vulkan as the default"): `RC_RENDERER=vk|gs` for a run, else settings.ini's `renderer=vulkan|opengl`, else Vulkan
+(the log's `[vk-host] renderer: ...` line says which and why). Not named by `RC_RENDERER`, Vulkan is the full native
+picture (`RC_VK_PICTURE=native`, `RC_VK_READER=fast`; each may still be set, `RC_VK_PICTURE=gs` or
+`RC_VK_READER=strict` for the old pieces); `RC_RENDERER=vk` keeps every `RC_VK_*` at its old default (the emulated GS
+picture in the Vulkan window unless `RC_VK_PICTURE=native`), so older test scripts mean what they meant.
+`RC_VK_TEST_FAIL=init` (Vulkan not started) or `=native` (the native renderer refused after the device was made) fakes
+a failure: the run falls back to OpenGL (`[vk-host] Vulkan could not start ...`), as it does when the Vulkan loader
+finds no driver (`VK_LOADER_DRIVERS_SELECT=*none*` shows that one for real). The slow-GPU guard of the enhanced
+picture (`[vk-guard]` lines; `platform/gpu_guard.h`): `RC_VK_GPU_GUARD=0` turns it off, and
+`RC_VK_GPU_GUARD_TEST_SLOW=<ms>` plays a slower GPU (that many ms more for each list per million target pixels, waited
+for in the frame: 2.5 takes level 18 at 4x on a fast card from 4x to FXAA). `rc_replay <dump>
 --consumer live2d` draws the enhanced picture with `RC_REPLAY_SCALE=<x>[x<y>]` in the environment (not judged: there is
 no reference at another size; `RC_REPLAY_HUD_FILTER=<0-2>`, `RC_REPLAY_TEX_FILTER=<0-5>` the filter options) and with
 `RC_REPLAY_SCALE_DIR=<dir>` writes every `RC_REPLAY_SCALE_EVERY`'th (default 60) cycle's picture there as

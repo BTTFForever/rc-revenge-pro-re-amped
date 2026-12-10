@@ -28,8 +28,8 @@ AI, race results, timings players notice) is kept and checked by behaviour once 
 | Movies | runtime MPEG/IPU stubs decoding with FFmpeg's MPEG-2 decoder | already a host decoder; the game's libmpeg calls are still recompiled |
 | Disc reads | runtime CD stubs reading the disc image | |
 | EE kernel (threads, semaphores, interrupts, vblank, timers) | runtime HLE (EeScheduler fibers) | not hardware emulation, but PS2-shaped |
-| Picture, GL path (default) | emulated GS + VU1 | the reference |
-| Picture, Vulkan path | **native**: GS and VU1 off (R2), VU1 work as CPU references on threads (R3), window resolution, AA, filters (R4) | the game still builds PS2 DMA/GS packets; VIF1/GIF are read on the host |
+| Picture, GL path | emulated GS + VU1 | the reference and the fallback (settings.ini `renderer=opengl`, automatic when Vulkan cannot start) |
+| Picture, Vulkan path (default since 2026-12-10) | **native**: GS and VU1 off (R2), VU1 work as CPU references on threads (R3), window resolution, AA, filters (R4) | the game still builds PS2 DMA/GS packets; VIF1/GIF are read on the host |
 | IOP | still loaded at boot (seven IRX), idle once sound is native | `PADS_CARD_DESIGN.md` section 4: it can leave the build |
 | Data model | 32 MB guest RAM, 32-bit guest pointers (`ptr32`), PS2 float rounding (`ee_float`) | `decomp/rc_guest.h`; what makes bit-for-bit checking possible |
 
@@ -54,7 +54,8 @@ Grouped by name; counts approximate.
 
 1. **Vulkan as the default.** Fix the near-camera gaps and the split-screen flashing streaks (agent running
    2026-12-10). Run the Track Editor, championship, results and podium screens with the GS and VU1 off. Add a
-   slow-GPU guard. Keep GL as the fallback and reference.
+   slow-GPU guard. Keep GL as the fallback and reference. **Done 2026-12-10** (NOTES "Vulkan: near-camera streaks",
+   "Vulkan: the screens before default", "Vulkan as the default"); the podium with cars was not reached.
 2. **0.4 as planned.** Native sound (done), native pads and card batches (`PADS_CARD_DESIGN.md` section 7), the IOP and
    its seven IRX out of the 0.4 build. Release notes.
 3. **A reference corpus.** Before any phase removes recompiled code, record what the checks will need afterwards:

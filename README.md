@@ -11,18 +11,23 @@ widescreen, with modern controllers. The USA (SLUS-20153) and Europe (SLES-50077
    it anywhere.
 2. Run `rc-launcher.exe` and choose a disc image of **your own** copy of the game (`.iso`, or `.bin`/`.cue`).
 
-No game files are included. You need a CPU with AVX2 (most from about 2013 on) and OpenGL 4.6 graphics. Saves are kept
-in `%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\game\`, settings in `%APPDATA%\rc-revenge-pro\settings.ini`.
+No game files are included. You need a CPU with AVX2 (most from about 2013 on) and a graphics card with Vulkan 1.1
+(NVIDIA GTX 600 series or later, AMD and Intel with current drivers); OpenGL 4.6 is the fallback. Saves are kept in
+`%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\game\`, settings in `%APPDATA%\rc-revenge-pro\settings.ini`.
 
 ## Features
 
 Everything is set up in the game's own menus, under **Game Options**, and applies at once, mid-race too.
 
 **Picture**
+- A native Vulkan renderer, the default: the game's 3D and 2D drawn on the graphics card from the game's own data,
+  instead of an emulation of the PS2's graphics chip. If Vulkan cannot start, the game falls back to the emulated chip on
+  OpenGL by itself, and **Graphics... > Renderer** chooses OpenGL for good (at the next start).
 - Widescreen (16:9, 16:10, 21:9) that shows more of the track instead of stretching, with the HUD pinned to the
   corners and menus kept in shape.
 - Drawn at your window's or monitor's full resolution, with anti-aliasing (FXAA, 2x, 4x) and texture filtering
-  options for the 3D world and for text and the HUD.
+  options for the 3D world and for text and the HUD. On Vulkan, a graphics card too slow for the chosen anti-aliasing
+  at your frame rate gets less of it while it needs to, instead of the picture stalling (your setting is kept).
 - High frame rates (up to 240) with Smooth motion, which draws cars and cameras between the game's physics steps.
   Game speed is unchanged.
 - V-Sync, adaptive V-Sync and variable refresh (G-SYNC / FreeSync); borderless fullscreen; no black border.
@@ -58,9 +63,9 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 ## Status
 
 All of the game's own code (1,730 functions) is native C++, checked against the original on both versions. What
-remains recompiled is the console SDK and C library; rendering still goes through an emulation of the PS2's graphics
-chip, and a native renderer is planned. The `decomp-exact` branch keeps the accuracy-first decompilation (tag
-`decomp-exact-2026-11-22`); `main` is the enhanced port. This is a work in progress: please report problems with your
+remains recompiled is the console SDK and C library. The picture is drawn by a native Vulkan renderer by default; the
+emulation of the PS2's graphics chip on OpenGL stays as the fallback and the reference. The `decomp-exact` branch
+keeps the accuracy-first decompilation (tag `decomp-exact-2026-11-22`); `main` is the enhanced port. This is a work in progress: please report problems with your
 `session.log` (in `%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\logs\`).
 
 ## Licence

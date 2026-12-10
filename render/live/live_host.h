@@ -36,8 +36,14 @@ namespace rc::live
 {
     // From a static initializer (vk_host's, when RC_RENDERER=vk): RC_VK_PICTURE=native makes the reader and adds it to
     // the capture's live consumers. True when native is on.
-    bool installFromEnvironment();
+    // (Vulkan as the default, 2026-12-10) fullNativeByDefault: the renderer was not named by RC_RENDERER (the default or
+    // settings.ini), so an unset RC_VK_PICTURE means native and an unset RC_VK_READER fast (the full native picture);
+    // with RC_RENDERER=vk each keeps its old default (gs, strict), so test scripts mean what they meant.
+    bool installFromEnvironment(bool fullNativeByDefault = false);
     bool nativeEnabled();
+    // (Vulkan as the default) Undoes installFromEnvironment before the runtime runs (the host could not start and the run
+    // falls back to OpenGL): the reader leaves the capture's consumers, its thread ends, nativeEnabled() is false.
+    void uninstall();
 
     // After rhi_init (the window's device). False (and why) when Gs2dVk cannot run here; the host then shows the GS picture.
     bool createGpu(std::string *why);
@@ -53,6 +59,11 @@ namespace rc::live
         // pictureWidth x pictureHeight (not whole numbers). The exact picture: 640 x 256, the picture 640 x height.
         uint32_t texWidth = 0;
         float pictureWidth = 0.0f, pictureHeight = 0.0f;
+        // (Vulkan as the default: the slow-GPU guard) The GPU time of the frame slot recycled this frame, when it had lists
+        // with timestamps: its lists' time in ms (gpuLists of them) and the host's own pass into the window.
+        bool gpuFresh = false;
+        double gpuListsMs = 0.0, gpuPresentMs = 0.0;
+        uint32_t gpuLists = 0;
     };
     // (Vulkan R4) What the window asks of the enhanced picture this frame: the whole picture's size in pixels (the
     // picture's place in the window plus the overscan crop), the supersampling factor per axis (anti-aliasing 2x: 1.41421,

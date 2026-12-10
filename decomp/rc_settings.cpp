@@ -5,6 +5,7 @@
 #include "runtime/ps2_display_options.h"
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_audio.h"
+#include "ps2_host_platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +26,13 @@ constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9
 constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
 constexpr const char *kHudFilterNames[HudFilterCount] = {"original", "sharp", "nearest"};
 constexpr const char *kTextureFilterNames[TextureFilterCount] = {"original", "nearest", "aniso2", "aniso4", "aniso8", "aniso16"};
+constexpr const char *kRendererNames[RendererCount] = {"vulkan", "opengl"};
+bool g_sawRenderer = false; // the file has a renderer= line
+
+int rendererFromText(const std::string &text)
+{
+    return text == "opengl" || text == "gl" ? RendererOpenGL : RendererVulkan;
+}
 
 std::mutex g_mutex;
 Settings g_settings;
@@ -310,6 +318,11 @@ void readFile(Settings &s)
             s.loadingHold = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
+        else if (key == "renderer")
+        {
+            s.renderer = rendererFromText(value);
+            g_sawRenderer = true;
+        }
         else if (key == "cars_single")
             s.carsSingle = carsFromNumber(number);
         else if (key == "cars_multi")
@@ -397,6 +410,9 @@ void writeFile(const Settings &s)
         << "audio_engine=" << (s.nativeAudio ? "native" : "emu") << "\n"
         << "# Loading screens: 2s (each loading movie shown at least 2 seconds) or original (gone as soon as the load is)\n"
         << "loading_screens=" << (s.loadingHold ? "2s" : "original") << "\n"
+        << "# Renderer: vulkan (the native renderer, the default) or opengl (the emulated PS2 graphics chip on OpenGL, the\n"
+        << "# fallback). Applies at the next start; when Vulkan cannot start, that run uses OpenGL and this line is kept\n"
+        << "renderer=" << kRendererNames[s.renderer] << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
@@ -530,6 +546,8 @@ __attribute__((constructor(101))) void load()
     setenv("__GL_GSYNC_ALLOWED", "1", 0);
     setenv("__GL_VRR_ALLOWED", "1", 0);
     g_settings = s;
+    // The renderer, for the host's static initializer (platform/vk_host.cpp: RC_RENDERER, then this, then Vulkan).
+    ps2_host_platform::g_rendererSetting = g_sawRenderer ? s.renderer : -1;
     // The PS2's unpainted border: cropped from the window's picture, the 3D shrunk to fit inside it (rc_decomp.h).
     ps2_host_display::setOverscanCrop((1.0f - rc::overscanZoom()) * 0.5f);
     // The runtime reads these itself. (PS2X_GS_HW_SCALE, if set, is a fixed render scale instead of the window's: a
@@ -547,6 +565,7 @@ __attribute__((constructor(101))) void load()
     // The sound engine is chosen once, before the runtime opens its audio (the native path has its own output).
     PS2AudioBackend::setHostOutput(s.nativeAudio);
     std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");
+    std::fprintf(stderr, "[settings] renderer: %s%s\n", kRendererNames[s.renderer], g_sawRenderer ? "" : " (no renderer= line: the default)");
     std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
                  kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,

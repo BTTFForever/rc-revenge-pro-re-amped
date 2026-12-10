@@ -46,6 +46,9 @@ namespace rc::rec
     // a save-state load a keyframe of the loaded machine (kKeyAfterStateLoad). Must be called before main (a static
     // initializer). The consumer lives for the rest of the run.
     void addLiveConsumer(Consumer *consumer);
+    // (Vulkan as the default, 2026-12-10) Takes a live consumer out again, before the runtime runs (the Vulkan host
+    // could not start and the run falls back to OpenGL). With no live consumer and no recording the hooks do nothing.
+    void removeLiveConsumer(Consumer *consumer);
 
     // (step 8 batch 4) RC_FRAME_RECORD_DRAWLISTS=1 with a recording: a live consumer's draw list of a closed cycle goes
     // into the dump as a DLST chunk (render/frame/dlst.h). drawListWanted is false when that cycle was not recorded (or the

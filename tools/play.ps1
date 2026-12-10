@@ -47,7 +47,9 @@ if ($Mode -ne 'play') {
     if ($Mode -eq 'replay' -and -not (Test-Path $pad)) { throw "no recording $pad" }
 }
 
-# What tools/play.sh sets; anything already in the environment wins.
+# What tools/play.sh sets; anything already in the environment wins. The renderer is the game's own choice (Vulkan by
+# default, settings.ini's renderer=opengl, or $env:RC_RENDERER=gs|vk for a run; NOTES "Vulkan as the default"): the
+# PS2X_GS_* values below only matter on OpenGL, where they are what the launcher sets.
 $defaults = [ordered]@{
     PS2X_DEBUG_PANEL = '0'; PS2X_GS_GPU = '1'; PS2X_GS_HW = '1'; PS2X_GS_THREAD = '1'; PS2X_MTVU = '1'
     PS2X_VU1_TIMING = '0'; PS2X_EE_HOST_PACING = '1'; PS2X_GS_SHADER_PRELOAD = '0'; PS2X_GS_SHADER_CACHE = '1'

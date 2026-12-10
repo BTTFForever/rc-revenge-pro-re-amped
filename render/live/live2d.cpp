@@ -367,6 +367,7 @@ namespace rc::live
         ++m_stats.frames;
         ++m_window.frames;
         const uint32_t slot = rhi_frame_slot();
+        m_sample = GpuSample{};
         if (m_stamped[slot])
         {
             // This slot's last lists are done (rhi_wait_frame recycled it): their GPU time, and K2's (U3).
@@ -376,6 +377,9 @@ namespace rc::live
             if (n >= 2u && ns[0] && ns[1] >= ns[0])
             {
                 const double ms = static_cast<double>(ns[1] - ns[0]) / 1e6;
+                m_sample.fresh = true;
+                m_sample.listsMs = ms;
+                m_sample.lists = std::max(1u, m_slotLists[slot]);
                 for (Stats *s : {&m_stats, &m_window})
                 {
                     ++s->gpuSamples;
@@ -411,6 +415,7 @@ namespace rc::live
             if (n > kPresentStamp + 1u && ns[kPresentStamp] && ns[kPresentStamp + 1u] >= ns[kPresentStamp])
             {
                 const double ms = static_cast<double>(ns[kPresentStamp + 1u] - ns[kPresentStamp]) / 1e6;
+                m_sample.presentMs = ms;
                 for (Stats *s : {&m_stats, &m_window})
                 {
                     ++s->presentSamples;
@@ -461,6 +466,7 @@ namespace rc::live
         if (m_vk.record(*one, cl, m_opt.timestamps, ranges))
         {
             m_stamped[slot] = m_opt.timestamps && rhi_timestamps_supported();
+            m_slotLists[slot] = static_cast<uint32_t>(lists.size());
             const Gs2dVk::ListStats &l = m_vk.lastList();
             m_k2Stamps[slot] = m_stamped[slot] ? l.rangeStamps : 0u;
             for (Stats *s : {&m_stats, &m_window})

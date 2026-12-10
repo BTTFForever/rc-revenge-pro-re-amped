@@ -73,6 +73,13 @@ namespace ps2_host_platform
     // While it is set the runtime reports the first EE access to VU1 memory (which would see memory no program wrote).
     inline std::atomic<bool> g_vu1ProgramsOff{false};
 
+    // RC (Vulkan as the default, 2026-12-10): settings.ini's renderer= as the settings read it before main (decomp/
+    // rc_settings.cpp, a constructor of priority 101): -1 no such line, 0 vulkan, 1 opengl. The host's own static
+    // initializer (platform/vk_host.cpp) picks the renderer from RC_RENDERER, then this, then its default (Vulkan).
+    inline int g_rendererSetting = -1;
+
+    // install(nullptr) from a host's open (before it returns false): the host withdrew (its device could not start),
+    // and the runtime opens its own raylib window instead (Vulkan to OpenGL fallback).
     inline void install(const Hooks *hooks) { g_hooks = hooks; }
     inline const Hooks *hooks() { return g_hooks; }
 }

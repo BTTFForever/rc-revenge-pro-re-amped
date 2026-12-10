@@ -582,7 +582,8 @@ After step 1: fold its answers into this plan's open questions.
    TSan clean; live the front end and the Track Editor hold 60 / 50 fps, the race levels 37-46 fps with almost no waits
    and no better with the reader on the EE thread, so batch 7 looks for what else holds them (design section 20). Batch 7 (cut short by the goal change, design section 21): the races are held by the emulated GS's hardware renderer (a core, the GPU 86-99% busy; `gs` is no faster than `vk`); the Track Editor's race reached by a hand-built ring (`tedit_walk.py loop,race`) holds 60 / 50; GS-off unmeasured (the CPU-backend path grows to 12 GB and swaps).
 10. Pipelines built at start-up, performance pass on the heavy levels (18, 17, 24, 6, 8, 9, 12), a DIVERGENCES list.
-Then `vk` becomes the default renderer; `gs` stays as the reference.
+Then `vk` becomes the default renderer; `gs` stays as the reference. **Done 2026-12-10** (below, and NOTES "Vulkan as
+the default").
 
 ### Restart on Windows (user, 2026-12-08): bring `vk` to the GL path's level
 Starting point (NOTES "Native Vulkan renderer on Windows: first run", 2026-12-07): `RC_RENDERER=vk RC_VK_PICTURE=native`
@@ -639,6 +640,17 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   both split-screen layouts and a Europe spot check all match GL, with 0 validation errors and 0 failed lists; one
   fix (GS lines in the enhanced picture). Left before the switch: the podium with cars and a time-trial ghost (the
   autopilot reaches neither), the no-menu state after a cup (GL has it too), and a GPU too slow for a list in 8.3 ms.
+  **Done 2026-12-10: `vk` is the default** (NOTES "Vulkan as the default"): with no `RC_RENDERER` the game runs the full
+  native picture (`RC_VK_PICTURE=native`, `RC_VK_READER=fast`, the enhanced picture); `RC_RENDERER=gs|vk` still picks
+  for a run, and settings.ini's `renderer=vulkan|opengl` (Graphics > Renderer, at the next start) for good. When the
+  Vulkan window, instance, device or swapchain cannot be made, or the native renderer refuses, the run falls back to
+  OpenGL with a log line and the setting kept. The slow-GPU guard (`platform/gpu_guard.h`) steps anti-aliasing 4x ->
+  2x -> FXAA -> off, then the render scale 0.75 -> 0.5, while the GPU's time for a list is over 90% of the frame time,
+  and back up to the settings with hysteresis; the exact picture is not guarded. Found doing it: on the RTX 2070 SUPER
+  at 1680 x 720 and 120, 4x anti-aliasing with Aniso 16x is over the budget from the race starts of levels 18 and 24
+  (4x alone on one stretch of level 24), where the presenter without the guard fell to 6 - 16 pictures a second for
+  30 - 37 s; the guard steps to 2x there. Left: podium with cars and time-trial ghost (not reached), the presenter's catch-up (it draws every list,
+  so a backlog costs as much as it took to build).
 
 ### P3: PC features on the native renderer (see "PC features")
 

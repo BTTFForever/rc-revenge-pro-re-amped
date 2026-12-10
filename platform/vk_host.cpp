@@ -27,11 +27,21 @@
 // render request the enhanced picture is drawn at (RC_VK_RESOLUTION, render/live/live_host.h). present_native.frag
 // shows it: one to one when it has the size asked for, with FXAA or the supersampling resolve as the Anti-aliasing
 // setting says, else scaled (the exact picture; a picture from before a resize; PS2X_GS_HW_TARGET).
+//
+// (Vulkan as the default, 2026-12-10; NOTES "Vulkan as the default") This host is the default: RC_RENDERER (vk or gs)
+// picks the renderer for a run, else settings.ini's renderer= (vulkan or opengl; the Graphics page), else Vulkan. Not
+// named by RC_RENDERER, Vulkan means the full native picture (RC_VK_PICTURE=native and RC_VK_READER=fast unless those
+// are set); RC_RENDERER=vk keeps each RC_VK_* at its old default for the test scripts. When the window, the Vulkan
+// instance, device or swapchain cannot be made (or, Vulkan not named by RC_RENDERER, the native renderer cannot run),
+// open() takes everything down and withdraws the hooks: the runtime opens its raylib window and the emulated GS on
+// OpenGL instead, settings.ini unchanged. RC_VK_TEST_FAIL=init|native fakes those failures (a test). The enhanced
+// picture has the slow-GPU guard (platform/gpu_guard.h; RC_VK_GPU_GUARD=0 off).
 #include "ps2_host_platform.h"
 #include "runtime/ps2_display_options.h"
 
 #include "../render/live/live_host.h"
 #include "gs_off.h"
+#include "gpu_guard.h"
 
 #include "rhi.h"
 #include "vk/rhi_vk.h"
@@ -50,6 +60,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -193,6 +204,12 @@ namespace
         std::vector<uint8_t> capture;
         int captureWidth = 0, captureHeight = 0;
         int displayId = 0;
+
+        // (Vulkan as the default) The renderer was not named by RC_RENDERER (settings.ini or the default): any failure to
+        // start the native picture falls back to OpenGL.
+        bool fullDefault = false;
+        // The slow-GPU guard (the enhanced picture only).
+        rc::guard::GpuGuard guard;
     };
 
     Host g_host;
@@ -318,13 +335,47 @@ namespace
         return mode && mode->refresh_rate > 0.0f ? static_cast<int>(std::lround(mode->refresh_rate)) : 0;
     }
 
+    bool testFail(const char *what)
+    {
+        const char *v = std::getenv("RC_VK_TEST_FAIL");
+        return v && std::string_view(v) == what;
+    }
+
+    // (Vulkan as the default) Vulkan could not start: the hooks are withdrawn so the runtime opens its raylib window and
+    // the emulated GS on OpenGL (ps2_runtime.cpp, initialize). The native reader leaves the capture, the emulated GS and
+    // VU1 come back. settings.ini is not touched: the next start tries Vulkan again.
+    bool fallBackToOpenGl(const char *why)
+    {
+        std::fprintf(stderr, "[vk-host] Vulkan could not start (%s): this run falls back to OpenGL (the emulated GS); settings.ini is "
+                             "unchanged, so the next start tries Vulkan again (Graphics > Renderer: OpenGL stays on OpenGL)\n", why);
+        rc::live::uninstall();
+        rc::gsoff::revert();
+        ps2_host_platform::install(nullptr);
+        return false;
+    }
+
+    // Takes down what open() made after rhi_init (the presentation objects, the device, the window), before a fallback.
+    void takeDown()
+    {
+        Host &h = g_host;
+        if (rc::live::nativeEnabled())
+            rc::live::destroyGpu();
+        destroyGpuObjects();
+        rhi_shutdown();
+        if (h.window)
+            SDL_DestroyWindow(h.window);
+        h.window = nullptr;
+        h.gpuReady = false;
+        SDL_Quit();
+    }
+
     bool open(const char *title)
     {
         Host &h = g_host;
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         {
             std::fprintf(stderr, "[vk-host] SDL_Init: %s\n", SDL_GetError());
-            return false;
+            return fallBackToOpenGl("SDL could not start its video");
         }
         // (Vulkan R1) The raylib window's first size (the settings' aspect at 720 lines, PS2X_WINDOW_SIZE, else 640x480).
         const int width = ps2_host_platform::g_initialWidth > 0 ? ps2_host_platform::g_initialWidth : 640;
@@ -334,7 +385,7 @@ namespace
         {
             std::fprintf(stderr, "[vk-host] SDL_CreateWindow: %s\n", SDL_GetError());
             SDL_Quit();
-            return false;
+            return fallBackToOpenGl("no Vulkan window: no Vulkan loader or driver");
         }
         // V-Sync on until the host loop hands over the settings' mode (setPresentMode, the loop's first frame).
         h.vsync = true;
@@ -343,20 +394,31 @@ namespace
         device.vsync = h.vsync;
         device.debugLayers = false; // ICO_VK_VALIDATION=1 asks for the layer
         device.appName = "rc_revenge_pro";
-        if (!rhi_init(&device))
+        const bool fakeInitFailure = testFail("init");
+        if (fakeInitFailure || !rhi_init(&device))
         {
-            std::fprintf(stderr, "[vk-host] rhi_init failed\n");
+            std::fprintf(stderr, "[vk-host] rhi_init failed%s\n", fakeInitFailure ? " (RC_VK_TEST_FAIL=init: not tried)" : "");
             SDL_DestroyWindow(h.window);
             h.window = nullptr;
             SDL_Quit();
-            return false;
+            return fallBackToOpenGl(fakeInitFailure ? "RC_VK_TEST_FAIL=init" : "no Vulkan instance, device or swapchain");
         }
         h.gpuReady = createGpuObjects();
         h.title = title ? title : "PS2";
         if (rc::live::nativeEnabled())
         {
             std::string why;
-            h.native = h.gpuReady && rc::live::createGpu(&why);
+            if (testFail("native"))
+                why = "RC_VK_TEST_FAIL=native";
+            else
+                h.native = h.gpuReady && rc::live::createGpu(&why);
+            if (!h.native && h.fullDefault)
+            {
+                // (Vulkan as the default) Not named by RC_RENDERER: OpenGL rather than the emulated GS in this window.
+                const std::string reason = "the native renderer cannot run here: " + (why.empty() ? std::string("presentation objects failed") : why);
+                takeDown();
+                return fallBackToOpenGl(reason.c_str());
+            }
             if (!h.native)
             {
                 std::fprintf(stderr, "[vk-host] RC_VK_PICTURE=native: the native renderer cannot run here (%s); showing the emulated GS picture\n",
@@ -367,6 +429,21 @@ namespace
             const char *filter = std::getenv("RC_VK_PRESENT_FILTER");
             h.presentNearest = filter && std::string_view(filter) == "nearest";
             updateTitle();
+            // (Vulkan as the default) The slow-GPU guard: the enhanced picture with GPU timestamps, unless RC_VK_GPU_GUARD=0.
+            const char *guard = std::getenv("RC_VK_GPU_GUARD");
+            const char *slow = std::getenv("RC_VK_GPU_GUARD_TEST_SLOW");
+            const double slowMs = slow && *slow ? std::atof(slow) : 0.0;
+            const bool off = guard && std::string_view(guard) == "0";
+            const bool on = h.native && rc::live::enhanced() && rhi_timestamps_supported() && !off;
+            h.guard.configure(on, slowMs);
+            if (h.native && rc::live::enhanced())
+                std::fprintf(stderr, "[vk-guard] %s\n",
+                             on ? "on: anti-aliasing, then the render scale, step down while the GPU takes over 90% of the frame time, and back "
+                                  "up to the settings when it has room (RC_VK_GPU_GUARD=0: off)"
+                                : off ? "off (RC_VK_GPU_GUARD=0)" : "off (the device has no timestamps)");
+            if (on && h.guard.slowMsPerMegapixel() > 0.0)
+                std::fprintf(stderr, "[vk-guard] RC_VK_GPU_GUARD_TEST_SLOW=%.2f: a slower GPU is played (that many ms more for each list "
+                                     "and million target pixels, waited for in the frame)\n", h.guard.slowMsPerMegapixel());
         }
         h.displayId = static_cast<int>(SDL_GetDisplayForWindow(h.window));
         std::fprintf(stderr, "[vk-host] SDL %d.%d.%d (%s), adapter \"%s\", swapchain format %d, present mode %s, window %dx%d on display %d (%d Hz)%s\n",
@@ -385,6 +462,7 @@ namespace
         if (rc::live::nativeEnabled())
         {
             rc::live::report();
+            h.guard.report();
             rc::live::destroyGpu();
         }
         destroyGpuObjects();
@@ -741,7 +819,8 @@ namespace
         // shown (the targets and textures must follow the game).
         rc::live::HostView native{};
         rc::live::HostRequest request{};
-        const int antiAliasing = ps2_host_display::antiAliasing();
+        // (Vulkan as the default) The slow-GPU guard may draw below the Anti-aliasing setting (never above it).
+        const int antiAliasing = h.guard.enabled() ? h.guard.antiAliasing(ps2_host_display::antiAliasing()) : ps2_host_display::antiAliasing();
         if (h.native)
         {
             // (Vulkan R4) The window's layout as the raylib loop publishes it: the render request the enhanced picture
@@ -751,12 +830,26 @@ namespace
             if (pw > 0 && ph > 0)
                 ps2_host_display::publishLayout(ps2_host_display::layoutPicture(static_cast<float>(pw), static_cast<float>(ph), 1.0f));
             ps2_host_display::renderRequest(request.width, request.height);
+            if (h.guard.enabled() && h.guard.scale() < 1.0f && request.width && request.height)
+            {
+                request.width = std::max(1u, static_cast<uint32_t>(std::lround(request.width * h.guard.scale())));
+                request.height = std::max(1u, static_cast<uint32_t>(std::lround(request.height * h.guard.scale())));
+            }
             request.supersample = antiAliasing == ps2_host_display::AntiAliasing2x ? 1.41421f : antiAliasing == ps2_host_display::AntiAliasing4x ? 2.0f : 1.0f;
             request.overlayFilter = ps2_host_display::overlayFilter();
             request.worldFilter = ps2_host_display::worldFilter();
             RhiCommandList cl = rhi_begin_commands();
             native = rc::live::recordFrame(cl, rc::live::enhanced() ? &request : nullptr);
             rhi_submit(cl);
+            if (h.guard.enabled())
+            {
+                const int fps = ps2_host_display::targetFrameRate();
+                const double wait = h.guard.sample(native.gpuFresh, native.gpuListsMs, native.gpuLists, native.gpuPresentMs,
+                                                   fps > 0 ? 1000.0 / fps : 0.0,
+                                                   static_cast<double>(native.texWidth) * static_cast<double>(native.texHeight));
+                if (wait > 0.0) // RC_VK_GPU_GUARD_TEST_SLOW: the frame takes as long as on the slower GPU
+                    std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(wait * 1000.0)));
+            }
         }
         const bool showNative = h.native && h.showNative && native.valid && native.height;
         h.nativeShown = showNative;
@@ -1035,22 +1128,36 @@ namespace
         takeCapture,
     };
 
-    // Installed before main, so before the runtime is made. RC_RENDERER unset or "gs": the raylib window as before.
+    // Installed before main, so before the runtime is made, and after the settings (read by a constructor of priority 101,
+    // which sets ps2_host_platform::g_rendererSetting). (Vulkan as the default, 2026-12-10) RC_RENDERER=gs|vk, else
+    // settings.ini's renderer=opengl|vulkan, else Vulkan. OpenGL: the raylib window as before.
     const bool kInstalled = []
     {
         const char *renderer = std::getenv("RC_RENDERER");
-        if (!renderer || !*renderer || std::string_view(renderer) == "gs")
-            return false;
-        if (std::string_view(renderer) != "vk")
+        bool named = renderer && *renderer;
+        if (named && std::string_view(renderer) != "gs" && std::string_view(renderer) != "vk")
         {
-            std::fprintf(stderr, "[vk-host] RC_RENDERER=%s is not gs or vk; using gs\n", renderer);
+            std::fprintf(stderr, "[vk-host] RC_RENDERER=%s is not gs or vk; ignored\n", renderer);
+            named = false;
+        }
+        const int setting = ps2_host_platform::g_rendererSetting;
+        const bool vulkan = named ? std::string_view(renderer) == "vk" : setting != 1;
+        const char *source = named ? (vulkan ? "RC_RENDERER=vk" : "RC_RENDERER=gs")
+                             : setting == 1 ? "settings.ini renderer=opengl"
+                             : setting == 0 ? "settings.ini renderer=vulkan"
+                                            : "the default; settings.ini has no renderer= line";
+        if (!vulkan)
+        {
+            std::fprintf(stderr, "[vk-host] renderer: OpenGL, the emulated GS (%s)\n", source);
             return false;
         }
+        g_host.fullDefault = !named;
         ps2_host_platform::install(&kHooks);
-        std::fprintf(stderr, "[vk-host] RC_RENDERER=vk: SDL3 window and input, RHI presentation, raylib audio only\n");
-        // RC_VK_PICTURE=native: the live 2D renderer's reader joins the capture's consumers now, before the runtime exists.
-        // (R2) With it the emulated GS gets a backend that draws nothing, unless RC_VK_GS=on (gs_off.h).
-        if (rc::live::installFromEnvironment())
+        std::fprintf(stderr, "[vk-host] renderer: Vulkan (%s): SDL3 window and input, RHI presentation, raylib audio only\n", source);
+        // RC_VK_PICTURE=native (the default unless RC_RENDERER=vk): the live 2D renderer's reader joins the capture's
+        // consumers now, before the runtime exists. (R2) With it the emulated GS gets a backend that draws nothing, unless
+        // RC_VK_GS=on (gs_off.h).
+        if (rc::live::installFromEnvironment(g_host.fullDefault))
             rc::gsoff::installFromEnvironment();
         return true;
     }();

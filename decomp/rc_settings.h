@@ -28,6 +28,9 @@
 //   menu_haptics=0..100 (steps of 25; an older file's 1 is 100), light_bar=0|1, trigger_effects=0|1,
 //   speaker=0..100 (steps of 25): the controller effects (CONTROLLER_FX_DESIGN.md, rc_padfx.cpp; Controls pages).
 //   Races rumble as the game alone does (an older file's rumble= line is ignored).
+//   renderer=vulkan|opengl (the picture: the native Vulkan renderer, the default since 2026-12-10, or the emulated GS on
+//   OpenGL, the fallback and reference; Graphics page; applies at the next start; RC_RENDERER=vk|gs wins over it, and
+//   when Vulkan cannot start the run falls back to OpenGL without changing the file: platform/vk_host.cpp)
 //   cheat_cars, cheat_tracks, cheat_reversed, cheat_mirror, cheat_cups =0|1: the game's own cheats as switches
 //   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
 //   the first four.
@@ -62,6 +65,8 @@ inline constexpr int kUiScaleCount = 6;
 enum Prompts : int { PromptsPs2 = 0, PromptsMatch, PromptsOff, PromptsCount };
 // Two-player split screen: the PS2's halves one above the other, or side by side.
 enum Split : int { SplitHorizontal = 0, SplitVertical, SplitCount };
+// The renderer (read once, before main: applies at the next start).
+enum Renderer : int { RendererVulkan = 0, RendererOpenGL, RendererCount };
 
 struct Settings
 {
@@ -84,6 +89,7 @@ struct Settings
     bool loadingHold = true;  // loading_screens=2s: a loading movie shown at least 2 seconds (mpegOnInterruptTERM)
     int carsSingle = 0;       // cars in a single-player race, 2..12 (rc_cars.h); 0: the game's own (memory card) count
     int carsMulti = 0;        // cars in a two-player race, 2..12; 0: the game's own
+    int renderer = RendererVulkan; // renderer=: the file's value (RC_RENDERER does not change it); at the next start
     // Controller effects (CONTROLLER_FX_DESIGN.md). The light bar and menu haptics act; the others are kept for the
     // next batches. The races' rumble is the game's own, unchanged (its Vibration item per player).
     int menuHaptics = 100;    // ticks and taps in the menus, percent in steps of 25 (0: off)

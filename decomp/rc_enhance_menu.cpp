@@ -3,7 +3,7 @@
 //
 // Front end: Game Options > Screen Adjust (the PS2's picture position, not needed on a PC) becomes Display (the
 // screen settings: aspect ratio, HUD and menus, screen mode, Graphics... (a page: anti-aliasing, text and HUD filter,
-// texture filter), frame rate, smooth motion, V-Sync, variable refresh, HUD scale, menu scale, button prompts, split
+// texture filter, renderer at the next start), frame rate, smooth motion, V-Sync, variable refresh, HUD scale, menu scale, button prompts, split
 // screen, loading screens); the game's own Controller configuration page (Game
 // Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
 // (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
@@ -90,6 +90,8 @@ constexpr Choice kChoices[] = {
     {"Button prompts: %s", "PS2*Match controls*Off", 3},
     {"Split screen: %s", "Horizontal*Vertical", 2}, // two-player races (rc_split.h)
     {"Loading screens: %s", "Original*2 seconds", 2}, // the shortest a loading movie is shown (mpeg.cpp)
+    // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
+    {"Renderer (next start): %s", "Vulkan*OpenGL", 2, true},
 };
 constexpr int kEnhanceCount = static_cast<int>(sizeof(kChoices) / sizeof(kChoices[0]));
 
@@ -111,7 +113,8 @@ int value(const settings::Settings &s, int i)
     case 11: return s.menuScale;
     case 12: return s.prompts;
     case 13: return s.split;
-    default: return s.loadingHold ? 1 : 0;
+    case 14: return s.loadingHold ? 1 : 0;
+    default: return s.renderer;
     }
 }
 
@@ -133,7 +136,8 @@ void apply(settings::Settings &s, int i, int v)
     case 11: s.menuScale = v; break;
     case 12: s.prompts = v; break;
     case 13: s.split = v; break;
-    default: s.loadingHold = v != 0; break;
+    case 14: s.loadingHold = v != 0; break;
+    default: s.renderer = v; break;
     }
 }
 

@@ -62,14 +62,16 @@ namespace rc::live
         }
     }
 
-    bool installFromEnvironment()
+    bool installFromEnvironment(bool fullNativeByDefault)
     {
         if (g_host)
             return true;
-        if (!on("RC_VK_PICTURE", "native"))
+        const char *picture = std::getenv("RC_VK_PICTURE");
+        const bool pictureSet = picture && *picture;
+        if (!(pictureSet ? std::string_view(picture) == "native" : fullNativeByDefault))
         {
-            if (const char *v = std::getenv("RC_VK_PICTURE"); v && *v && std::string_view(v) != "gs")
-                std::fprintf(stderr, "[vk-native] RC_VK_PICTURE=%s is not gs or native; using gs\n", v);
+            if (pictureSet && std::string_view(picture) != "gs")
+                std::fprintf(stderr, "[vk-native] RC_VK_PICTURE=%s is not gs or native; using gs\n", picture);
             return false;
         }
         g_host = new Host();
@@ -83,7 +85,9 @@ namespace rc::live
         }
         // (P2 step 9 batch 2) RC_VK_READER=fast: the fast reader (lean references, triangles straight into the list, the
         // memos); its lists are the strict reader's (check (e)). Default: the strict reader of P1.
-        const bool fast = on("RC_VK_READER", "fast");
+        // (Vulkan as the default) With the renderer not named by RC_RENDERER, unset means fast; RC_VK_READER=strict the strict one.
+        const char *readerName = std::getenv("RC_VK_READER");
+        const bool fast = readerName && *readerName ? std::string_view(readerName) == "fast" : fullNativeByDefault;
         // (P2 step 9 batch 6) RC_VK_READER_VIEWS=0: the fast reader without its TOPS views (to time them).
         const bool views = !on("RC_VK_READER_VIEWS", "0");
         // (P2 step 9 batch 6, RENDERER_P2_DESIGN.md 8) The reader on its own thread behind a KickQueue (the default);
@@ -171,6 +175,20 @@ namespace rc::live
                          !workers ? "no thread (no plan)" : planThread == 2u ? "its own thread" : planThread == 1u ? "the reader's thread" : "the VIF thread",
                          processors);
         return true;
+    }
+
+    void uninstall()
+    {
+        if (!g_host)
+            return;
+        rc::rec::Consumer *consumer = g_host->queue ? static_cast<rc::rec::Consumer *>(g_host->queue.get()) : g_host->reader.get();
+        rc::rec::removeLiveConsumer(consumer);
+        if (g_host->queue)
+            g_host->queue->stop();
+        destroyGpu();
+        delete g_host;
+        g_host = nullptr;
+        std::fprintf(stderr, "[vk-native] the native renderer is off for this run (the frame reader left the capture)\n");
     }
 
     bool nativeEnabled() { return g_host != nullptr; }
@@ -261,6 +279,11 @@ namespace rc::live
         out.texWidth = v.texWidth;
         out.pictureWidth = v.pictureWidth;
         out.pictureHeight = v.pictureHeight;
+        const Presenter::GpuSample &gs = g_host->presenter->lastGpuSample();
+        out.gpuFresh = gs.fresh;
+        out.gpuListsMs = gs.listsMs;
+        out.gpuPresentMs = gs.presentMs;
+        out.gpuLists = gs.lists;
         return out;
     }
 

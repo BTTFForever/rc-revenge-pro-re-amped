@@ -173,6 +173,15 @@ namespace rc::live
             uint64_t presentSamples = 0;
             double presentMs = 0.0, maxPresentMs = 0.0;
         };
+        // (Vulkan as the default: the slow-GPU guard) The frame slot read at this frame's record(): fresh when that slot
+        // had lists with timestamps; their GPU time, how many lists, and the host's pass of the same frame (0 if none).
+        struct GpuSample
+        {
+            bool fresh = false;
+            double listsMs = 0.0, presentMs = 0.0;
+            uint32_t lists = 0;
+        };
+        const GpuSample &lastGpuSample() const { return m_sample; }
         static constexpr uint32_t kPresentStamp = 254u;
 
         Presenter() = default;
@@ -213,6 +222,8 @@ namespace rc::live
         std::vector<uint32_t> m_ranges;
         bool m_stamped[RHI_FRAMES_IN_FLIGHT] = {};
         uint32_t m_k2Stamps[RHI_FRAMES_IN_FLIGHT] = {}; // K2 ranges timed in the slot's frame
+        uint32_t m_slotLists[RHI_FRAMES_IN_FLIGHT] = {}; // lists recorded in the slot's frame
+        GpuSample m_sample;
         bool m_created = false;
         // (Vulkan R4, scaled) the scale asked for, for how many frames, and the picture's lines it was computed with
         float m_wantX = 0.0f, m_wantY = 0.0f, m_appliedX = 0.0f, m_appliedY = 0.0f;

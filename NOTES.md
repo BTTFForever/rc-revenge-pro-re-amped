@@ -804,6 +804,100 @@ with cars (a top-3 finish) was not reached: the autopilot does not win.
 Not covered: a ghost car in time trial (needs a saved best time first), the podium with cars, the Europe championship.
 Screenshots and logs: scratchpad `b8/vd-*` (runs) and `b8/vd/*.png` (montages).
 
+## Vulkan as the default (2026-12-10)
+
+The native Vulkan picture is the default renderer: a run with nothing set is what `RC_RENDERER=vk
+RC_VK_PICTURE=native RC_VK_READER=fast` was (the enhanced picture at the window's size, the GS and VU1 off). OpenGL
+(the emulated GS, raylib window) stays as the fallback and the reference.
+
+**Choosing the renderer.** `RC_RENDERER=vk|gs` for a run, else settings.ini's `renderer=vulkan|opengl`
+(Game Options > Display > Graphics... > "Renderer (next start)": Vulkan / OpenGL; `gl` is read as `opengl`), else
+Vulkan. An unknown `RC_RENDERER` value is ignored. The choice is made by the static installer in `platform/vk_host.cpp`
+(before `main`); the settings file is read first (`rc_settings.cpp` runs at constructor priority 101) and hands its
+value over in `ps2_host_platform::g_rendererSetting` (-1 when the file has no `renderer=` line). The log says which
+and why: `[settings] renderer: vulkan (no renderer= line: the default)` and `[vk-host] renderer: Vulkan (the default;
+settings.ini has no renderer= line)`, or `(settings.ini renderer=opengl)`, `(RC_RENDERER=gs)`. Only the menu writes
+the key; an env var never does. A settings file from before this change has no `renderer=` line and gets Vulkan; it is
+written with the line the next time a setting changes.
+
+Not named by `RC_RENDERER`, Vulkan means the full native picture: `live::installFromEnvironment(true)` takes
+`RC_VK_PICTURE` and `RC_VK_READER` as native and fast when they are unset (they can still be set, e.g.
+`RC_VK_PICTURE=gs`). `RC_RENDERER=vk` keeps the old defaults (the emulated GS picture in the Vulkan window, the strict
+reader), so test scripts written before today mean what they meant.
+
+**Falling back to OpenGL.** When the renderer was not named by `RC_RENDERER=vk` and Vulkan cannot start, `open()`
+takes down what it made (live GPU objects, the RHI, the window, SDL), takes the frame reader off the capture
+(`live::uninstall`), gives the emulated GS and VU1 back (`gsoff::revert`) and withdraws the host
+(`install(nullptr)`); `PS2Runtime::initialize` sees the hooks gone and opens the raylib window as on any GL run. The
+cases: SDL video init, the Vulkan window (`SDL_CreateWindow` with `SDL_WINDOW_VULKAN`: no loader or no driver),
+`rhi_init` (instance, device or swapchain), and the native renderer's GPU objects. The log line:
+`[vk-host] Vulkan could not start (<why>): this run falls back to OpenGL (the emulated GS); settings.ini is unchanged,
+so the next start tries Vulkan again`. With `RC_RENDERER=vk` a failure stays a failure, as before (a test asked for
+Vulkan). `RC_VK_TEST_FAIL=init` fakes the `rhi_init` failure, `=native` the native renderer's (after the device is
+made, to test the take-down).
+
+**The slow-GPU guard** (`platform/gpu_guard.h`, used by `vk_host.cpp`'s present). Without it a GPU that cannot draw a
+list in the frame time falls behind: the mailbox fills, the presenter merges up to 16 lists into one frame, that frame
+takes longer still, and the picture drops to a few frames a second until the scene gets lighter (measured below). The
+guard reads the presenter's GPU timestamps (`Live2dPresenter::lastGpuSample()`: the lists' time and the window pass,
+read after the frame's fence) and takes the cost of one frame as the lists' time divided by the lists drawn plus the
+window pass, against the budget 1000 / the host loop's frame rate (8.33 ms at 120, `targetFrameRate()`). It steps
+down one level when 60% of a window of frames (48 frames, or at least 6 spanning 0.5 s, so a GPU at a few frames a
+second still acts within a second) are over 90% of the budget, two levels when the median is over twice the budget;
+after a step it waits 36 frames (or 6 frames and 0.25 s) before judging again. It steps back up one level when the
+90th percentile has stayed under 40% of the budget for 10 s; a step down within 30 s of a step up doubles that wait
+(to 320 s at most), so a scene on the edge does not see-saw. The levels: the anti-aliasing setting, then lower ones
+(4x, 2x, FXAA, off), then the render scale 0.75 and 0.5 of the window's picture (the targets drawn smaller and shown
+scaled with bilinear filtering). The player's anti-aliasing is the ceiling, the guard never writes settings.ini, and
+changing a Graphics setting resets it. Only the enhanced native picture is guarded: the exact picture
+(`RC_VK_RESOLUTION=native`, with its no-border crop) is unchanged, as is a GPU without timestamp queries. Each step is
+logged with its time, the median, the 90th percentile and the reason (`[vk-guard] 5.8 s: GPU over budget: 10.22 ms a
+frame ...: anti-aliasing 4x, render scale 1.00 -> anti-aliasing 2x, render scale 1.00 (the settings are
+unchanged; back up after 10 s with room)`), and the run ends with `[vk-guard] n steps down, m up; at exit ...`.
+`RC_VK_GPU_GUARD=0` turns it off. `RC_VK_GPU_GUARD_TEST_SLOW=<ms>` plays a slower GPU: each frame costs that many ms
+more for each list per million target pixels, both counted in the samples and waited for in the present (a sleep), so
+it scales with anti-aliasing and render scale as a real GPU's fill cost does. (A first fake multiplied the measured
+time instead; the real GPU clocks down when the frame rate collapses, the measured time grows, and the fake spiralled
+to scale 0.5 on its own. The pixel model does not feed back.)
+
+**Tests** (USA unless said, 1680 x 720 window, 21:9, race_fps 120, `PS2X_VRR=0 PS2X_VSYNC=off`, scratch APPDATA and
+LOCALAPPDATA, virtual pads; runs in scratchpad `b8/vdef-*`). Every Vulkan run: 0 validation errors, 0 failed lists.
+- No settings file, nothing set (`vdef-fresh`, level 18 at 120 by `PS2X_REFRESH_HZ=120`): the default lines above,
+  the native picture one to one, the guard on and no step; race screenshots right.
+- `renderer=opengl` in the file (`vdef-gl-ini`) and `RC_RENDERER=gs` with an old file (`vdef-gs-env`, level 24): the
+  GL window (`[present] DXGI flip model ... OpenGL picture`), settings unchanged.
+- `RC_VK_TEST_FAIL=init` (`vdef-fail-init`), `=native` (`vdef-fail-native`) and a real failure,
+  `VK_LOADER_DRIVERS_SELECT=*no_such_driver*` (`vdef-fail-loader`: SDL reports "Installed Vulkan doesn't implement
+  VK_KHR_surface"): the fallback line, "the emulated GS is on again", the GL window, the race runs to the end; the
+  settings file unchanged.
+- The menu round trip through the virtual pad (`vdef-menu1` -> `menu2` -> `menu3`, an old file): START, Game Options,
+  Display, Graphics..., Renderer right: `renderer=opengl` saved; the next start is GL (`settings.ini
+  renderer=opengl`); there Renderer left: `renderer=vulkan` saved; the next start is Vulkan.
+- Europe (build-eu) with no settings file (`vdef-eu-def`, level 24): Vulkan, the native picture one to one, the
+  guard on and no step, 60 fps (a fresh player's race_fps), race screenshot right.
+- Fake slow GPU: 4x and Aniso 16x on level 18. `RC_VK_GPU_GUARD_TEST_SLOW=2.5` (`vdef-guard-slow-2.5`):
+  4x -> 2x at 0.9 s (loading), -> FXAA at 6.0 s (the race start), -> off at 14.5 s, -> scale 0.75 at 17.6 s, then
+  120 for the rest of the race. `=6` (`vdef-guard-slow-6`): 4x -> FXAA at 0.9 s (two steps: median over twice the
+  budget), -> off 6.0 s, -> scale 0.75 9.0 s, -> 0.5 14.2 s, back up to 0.75 at 46.8 s and down again at 60.7 s
+  (the next wait for a step up doubled to 20 s), 120 in between. In both, from the race start until the last step the
+  window showed 4 - 7 pictures a second (the backlog of merged lists drains slowly): the guard ends a stall within
+  10 - 15 s instead of 30 s and more, it does not prevent the first one.
+- The real GPU (RTX 2070 SUPER), targets 3448 x 1579 at 4x: with 4x and Aniso 16x the guard steps to 2x at the race
+  start, 5.7 - 6.1 s in, on level 18 (median 10.22 ms; `vdef-guard-fast18`), level 18 split screen (11.60 ms;
+  `vdef-guard-fast18s`) and level 24 (10.39 ms; `vdef-guard-fast24`), then holds 120. With the guard off
+  (`vdef-noguard-18`, `vdef-noguard-24`) the same starts fall to 6 - 16 presents a second for 30 - 37 s (GPU 40 - 150
+  ms a frame with 10 - 16 merged lists) before reaching 120: that setting is over the budget on this card, the guard
+  is right to step. 4x without the anisotropic filter on level 18 (`vdef-g4x-18`) and 2x with Aniso 16x
+  (`vdef-g2xa-18`) never step; 4x alone on level 24 (`vdef-g4x-24`) stepped to 2x at 15.5 s (median 8.30 ms) and
+  back to 4x at 53.7 s.
+- Check (e) on r3-rec-18 after the change: `rc_replay --consumer dlst` PASS (1500 / 1500 DLST chunks equal byte for byte) and
+  `--consumer lists --from-reset --workers 3 --pipe --plan own` PASS (1500 lists equal); rc_replay rebuilt.
+
+Left open: the presenter's catch-up (it draws every list a backlog holds, so a falling-behind GPU gets further behind;
+the guard avoids it rather than fixing it); after a step down at a race start the guard steps back up only with 10 s
+under 40% of the budget, so 4x + Aniso 16x on this card usually stays at 2x for the race; a fresh player's race_fps is
+60, not the screen's rate.
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with
@@ -1137,7 +1231,9 @@ Debugging:
 - `PS2X_DEBUG_PANEL=1` shows the debugger.
 - `RC_RENDERER=vk`: SDL3 window and input, Vulkan presentation, raylib audio only (section "RC_RENDERER=vk" below);
   with `RC_VK_PICTURE=native` the native picture, 3D and 2D (sections "Live 2D" and "Live 3D" below);
-  unset or `gs`, the raylib window as always. `RC_SCENE_LOG=<file>` writes a line at each scene change (game frame,
+  `gs`, the raylib window. Unset: settings.ini's `renderer=vulkan|opengl`, else Vulkan with the full native picture
+  (section "Vulkan as the default"; `RC_VK_GPU_GUARD=0`, `RC_VK_GPU_GUARD_TEST_SLOW=<ms>` and
+  `RC_VK_TEST_FAIL=init|native` there). `RC_SCENE_LOG=<file>` writes a line at each scene change (game frame,
   input clock, field, seconds, scene) to compare two runs of a recording.
 - `RC_VK_GS=on|off`, `RC_VK_VU1=on`, `RC_GS_PATH1_CHECK=1`: with `RC_VK_PICTURE=native` the emulated GS draws nothing and
   VU1 programs are not run; these keep them or count what VU1's output could reach (section "Vulkan R2" above).
@@ -1160,6 +1256,12 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
 - `ps2_host_platform.h` (`g_vu1ProgramsOff`), `ps2_runtime.cpp` (the MSCAL / MSCNT callbacks), `ps2_memory.cpp`
   (`path1Check`, `vu1MemoryAccess`; 2026-12-08, "Vulkan R2"): a host can have VU1 programs not run (false by default);
   `RC_GS_PATH1_CHECK=1` counts PATH1 packets, their SIGNAL / FINISH / LABEL writes and EE accesses to VU1 memory.
+- `ps2_host_platform.h` (`g_rendererSetting`), `ps2_runtime.cpp` (`initialize`, `targetFrameRate`; 2026-12-10,
+  "Vulkan as the default"): the settings file's renderer reaches the host's installer (-1 when the file has no line);
+  a host whose `open` fails and calls `install(nullptr)` has withdrawn, and `initialize` goes on into the raylib
+  window instead of failing (a failed `open` that leaves its hooks installed fails as before); `targetFrameRate()`
+  (declared in `include/runtime/ps2_display_options.h`) gives the host loop's frame rate for the slow-GPU guard's
+  budget.
 - `gs_gl.cpp`, `gs_gl_api_load.inl`: Linux OpenGL context through EGL.
 - `gs_gpu_backend.cpp`: the `PS2X_GS_SHADER_PRELOAD=0` switch.
 - `iop_memory.h`: IOP heap base 0xA0000, set for this game's modules and sound banks.

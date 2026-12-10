@@ -268,6 +268,7 @@ namespace rc::rec
             }
 
             bool live() const { return !m_live.empty(); }
+            void removeLive(Consumer *c) { m_live.erase(std::remove(m_live.begin(), m_live.end(), c), m_live.end()); }
 
             // --- hooks -------------------------------------------------------------------------------------------
             void attach(PS2Runtime *runtime)
@@ -1328,6 +1329,12 @@ namespace rc::rec
     {
         if (consumer)
             ensureCapture()->addLive(consumer);
+    }
+
+    void removeLiveConsumer(Consumer *consumer)
+    {
+        if (consumer && g_capture)
+            g_capture->removeLive(consumer);
     }
 
     bool captureInstalled() { return g_installed; }

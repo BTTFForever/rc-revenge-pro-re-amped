@@ -160,6 +160,12 @@ namespace ps2_host_display
         return monitorHz.load(std::memory_order_acquire);
     }
 
+    // RC (Vulkan as the default: the slow-GPU guard's budget) the window loop's frame cap as it is now.
+    int targetFrameRate()
+    {
+        return hostTargetFps;
+    }
+
     // RC: window-based render resolution and anti-aliasing (ps2_display_options.h).
     std::atomic<int> antiAliasingMode{AntiAliasingOff};
     std::atomic<uint64_t> renderSize{0u}; // bit 63: set; width in bits 0-19, height in bits 20-39
@@ -1188,11 +1194,17 @@ bool PS2Runtime::initialize(const char *title)
                 ps2_host_display::requestFullscreen(true);
             if (!platform->open(title))
             {
-                std::cerr << "Failed to open the host platform's window" << std::endl;
-                return false;
+                // RC (Vulkan as the default): a host that withdrew its hooks (install(nullptr)) falls back to the
+                // raylib window below; one that did not cannot run.
+                if (ps2_host_platform::hooks())
+                {
+                    std::cerr << "Failed to open the host platform's window" << std::endl;
+                    return false;
+                }
+                platform = nullptr;
             }
         }
-        else
+        if (!platform)
         {
             SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_ALWAYS_RUN);
             if (ps2_host_display::headless)
