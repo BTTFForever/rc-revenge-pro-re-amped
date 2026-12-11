@@ -4,6 +4,7 @@
 // originals (a setup runs while comparing).
 
 #include "object_fuzz.h"
+#include "../rc_cars.h"
 
 #include <algorithm>
 #include <cmath>
@@ -269,6 +270,12 @@ void vfxPodium(R5900Context *ctx, uint64_t &state, uint32_t scratch)
     mem<uint16_t>(ai + 0x66u) = static_cast<uint16_t>(chance(state, 90) ? 1u + rnd(state, 8) : rnd(state, 10));
     mem<uint16_t>(ai + 0x68u) = static_cast<uint16_t>(nextFuzz(state));
     mem<uint16_t>(ai + 0x6au) = static_cast<uint16_t>(nextFuzz(state));
+    // The decomp reads the race order where it moved (rc_cars.h): the same bytes there, a 9th place's included.
+    for (uint32_t i = 0; i < 9; ++i)
+    {
+        mem<uint8_t>(cars::kRaceOrderEntry(static_cast<int>(i)) + 4u) = mem<uint8_t>(ai + i * 12u + 8u);
+        mem<uint8_t>(cars::kRaceOrderEntry(static_cast<int>(i)) + 5u) = mem<uint8_t>(ai + i * 12u + 9u);
+    }
     mem<uint8_t>(kMainVars + 0x369u) = static_cast<uint8_t>(rnd(state, 3));
     mem<uint8_t>(kMainVars + 0x36au) = static_cast<uint8_t>(rnd(state, 6));
     const uint32_t level = mem<uint32_t>(sym::pLvlG);

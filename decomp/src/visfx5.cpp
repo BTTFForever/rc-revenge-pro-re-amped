@@ -3,6 +3,7 @@
 // layout of a scenery effect (`_sVfx_TSFX`) and visfx3.cpp for the ring of particles the renderers walk.
 
 #include "ai_fuzz.h"
+#include "../rc_cars.h"
 #include "../rc_frame_tick.h"
 #include "ee_math.h"
 #include "vifpk.h"
@@ -889,12 +890,16 @@ void Vfx2Renderer_TTclock(ptr32<_sVfx_Object> mem)
 // three; +0x68 and +0x6a note which car each player got. When a fourth or fifth car has no player to show, the model
 // of the previous car is used again (its index is still in the register; the counts as the game sets them never ask
 // for it, and before the first car it would be the caller's).
+// Enhancement (rc_cars.h): the race order is read where it moved (cars::kRaceOrder); aiVarG.raceOrder is no longer
+// written, and its zeros made every car model -1, whose definition "pFELevelData->carDef[-1]" is pPaths: the cars'
+// positions overwrote the camera path from the podium to the menus, and the front end stayed at the trophy stand.
 void Vfx2PodiumInitialise()
 {
     int32_t model = static_cast<int32_t>(getRegU32(&g_runtime->eeScheduler().runningContext(), 17)); // the caller's $s1
     GuestFrame frame(0x70);
     const uint32_t ai = sym::aiVarG;
     const auto place = [&](uint32_t offset) { return static_cast<uint32_t>(at<uint16_t>(ai + offset)); };
+    const auto order = [](uint32_t i) { return cars::kRaceOrder + cars::kRaceOrderStride * i; }; // _sRaceOrder i
     int32_t cars = static_cast<int32_t>(at<uint8_t>(sym::mainVarG + 0x369u)) + static_cast<int32_t>(at<uint8_t>(sym::mainVarG + 0x36au));
     const bool p1Shown = place(0x64u) < 4u, p2Shown = place(0x66u) < 4u;
     if (cars >= 4)
@@ -910,12 +915,12 @@ void Vfx2PodiumInitialise()
         int32_t carByte = -1;
         if (i == 3 && place(0x64u) >= 4u)
         {
-            carByte = at<uint8_t>(ai + (place(0x64u) - 1u) * 12u + 8u);
+            carByte = at<uint8_t>(order(place(0x64u) - 1u) + 4u); // raceOrder[].modelType
             at<uint16_t>(ai + 0x68u) = static_cast<uint16_t>(i);
         }
         else if ((i == 3 || i == 4) && place(0x66u) >= 4u)
         {
-            carByte = at<uint8_t>(ai + (place(0x66u) - 1u) * 12u + 8u);
+            carByte = at<uint8_t>(order(place(0x66u) - 1u) + 4u);
             at<uint16_t>(ai + 0x6au) = static_cast<uint16_t>(i);
         }
         else if (i != 3 && i != 4)
@@ -924,7 +929,7 @@ void Vfx2PodiumInitialise()
                 at<uint16_t>(ai + 0x68u) = static_cast<uint16_t>(i);
             if (place(0x66u) - 1u == self)
                 at<uint16_t>(ai + 0x6au) = static_cast<uint16_t>(i);
-            carByte = at<uint8_t>(ai + self * 12u + 8u);
+            carByte = at<uint8_t>(order(self) + 4u);
         }
         if (carByte >= 0)
             model = carByte - 1 < 0x13 ? carByte - 1 : carByte - 0x14; // cars 1-19, or the bonus cars from 0x14
@@ -944,7 +949,7 @@ void Vfx2PodiumInitialise()
             at<int32_t>(def + 0xcu) = at<int16_t>(start + 2u) + 0x3c98;
             at<int32_t>(def + 0x10u) = at<int16_t>(start + 4u);
         }
-        const ptr32<_sObject> car = ObjectCreate(ptr32<_sObjectDef>(def), 0, at<uint8_t>(ai + self * 12u + 9u));
+        const ptr32<_sObject> car = ObjectCreate(ptr32<_sObjectDef>(def), 0, at<uint8_t>(order(self) + 5u)); // playerType
         const uint32_t body = at<uint32_t>(car.address + 0x20u);
         const uint32_t x = at<uint32_t>(def + 8u) << 8, y = at<uint32_t>(def + 0xcu) << 8, z = at<uint32_t>(def + 0x10u) << 8;
         const uint8_t bits = at<uint8_t>(body + 0x1cdu);

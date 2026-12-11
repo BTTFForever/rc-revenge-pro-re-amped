@@ -5121,6 +5121,50 @@ Checked (runs `qg-*` under the session scratchpad `b8`; virtual pads, scratch AP
   (OK/Cancel) and the editor itself.
 - The confirmation page shows the main menu's prompts (Select, Move): the main menu has no Back prompt; Triangle works.
 
+## Cup end off the podium (2026-12-11)
+The Vulkan screens check (main's NOTES, "Not the renderer, both paths: no menu after the cup") saw the front end stay
+at the trophy stand with no menu after the Bronze Cup's last race. Reproduced on the 0.4 release build and found to be a
+port bug of the "Cars in a race" enhancement (up to 12 cars, `rc_cars.h`), not the original's behaviour and not the
+test's pressing.
+
+- **Cause.** `Vfx2PodiumInitialise` (`decomp/src/visfx5.cpp`) reads each podium car's model and player type from
+  `aiVarG.raceOrder` (`aiVarG + 4 + 12 i`, +4 `modelType`, +5 `playerType`). Since the race order moved to the
+  extension block (`cars::kRaceOrder`, 0x4F8000), nothing writes the old table: it reads 0, so every car's model is
+  `0 - 1 = -1`, and its definition `pFELevelData->carDef[-1]` is the word before the table, `pFELevelData->pPaths`. The
+  podium then writes each car's start position (x, y, z at def +8 / +0xc / +0x10) over `pPaths[2..4]`: the camera path
+  from the podium to the menus and the list's terminating 0. The cars come from that bogus definition (the empty
+  pedestals). When the podium hands over (`HandoverToFE`, X or the count reaching 0x100), `PathCopy(pPaths[2])` copies
+  from 0xfffffdf3 (a coordinate), an empty path, so the camera never leaves the trophy stand (path `b7`), the end
+  callback `PathPilotEndCallbackHOP` that brings the menus back never runs, and the front end stays at `active` 4 for
+  good. Not specific to finishing off the podium: a top-3 finish takes the same path.
+- **Evidence.** `cup-r04-b` (USA 0.4 release build, Vulkan, autopilot 6th): an `RC_RAMDUMP` 60000 frames into the
+  front end after the cup: `frontEndVarG` active 4, status 2, `iResultTrigger` 0 (the handover ran), path current
+  `0x100000b7` final `0x100000da`, constructed path length 0; `pPaths` = { 0x1a21860 (ef ed e6), 0x1a21830 (bb .. b7),
+  0xfffffdf3, 0x4196, 0xffffe78a } (x -525, y 0x4fe + 0x3c98, z -6262: a start position); `aiVarG.raceOrder` all 0,
+  `cars::kRaceOrder` holding the cup's ranking (player 1 6th, `modelType` 4).
+- **Original behaviour.** The PS2 game reads `raceOrder` from `aiVarG`, which its race end leaves filled, so its
+  models are 1-0x26 and `pPaths` is never written; the handover flies the camera to the menus (or X does once the count
+  is under 0xdab). The test's X every 5 s was right.
+- **0.3.0 has it too.** `cup-v030` (the official v0.3.0 package's USA exe, scratch APPDATA/LOCALAPPDATA, OpenGL, the
+  same drive, autopilot 6th): the dump 60000 frames into the front end shows the same state byte for byte in the
+  fields above (active 4, path b7 -> da with an empty constructed path, `pPaths[2]` = 0xfffffdf3). The enhancement
+  (commit e1674ab, "Cars in a race") is in v0.3.0.
+- **Fix.** `Vfx2PodiumInitialise` reads `modelType` / `playerType` from `cars::kRaceOrderEntry(i) + 4 / + 5`. Its
+  random comparison set-up (`decomp/src/object_fuzz.cpp`, `vfxPodium`) writes the same bytes there as in `aiVarG`, so
+  the decomp and the recompiled original (which reads `aiVarG`) still see the same race order.
+- **Check.** `cup-r04-fix` (USA 0.4 release build with the fix): after the 6th race the front end came back to the
+  menus (shot: the front end with its menu prompts) and the X presses started the next Bronze Cup (levels 2, 3, 5, 1,
+  4 loaded again).
+  `cup-r04-fix2` (USA, shots every 5 s from the last race): podium with fireworks, then Race Menu > Championship >
+  Bronze Cup > confirm and the next cup's first race. `cup-r04eu-fix` (Europe 0.4 build with the fix, cup finished
+  4th, off the podium): the three computer cars on the pedestals and the player's car in front with the "4", then the
+  menus and the next cup. `cup-fuzz` (USA, `RC_SHADOW_FUZZ=400 RC_SHADOW_ONLY=Vfx2PodiumInitialise`): "40 inputs, 0
+  mismatches".
+- Test method: `scratchpad/cup/cup-run.sh` (fork-rel04's `tools\play.ps1` with `RC_GAME_BUILD`, or the extracted 0.3.0
+  package), `RC_TEST_AUTOPILOT=1`, X every 5 s from boot (the default items lead into the Bronze Cup), `PS2X_VRR=0
+  PS2X_VSYNC=off`, `RC_RAMDUMP` / `RC_RAMDUMP_FRAME=60000` for the state (it writes once and ends the game), read with
+  `cup/rd.py` and `cup/rd2.py`.
+
 ## Where to resume (2026-11-12)
 
 **Renderer (2026-11-22): P1 step 8 batch 4 (live 3D) is built** ("Live 3D" above; `RENDERER_3D_DESIGN.md` 20;
