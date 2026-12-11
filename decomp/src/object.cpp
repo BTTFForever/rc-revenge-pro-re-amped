@@ -13,6 +13,7 @@
 #include "../rc_cars.h"
 #include <cstdlib>
 #include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
 
 // Europe variant: ObjectInitRendObj differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -593,7 +594,18 @@ void ObjectRenderAll()
     {
         const ptr32<_sObject> o = objectAt(i);
         o->lightsOn = static_cast<int8>(static_cast<uint8_t>(o->lightsOn) | 2u);
-        ObjectInterpolateTint(o);
+        // Enhancement (pacing B3, REALTIME_PACING_DESIGN.md): the tint steps 4 towards its target per frame of the
+        // original (59.94 a second, per view as the original's draws), in real time at any frame rate. RC_REALTIME=0:
+        // every pass, and the race loop puts the tint back after the passes between logic ticks, as before.
+        if (rc::realtime())
+        {
+            for (uint32_t n = vfxpace::ticks(o.address, vfxpace::kSlotTint + vfxpace::view()); n != 0; --n)
+                ObjectInterpolateTint(o);
+        }
+        else
+            ObjectInterpolateTint(o);
+        if (o->playerType == 0 && vfxpace::tracing("tint")) // RC_VFX_TRACE=tint (a test aid): the first car, per view
+            vfxpace::trace("tint", vfxpace::view(), o->rTint, o->tgtRTint, o->invBrightness, o->tgtInvBrightness);
         ObjectRender(o);
     }
 }

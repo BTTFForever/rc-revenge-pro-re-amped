@@ -265,6 +265,9 @@ void Rdr_Init()
 void Rdr_EndFrame()
 {
     sRdr &rdr = G(gRdr);
+    // Enhancement (pacing B3, rc_frame_tick.h): the original's frames this picture stands for (before the swap, which
+    // counts them in the vblank counter).
+    const uint32_t present = frametick::presentTicks();
     GfxP2_EndScene();
     guest_call(kGfxP2_SwapBuffers); // can block
     const int32_t n = rdr.currDmaTag;
@@ -275,10 +278,10 @@ void Rdr_EndFrame()
     end.qwc = 0;
     end.mark = 0;
     end.next = nullptr;
-    // Enhancement: between logic ticks (rc_frame_tick.h) the animated textures are uploaded again at the same frame
-    // (framecount / 3 is their clock: stepping it every picture ran them 2.4 times fast at 144 Hz).
-    if (!frametick::logicPass())
-        G(framecount) = G(framecount) - 1;
+    // Enhancement: framecount / 3 is the animated textures' clock, and stepping it every picture ran them 2.4 times fast
+    // at 144 Hz. It steps by the original's frames this picture stands for (pacing B3: 59.94 a second of real time, at
+    // any frame rate; RC_REALTIME=0: once per logic tick, the passes between ticks upload the same frame again).
+    G(framecount) = G(framecount) + present - 1u; // GfxTex_Update adds the 1
     GfxTex_Update();
     guest_call(kSceGsSyncPath, 0, 0);
     startVif1Chain((rdr.frameNumber & 1u) == 0 ? rdr.pDmaTag.address : rdr.pDmaTag.address + 1000u * 16u);

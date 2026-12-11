@@ -269,6 +269,129 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B3: animated textures, lights and blends in real time (2026-12-11)
+
+REALTIME_PACING_DESIGN.md batch B3, decisions D2, D7. **Done** (one finding for the user, below). Behind `RC_REALTIME`
+(default on; `=0` the behaviour before B3, exactly). Changed: decomp/rc_frame_tick.h/.cpp, rc_vfx_pace.h/.cpp,
+decomp/src/rdr.cpp, gfx_p2.cpp, misc.cpp, object.cpp, object3.cpp, pickup.cpp, weapon.cpp, gametask.cpp, main.cpp,
+ai.cpp (the test hash). No visfx file, camera.cpp, hud.cpp or menu file was touched.
+
+**Clock per item:**
+- **Presentation frame clock** (`frametick::presentTicks()`, called once per picture by `Rdr_EndFrame`): the original's
+  59.94 Hz frames the picture stands for, from the emulated vblank's time (the host clock's when a pass outlasts it),
+  the part carried, at most 6 (the 100 ms clamp). Not stopped by the pause (the original kept these going while
+  paused), so it is not `frametime`. It drives: the **animated textures** (`framecount` steps by it; frame =
+  framecount / 3, 20 a second), the **shield shimmer** (`RendObjRender`: `presentFrameNumber() % 13`; B0a's
+  `tickFrameNumber` with `RC_REALTIME=0`), and the **vblank counter's per-picture half** (`GfxP2_SwapBuffers` adds the
+  picture's frames, not 1 per logic tick: the **menu border shimmer**, `HudMenuBorder`, reads it; hud.cpp unchanged).
+  With `RC_REALTIME=0` it is 1 on a logic pass and 0 between, so all three step exactly as before.
+- **`vfxpace::ticks` per object and view** (the loop's `frametime`, 0 while paused), each view its own clock as the
+  original's per-view draws: the **tint** (`ObjectRenderAll`: `ObjectInterpolateTint` n times, 4 a frame = 240 a
+  second), the **light blips** (`ObjectRenderLights`: the brake / head counters down by n, never below 0: 20 frames =
+  334 ms), the **pickup flicker** (`PickupRenderAll`) and the **fake-pickup flicker** (`WeaponRenderAll`: the original's
+  step run per frame; a picture with none draws the state the last one left). The two flickers step at most once a
+  picture: a 30 Hz blink sampled at 30 pictures a second shows the same half every time (found at ~30 fps: the pickup
+  always or never drawn), so below 60 they blink at the picture rate, as the original did when it ran slow.
+- **Tint and B0a.** The tint boxes still add to the target once per tick: between ticks the race loop still holds the
+  target (obj+8..b) from before `TBoxProcess` and puts it back after the draw; with `RC_REALTIME` on it no longer puts
+  the current tint (obj+4..7) back, since the draws now step it in real time. The race-state hash (`RC_TICK_LOG=2`)
+  leaves the current tint out in real time (it is drawn state); the target stays in.
+- **Blends between fixed steps** (Smooth motion and `RC_REALTIME` on; one step behind, by the same factor as the cars,
+  `(game ms - step) / period`):
+  - **wheel spin** (gametask.cpp `blendFields`: angPos, wheel +0x38, 0..65535 a turn): the wrapped difference taken to
+    the turn nearest angVel x spinToAngle, so a wheel turning near half a turn a step (level 1: 22-27 turns a second)
+    still goes forwards; the car block is put back after the draw as before.
+  - **animated scenery in the race** (gametask.cpp `sceneryStep` / `sceneryBlend` / `sceneryRestore`): the state of
+    each scenery object (tsoVarG, +0x10..+0x3c) before each physics step; at the draw the position is blended and the
+    rotation rebuilt from the blended angle (angle-axis objects: `AngleAxisToMatrix` with angle +0x36; Euler:
+    `Mat3nBuild` with +0x1c), else the matrix blended; an object due a matrix rebuild (flag 2) has the flag cleared for
+    the draw. `RcInterpEndDraw` first puts the real position and matrix back and, for those, builds the matrix and
+    clears the flag as the original's draw would (`TSO_UpdateMatrix`), so the step, the collision (OCol type 4) and
+    the shadow / wheel re-runs see the original's state. A step of over 400 units is drawn as it stands.
+  - **the rocket and the bouncy bomb** (weapon.cpp `WeaponProcess` records the effect's svHookPos before and after each
+    25 ms run, `vfxpace::projectileRan`; main.cpp puts each at its blended position around each `VfxRender`,
+    `projectilesDraw` / `projectilesRestore`). Their effects' renderers (visfx6, visfx9) are untouched; the handlers
+    and hit tests see the run's positions.
+- Test aids: `RC_VFX_TRACE` takes a comma list: `tint`, `blip`, `flicker`, `fake`, `wheelspin`, `scenery`,
+  `projectile` (every mode); `[tick]` ends with the level's animated-texture count. Scratchpad `b3tools/b3.py`,
+  `fade.py`, `wheel.py`; runs `b8/b3-*` (`b3-set1.sh`, `b3-batch1.sh`, `b3-batch2.sh`).
+
+**Open points settled by reading:**
+- **5:** the target tint (obj+8..b) is written by `TBoxTintCallback`, `ObjectResetAllTint`, `ObjectInitObject` (and
+  B0a's hold); read by `ObjectInterpolateTint`, the test hash and log. The current tint (obj+4..7) is written by
+  `ObjectInterpolateTint` and `ObjectInitObject` and read only by `ObjectRender` (into the model's tint, +0x64, for
+  `RendObjRender`): drawn state, no simulation reader. `bodgeHeadLightOn` (obj+0x223) has no writer but the countdown
+  (never set: dead); `bodgeRearLightOn` (+0x222) is set to 20 only by `ObjectSfxDoAll` (computer cars on a type-2
+  surface, on the logic tick); both and `lightsOn` are read only by `ObjectRenderLights` (and the throttle log).
+- **3:** the vertex-animation code (`VertAnim*`, `_sVertAnimInstance`) is referenced only by tso.cpp, skinanim.cpp,
+  level.cpp and main.cpp, not by the collision, OCol, ACol or physics code: vertex animation does not feed collision
+  (in the native code; open point 8's caveat stands). B3 does not touch it; the scenery blend moves only position and
+  matrix, during the draw.
+- **4:** not touched by B3 (B1's `[tbox-cam]` probe stands).
+
+**Checks** (scratchpad `b8/b3-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line names its own folder;
+autopilot boot races, `RC_PRAND_SEED=1`; level 5 (17 animated textures, pickups, rockets, bombs, 3 moving scenery
+objects) unless noted, level 1 for the wheels (14 textures, 18 moving scenery objects); ~30 fps by
+`RC_TEST_PASS_SLEEP_MS=30`, ~6.5 by 150, ~3.3 by 300):
+
+| Item (original at 60) | old 60 | 60 | 144 | 240 | ~30 | EU 60 | EU 240 | EU old 60 |
+|---|---|---|---|---|---|---|---|---|
+| texture frames/s (19.98) | 19.99 | 19.98 | 19.98 | 20.04 | 20.02 | 20.00 | 19.97 | 16.70 |
+| shimmer clock, vblank counter /s (59.94) | 60.0 | 59.9 | 59.9 | 60.1 | 60.0 | 60.0 | 59.9 | 50.1 |
+| tint: ms per 4-unit step (16.68) | 16.67 | 16.98 | 16.67 | 16.30 | 17.65 | 16.67 | 15.91 | 20.10 |
+| brake blip, first to last lit frame (19 frames: 317) | 317 | 317 | 340 | 325 | - | 317 | 325 | 383 |
+| pickup flicker toggles/s (59.94) | 60.0 | 60.0 | 60.0 | 60.0 | 27.9* | 60.0 | 60.0 | 49.7 |
+| fake-pickup flicker toggles/s | 60.0 | - | 59.8 | 59.5 | - | - | - | - |
+| rocket travel units/s | 3123 | (bombs) | 3171 | 3153 | 2863 | 3198 | 3190 | 3155 |
+| scenery travel units/s | 1465 | 1463 | 1462 | 1461 | 1415 | 1473 | 1473 | 1475 |
+
+  Runs: `b3-u60-rt0`, `b3-u60`, `b3-u144`, `b3-u240`, `b3-u30`, `b3-e60`, `b3-e240`, `b3-e60-rt0`. Medians of the
+  `[tick]` seconds and per track. *Flicker at ~30 fps after the once-a-picture rule (`b3-u30b`; before it, `b3-u30`,
+  2.0: frozen on one half); at 240 after it 60.0 (`b3-u240b`). Europe equals USA (D2); Europe's old 60 is its 50 Hz tick. The blip at 144 / 240 is
+  within a frame of its own rate (the countdown's frame lands on a 59.94 Hz edge). The ~30 fps run's rockets and
+  scenery slow with its game time (load hitches; the race's game time slows below ~30, B0b).
+- **Wheels** (level 1; per frame the drawn turn against game time over the step's angVel x spinToAngle: |ratio - 1|
+  median / 90th percentile; frames turning backwards): old 60 0.176 / 1.000 (frames repeat or jump), 60 0.002 /
+  0.014, 144 0.000 / 0.009, 240 0.000 / 0.007, ~30 0.006 / 0.033, ~6.3 0.003 / 0.017, Europe 240 0.000 / 0.008;
+  none backwards in any run (`b3-w60-rt0`, `b3-w60`, `b3-w144`, `b3-w240`, `b3-w30`, `b3-wlow`, `b3-we240`).
+- **Smoothness** (the drawn speed's jump from one frame to the next over the track's mean speed, 90th percentile per
+  track, median over tracks; against game time):
+
+| | old 60 | 60 | 144 | 240 | EU 60 | EU 240 | EU old 60 | level 1 EU 240 |
+|---|---|---|---|---|---|---|---|---|
+| rocket / bomb | 1.59 | 0.18 | 0.05 | 0.09 | 0.03 | 0.09 | 1.55 | 0.05 |
+| scenery | 1.32 | 0.12 | 0.10 | 0.09 | 0.12 | 0.08 | 1.30 | 0.02 (18 tracks) |
+
+- **Finding (for the user): the game clock jitters against the frame clock at 240.** Against the frames' own clock
+  (frametime) the same tracks give 0.6-0.8 at 240 (0.12-0.15 at 144, 0.15-0.27 at 60). The blends follow the pass's
+  game time (`TimerGet`, whole ms, read when the pass starts), and at 240 that moves 4.2 ms a frame with a spread of
+  1.2 ms (5-95%: -3.1 to +1.8 ms; 0.34 at 144, 0.5 at 60; `b3-u240`). The cars' blend uses the same factor, so they
+  have the same unevenness today; B3's items match the cars. Drawing the blends at a frame-clock time (frametime, kept
+  in step with game time) would remove it for cars, scenery and projectiles together: not done here (it changes the
+  cars' blend, gametask.cpp's shared factor).
+- **Low rates** (`b3-ulow` 6.5 fps, `b3-ulow300` 3.3 fps): the presentation clock gives at most 6 frames a picture,
+  so textures and shimmers run at 13.0 / 6.6 texture frames a second (the clamp, as every real-time item); the tint
+  finished its fades (20 ms of fade per 4 units: the race's game time slows there too); wheels, scenery and projectiles
+  follow game time (wheels 0.003 off at 6.3 fps). Nothing raced or stalled.
+- **Split screen** (level 4, 4 cars, 240: `b3-split240`, old `b3-split240-rt0`, Europe `b3-esplit240`): the tint steps
+  per view as the original's draws (482 units/s against old 493; 8.33 ms per 4-unit step, two views), the pickup
+  flicker toggles once per view's frame (108 / 113 a second for the bit both views share), textures 19.93 frames/s.
+- **Simulation untouched** (`b3-a60`, `b3-a240`, level 5, `RC_TICK_LOG=2 RC_RAND_AUDIT=1 RC_HASH_PARTS=1`): the seed-free
+  tick hashes agree for 535 ticks (the race start) between 60 and 240, as B1 / B2 / B4. (Not comparable with earlier
+  batches' hashes: in real time the hash leaves out the current tint, now drawn state.) The simulation streams are drawn
+  only by B0b's S callers (`AINodeChooseNodeRoute`, `AINodeCreateLinkInfo` 168, `MainSetCars` 27, `PickupAllSpawn` 22,
+  `AIWeaponDecideToFire`, `PickupGiveWeapon`, `WeaponHitCar`, `pickupRounds`).
+- **Looks right** (shots in each run's `shots/`, one every 5 s): level 5 at 60 / 240 in both versions (`b3-s60`,
+  `b3-s240`, `b3-se60`, `b3-se240`: animated water, wakes, boats, pickups, rockets), split screen at 240 both ways and
+  in Europe (brake lights, tints, weapon trails): nothing missing, frozen or doubled.
+
+**Left, with reasons:**
+- The water balloon and the other weapons moved in `WeaponProcess` (shockwave, lightning, skull, dump tug's rock,
+  fake pickup's fall): the batch named the rocket and the bomb; the same `projectileRan` call takes any of them whose
+  drawn position is its effect's svHookPos (the fake pickup and rock draw from rendObj instead).
+- The front end's scenery is blended by `rc::frontinterp` already (unchanged); the race's camera is B1's.
+- The game clock's jitter against the frame clock (above): a decision, since the fix changes the cars' blend too.
+
 ## Pacing B4: HUD, menus and fades in real time (2026-12-11)
 
 REALTIME_PACING_DESIGN.md batch B4, decisions D2, D6, D9. **Done** (the k1 replay kept: a decision, below). Behind

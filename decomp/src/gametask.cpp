@@ -11,6 +11,7 @@
 #include "rc_settings.h"
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +44,8 @@ int32_t PhysicsMotion();                                                   // ph
 int32_t PhysicsCollisionResponseUpdate();
 
 void GameTaskProcess(ptr32<void> pData, tTime time);
+void AngleAxisToMatrix(ptr32<_matPsx> pMat, ptr32<vec16_> pAxis, angle ang); // maths.cpp
+void TSO_UpdateMatrix(ptr32<_sTSO> pTSO);                                     // tso.cpp
 void GameTaskSpecialPhysicsCases();
 void GameTaskUpdateCarOcols();
 void GameTaskShadowCalc(ptr32<_sObject> pObject);
@@ -224,6 +227,7 @@ bool stepped = false, applied = false, camApplied = false;
 float maxCamStep = 0.0f;
 
 void forget();
+void sceneryStep(); // pacing B3: the animated scenery's state before a step
 
 bool enabled()
 {
@@ -249,6 +253,7 @@ void forget()
 // Before a physics step: what is drawn now becomes the previous state.
 void stepBegin()
 {
+    sceneryStep();
     if (!enabled())
         return;
     const uint32_t count = std::min<uint32_t>(at<uint32_t>(kNoObjects), kMaxObjects);
@@ -370,6 +375,22 @@ void blendFields(const Car &c, const uint8_t *cur, float t)
     blendFloatMatrix(p, c.prev, cur, 0x70u, t);
     for (uint32_t w = 0; w < 4; ++w)
         blendFloats(p, c.prev, cur, 0xacu + w * 0x48u, 3, t); // the wheel's position
+    // Pacing B3 (REALTIME_PACING_DESIGN.md section 7): the wheels' spin (angPos, wheel +0x38, 0..65535 a turn; drawn
+    // only, at ObjectRender) between the steps too. The step's turn is angVel x spinToAngle (physics.cpp
+    // PhysicsCalcWheelPositions); the wrapped difference is taken to the turn nearest that, so a wheel turning more
+    // than half a turn a step still goes forwards.
+    if (realtime())
+        for (uint32_t w = 0; w < 4; ++w)
+        {
+            const uint32_t wheel = 0xacu + w * 0x48u;
+            const float a = get<float>(c.prev, wheel + 0x38u), b = get<float>(cur, wheel + 0x38u);
+            const float expect = get<float>(cur, wheel + 0x34u) * 2.546479f; // angVel x spinToAngle (0x4022F987)
+            float d = b - a;
+            d -= 65536.0f * std::round((d - expect) / 65536.0f);
+            float v = a + d * t;
+            v -= 65536.0f * std::floor(v / 65536.0f);
+            at<ee_float>(p + wheel + 0x38u) = ee_float(v);
+        }
     if (get<uint32_t>(cur, 0x1e8u) == p + 0x1ecu && get<uint32_t>(c.prev, 0x1e8u) == p + 0x1ecu)
     {
         blendInts(p, c.prev, cur, 0x1ecu + 4u, 3, t);    // integer renderPos
@@ -456,6 +477,116 @@ float blendFactor(int32_t time)
 {
     const int32_t step = std::max<int32_t>(at<int32_t>(kTimeStep), 1);
     return std::clamp(static_cast<float>(time - stepTime) / static_cast<float>(step), 0.0f, 1.0f);
+}
+
+// ---- Pacing B3 (REALTIME_PACING_DESIGN.md section 7): the animated scenery between the steps ----
+// AnimUpdateAnims moves the scenery objects (tsoVarG: a count, then 0x3c-byte entries) on the physics step, and they
+// collide there (OCol type 4), so they stay on the step; with Smooth motion and RC_REALTIME on the race draws them
+// between their state before the last step and now, as the cars: the position (+0x10, 1/256 units) and the rotation,
+// rebuilt from the blended angle for angle-axis objects (flag 4: axis +0x1c, angle +0x36) and Euler objects (flag 8:
+// +0x1c), else the matrix (+0x24) blended. The draw then sees the blended state; RcInterpEndDraw puts the real
+// position and matrix back first thing, and builds the matrix of an object whose matrix was due to be rebuilt (flag 2)
+// as the original's draw would (TSO_UpdateMatrix), so what the step and the collision see is the original's.
+constexpr uint32_t kTsoStride = 0x3cu, kTsoBytes = 0x2cu; // +0x10 .. +0x3c
+struct Scenery
+{
+    uint8_t prev[kTsoBytes]{}, saved[kTsoBytes]{};
+    bool havePrev = false, blended = false, rebuild = false;
+};
+std::vector<Scenery> scenery;
+uint32_t sceneryHeader = 0;
+bool sceneryWanted() { return (realtime() && enabled()) || vfxpace::tracing("scenery"); }
+
+void sceneryStep()
+{
+    const uint32_t header = sceneryWanted() ? at<uint32_t>(sym::tsoVarG) : 0u;
+    const uint32_t count = header ? at<uint32_t>(header) : 0u;
+    if (header != sceneryHeader || count != scenery.size())
+    {
+        sceneryHeader = header;
+        scenery.assign(count, Scenery{});
+    }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        std::memcpy(scenery[i].prev, guest_host(header + 4u + i * kTsoStride + 0x10u), kTsoBytes);
+        scenery[i].havePrev = true;
+    }
+}
+
+void sceneryBlend(int32_t time, float t)
+{
+    if (sceneryHeader == 0u || at<uint32_t>(sym::tsoVarG) != sceneryHeader)
+        return;
+    const bool blend = realtime() && enabled() && stepped, trace = vfxpace::tracing("scenery");
+    GuestFrame frame(0x20);
+    for (uint32_t i = 0; i < scenery.size(); ++i)
+    {
+        Scenery &s = scenery[i];
+        const uint32_t tso = sceneryHeader + 4u + i * kTsoStride, base = tso + 0x10u;
+        const uint8_t *cur = static_cast<const uint8_t *>(guest_host(base));
+        const uint16_t flags = get<uint16_t>(cur, 0x12u);
+        // pos, axis or Euler angles, matrix, angle unchanged: nothing moved it
+        if (!s.havePrev || (flags & 0x20u) != 0 ||
+            (std::memcmp(s.prev, cur, 0x12u) == 0 && std::memcmp(s.prev + 0x14u, cur + 0x14u, 0x14u) == 0 && std::memcmp(s.prev + 0x26u, cur + 0x26u, 2u) == 0))
+            continue;
+        uint16_t drawnAngle = (flags & 4u) != 0 ? get<uint16_t>(cur, 0x26u) : (flags & 8u) != 0 ? get<uint16_t>(cur, 0xeu) : 0u;
+        if (blend && distanceInts(s.prev, cur, 0u) <= 256.0f * 400.0f)
+        {
+            std::memcpy(s.saved, cur, kTsoBytes);
+            uint8_t now[kTsoBytes];
+            std::memcpy(now, cur, kTsoBytes);
+            blendInts(base, s.prev, now, 0u, 3, t);
+            const auto angleStep = [&](uint32_t o) { return static_cast<int16_t>(get<uint16_t>(now, o) - get<uint16_t>(s.prev, o)); };
+            const auto blendAngle = [&](uint32_t o) { return static_cast<uint16_t>(get<uint16_t>(s.prev, o) + static_cast<int32_t>(std::lround(angleStep(o) * t))); };
+            if ((flags & 4u) != 0 && std::memcmp(s.prev + 0xcu, now + 0xcu, 6u) == 0)
+            {
+                drawnAngle = blendAngle(0x26u);
+                AngleAxisToMatrix(ptr32<_matPsx>(tso + 0x24u), ptr32<vec16_>(tso + 0x1cu), static_cast<int16_t>(drawnAngle));
+            }
+            else if ((flags & 8u) != 0)
+            {
+                const uint32_t euler = frame.local<uint8_t>(0).address;
+                for (uint32_t k = 0; k < 3; ++k)
+                    at<uint16_t>(euler + 2u * k) = blendAngle(0xcu + 2u * k);
+                drawnAngle = at<uint16_t>(euler + 2u);
+                at<uint16_t>(euler + 6u) = flags;
+                guest_call(sym::Mat3nBuild, tso + 0x24u, euler);
+            }
+            else
+                blendShortMatrix(base, s.prev, now, 0x14u, t);
+            // a matrix due to be built from the angles (TSORender's test): the draw must keep the blended one
+            s.rebuild = (flags & 2u) != 0 && (get<uint32_t>(now, 0x10u) & 0xc00000u) == 0;
+            if (s.rebuild)
+                at<uint16_t>(tso + 0x22u) = static_cast<uint16_t>(flags & 0xfffdu);
+            s.blended = true;
+        }
+        if (trace)
+            vfxpace::trace("scenery", i, static_cast<float>(at<int32_t>(base)) / 256.0f, static_cast<float>(at<int32_t>(base + 8u)) / 256.0f,
+                           static_cast<float>(drawnAngle), static_cast<float>(at<int32_t>(base + 4u)) / 256.0f);
+    }
+    (void)time;
+}
+
+void sceneryRestore()
+{
+    if (sceneryHeader == 0u || at<uint32_t>(sym::tsoVarG) != sceneryHeader)
+        return;
+    for (uint32_t i = 0; i < scenery.size(); ++i)
+    {
+        Scenery &s = scenery[i];
+        if (!s.blended)
+            continue;
+        s.blended = false;
+        const uint32_t tso = sceneryHeader + 4u + i * kTsoStride;
+        std::memcpy(guest_host(tso + 0x10u), s.saved, 12u);          // pos
+        std::memcpy(guest_host(tso + 0x24u), s.saved + 0x14u, 18u); // matrix
+        if (s.rebuild)
+        {
+            // what the original's draw did with it: the matrix from the real angles, flag 2 cleared
+            at<uint16_t>(tso + 0x22u) = static_cast<uint16_t>(at<uint16_t>(tso + 0x22u) | 2u);
+            TSO_UpdateMatrix(ptr32<_sTSO>(tso));
+        }
+    }
 }
 } // namespace interp
 
@@ -584,6 +715,7 @@ void RcInterpBeginCamera(int32_t time)
 void RcInterpBeginDraw(int32_t time)
 {
     using namespace interp;
+    sceneryBlend(time, enabled() && stepped ? blendFactor(time) : 1.0f); // pacing B3
     applied = false;
     if (!enabled() || !stepped)
     {
@@ -674,6 +806,7 @@ void RcCameraTrace(int32_t time)
 void RcInterpEndDraw()
 {
     using namespace interp;
+    sceneryRestore(); // pacing B3: first, so the re-runs below and the step see the real scenery
     if (!applied && !camApplied)
         return;
     for (uint32_t i = 0; i < carCount; ++i)

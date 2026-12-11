@@ -2214,7 +2214,8 @@ uint32_t RcRaceStateHash()
         mix(obj.carAI.bOvertaking);
         mix(static_cast<uint32_t>(obj.iLapTime));
         mix(static_cast<uint32_t>(obj.carAI.iTimeFinishedRace));
-        mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 4u))); // tint
+        if (!realtime()) // pacing B3: in real time the current tint is drawn state, stepped per frame
+            mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 4u))); // tint
         mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 8u))); // target tint
     }
     // RC_HASH_PARTS=1 (pacing B1, a test aid): the same hash without the rand() state, which AINodeCreateLinkInfo seeds

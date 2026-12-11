@@ -72,6 +72,16 @@ void frameEnded();
 void frameNumberReset();
 uint32_t tickFrameNumber(uint32_t frameNumber);
 
+// Pacing B3 (REALTIME_PACING_DESIGN.md): the presentation frame clock. Rdr_EndFrame calls presentTicks() once per
+// picture: the original's 59.94 Hz frames (one Rdr_EndFrame each on the PS2) that the picture stands for in real time,
+// from the emulated vblank's time (the host clock's when a pass outlasts the vblanks it counts), the part carried, at
+// most 6 (the 100 ms clamp). It is not stopped by the pause: the original kept animating these while paused.
+// presentFrameNumber() is their sum since start, the clock of the animated textures (framecount), the shield shimmer and
+// the vblank counter's per-picture half. RC_REALTIME=0: 1 on a logic pass and 0 between, so they step as before B3.
+uint32_t presentTicks();
+uint32_t presentLastTicks(); // what the last presentTicks() gave (GfxP2_SwapBuffers, inside Rdr_EndFrame)
+uint32_t presentFrameNumber();
+
 } // namespace rc::frametick
 
 // The elapsed time of each drawn frame (pacing B0b), for presentation that moves in real time (batches B1-B5): x += rate

@@ -4,11 +4,13 @@
 #include "rc_decomp.h"
 #include "rc_frame_tick.h"
 #include "rc_realtime.h"
+#include "rc_settings.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 
 namespace rc::vfxpace {
@@ -51,6 +53,8 @@ float phaseAfter(int32_t ran, bool any)
 } // namespace
 
 bool on() { return rc::realtime(); }
+
+uint32_t view() { return *static_cast<uint32_t *>(guest_host(sym::mainVarG + 0x378u)) != 0u ? 1u : 0u; }
 
 uint32_t ticks(uint32_t key, uint32_t slot)
 {
@@ -102,6 +106,74 @@ void tsfxRan(int32_t scheduledTime)
 float handlerPhase() { return phaseAfter(g_handlerTime, g_handlerRan); }
 float tsfxPhase() { return phaseAfter(g_tsfxTime, g_tsfxRan); }
 
+namespace {
+struct Projectile
+{
+    int16_t before[3], after[3], saved[3];
+    int32_t runTime;
+    bool drawn;
+};
+std::unordered_map<uint32_t, Projectile> g_projectiles;
+}
+
+void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime)
+{
+    if (vfx == 0u)
+        return;
+    Projectile &p = g_projectiles[vfx];
+    std::memcpy(p.before, before, sizeof p.before);
+    std::memcpy(p.after, guest_host(vfx + 0x14u), sizeof p.after);
+    p.runTime = runTime;
+    p.drawn = false;
+}
+
+void projectileGone(uint32_t vfx) { g_projectiles.erase(vfx); }
+
+void projectilesDraw()
+{
+    const bool blend = on() && rc::settings::smoothMotion();
+    const bool trace = tracing("projectile");
+    const int32_t now = gameTimeNow();
+    for (auto it = g_projectiles.begin(); it != g_projectiles.end();)
+    {
+        Projectile &p = it->second;
+        int16_t *pos = static_cast<int16_t *>(guest_host(it->first + 0x14u));
+        // a weapon that stopped running (removed without WeaponProcess seeing it end), or an effect reusing the place
+        if (now - p.runTime > 100 || std::memcmp(pos, p.after, sizeof p.after) != 0)
+        {
+            it = g_projectiles.erase(it);
+            continue;
+        }
+        if (blend)
+        {
+            const float t = std::clamp(static_cast<float>(now - p.runTime) / kHandlerMs, 0.0f, 1.0f);
+            int32_t d2 = 0;
+            for (int k = 0; k < 3; ++k)
+                d2 += (p.after[k] - p.before[k]) * (p.after[k] - p.before[k]);
+            if (d2 <= 1000 * 1000) // a jump (a respawn of the effect's hook) is drawn where it is
+            {
+                std::memcpy(p.saved, pos, sizeof p.saved);
+                for (int k = 0; k < 3; ++k)
+                    pos[k] = static_cast<int16_t>(p.before[k] + std::lround((p.after[k] - p.before[k]) * t));
+                p.drawn = true;
+            }
+        }
+        if (trace)
+            vfxpace::trace("projectile", it->first, pos[0], pos[1], pos[2], static_cast<float>(now - p.runTime));
+        ++it;
+    }
+}
+
+void projectilesRestore()
+{
+    for (auto &[vfx, p] : g_projectiles)
+        if (p.drawn)
+        {
+            std::memcpy(guest_host(vfx + 0x14u), p.saved, sizeof p.saved);
+            p.drawn = false;
+        }
+}
+
 void note(Kind kind, uint32_t amount)
 {
     if (frametick::logLevel() > 0)
@@ -131,7 +203,22 @@ bool tracing(const char *name)
         const char *v = std::getenv("RC_VFX_TRACE");
         return v && *v && *v != '0' ? v : nullptr;
     }();
-    return want && (std::strcmp(want, "all") == 0 || std::strstr(name, want) != nullptr);
+    if (!want)
+        return false;
+    if (std::strcmp(want, "all") == 0)
+        return true;
+    // a comma-separated list (pacing B3): any item contained in the name
+    for (const char *item = want; *item;)
+    {
+        const char *end = std::strchr(item, ',');
+        const size_t len = end ? static_cast<size_t>(end - item) : std::strlen(item);
+        if (len != 0 && std::string_view(name).find(std::string_view(item, len)) != std::string_view::npos)
+            return true;
+        if (!end)
+            break;
+        item = end + 1;
+    }
+    return false;
 }
 
 void trace(const char *name, uint32_t id, float a, float b, float c, float d)

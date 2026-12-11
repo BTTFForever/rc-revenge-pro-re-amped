@@ -9,6 +9,9 @@
 
 #include "weapon.h"
 #include "../rc_frame_tick.h"
+#include "../rc_vfx_pace.h"
+#include <algorithm>
+#include <cstring>
 #include "weapon_fuzz.h"
 
 namespace rc {
@@ -438,6 +441,12 @@ void WeaponProcess(ptr32<void> pData, tTime time)
     const ptr32<_sWeapon> pWeapon(pData.address);
     _sWeapon &w = *pWeapon;
     bool ended;
+    // Enhancement (pacing B3, rc_vfx_pace.h): the rocket's and the bouncy bomb's drawn position before the run, to
+    // draw them between their runs.
+    const bool projectile = (w.no == 1 || w.no == 11) && w.pVfx.address != 0u;
+    int16_t before[3] = {};
+    if (projectile)
+        std::memcpy(before, guest_host(w.pVfx.address + 0x14u), sizeof before);
     {
         GuestFrame frame(0x30);
         switch (static_cast<int16_t>(w.no - 1))
@@ -472,6 +481,13 @@ void WeaponProcess(ptr32<void> pData, tTime time)
                 objectAt(w.target)->weaponAffect = 0;
             }
         }
+    }
+    if (projectile && w.pVfx.address != 0u)
+    {
+        if (ended)
+            vfxpace::projectileGone(w.pVfx.address);
+        else
+            vfxpace::projectileRan(w.pVfx.address, before, time);
     }
     if (ended)
     {
@@ -647,27 +663,30 @@ void WeaponRenderAll(int32 split)
             RdrState_SetPixelAlphaBlendControlEnable(fakeBlock, 0);
             RdrState_SetZBufferWriteEnable(fakeBlock, 0);
             RdrState_ForceApplyStateBlock(fakeBlock);
-            if (w.oCol.type == 4 && !frametick::logicPass())
+            if (w.oCol.type == 4)
             {
-                // Enhancement: between logic ticks (rc_frame_tick.h) the fake pickup keeps the tick's flicker state.
-                if (w.misc != 1 || G(mainVarG).pauseMenu != 0)
-                    RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
-            }
-            else if (w.oCol.type == 4)
-            {
-                int16 misc = w.misc;
-                if (split != 0)
+                // Enhancement: the flicker steps once per frame of the original, not per picture: once per logic tick
+                // (rc_frame_tick.h), and with RC_REALTIME on (pacing B3, rc_vfx_pace.h) per 59.94 Hz frame of real
+                // time, per view as the original's draws. A picture with no step draws the state the last one left;
+                // one standing for several frames (below 60 a second) steps once, so the blink cannot freeze on one
+                // half (as the pickups' flicker, pickup.cpp).
+                const uint32_t steps = std::min<uint32_t>(vfxpace::ticks(p.address, vfxpace::kSlotFakeFlicker + vfxpace::view()), 1u);
+                bool draw = w.misc != 1 || G(mainVarG).pauseMenu != 0;
+                for (uint32_t k = 0; k < steps; ++k)
                 {
-                    w.misc = misc == 0 ? 1 : 0;
-                    misc = w.misc;
+                    int16 misc = w.misc;
+                    if (split != 0)
+                    {
+                        w.misc = misc == 0 ? 1 : 0;
+                        misc = w.misc;
+                    }
+                    draw = !(misc == 0 && G(mainVarG).pauseMenu == 0);
+                    w.misc = draw ? 0 : 1;
                 }
-                if (misc == 0 && G(mainVarG).pauseMenu == 0)
-                    w.misc = 1;
-                else
-                {
+                if (draw)
                     RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
-                    w.misc = 0;
-                }
+                if (vfxpace::tracing("fake")) // RC_VFX_TRACE=fake (a test aid)
+                    vfxpace::trace("fake", p.address, draw ? 1.0f : 0.0f, static_cast<float>(split), 0.0f, 0.0f);
             }
             else
                 RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);

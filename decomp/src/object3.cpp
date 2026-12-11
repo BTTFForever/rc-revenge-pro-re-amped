@@ -187,6 +187,9 @@ void ObjectRender(ptr32<_sObject> pObject)
                 at<int16_t>(angles + 4) = 0;
                 at<int16_t>(angles + 2) = 0;
                 at<int16_t>(angles) = static_cast<int16_t>(ee_ftoi(-at<ee_float>(w + 0xe4u) * ee_float(0.0625f)));
+                if (i == 0 && pObject->playerType == 0 && vfxpace::tracing("wheelspin")) // RC_VFX_TRACE=wheelspin (a test aid)
+                    vfxpace::trace("wheelspin", obj, static_cast<float>(at<ee_float>(w + 0xe4u)), static_cast<float>(at<ee_float>(w + 0xe0u)),
+                                   static_cast<float>(at<ee_float>(physics + 0x14u)), static_cast<float>(at<ee_float>(physics + 0x1cu)));
                 guest_call(kOldRotMatrix, angles, rotMat);
                 PS2C_GteMatrixMulMatrix(ptr32<_sMat>(wheelMat), ptr32<_sMat>(wheelMat), ptr32<_sMat>(rotMat));
             }
@@ -350,17 +353,25 @@ void ObjectRenderLights(ptr32<_sObject> pObject)
 {
     GuestFrame frame(0x190);
     const uint32_t obj = pObject.address;
-    const bool tick = frametick::logicPass(); // enhancement: the blips count down once per logic tick (rc_frame_tick.h)
+    // Enhancement: the blips count down once per frame of the original, not per picture: once per logic tick
+    // (rc_frame_tick.h), and with RC_REALTIME on (pacing B3, rc_vfx_pace.h) by the original's 59.94 Hz frames in real
+    // time (20 frames: 334 ms at any frame rate), per view as the original's draws. Never below 0.
+    const uint32_t steps = vfxpace::ticks(obj, vfxpace::kSlotLights + vfxpace::view());
+    const auto countDown = [steps](uint32_t at8)
+    {
+        const uint32_t left = at<uint8_t>(at8);
+        at<uint8_t>(at8) = static_cast<uint8_t>(steps >= left && static_cast<int8_t>(left) > 0 ? 0u : left - steps);
+    };
     if (at<int8_t>(obj + 0x222u) != 0)
     {
-        if (tick)
-            at<uint8_t>(obj + 0x222u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x222u) - 1);
+        if (vfxpace::tracing("blip"))
+            vfxpace::trace("blip", obj, static_cast<float>(at<int8_t>(obj + 0x222u)), static_cast<float>(steps), 0.0f, 0.0f);
+        countDown(obj + 0x222u);
         at<uint8_t>(obj + 0x220u) |= 1;
     }
     if (at<int8_t>(obj + 0x223u) != 0)
     {
-        if (tick)
-            at<uint8_t>(obj + 0x223u) = static_cast<uint8_t>(at<uint8_t>(obj + 0x223u) - 1);
+        countDown(obj + 0x223u);
         at<uint8_t>(obj + 0x220u) |= 2;
     }
     const uint32_t physics = pObject->pPhysics.address;

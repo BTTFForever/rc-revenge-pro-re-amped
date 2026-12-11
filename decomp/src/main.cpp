@@ -15,6 +15,8 @@
 #include "../rc_padfx.h"
 #include "../rc_sound_pace.h"
 #include "../rc_ui_pace.h"
+#include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -571,11 +573,15 @@ void MainGameProcess()
                 tintHold.push_back(at<uint32_t>(obj + 8u));
             }
     };
+    // Pacing B3: with RC_REALTIME on the draws step the current tint in real time (ObjectRenderAll), so only the target
+    // is put back; the boxes still add to it once per tick.
     const auto releaseTints = [&tintHold]()
     {
+        const bool current = !realtime();
         for (size_t k = 0; k + 2 < tintHold.size(); k += 3)
         {
-            at<uint32_t>(tintHold[k] + 4u) = tintHold[k + 1];
+            if (current)
+                at<uint32_t>(tintHold[k] + 4u) = tintHold[k + 1];
             at<uint32_t>(tintHold[k] + 8u) = tintHold[k + 2];
         }
         tintHold.clear();
@@ -640,7 +646,9 @@ void MainGameProcess()
         guest_call(kWeaponRenderAll, 0);
         call(kRdrAlphaAddToDmaChain);
         call(kApplyDefaultState);
+        vfxpace::projectilesDraw(); // pacing B3: the rocket and the bomb between their runs
         call(kVfxRender);
+        vfxpace::projectilesRestore();
         call(kApplyDefaultState);
         call(kGfxP2RenderDmaSend);
         if (splitScreen() != 0)
@@ -669,7 +677,9 @@ void MainGameProcess()
             guest_call(kWeaponRenderAll, 1);
             call(kRdrAlphaAddToDmaChain);
             call(kApplyDefaultState);
+            vfxpace::projectilesDraw(); // pacing B3: the rocket and the bomb between their runs
             call(kVfxRender);
+            vfxpace::projectilesRestore();
             call(kApplyDefaultState);
         }
         if (logic && frametick::logLevel() > 0)

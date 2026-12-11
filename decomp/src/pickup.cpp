@@ -9,6 +9,7 @@
 
 #include "pickup_fuzz.h"
 #include "../rc_frame_tick.h"
+#include "../rc_vfx_pace.h"
 #include "../rc_speaker.h"
 #include "weapon.h"
 #include "../rc_cars.h"
@@ -216,8 +217,16 @@ void PickupRenderAll(tTime time)
                 RendObjRender(ptr32<_sRendObj>(kRendObj), ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
             else if (state == 2 && (at<uint8_t>(p + 0xa9u) != 0 || at<uint16_t>(kMainPauseMenu) != 0))
                 RendObjRender(ptr32<_sRendObj>(kRendObj), ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
-            if (frametick::logicPass()) // enhancement: the flicker toggles once per logic tick (rc_frame_tick.h)
+            // Enhancement: the flicker toggles once per frame of the original, not per picture: once per logic tick
+            // (rc_frame_tick.h), and with RC_REALTIME on (pacing B3, rc_vfx_pace.h) per 59.94 Hz frame of real time
+            // (per view, as the original's draws), so it blinks at 30 Hz at 60 frames a second and above. Below 60 a
+            // picture standing for several frames toggles once: a 30 Hz blink sampled at 30 frames a second would
+            // show the same half every picture (the pickup always or never drawn), so there it blinks at the picture
+            // rate, as the original did when it ran slow.
+            if (vfxpace::ticks(p, vfxpace::kSlotPickupFlicker + vfxpace::view()) != 0)
                 at<uint8_t>(p + 0xa9u) = static_cast<uint8_t>(at<uint8_t>(p + 0xa9u) ^ 1u);
+            if (state == 2 && vfxpace::tracing("flicker")) // RC_VFX_TRACE=flicker (a test aid)
+                vfxpace::trace("flicker", p, static_cast<float>(at<uint8_t>(p + 0xa9u)), static_cast<float>(vfxpace::view()), 0.0f, 0.0f);
             count = at<uint32_t>(kNumPickups);
         }
     }

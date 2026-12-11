@@ -555,7 +555,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 | **B0b: the shared clock and presentation random source**. **Done 2026-12-10** (below the table) | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
 | **B1: camera**. **Done 2026-12-11** (below the table) | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
 | **B2: particles and effects**. **In progress 2026-12-11** (below the table) | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
-| **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
+| **B3: animated textures and lights**. **Done 2026-12-11** (below the table) | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
 | **B4: HUD, menus and fades**. **Done 2026-12-11** (below the table; k1 replay kept, a decision) | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
 | **B5: sound fades and pitch, controller**. **Done 2026-12-11** (below the table) | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
 
@@ -627,6 +627,23 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
   60 Hz original; sound at 60 (B5 on against off) and 240 against 60 inside the run-to-run floor; the simulation's
   random draws and seed-free tick hashes to the race start as before.
 
+**B3, done 2026-12-11** (NOTES "Pacing B3"). Behind `RC_REALTIME` (`=0`: as before).
+- A presentation frame clock (`frametick::presentTicks()`, once per picture in `Rdr_EndFrame`; 59.94 a second of real
+  time, at most 6 a picture, not stopped by the pause) steps the animated textures, the shield shimmer and the vblank
+  counter's per-picture half (menu border shimmer). `vfxpace::ticks` per object and view steps the tint (4 a frame),
+  the light blips (20 frames), the pickup and fake-pickup flickers (at most once a picture, so they never freeze on one
+  half below 60). The tint boxes still add once per tick (B0a's target hold kept; the current tint is no longer put back).
+- Blended between fixed steps with Smooth motion, as the cars: the wheels' spin (wrap-aware, by angVel's direction),
+  the animated scenery in the race (position, and the rotation rebuilt from the blended angle; put back and rebuilt as
+  the original's draw would before anything else reads it), the rocket and the bouncy bomb (their effect's position
+  around `VfxRender`; the runs and hit tests unchanged).
+- Checked at 30, 60, 144, 240, ~6.5 and ~3.3 fps, Europe 60/240, split screen: textures 19.97-20.04 frames/s, tint
+  15.9-17.7 ms a step (16.68), blips 317-340 ms, flickers 59.5-60.0/s, Europe equal to USA; wheels within 0.2% of
+  angVel per frame against game time and never backwards; projectiles and scenery even against game time (0.02-0.18
+  against the original's 1.3-1.6); tick hashes to the race start and the random audit as before. Open points 3 and 5
+  settled (section 9). **For the user:** the game clock (`TimerGet`, read per pass) jitters 1.2 ms against 4.2 ms
+  frames at 240, so blends that follow it (cars, and now scenery and projectiles) are uneven by that much on screen.
+
 **B4, done 2026-12-11** (NOTES "Pacing B4"). Behind `RC_REALTIME` (`=0`: as before, k1 replay included).
 - `rc::uipace` (`decomp/rc_ui_pace.h`): the original's 59.94 Hz ticks a logic pass stands for (host clock, at least 1,
   remainder carried, at most 6), for the front end, the pause menu and results, the Track Editor and the credits. Menu
@@ -668,9 +685,11 @@ Open points (not proven by reading):
    `VfxHandler_OilDump`: possibly physics (unsure).
 2. `uiVSyncInc` is bumped by the vblank callback per field and by `GfxP2_SwapBuffers` per tick (2 per period in the
    race). Whether the original does both was not confirmed; only menus and credits read it.
-3. Whether TSO vertex animation feeds collision (assumed not).
+3. Whether TSO vertex animation feeds collision (assumed not). **Settled (B3): no**; only tso, skinanim, level and main
+   reference it (NOTES "Pacing B3").
 4. Whether any level's camera-mask trigger box calls the animation or collision callback (level data not read).
-5. The writer of the target tints (obj+8..b) besides `TBoxTintCallback`, and of `bodgeHeadLightOn`.
+5. The writer of the target tints (obj+8..b) besides `TBoxTintCallback`, and of `bodgeHeadLightOn`. **Settled (B3):**
+   `ObjectResetAllTint` and `ObjectInitObject`; tints are drawn state only; `bodgeHeadLightOn` is never set (NOTES "Pacing B3").
 6. The value of `lit4_3279a0` (env-map distance round trip drift).
 7. PAL level data for front-end path speeds (whether the data compensated where the code did not).
 8. The recompiled (non-decomp) library code was not searched for readers of the fields above.

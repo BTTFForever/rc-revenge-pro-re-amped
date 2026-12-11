@@ -5,6 +5,7 @@
 #include "rc_widescreen.h" // enhanced recomp: HUD and menu scale
 #include "display_fuzz.h"
 #include "../rc_frame_tick.h"
+#include "../rc_realtime.h"
 
 RC_VERSION_VARIANT(GfxP2_Init)                // Europe: the PAL display mode
 RC_VERSION_VARIANT(GfxP2_RenderDmaSendActual) // Europe: gLastTex cleared later, the same behaviour
@@ -52,7 +53,11 @@ void GfxP2_SwapBuffers()
     const uint32_t now = hw_read32(kT0Count);
     const uint32_t flipStart = G(swapTime1);
     G(swapTime2) = now - flipStart;
-    if (frametick::logicPass()) // enhancement: counts logic frames, not the pictures drawn between them
+    // Enhancement: counts the original's frames, not the pictures drawn between them: once per logic tick, and with
+    // RC_REALTIME on (pacing B3) the 59.94 Hz frames of real time the picture stands for (rc_frame_tick.h presentTicks).
+    if (rc::realtime())
+        G(displayVarG).uiVSyncInc += frametick::presentLastTicks();
+    else if (frametick::logicPass())
         G(displayVarG).uiVSyncInc += 1u;
     G(swapTime1) = flipStart - G(swapTime0);
 }

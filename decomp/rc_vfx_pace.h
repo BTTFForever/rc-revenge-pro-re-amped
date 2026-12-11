@@ -31,6 +31,11 @@ bool on(); // rc::realtime()
 uint32_t ticks(uint32_t key, uint32_t slot = 0);
 float between(uint32_t key, uint32_t slot = 0);
 
+// Pacing B3: the slots of the items keyed by an object, a pickup or a weapon (plus the view, 0 or 1, where the original
+// stepped them once per view's draw).
+constexpr uint32_t kSlotTint = 0xb300, kSlotLights = 0xb310, kSlotPickupFlicker = 0xb320, kSlotFakeFlicker = 0xb330;
+uint32_t view(); // the view being drawn (mainVarG's whichSplit: 0, or 1 for split screen's second)
+
 // dt (seconds) of this frame for the item's first call in the frame, else 0 (RC_REALTIME=0: 1/60 on a logic pass).
 float frameDt(uint32_t key, uint32_t slot = 0);
 
@@ -40,6 +45,18 @@ void tsfxRan(int32_t scheduledTime);
 // The frame's position in the 25 ms period after the last run, 0..1 (0 with RC_REALTIME=0 or before the first run).
 float handlerPhase();
 float tsfxPhase();
+
+// Pacing B3: the rocket's and the bouncy bomb's drawn position between their runs. WeaponProcess moves them every
+// 25 ms of game time (each weapon on its own task) and their hit tests stay there; the effect that draws each one
+// (VfxRenderer_RocketSmoke, VfxRenderer_Bomb) reads its svHookPos (+0x14), which the run sets. projectileRan() after a
+// run records the position before and after it; around each VfxRender the race loop calls projectilesDraw(), which
+// puts each one at its blended position for the frame's game time (one run behind, as the cars between physics
+// steps; Smooth motion and RC_REALTIME on), and projectilesRestore(), which puts the run's position back.
+// RC_VFX_TRACE=projectile (a test aid) traces the drawn position in every mode.
+void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime);
+void projectileGone(uint32_t vfx);
+void projectilesDraw();
+void projectilesRestore();
 
 // RC_TICK_LOG (a test aid): pace counters. note() adds one event of the given kind; logSecond() writes the counts and
 // clears them.

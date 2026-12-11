@@ -242,6 +242,44 @@ void frameEnded()
         ++g_framesBetweenTicks;
 }
 void frameNumberReset() { g_framesBetweenTicks = 0; }
+
+namespace {
+uint32_t g_presentFrames = 0, g_presentLast = 0;
+}
+uint32_t presentTicks()
+{
+    if (!rc::realtime())
+    {
+        const uint32_t n = g_logic ? 1u : 0u;
+        g_presentFrames += n;
+        g_presentLast = n;
+        return n;
+    }
+    static bool started = false;
+    static uint64_t lastVsync = 0;
+    static Clock::time_point lastHost{};
+    static double part = 0.0;
+    const uint64_t vsync = g_runtime->eeScheduler().currentVSyncTick();
+    const auto now = Clock::now();
+    uint32_t n = 1;
+    if (started)
+    {
+        const double emulated = static_cast<double>(vsync - lastVsync) * currentPeriod() * 1e-6;
+        const double host = std::chrono::duration<double>(now - lastHost).count();
+        const double elapsed = host > emulated + currentPeriod() * 1e-6 ? host : emulated;
+        part += std::min(elapsed, static_cast<double>(frametime::kMaxDt)) * (1e6 / kLogicPeriodUs);
+        n = static_cast<uint32_t>(part);
+        part -= n;
+    }
+    started = true;
+    lastVsync = vsync;
+    lastHost = now;
+    g_presentFrames += n;
+    g_presentLast = n;
+    return n;
+}
+uint32_t presentLastTicks() { return g_presentLast; }
+uint32_t presentFrameNumber() { return g_presentFrames; }
 // During a pass between ticks frameNumber is already one on from the tick's, and that pass is not yet counted.
 uint32_t tickFrameNumber(uint32_t frameNumber) { return frameNumber - g_framesBetweenTicks - (g_logic ? 0u : 1u); }
 
@@ -256,7 +294,7 @@ void logSecond()
     static uint64_t glint0 = 0, rain0 = 0, order0 = 0, tint0 = 0, shimmer0 = 0, shimmerSteps0 = 0;
     static uint32_t shimmerClock0 = 0;
     static uint64_t ftFrames0 = 0;
-    const uint32_t shimmerClock = tickFrameNumber(at<uint32_t>(sym::gRdr + 4u)); // the shield shimmer's clock
+    const uint32_t shimmerClock = rc::realtime() ? g_presentFrames : tickFrameNumber(at<uint32_t>(sym::gRdr + 4u)); // the shield shimmer's clock
     const uint32_t tex = at<uint32_t>(sym::framecount);
     const uint32_t vsync = at<uint32_t>(sym::displayVarG + 0x64u); // uiVSyncInc
     const int32_t fade = at<int32_t>(sym::rcmusicVarG + 0x14u), vol = at<int32_t>(sym::rcmusicVarG + 0x18u), user = at<int32_t>(sym::rcmusicVarG + 0x20u);
@@ -279,11 +317,11 @@ void logSecond()
     rain0 = g_rainSteps;
     std::fprintf(stderr, "[tick] %u: %.1f passes/s, %.1f ticks/s, animated-texture frames %.1f/s, vblank counter %.1f/s, glint steps %.1f/s, rain "
                  "steps %.1f/s, owner %d fast %d, race order %.1f/s, tint adds %.1f/s, tint target max %u, shimmer clock %.1f/s, shimmer "
-                 "draws %.1f/s, shimmer steps %.1f/s, frametime %.3f s (largest %.1f ms, %.1f frames/s)\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
+                 "draws %.1f/s, shimmer steps %.1f/s, frametime %.3f s (largest %.1f ms, %.1f frames/s), animated textures %d\n", ++sec, (g_passes - passes0) / s, (g_ticks - ticks0) / s, (tex - tex0) / s, (vsync - vsync0) / s,
                  glintSteps, rainSteps, static_cast<int>(g_owner), fast() ? 1 : 0, (g_raceOrders - order0) / s, (g_tintAdds - tint0) / s,
                  g_tintTargetMax, static_cast<uint32_t>(shimmerClock - shimmerClock0) / s, (g_shimmerDraws - shimmer0) / s,
                  (g_shimmerSteps - shimmerSteps0) / s, g_ftSeconds - g_ftSecondsLogged, g_ftMaxDt * 1000.0f,
-                 static_cast<double>(g_ftFrames - ftFrames0) / s);
+                 static_cast<double>(g_ftFrames - ftFrames0) / s, at<int32_t>(sym::gNumAnimTextures));
     ftFrames0 = g_ftFrames;
     g_ftSecondsLogged = g_ftSeconds;
     g_ftMaxDt = 0.0f;
