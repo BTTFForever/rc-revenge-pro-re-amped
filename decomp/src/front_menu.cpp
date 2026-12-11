@@ -10,6 +10,7 @@
 
 #include "front.h"
 #include "front_fuzz.h"
+#include "../rc_ui_pace.h"
 
 #include <optional>
 #include <string>
@@ -916,16 +917,23 @@ void DisplayRCRevengeBanner()
         return;
     int32 &x = G(bannerXG);
     int32 &y = G(bannerYG);
-    if (pMenu->selectionTag == 0x10000283u)
+    // Pacing B4 (rc_ui_pace.h): one step per 59.94 Hz tick the logic pass stands for (one at 60 fps and above).
+    const int32_t x0 = x, y0 = y;
+    for (uint32_t tick = 0, ticks = uipace::ticks(); tick < ticks; ++tick)
     {
-        x = x < 0xbf ? 0xbe : x - 5;
-        y = y < kBannerLow ? y + 3 : kBannerLow;
+        if (pMenu->selectionTag == 0x10000283u)
+        {
+            x = x < 0xbf ? 0xbe : x - 5;
+            y = y < kBannerLow ? y + 3 : kBannerLow;
+        }
+        else
+        {
+            x = x < 0xbe ? x + 5 : 0xbe;
+            y = y < -0x45 ? -0x46 : y - 3;
+        }
     }
-    else
-    {
-        x = x < 0xbe ? x + 5 : 0xbe;
-        y = y < -0x45 ? -0x46 : y - 3;
-    }
+    if (uipace::logOn() && (x != x0 || y != y0))
+        uipace::log("banner", x, y);
     if (!(x < 0xbe || y >= -0x45))
     {
         x = 0xbe;

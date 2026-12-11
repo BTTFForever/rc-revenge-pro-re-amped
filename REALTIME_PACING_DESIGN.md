@@ -556,7 +556,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 | **B1: camera**. **Done 2026-12-11** (below the table) | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
 | **B2: particles and effects**. **In progress 2026-12-11** (below the table) | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
-| **B4: HUD, menus and fades** | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
+| **B4: HUD, menus and fades**. **Done 2026-12-11** (below the table; k1 replay kept, a decision) | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
 | **B5: sound fades and pitch, controller**. **Done 2026-12-11** (below the table) | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
 
 **B0a, done 2026-12-10** (NOTES "Pacing B0a"). Plain fixes with no switch: they change only the passes between ticks,
@@ -626,6 +626,25 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
 - Checked at 30, 60, 144, 240, 6.5 and 3.3 fps and Europe 60/240: fades, rumble and engine rates within a frame of the
   60 Hz original; sound at 60 (B5 on against off) and 240 against 60 inside the run-to-run floor; the simulation's
   random draws and seed-free tick hashes to the race start as before.
+
+**B4, done 2026-12-11** (NOTES "Pacing B4"). Behind `RC_REALTIME` (`=0`: as before, k1 replay included).
+- `rc::uipace` (`decomp/rc_ui_pace.h`): the original's 59.94 Hz ticks a logic pass stands for (host clock, at least 1,
+  remainder carried, at most 6), for the front end, the pause menu and results, the Track Editor and the credits. Menu
+  flow and input stay on the tick; the counters step n: smooth scroll, list scroll, page scroll, slider hold (whole
+  units, by the item's slider flag), name-grid lockout, stats holdoff, re-pause lockout, banner, the podium timeline
+  (`Vfx2PodiumPlay` runs n of its calls; its hop on a `vfxpace` clock), the front-end path camera and scenery
+  (`CameraProcess`, `AnimUpdateAnims` n times; the path callbacks inside, on the tick), the editor camera. Credits: the
+  field count from real time at 59.94 a second (the counter steps once a pass, so 534 ms a line, not the 2-a-pass
+  guess). At 60 fps and above n = 1 every tick, so nothing changes there; below 60 the pace holds.
+- HUD: the slide drawn at the frame's game time between the 40 ms task's runs (largest step 14 px at 240 against 56);
+  the weapon icon fade on a `vfxpace` clock; the blink was already game time. B5's leftovers in `front.cpp` (the
+  sound block, the exit fade) on `soundpace::take`.
+- Checked at 30, 60, 144, 240, ~9 and Europe 60/240 against the 60 Hz original: banner, path camera, slider, page
+  scroll, credits, podium (9.92-9.93 / 63.97-64.04 s), HUD slide and weapon fade within a frame; the same menu states
+  from the same pad plan at every rate; simulation streams and seed-free tick hashes to the race start as B2's.
+- **Not done, for the user:** the k1 replay stays: the menu code draws and steps in one call, so drawing menus each
+  frame needs a draw/logic split (NOTES). What it would add is smoothness above 60 for the page scroll, banner and
+  smooth scroll; their pace is already right.
 
 Order: B0a, B0b, then B1 to B5 in any order (B3 and B4 touch `hud.cpp` both: not in parallel). Once all are done the
 tick gating in `rc_frame_tick.h` stays only for the S per-frame list in section 5.

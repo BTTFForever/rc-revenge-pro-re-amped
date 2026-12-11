@@ -269,6 +269,132 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B4: HUD, menus and fades in real time (2026-12-11)
+
+REALTIME_PACING_DESIGN.md batch B4, decisions D2, D6, D9. **Done** (the k1 replay kept: a decision, below). Behind
+`RC_REALTIME` (`=0`: as before, k1 replay included). New: `decomp/rc_ui_pace.h/.cpp` (`rc::uipace`). Changed:
+decomp/src/amenu.cpp, amenu_process.cpp, amenu_prog.cpp, front.cpp, front_menu.cpp, credits.cpp, hud.cpp, main.cpp,
+main2.cpp, visfx12.cpp (the podium only), decomp/rc_sound_pace.h (an item).
+
+**Plan.** Menu flow and input stay on the logic tick (S). The per-tick counters of the menus, the banner, the podium,
+the credits and the front-end path camera step the original's 59.94 Hz ticks that the logic pass stands for
+(`rc::uipace`, like B5's `soundpace::take`: 1 per tick at 60 fps and above, so nothing changes there; n below 60).
+The race HUD's slide is drawn at the frame's game time; the weapon icon fade steps on a `vfxpace` clock.
+
+**k1 replay: kept (needs a decision).** The menus cannot draw from real-time state as the code stands: the menu code
+draws and steps in one call (`AMenuProcessAll` = `AMenuDisplayAll` + the input handler; `DisplayRCRevengeBanner`,
+`DisplayVehicleStats`, `ShowMessage`, `ProcessRewardMessage`, `BuildProgress` / `BuildTimeTrials` / `PS2ScrollMenu`,
+`PauseMenuProcess`'s results steps likewise). Drawing the 2D on the passes between ticks would mean running all of
+those per drawn frame with input masked, after auditing every per-call counter in amenu*, front*, main2 (anything
+missed would run at the frame rate), or splitting draw from logic in each. With the counters now on 59.94 Hz ticks the
+2D moves exactly as the original's at any frame rate; what per-frame 2D would add is smoothness above 60 for the page
+scroll (up to 25 px a tick), the banner (3 / 5 px) and the smooth scroll (2 px). The race HUD is not replayed (it is
+drawn every pass) and moves per frame now (the slide). So the front end's and the pause menu's k1 replay stay.
+
+**Smooth motion and the menus.** Unchanged meaning: on, with the frame rate above 60, the front end draws at the frame
+rate, its 3D (path camera, turntable, scenery, podium cars) blended between the 59.94 Hz ticks and its 2D sent again
+from the tick (k1); off, it draws one picture per tick (59.94 Hz, both versions since B0b). B4 adds the same pace in
+both: at 60 fps and above n = 1 a tick, so nothing changes in either; below 60 (a slow machine, or `RC_TEST_PASS_SLEEP_MS`)
+each pass is a tick in both modes and its counters, path camera, scenery, podium and sound step the n ticks it stands
+for, where before they all slowed with the frame rate. So the setting still means "extra, blended pictures between
+ticks" and never changes speeds.
+
+**Checks** (scratchpad `b8/b4-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line naming its own
+folder). Menu walk `b4-menu.plan` (Europe: `b4-menu-eu.plan`, the language page first; ~10 fps: `b4-menu-low.plan`,
+300 ms presses): Game Options > Audio Setup, music volume held right 2 s and left 2 s; back to the main menu (banner in
+and out); Race! (path camera to the car select) and back; Game Progress, held down 3 s and up 3 s (page scroll);
+Options > Credits for 15 s. Numbers from `[ui-pace]` (`b4tools/ui.py`), ms:
+
+| Item (old 60) | old 60 | 60 | 144 | 240 | ~30 | ~9 | EU 60 / 240 | old ~30 | old ~9 | EU old 60 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| banner in, 35 steps (567) | 565-571 | 554-568 | 548-571 | 540-566 | 566-588 | 516-637 | 599-606* | 1221-1534 | 3526 | 717-736* |
+| banner out, 34 steps (550) | 549-550 | 549-550 | 547-554 | 550 | 533-535 | 515-517 | 582-585* | 1434-1566 | 3404 | 699-700* |
+| path camera, main menu to car select | 1083 | 1068-1069 | 1061 | 1051 | 1069 | 1166 | 1067 / 1082 | 2334 | 6636 | 1286 |
+| slider held (units/s; 64 a tick) | 3872-3873 | 3872-3876 | 3869-3872 | 3874 | 3907-3910 | 3926-3931 | 3866-3875 | 1456-1626 | 656-657 | 3233-3234 |
+| page scroll down / up (px/s) | 656 / 1355 | 655-656 / 1370-1372 | 658 / 1368 | 659 / 1365 | 669 / 1381 | 691 / 1374 | 643 / 1364-1366* | 473 / 493 | stuck | 643 / 1138 |
+| credits line / firework | 533.7 / 266.9 | 533.6 / 267.0 | 533.8 / 266.9 | 533.8 / 266.8 | 533.8 / 266.8 | 533.8 / 266.9 | 533.6-533.9 / 266.9 | 533.7 | 533.7 | 639.9 / 320.0 |
+
+  Runs: old 60 `b4-m60-rt0`; 60 `b4-m60`, `b4-m60b`; 144 `b4-m144`; 240 `b4-m240`, `b4-m240b` (credits); ~30 `b4-m30`
+  (`RC_TEST_PASS_SLEEP_MS=30`), ~9 `b4-mlow100` (100); Europe `b4-e60`, `b4-e240`, `b4-e60-rt0`; old `b4-m30-rt0`,
+  `b4-mlow100-rt0`. *Europe's banner ends 6 lines lower (layout) and its pages are shorter: the same 3 px a tick. At
+  ~9 fps a pass stands for 6 ticks at most (the 100 ms clamp), so a pass of a bit over 100 ms loses the rest (the path
+  camera 9% slower); old: 3-6 times slower, the page scroll did not move in 3 s. The credits' own loop runs at the
+  vblank rate whatever the sleep, so the old credits keep their pace at ~30; the first 240 run had the field rate at
+  twice the counter's (fixed; `b4-m240b`, `b4-m60c` after it).
+- **Menus behave the same** (`RC_FE_TRACE`, `b4tools/fe.py`: the sequence of distinct menu / selection / status / active
+  states): `b4-m60c-rt0`, `b4-m60c`, `b4-m240b`, `b4-m144`, `b4-m30`, `b4-m30-rt0`, `b4-mlow100`, `b4-mlow100-rt0`: the same 25 states; Europe `b4-e60`,
+  `b4-e240`, `b4-e60-rt0`: the same 26. The slider repeats once a tick at 60 and above (120-121 calls in 2 s at 60,
+  144, 240 and Europe), and a slow pass steps the ticks it stands for (50-53 calls at ~30 giving the same units).
+
+- **Race, results, podium** (`b4-race.sh`: a Bronze Cup from the front end, X every 4 s, the autopilot driving, ended
+  after its first race by `RC_TEST_PODIUM=1`; a pause ~80 s in; the podium left alone to its hand-over):
+
+| Item (expected) | old 60 | 60 | 240 | ~30 | EU 240 |
+|---|---|---|---|---|---|
+| podium: options menu / hand-over (597 / 3840 ticks: 9960 / 64065) | 9933 / 64031 | 9918 / 63966 | 9924 / 64028 | 9931 / 64038 | 9928 / 64031 |
+| path camera: main menu to car select, podium to menus | 1084, 6411 | 1066, 6394 | 1066, 6398 | 1089, 6419 | 1066, 6400 |
+| HUD slide: 448 to 0 (task, game ms) | 1800 | 1800 | 1800 | 1800 | 1800 |
+| HUD slide drawn: largest step a frame (px) | 56 (25 Hz) | 28 | 14 | 73** | 14 |
+| weapon icon fade 0xfd to 0x7f (63 ticks: 1051) | 1049-1067 | 1049-1050 | 1038-1046 | 1032-1052 | 1039-1049 |
+
+  Runs `b4-r60-rt0`, `b4-r60`, `b4-r240`, `b4-r30`, `b4-e240`. The HUD task's slide is on game time (40 ms) in every
+  mode; the drawn slide follows it to the frame (it reaches 0 one task phase, up to 40 ms, before the task does: drawn
+  at the frame's time towards the next run, as B2's effects). **At ~30 the race start has load hitches (frames over
+  33 ms), so the largest drawn step is a long frame's share of the same curve. The weapon fade at 240 is up to 13 ms
+  short of 63 ticks (the frame clock's phase at the start; within a 60 Hz frame).
+
+- **Simulation untouched** (`b4-sim.sh`: level 5 autopilot boot race, `RC_RAND_AUDIT=1 RC_HASH_PARTS=1`, seed 15750):
+  the seed-free tick hashes agree for 534 ticks (the race start) between `b4-a60` and `b4-a240` and against B2's
+  `b2-a240`, for 2343 against B2's `b2-a60` (B2's own 60 / 240 pair: 535), and to the ~30 fps run's start (273,
+  `b4-a30`). The simulation streams are drawn only by B0b's S callers at 60 and 240 (route choice, `AINodeCreateLinkInfo`
+  168, `MainSetCars` 27, `PickupAllSpawn` 22, `AIWeaponDecideToFire`, `PickupGiveWeapon`, `WeaponHitCar`, `pickupRounds`).
+- **Low rates:** menus at ~9 fps (`b4-mlow100`, 300 ms presses) reach the same 25 states and keep the pace (table);
+  race at ~6.6 fps (`b4-alow`, 150 ms sleeps): the race's game time slows there (B0b), the HUD slide follows it, its
+  largest drawn step 50 px against the task's 56 (no jump); the podium and credits were not run below 30.
+- **Looks right** (shots in each run's `shots/`): main menu, Audio options with the slider, Game Progress, credits,
+  Quit Game page (Up from the top item lands on it; Down to Yes; Triangle back: `b4-tq60`, `b4-tq240`, `b4-tq60-rt0`,
+  the same 12 states), the Track Editor's entry prompt and editor at 240; the race HUD (`hud1`, `hud2`, `r0xx`), the
+  pause menu, the podium with its place and fireworks (`pod3`, `pod13`, `pod40`) at 60, 240, ~30 and Europe 240, and
+  the camera's flight to the menus after the hand-over (`after`). Not caught by a shot: the results pages (X every 4 s
+  passes them between the 20 s shots); their logic has no per-tick counter (steps on key hits; S).
+
+**Left, with reasons:**
+- The k1 replay (front end, pause menu, results): a decision (above).
+- Converted but not exercised by the walks (no menu on the way uses them): the smooth scroll (menus with flag 0x2000),
+  NewScroll's list scroll, the name grid's repeat lockout, the stats holdoff (car select; drawn by it), the re-pause
+  lockout (one pause only), the Track Editor's menus and camera (n = 1 at 60 fps and above: the editor never runs
+  fast). Each is the same n-tick step as the measured ones.
+- Not B4's: the carousel hop (once per front-end tick, 1/11; slow below 60 only), animated textures (`GfxTex_Update`,
+  B3), the front end's effects (B2). The HUD blink and press-to-continue count are already game time (40 ms task).
+- The Track Editor's Complete Track loop (`tedit_autocomp.cpp`) draws its own frames inside one editor pass: its menu
+  counters use that pass's n (1 at 60 fps and above).
+
+**Progress (a restart picks up here):**
+- [x] `rc::uipace` (decomp/rc_ui_pace.h/.cpp): `Pass` per logic pass of the front end, the pause menu (main.cpp,
+  around `PauseMenuProcess`), the Track Editor (main.cpp) and the credits' loop; `ticks()` read by the counters.
+- [x] HUD (hud.cpp): slide drawn at the frame's game time (`SlideAtFrame`); weapon icon fade on `vfxpace::ticks`.
+  Blink `u8Flash`: already game time (40 ms task), drawn per pass: no change.
+- [x] menus: smoothScroll, specialStatsHoldoff (amenu_process.cpp `AMenuProcess`), NewScroll's list scroll, the name
+  grid's `areaMenuPauseG`, `PS2ScrollMenu` (amenu_prog.cpp, the whole speed/position step n times), slider hold
+  (amenu.cpp `AMenuChangeMVAR`: 4 x n units), re-pause lockout `kPauseDelay` (main2.cpp).
+- [x] banner (front_menu.cpp, n steps); front-end path camera and `AnimUpdateAnims` n times a logic pass (front.cpp;
+  `CameraProcess` ignores its time argument, so n calls are n of the original's ticks; the path callbacks fire inside
+  them, on the tick).
+- [x] podium (visfx12.cpp): `Vfx2PodiumPlay` runs the original's body (`podiumTick`) n times; `holdPodiumCar`'s hop
+  rolls on `vfxpace::ticks`. Credits (credits.cpp): fields from real time at 2 x 59.94 a second (to verify against
+  the counter), fireworks' handlers n times, the end wait in fields.
+- [x] front.cpp sound block (`soundpace::Item::FrontService`, as the race's) and exit fade (`Item::ExitFade`).
+- [x] Track Editor (main.cpp): its pass is a `uipace::Pass` (its menus) and runs `CameraProcess` n times (mode 12's
+  per-pass damping; camera.cpp untouched).
+- [x] test aids: `RC_UI_PACE_LOG=1` (`[ui-pace]` lines), `RC_TEST_PODIUM=1` (main2.cpp `MainRaceOver`: a single race
+  ends on the podium, as a cup does). Analysis: scratchpad `b4tools/ui.py <session.log>`, `b4tools/fe.py <fe.trace>...`.
+- [x] builds (USA, Europe). Checks: scratchpad `b8/b4-*` (scripts `b4-mset.sh`, `b4-mset2.sh`, `b4-race.sh`).
+- [x] menu walk at 60 / 240 against old 60 (`b4-m60-rt0`, `b4-m60`, `b4-m240`): equal (below). Found: the credits'
+  counter steps once a pass (534 ms a line), not twice: fixed to 1 field a tick; the music slider steps 64 a tick (its
+  var has no 0x300 flag; the item has): the slider scaling now goes by the item's flag.
+- [x] menu walk 144, ~30, ~9, Europe; race + podium runs; simulation check; shots (all below).
+- [x] k1 replay: kept (a decision, below).
+
 ## Pacing B5: sound fades, pitch and controller timers in real time (2026-12-11)
 
 REALTIME_PACING_DESIGN.md batch B5. **Done.** Behind `RC_REALTIME` (default on; `=0` the behaviour before B5;

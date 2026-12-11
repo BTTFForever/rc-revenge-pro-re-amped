@@ -10,6 +10,7 @@
 #include "amenu.h"
 #include "amenu_fuzz.h"
 #include "../rc_cars.h"
+#include "../rc_ui_pace.h"
 
 // Europe variants (the PAL screen and the text offsets; NOTES.md "Europe version"): GetNewMenuFiddleFactor (the
 // other four offsets, plus 3), AMenuSnapsize, AMenuRectClipEnd, AMenuDrawScreenBox (a 256-line screen), AMenuDrawRect
@@ -443,6 +444,10 @@ void AMenuChangeMVAR(ptr32<sAMenuHeader> pHeader, int32_t changeType, int32_t)
         change = static_cast<int32_t>(pVar->pTextGroup.address);
     if ((varFlags & 0x300u) != 0)
         change = 4;
+    // Pacing B4 (rc_ui_pace.h): a slider (item flags 0x300) repeats once a logic pass while held (AMenuProcess); its step
+    // counts the 59.94 Hz ticks the pass stands for (1 at 60 fps and above), in whole units.
+    if ((pItem->flags & 0x300u) != 0)
+        change *= static_cast<int32_t>(uipace::ticks());
     if ((pItem->flags & 0x300u) == 0)
         sfxMove();
     else
@@ -478,6 +483,8 @@ void AMenuChangeMVAR(ptr32<sAMenuHeader> pHeader, int32_t changeType, int32_t)
     const ptr32<int32> feedback = pVar->pFeedbackVar;
     if (feedback)
         *feedback = pVar->value;
+    if (uipace::logOn())
+        uipace::log("mvar", changeType, change, pVar->value);
 }
 
 // On entering a menu: the option variables take the current settings, and the two volumes are remembered for

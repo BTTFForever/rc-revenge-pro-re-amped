@@ -9,6 +9,9 @@
 
 #include "amenu.h"
 #include "amenu_fuzz.h"
+#include "../rc_ui_pace.h"
+
+#include <algorithm>
 
 // Europe variants (NOTES.md "Europe version"): AMenuProcessScreenAdjust (the 2D offset's y 8 lines more: a 256-line
 // screen); AMenuProcessAreaMenu and AMenuProcessAll differ only in instruction order (the same body).
@@ -177,23 +180,28 @@ void AMenuProcess(ptr32<sAMenuHeader> pHeader, int32_t special)
     }
     if ((h.moreFlags & 0x8000u) != 0 && at<int32_t>(at<uint32_t>(kCameraPtr) + 0xd8u) != -1)
         InputReset();
+    // Pacing B4 (rc_ui_pace.h): the counters below step the 59.94 Hz ticks this logic pass stands for (1 at 60 fps and
+    // above, as the original's one a field).
+    const int32_t paceTicks = static_cast<int32_t>(uipace::ticks());
     if (ms().specialStatsHoldoff != 0)
-        ms().specialStatsHoldoff = static_cast<uint8>(ms().specialStatsHoldoff - 1);
+        ms().specialStatsHoldoff = static_cast<uint8>(std::max(0, ms().specialStatsHoldoff - paceTicks));
     AMenuProcessGetMinSel(pHeader, f.ptr<int32>(0), f.ptr<int32>(4), f.ptr<int32>(8));
     const int32_t lastSelection = h.selection + ms().scrollSelector;
     // A scroll in progress runs down two pixels a frame.
     if (ms().smoothScroll < 0)
     {
-        ms().smoothScroll = static_cast<int8>(ms().smoothScroll + 2);
+        ms().smoothScroll = static_cast<int8>(std::min(0, ms().smoothScroll + 2 * paceTicks));
         if (!(ms().smoothScroll < 0))
             ms().smoothScroll = 0;
     }
     else if (ms().smoothScroll > 0)
     {
-        ms().smoothScroll = static_cast<int8>(ms().smoothScroll - 2);
+        ms().smoothScroll = static_cast<int8>(std::max(0, ms().smoothScroll - 2 * paceTicks));
         if (!(ms().smoothScroll > 0))
             ms().smoothScroll = 0;
     }
+    if (uipace::logOn() && ms().smoothScroll != 0)
+        uipace::log("smooth", ms().smoothScroll, paceTicks);
     ms().executeCode = 0;
     ms().keyReturnCode = 0x11000000u;
     int32_t heldKey = AMenuNewProcessInput(-1, static_cast<eMenuInputStyle>(3), pHeader);
@@ -599,10 +607,11 @@ void AMenuProcessNewScroll(ptr32<sAMenuHeader> pHeader, int32_t)
     if (overflow() > 0)
     {
         const int32_t middle = h.menuItems >> 1;
+        const int32_t step = static_cast<int32_t>(uipace::ticks()); // pacing B4: 1 px a 59.94 Hz tick
         if (h.selection < middle)
-            scroll = static_cast<int16_t>(scroll - 1);
+            scroll = static_cast<int16_t>(scroll - step);
         else if (middle < h.selection)
-            scroll = static_cast<int16_t>(scroll + 1);
+            scroll = static_cast<int16_t>(scroll + step);
     }
     else
         scroll = 0;
@@ -756,7 +765,7 @@ void AMenuProcessAreaMenu(ptr32<sAMenuHeader> pHeader)
     sAMenuHeader &h = *pHeader;
     const auto ms = []() -> sMenuSystem & { return menuSystem(); };
     int32_t &pause = G(areaMenuPauseG);
-    pause = pause - 1;
+    pause = pause - static_cast<int32_t>(uipace::ticks()); // pacing B4: the lockout's 10 ticks in time
     if (pause < 0)
         pause = 0;
     const int32_t rowCount = ms().areaMenu.rowCount;

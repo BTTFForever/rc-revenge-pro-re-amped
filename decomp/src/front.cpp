@@ -16,6 +16,8 @@
 #include "../rc_save_icon.h"
 #include "../rc_padfx.h"
 #include "../rc_unlock.h"
+#include "../rc_sound_pace.h"
+#include "../rc_ui_pace.h"
 
 #include <optional>
 
@@ -337,6 +339,9 @@ void FrontEndProcess()
                 return;
             continue;
         }
+        // Pacing B4 (rc_ui_pace.h): the 59.94 Hz ticks this logic pass stands for (1 at 60 fps and above): the menus'
+        // counters, the banner, the path camera and the scenery animations step that many; input and menu flow once.
+        const uipace::Pass uiPass(uipace::Loop::Front);
         ++frameCnt;
         frontinterp::trace(frameCnt);
         frametick::logSecond();
@@ -348,12 +353,22 @@ void FrontEndProcess()
         if (guest_call<int32_t>(sym::InputTestAnyKeyHeld) != 0)
             f.uiDemoLoopWait = 0;
         const tTime time = guest_call<int32_t>(sym::TimerGet, timer);
-        guest_call<void>(sym::CameraProcess, time, 0);
+        for (uint32_t k = 0; k < uiPass.n; ++k) // pacing B4: the path camera's ticks (its callbacks run inside, on this tick)
+            guest_call<void>(sym::CameraProcess, time, 0);
+        if (uipace::logOn()) // the path camera's moves (camera 0's path interp, -1 at rest), to time them
+        {
+            static int32_t wasInterp = -1;
+            const int32_t interp = at<int32_t>(sym::cameraVarG + 0xd8u);
+            if ((interp != -1) != (wasInterp != -1))
+                uipace::log(interp != -1 ? "path-start" : "path-end", interp, static_cast<int32_t>(frameCnt));
+            wasInterp = interp;
+        }
         m.time = time;
         guest_call<void>(sym::TaskProcess, time);
         enhance::poll(); // enhanced recomp: the settings pages (Game Options > Display, PC controls)
         padfx::frame(padfx::Where::Front); // enhancement: the controllers' light bars (rc_padfx.h)
-        guest_call<void>(sym::AnimUpdateAnims);
+        for (uint32_t k = 0; k < uiPass.n; ++k) // pacing B4: the scenery animations step with the path camera
+            guest_call<void>(sym::AnimUpdateAnims);
         guest_call<void>(sym::GfxTex_Update);
         if (const ptr32<sAMenuHeader> pMenu = menuSystem().pActiveMenu; pMenu && (pMenu->evenMoreFlags & 2u) != 0)
         {
@@ -363,9 +378,22 @@ void FrontEndProcess()
         }
         if (G(carouselAvailableG) == 1)
             guest_call<void>(sym::ObjectSfxFrontEnd, carousel().segment);
-        guest_call<void>(sym::RevSfxUpdateAmbient, 0);
-        guest_call<void>(sym::SfxDoSfx);
-        guest_call<void>(sym::RCMusicFadeControl);
+        {
+            // Pacing B5 (rc_sound_pace.h), done in B4: the sound service's ticks in real time, as the race loop's. On a
+            // logic tick at 60 fps and above this is one; below that the ambient start fade steps that many times inside
+            // its call, and SfxDoSfx (key-on delays, the stop fade) and the music fade (its 26-tick wait, its chain after
+            // the fade's last step) run once per tick.
+            const uint32_t serviceTicks = soundpace::take(soundpace::Item::FrontService);
+            {
+                const soundpace::Steps steps(serviceTicks);
+                guest_call<void>(sym::RevSfxUpdateAmbient, 0);
+            }
+            for (uint32_t k = 0; k < serviceTicks; ++k)
+            {
+                guest_call<void>(sym::SfxDoSfx);
+                guest_call<void>(sym::RCMusicFadeControl);
+            }
+        }
         at<uint32_t>(sym::cameraVarG + 0xb70u) = sym::cameraVarG; // pCamera = camera
         // enhancement: this tick's drawn state kept, the 3D drawn between the last tick's and this one's
         frontinterp::tickCapture();
@@ -637,12 +665,19 @@ void FrontEndProcess()
     frametick::setFast(frametick::Owner::Front, false); // the fade below counts vblanks
     guest_call<void>(sym::SfxDoSfx);
     const uint32_t fade = sym::rcmusicVarG + 0x14u;
+    // Pacing B5, done in B4: one video field a pass, each standing for the 59.94 Hz ticks of real time it took
+    // (rc_sound_pace.h), so the fade is as long in both versions and at any rate (main.cpp's fadeMusicOut).
     while (at<int32_t>(fade) != 0)
     {
-        guest_call<void>(sym::RevSfxPauseFade, 0);
-        guest_call<void>(sym::SfxDoSfx);
-        guest_call<int32_t>(sym::sceGsSyncV, 0);
-        guest_call<void>(sym::RCMusicFadeControl);
+        const uint32_t ticks = soundpace::take(soundpace::Item::ExitFade); // the last pass's time (1 on the first)
+        for (uint32_t k = 0; k < ticks && at<int32_t>(fade) != 0; ++k)
+        {
+            guest_call<void>(sym::RevSfxPauseFade, 0);
+            guest_call<void>(sym::SfxDoSfx);
+            if (k == 0)
+                guest_call<int32_t>(sym::sceGsSyncV, 0);
+            guest_call<void>(sym::RCMusicFadeControl);
+        }
     }
     guest_call<void>(sym::RevSfxStopAll, 1);
     guest_call<void>(sym::ObjectDeleteAll);

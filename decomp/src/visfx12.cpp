@@ -16,6 +16,7 @@ RC_VERSION_VARIANT(Vfx2PodiumPlay)
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_frame_tick.h"
+#include "../rc_ui_pace.h"
 
 #include <random>
 
@@ -855,12 +856,18 @@ inline uint32_t placeSprite(uint32_t hud, uint32_t place) { return at<uint32_t>(
 void holdPodiumCar(uint32_t obj, uint32_t hop, bool spinToo)
 {
     const bool touching = VfxIsWheelTouching(ptr32<_sObject>(obj), 0) != 0;
-    if (touching && frametick::logicPass()) // enhancement: one roll per logic tick (rc_frame_tick.h)
+    // Pacing B4 (with the podium, D6): one roll per 59.94 Hz tick of the frame's time (rc_vfx_pace.h; RC_REALTIME=0:
+    // once per logic tick, as before), so the hops come as often a second at any frame rate.
+    for (uint32_t k = touching ? vfxpace::ticks(obj, 0x50d) : 0; k != 0; --k)
     {
         const int32_t r = prand();
         const uint32_t physics = at<uint32_t>(obj + 0x20);
+        vfxpace::note(vfxpace::Kind::HopRoll);
         if (((r >> 15) & 0x1f) == 0)
+        {
             at<float>(physics + 0x24) = at<float>(hop);
+            break; // a hop started: the car leaves the ground
+        }
     }
     const uint32_t physics = at<uint32_t>(obj + 0x20);
     if (spinToo)
@@ -1063,7 +1070,10 @@ void Vfx2CallBack(ptr32<_sTOBInst> pTOBInst, uint32 tag)
 // The podium after a race (visFxVarG.iResultTrigger counts down from about 4000): the cars on the podium are released
 // in turn (third, then second, then first and the last two), fireworks go up with their bangs and crackles, the options
 // menu is set up, and a key (or the count reaching 0x100) hands over to the front end.
-void Vfx2PodiumPlay()
+namespace {
+
+// One of the original's calls (one a video field).
+void podiumTick()
 {
     {
         GuestFrame frame(0x50);
@@ -1166,6 +1176,26 @@ void Vfx2PodiumPlay()
             return;
         guest_call(kHandoverToFE);
         trigger = 0xff;
+    }
+}
+
+} // namespace
+
+// Pacing B4 (decision D6, rc_ui_pace.h): the timeline counts the 59.94 Hz ticks the front end's logic pass stands for
+// (one at 60 fps and above, as the original's one a field; n below 60, each a whole call: its releases, firework
+// chances and the hand-over on their own counts), so the podium lasts 9.95 s to the menu and 64 s to the hand-over at
+// any frame rate and in both versions. RC_REALTIME=0: once a logic pass, as before.
+void Vfx2PodiumPlay()
+{
+    for (uint32_t k = 0, n = uipace::ticks(); k < n; ++k)
+    {
+        const int32_t before = at<int32_t>(kResultTrigger);
+        podiumTick();
+        const int32_t after = at<int32_t>(kResultTrigger);
+        if (uipace::logOn() && before != 0 && (before > 0xf96 || after == 0xdab || after == 0xff || (after & 0xff) == 0))
+            uipace::log("podium", before, after); // the start, the options menu, every 256 ticks, the hand-over
+        if (after == 0 || after == 0xff)
+            break; // over, or handed over this tick
     }
 }
 

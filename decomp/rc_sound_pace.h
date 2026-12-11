@@ -35,8 +35,9 @@ constexpr double kTickHz = 59.94; // the original's service rate (USA video fiel
 enum class Item : uint8_t
 {
     RaceService,  // the race loop's sound block (ambient, pause fade, SfxDoSfx, music)
-    ExitFade,     // fadeMusicOut's loop (after a race and the Track Editor)
+    ExitFade,     // fadeMusicOut's loop (after a race and the Track Editor), the front end's exit fade (B4)
     EditorService,// the Track Editor's SfxDoSfx
+    FrontService, // the front end's sound block (ambient, SfxDoSfx, music; pacing B4)
     Rumble,       // InputHandler's motors
     Count
 };

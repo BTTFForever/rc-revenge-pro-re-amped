@@ -8,6 +8,7 @@
 
 #include "amenu.h"
 #include "amenu_fuzz.h"
+#include "../rc_ui_pace.h"
 
 // Europe variants (NOTES.md "Europe version"): the page box 0xb4 lines high instead of 0x94 (makeBox, for
 // BuildProgTTSub and CreateProgTTMenuBox), and BuildProgress's own layout (see there). PTTScroll and NewPTTScroll
@@ -788,57 +789,64 @@ int32_t PS2ScrollMenu(ptr32<sAMenuHeader> pHeader, int32_t speed)
         return 0;
     const int32_t heldKey = AMenuNewProcessInput(-1, static_cast<eMenuInputStyle>(3), pHeader);
     int16_t &s = scrollSpeed();
-    if (heldKey == 2)
+    // Pacing B4 (rc_ui_pace.h): the speed and the position step once per 59.94 Hz tick the logic pass stands for (once
+    // at 60 fps and above), with the key read once.
+    for (uint32_t tick = 0, ticks = uipace::ticks(); tick < ticks; ++tick)
     {
-        at<uint32_t>(kFrontEnd + 0x2a8u) = 0;
-        pHeader->dlgLines = 2;
-        for (int32_t i = 0; i < speed; ++i)
-            if (s > 0)
+        if (heldKey == 2)
+        {
+            at<uint32_t>(kFrontEnd + 0x2a8u) = 0;
+            pHeader->dlgLines = 2;
+            for (int32_t i = 0; i < speed; ++i)
+                if (s > 0)
+                    s = static_cast<int16_t>(s - 1);
+            if (-(speed * speed) < s)
+            {
                 s = static_cast<int16_t>(s - 1);
-        if (-(speed * speed) < s)
-        {
-            s = static_cast<int16_t>(s - 1);
-            if (!(s > 0) && !(s < -speed))
-                s = static_cast<int16_t>(-speed);
+                if (!(s > 0) && !(s < -speed))
+                    s = static_cast<int16_t>(-speed);
+            }
         }
-    }
-    else if (heldKey == 1)
-    {
-        at<uint32_t>(kFrontEnd + 0x2a8u) = 0;
-        pHeader->dlgLines = 1;
-        for (int32_t i = 0; i < speed; ++i)
-            if (s < 0)
+        else if (heldKey == 1)
+        {
+            at<uint32_t>(kFrontEnd + 0x2a8u) = 0;
+            pHeader->dlgLines = 1;
+            for (int32_t i = 0; i < speed; ++i)
+                if (s < 0)
+                    s = static_cast<int16_t>(s + 1);
+            if (s < speed * speed)
+            {
                 s = static_cast<int16_t>(s + 1);
-        if (s < speed * speed)
-        {
-            s = static_cast<int16_t>(s + 1);
-            if (!(s < 0) && !(speed < s))
-                s = static_cast<int16_t>(speed);
+                if (!(s < 0) && !(speed < s))
+                    s = static_cast<int16_t>(speed);
+            }
         }
-    }
-    else
-    {
-        for (int32_t i = 0; i < speed; ++i)
-        {
-            if (s > 0)
-                s = static_cast<int16_t>(s - 1);
-            else if (s < 0)
-                s = static_cast<int16_t>(s + 1);
-        }
-    }
-    if (s > 0)
-    {
-        // Towards the top, where it stops.
-        if (scrollPos() < -s)
-            scrollPos() = static_cast<int16_t>(scrollPos() + s);
         else
         {
-            scrollPos() = 0;
-            s = 0;
+            for (int32_t i = 0; i < speed; ++i)
+            {
+                if (s > 0)
+                    s = static_cast<int16_t>(s - 1);
+                else if (s < 0)
+                    s = static_cast<int16_t>(s + 1);
+            }
         }
+        if (s > 0)
+        {
+            // Towards the top, where it stops.
+            if (scrollPos() < -s)
+                scrollPos() = static_cast<int16_t>(scrollPos() + s);
+            else
+            {
+                scrollPos() = 0;
+                s = 0;
+            }
+        }
+        else if (G(bottomOfScrollG) == 0)
+            scrollPos() = static_cast<int16_t>(scrollPos() + s);
     }
-    else if (G(bottomOfScrollG) == 0)
-        scrollPos() = static_cast<int16_t>(scrollPos() + s);
+    if (uipace::logOn() && s != 0)
+        uipace::log("page-scroll", s, scrollPos());
     const int32_t hitKey = AMenuNewProcessInput(-1, static_cast<eMenuInputStyle>(2), pHeader);
     if (hitKey == 5 || hitKey == 6)
         leavePage();

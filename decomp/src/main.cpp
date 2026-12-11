@@ -14,6 +14,7 @@
 #include "../rc_split.h"
 #include "../rc_padfx.h"
 #include "../rc_sound_pace.h"
+#include "../rc_ui_pace.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -370,6 +371,7 @@ void MainTrackEdProcess()
         frametick::setFast(frametick::Owner::Editor, false);
         frametick::beginPass();
         frametick::logSecond();
+        const uipace::Pass uiPass(uipace::Loop::Editor); // pacing B4: the editor's menus step this pass's time
         call(kRdrStartFrame);
         call(kApplyDefaultState);
         call(kGfxP2ZWriteEnable);
@@ -377,7 +379,8 @@ void MainTrackEdProcess()
         const uint32_t time = guest_call<uint32_t>(kTimerGet, kTimer);
         gameTime() = time;
         guest_call(kTEditControl, time);
-        guest_call(kCameraProcess, time, 0);
+        for (uint32_t k = 0; k < uiPass.n; ++k) // pacing B4: the editor camera's damping, once per 59.94 Hz tick
+            guest_call(kCameraProcess, time, 0);
         for (uint32_t k = soundpace::take(soundpace::Item::EditorService); k != 0; --k) // pacing B5: the ticks of a slow pass
             call(kSfxDoSfx);
         if (guest_call<uint32_t>(kInit3dFrame, kWindow0, at<uint32_t>(kCurrentCamera) + 0x24u, time, 0) == 0)
@@ -722,6 +725,7 @@ void MainGameProcess()
                 const bool keep2d = frametick::fast();
                 if (keep2d)
                     frontinterp::k1Begin(1); // kept for the passes between ticks
+                const uipace::Pass uiPass(uipace::Loop::Pause); // pacing B4: the menus' counters step this tick's time
                 if (CheckPads(noHuman()) == 0)
                     PauseMenuProcess(ptr32<mainClass>(kMain));
                 if (keep2d)

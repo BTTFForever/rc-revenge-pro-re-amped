@@ -8,11 +8,15 @@
 
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "../rc_frame_tick.h"
+#include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
+#include "../rc_ui_pace.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
 #include "weapon.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -246,6 +250,8 @@ void HudTask(ptr32<void>, tTime time)
                 const int32_t t = at<int32_t>(kHud + 0x18u) * 7;
                 at<int16_t>(kHudSlide) = static_cast<int16_t>(t >> 8);
                 at<int32_t>(kHud + 0x18u) = t >> 3;
+                if (rc::uipace::logOn())
+                    rc::uipace::log("hud-task-slide", at<int16_t>(kHudSlide), static_cast<int32_t>(time));
             }
             if (at<int32_t>(kHud + 0x74u) == 0)
             {
@@ -707,8 +713,17 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
         const int32_t fade = at<int32_t>(splat);
         if (fade == -1)
             at<int32_t>(splat) = 0xff;
-        else if (fade >= 0x81 && frametick::logicPass()) // enhancement: fades once per logic tick (rc_frame_tick.h)
-            at<int32_t>(splat) = fade - 2;
+        else if (fade >= 0x81)
+        {
+            // Pacing B4: -2 a 59.94 Hz tick of the frame's time (rc_vfx_pace.h; 64 ticks, 1.07 s, at any frame rate);
+            // with RC_REALTIME=0 once per logic tick, as before.
+            int32_t value = fade;
+            for (uint32_t k = rc::vfxpace::ticks(splat, 0x4b); k != 0 && value >= 0x81; --k)
+                value -= 2;
+            at<int32_t>(splat) = value;
+            if (rc::uipace::logOn() && value != fade)
+                rc::uipace::log("weapon-fade", value, at<int32_t>(sym::mainVarG + 0x1cu));
+        }
         const uint32_t which = static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u;
         const int32_t py = at<int32_t>(kHud + 0x8cu + which), px = at<int32_t>(kHud + 0x84u + which);
         rgb = static_cast<uint32_t>(at<int32_t>(kHud + 0x7cu + which)) * 0x10101u | 0x80000000u;
@@ -746,6 +761,38 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
     HudSpriteHI(ptr32<_sSprite>(sprite), fx, fy, rgb, otz); // a tail call
 }
 
+// Pacing B4 (REALTIME_PACING_DESIGN.md): HudTask slides the panels in once per 40 ms run (slide = big x 7/256, big x=
+// 7/8), so above 25 frames a second the panels moved in 25 Hz jumps of up to 56 pixels. With RC_REALTIME on the draw
+// uses the slide at the frame's game time: from the last run's value to the next run's (which HudTask will set when
+// the countdown light is 1 to 3, as now) along the same decay, 0.875^(phase), so it meets both runs' values exactly. The
+// task and its value are unchanged (put back after the draw).
+struct SlideAtFrame
+{
+    bool held = false;
+    int16_t saved = 0;
+    SlideAtFrame()
+    {
+        const int32_t rsg = at<int32_t>(kHud + 0x70u);
+        if (!rc::realtime() || rsg < 1 || rsg > 3)
+            return;
+        const int32_t now = at<int32_t>(sym::mainVarG + 0x1cu); // mainVarG.time, the frame's game time
+        const int32_t lastRun = at<int32_t>(kHud + 4u) - 40;  // the task's next run less its period
+        const float phase = std::clamp(static_cast<float>(now - lastRun) / 40.0f, 0.0f, 1.0f);
+        saved = at<int16_t>(kHudSlide);
+        const int32_t next = (at<int32_t>(kHud + 0x18u) * 7) >> 8;
+        const float w = (std::pow(0.875f, phase) - 0.875f) / 0.125f; // 1 at the last run, 0 at the next
+        at<int16_t>(kHudSlide) = static_cast<int16_t>(std::lround(next + (saved - next) * w));
+        held = true;
+        if (rc::uipace::logOn())
+            rc::uipace::log("hud-slide", at<int16_t>(kHudSlide), saved, now);
+    }
+    ~SlideAtFrame()
+    {
+        if (held)
+            at<int16_t>(kHudSlide) = saved;
+    }
+};
+
 // A player's panel. A dot is printed off screen first (it sets up the font's packet state); a demo shows a flashing
 // "DEMO" instead.
 void HudPanel(ptr32<_sObject> pObj, int8 player)
@@ -777,6 +824,7 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             saved = at<uint32_t>(kFontPtr); // read in the call's delay slot
             FontSet(ptr32<font>(at<uint32_t>(res + 0x4cu)));
             FontSetColour(0x64, 0x64, 0x64);
+            const SlideAtFrame slideAtFrame; // pacing B4: the slide drawn where it is at the frame's game time
             HudTopLeft(pObj, size, player);
             HudTopRight(pObj, size, player);
             if (at<int32_t>(kMainVars) != 0x20)

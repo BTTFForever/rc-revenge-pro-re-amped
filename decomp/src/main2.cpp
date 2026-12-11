@@ -4,6 +4,7 @@
 #include "main.h"
 #include "main_fuzz.h"
 #include "../rc_widescreen.h"
+#include "../rc_ui_pace.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -294,8 +295,8 @@ uint32_t pauseMenuStep(uint32_t pm)
     GuestFrame frame(0x70);
     const auto pmWord = [&](uint32_t off) -> uint32_t & { return at<uint32_t>(pm + off); };
     const auto pmHalf = [&](uint32_t off) -> uint16_t & { return at<uint16_t>(pm + off); };
-    if (at<uint16_t>(kPauseDelay) != 0)
-        at<uint16_t>(kPauseDelay) = static_cast<uint16_t>(at<uint16_t>(kPauseDelay) - 1);
+    if (at<uint16_t>(kPauseDelay) != 0) // pacing B4 (rc_ui_pace.h): the re-pause lockout's 10 ticks in time
+        at<uint16_t>(kPauseDelay) = static_cast<uint16_t>(std::max<int32_t>(0, at<uint16_t>(kPauseDelay) - static_cast<int32_t>(uipace::ticks())));
     if (pmWord(0) != 0x20)
     {
         const uint32_t car0 = at<uint32_t>(kObjectList);
@@ -647,7 +648,9 @@ void MainRaceOver(int32_t flag)
             }
             const uint8_t race = static_cast<uint8_t>(at<uint8_t>(kMain + 0x349u) + 1);
             at<uint8_t>(kMain + 0x349u) = race;
-            if (race == 6)
+            // RC_TEST_PODIUM=1 (a test aid, pacing B4): a cup ends after its first race, on the podium (to time it).
+            static const bool testPodium = [] { const char *v = std::getenv("RC_TEST_PODIUM"); return v && *v == '1'; }();
+            if (race == 6 || testPodium)
             {
                 if (at<int32_t>(kFrontEnd + 0x25cu) < static_cast<int32_t>(cupNo))
                 {
