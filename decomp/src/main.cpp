@@ -13,6 +13,7 @@
 #include "../rc_front_interp.h"
 #include "../rc_split.h"
 #include "../rc_padfx.h"
+#include "../rc_sound_pace.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -164,12 +165,19 @@ void defineWindow(const GuestFrame &frame, uint32_t window, int32_t s0, int32_t 
 // Waits for the music to fade out.
 void fadeMusicOut()
 {
+    // Pacing B5: one video field a pass at the video mode's rate (50 Hz in Europe), each standing for the 59.94 Hz
+    // ticks of real time it took (rc_sound_pace.h), so the fade is as long in both versions.
     while (at<uint32_t>(kMusic + 0x14u) != 0)
     {
-        guest_call(kRevSfxPauseFade, 0);
-        call(kSfxDoSfx);
-        guest_call(kSceGsSyncV, 0);
-        call(kRCMusicFadeControl);
+        const uint32_t ticks = soundpace::take(soundpace::Item::ExitFade); // the last pass's time (1 on the first)
+        for (uint32_t k = 0; k < ticks && at<uint32_t>(kMusic + 0x14u) != 0; ++k)
+        {
+            guest_call(kRevSfxPauseFade, 0);
+            call(kSfxDoSfx);
+            if (k == 0)
+                guest_call(kSceGsSyncV, 0);
+            call(kRCMusicFadeControl);
+        }
     }
 }
 
@@ -370,7 +378,8 @@ void MainTrackEdProcess()
         gameTime() = time;
         guest_call(kTEditControl, time);
         guest_call(kCameraProcess, time, 0);
-        call(kSfxDoSfx);
+        for (uint32_t k = soundpace::take(soundpace::Item::EditorService); k != 0; --k) // pacing B5: the ticks of a slow pass
+            call(kSfxDoSfx);
         if (guest_call<uint32_t>(kInit3dFrame, kWindow0, at<uint32_t>(kCurrentCamera) + 0x24u, time, 0) == 0)
             return;
         call(kTileFrameInit);
@@ -684,11 +693,24 @@ void MainGameProcess()
         SetFrameWindow(2, static_cast<tTime>(gameTime()));
         if (logic)
         {
-            guest_call(kObjectSfxDoAll, splitScreen(), gameTime());
-            guest_call(kRevSfxUpdateAmbient, splitScreen());
-            guest_call(kRevSfxPauseFade, 0);
-            call(kSfxDoSfx);
-            call(kRCMusicFadeControl);
+            // Pacing B5 (rc_sound_pace.h): the sound service's ticks in real time. On a logic tick at 60 frames a
+            // second or more this is one tick, as before; below that a frame runs the ticks it stands for: the engine
+            // slide and the ambient start fade step that many times inside their calls, and the pause fade, SfxDoSfx
+            // (key-on delays, the stop fade, one batch each) and the music fade (one volume RPC each, its chain after
+            // the fade's last step) run once per tick.
+            const uint32_t serviceTicks = soundpace::take(soundpace::Item::RaceService);
+            {
+                const soundpace::Steps steps(serviceTicks);
+                const soundpace::EngineSteps engine(soundpace::takeGame(soundpace::GameItem::Engine));
+                guest_call(kObjectSfxDoAll, splitScreen(), gameTime());
+                guest_call(kRevSfxUpdateAmbient, splitScreen());
+            }
+            for (uint32_t k = 0; k < serviceTicks; ++k)
+            {
+                guest_call(kRevSfxPauseFade, 0);
+                call(kSfxDoSfx);
+                call(kRCMusicFadeControl);
+            }
             padfx::frame(padfx::Where::Race); // enhancement: the controllers' light bars (rc_padfx.h)
         }
         if (splitScreen() != 0)

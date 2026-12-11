@@ -16,6 +16,7 @@
 #include "sfx_fuzz.h"
 #include "../rc_speaker.h"
 #include "../rc_realtime.h"
+#include "../rc_sound_pace.h"
 
 // Europe variant: RevSfxUpdateAmbient differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -304,7 +305,8 @@ void RevSfxUpdateAmbient(int32 split)
         return;
     if (r.startFade != 0)
     {
-        if (r.startFade != 0xff)
+        // Pacing B5: one step per service tick this call stands for (rc_sound_pace.h; 1 at 60 fps and above).
+        for (uint32_t k = soundpace::steps(); k != 0 && r.startFade != 0 && r.startFade != 0xff; --k)
         {
             if (r.startFade < 0)
             {
@@ -318,6 +320,8 @@ void RevSfxUpdateAmbient(int32 split)
                 r.startFade = r.startFade - 1;
                 r.startFadeMisc = r.startFadeMisc + r.startFadeRate;
             }
+            if (soundpace::logOn())
+                soundpace::log("ambient-fade", r.startFade, r.startFadeMisc);
         }
         ambientVol = ee_div(static_cast<int32_t>(static_cast<uint32_t>(r.startFadeMisc) << 8), 10000);
     }
@@ -659,6 +663,8 @@ void RevSfxPauseFade(int32 flags)
         guest_call(kSdRemote, 1, 0x80b0, G(IOPBatchFadeBuffer), 0, count);
     }
     r.fadeCt = fadingOut ? r.fadeCt - 1 : r.fadeCt + 1;
+    if (soundpace::logOn())
+        soundpace::log("pause-fade", fadingOut ? 1 : 2, r.fadeType, r.fadeCt);
 }
 
 void RevSfxCalcReverb(int32 split)

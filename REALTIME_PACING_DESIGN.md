@@ -557,7 +557,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 | **B2: particles and effects**. **In progress 2026-12-11** (below the table) | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
 | **B4: HUD, menus and fades** | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
-| **B5: sound fades and pitch, controller** | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
+| **B5: sound fades and pitch, controller**. **Done 2026-12-11** (below the table) | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
 
 **B0a, done 2026-12-10** (NOTES "Pacing B0a"). Plain fixes with no switch: they change only the passes between ticks,
 so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
@@ -612,6 +612,20 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
   (B4). The handlers' renderers draw what a 25 ms run moves at the frame's time (positions, spins, sizes, fades) with
   the handlers unchanged: wheel dust, car smoke, sparks, explosion, heat-ray damage, rocket smoke puffs so far; the
   rest are listed in NOTES. Whether this meets D7 or the handlers must step per frame is open (B2 report).
+
+**B5, done 2026-12-11** (NOTES "Pacing B5"). Behind `RC_REALTIME` (`RC_SOUND_PACE=0`, a test aid: B5 alone off).
+- `rc::soundpace` (`decomp/rc_sound_pace.h`): `take()` gives the original's 59.94 Hz service ticks a call stands for
+  (host clock, at least 1, remainder carried); the call site runs that many services. At 60 fps and above that is one
+  per logic tick, as before (one batch, one music RPC, one motor update per tick; never more at 240); below 60 a frame
+  runs the ticks it stands for, so every count in 2.6 keeps its length in ms. The engine slide and padfx's car tests
+  count the race's game time (`takeGame`) instead.
+- Converted: the race loop's pause fade, `SfxDoSfx` (key-on delays, stop fade), `RCMusicFadeControl` (the chain still
+  after the fade's last step), the ambient / ready-go start fade, the engine pitch slide in the air, `fadeMusicOut`
+  (now 59.94 Hz in Europe too), the Track Editor's service, the pads' motor counts, padfx's crash drop, surface
+  debounce, settle filter and survey. Left to B4: the front end's sound block and exit fade loop in `front.cpp`.
+- Checked at 30, 60, 144, 240, 6.5 and 3.3 fps and Europe 60/240: fades, rumble and engine rates within a frame of the
+  60 Hz original; sound at 60 (B5 on against off) and 240 against 60 inside the run-to-run floor; the simulation's
+  random draws and seed-free tick hashes to the race start as before.
 
 Order: B0a, B0b, then B1 to B5 in any order (B3 and B4 touch `hud.cpp` both: not in parallel). Once all are done the
 tick gating in `rc_frame_tick.h` stays only for the S per-frame list in section 5.

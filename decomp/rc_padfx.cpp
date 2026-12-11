@@ -19,6 +19,7 @@
 #include "rc_decomp.h"
 #include "rc_settings.h"
 #include "rc_speaker.h"
+#include "rc_sound_pace.h"
 
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_padfx.h"
@@ -31,6 +32,9 @@
 namespace rc::padfx {
 
 namespace {
+
+// Pacing B5: the 59.94 Hz ticks of game time this race frame() stands for (rc_sound_pace.h; 1 at 60 fps and above).
+uint32_t g_raceTicks = 1;
 
 // The car colours (index car type - 1, OBJECT_TYPE_BADDRC 1 .. OBJECT_TYPE_ROCKETCAR 19; a boat, type + 19, has its
 // car's): each car's dominant body colour, measured on in-process screenshots of the car select carousel (NOTES
@@ -505,12 +509,13 @@ void survey(const _sObject &car, Surface s, bool racing)
     if (!racing)
         return;
     const _sFPhysLibCar &p = *car.pPhysics;
-    ++v.frames;
-    ++v.groups[static_cast<int>(s)];
+    const uint32_t ticks = g_raceTicks; // pacing B5: a call standing for several ticks counts as that many frames
+    v.frames += ticks;
+    v.groups[static_cast<int>(s)] += ticks;
     v.topSpeed = std::max(v.topSpeed, static_cast<float>(p.speed));
     for (const sFPhysLibWheel &w : p.wheel)
         if ((w.flags & 1u) != 0 && w.drivingOnMtl >= 0 && w.drivingOnMtl < 0x48)
-            ++v.materials[w.drivingOnMtl];
+            v.materials[w.drivingOnMtl] += ticks;
     const uint64_t now = ps2_padfx::nowMs();
     if ((s != v.logged || p.wheel[0].drivingOnMtl != v.loggedMaterial) && now - v.loggedAt >= 250)
     {
@@ -696,12 +701,15 @@ float springAndCrash(int port, const _sObject &car)
         travel /= static_cast<float>(touching);
         if (!seen.haveSettle)
             seen.settle = travel, seen.haveSettle = true;
-        seen.settle += (travel - seen.settle) * 0.08f;
+        // Pacing B5: 0.08 of the way per 59.94 Hz tick of game time, 1 - 0.92^n for a call standing for n ticks.
+        seen.settle += (travel - seen.settle) * (g_raceTicks == 1 ? 0.08f : 1.0f - std::pow(0.92f, static_cast<float>(g_raceTicks)));
         spring = std::abs(travel - seen.settle) * kSpringScale;
     }
 
     const float speed = std::abs(static_cast<float>(p.speed));
-    const float drop = seen.haveSpeed ? seen.prevSpeed - speed : 0.0f;
+    // Pacing B5: the drop per 59.94 Hz tick of game time (kCrashMin per tick: 108,000 a second), so a call standing
+    // for n ticks (below 60 fps) needs n times the drop.
+    const float drop = seen.haveSpeed ? (seen.prevSpeed - speed) / static_cast<float>(g_raceTicks) : 0.0f;
     seen.prevSpeed = speed;
     seen.haveSpeed = true;
     if (feelLogOn())
@@ -749,9 +757,11 @@ void triggers(int port, const _sObject *car, bool demo)
     else if (now != seen.last)
     {
         seen.last = now;
-        seen.frames = 1;
+        seen.frames = static_cast<int>(g_raceTicks); // pacing B5: in 59.94 Hz ticks of game time (3: 50 ms)
+        if (seen.frames >= 3)
+            seen.shown = now;
     }
-    else if (++seen.frames >= 3)
+    else if ((seen.frames += static_cast<int>(g_raceTicks)) >= 3)
         seen.shown = now;
     const bool boosting = car->pPhysics->powerUpCounter > 0;
     const float spring = springAndCrash(port, *car);
@@ -813,6 +823,9 @@ void triggers(int port, const _sObject *car, bool demo)
 
 void frame(Where where)
 {
+    // Pacing B5 (rc_sound_pace.h): the 59.94 Hz ticks of the race's game time this call stands for (1 at 60 fps and
+    // above, and with RC_REALTIME=0), for the per-frame counts that follow the car.
+    g_raceTicks = where == Where::Race ? soundpace::takeGame(soundpace::GameItem::Padfx) : 1u;
     g_menuPads = activeMenuPads();
     ps2_padfx::setLightEnabled(settings::get().lightBar);
     ps2_padfx::setRumbleStrength(settings::get().menuHaptics);

@@ -269,6 +269,98 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B5: sound fades, pitch and controller timers in real time (2026-12-11)
+
+REALTIME_PACING_DESIGN.md batch B5. **Done.** Behind `RC_REALTIME` (default on; `=0` the behaviour before B5;
+`RC_SOUND_PACE=0`, a test aid, turns B5 alone off). New: `decomp/rc_sound_pace.h/.cpp` (`rc::soundpace`). Changed:
+decomp/src/main.cpp (race sound block, `fadeMusicOut`, the Track Editor's `SfxDoSfx`), revsfx.cpp (ambient start
+fade; log), object2.cpp (engine slide), input.cpp (rumble), sfx.cpp and rcmusic.cpp (logs only), decomp/rc_padfx.cpp.
+
+**How.** The original services its sound once per video field (59.94 Hz): every per-tick counter in 2.6 is "N
+services". Since the frame-rate work they ran once per logic tick, which is 59.94 Hz at 60 fps and above but once per
+drawn frame below that (at 30 fps every fade and rumble took twice as long). `soundpace::take(item)` gives the
+59.94 Hz ticks a call stands for, from the host clock since that item's last call: rounded, at least 1, the remainder
+carried (-0.5..1.5 ticks), at most 30, and a gap over 0.5 s (a load) restarts it. The call sites run the tick's work
+that many times, or a step inside a function that many times (`Steps`, `EngineSteps`). So:
+- **at 60 fps and above nothing changes**: one service per logic tick, one `sceSdProcBatch` per service, one music
+  volume RPC per fade step, one motor update per tick, exactly as `RC_REALTIME=0` (n > 1 only after a hitch: 1-3 times
+  a race at 60/144/240); never more than one update per tick at 240;
+- below 60 fps a frame runs the ticks it stands for, so every count keeps its length in ms (quantised to the frame);
+  the sound thread still gets at most one batch per tick of real time.
+- **Clocks.** Host real time for the sound and the rumble (they play in real time; the pause fades run while the race
+  timer is stopped). The race's game time (`takeGame`, mainVarG.time) for what follows the car: the engine slide in
+  the air and padfx's crash and surface tests, so below ~30 fps (game time slows, B0b) they follow the slowed race.
+
+| Item (original, per service tick) | Now |
+|---|---|
+| `SfxDoSfx` key-on delay 1 (Dolby rear voice 2) | 1 / 2 services: <= 16.7 / 33 ms; below 60 fps both in the same frame (the frame is the finest step) |
+| `SfxDoSfx` no-click stop fade, 5 (vol -= vol/n) | 5 services = 83 ms (4 steps after the stop: 67 ms) |
+| ambient start fade / ready-go fade, 10 (`RevSfxReadyGoFade(+-10)`) | 10 steps = 167 ms (9 logged: 150 ms) |
+| pause fade, fadeCt 10 (out and in) | 10 services = 167 ms |
+| music fades, volstore per service over 15 / 25 / 10; front-end wait 26 | 250 / 417 / 167 ms; 433 ms; the chain still follows the fade's last step in the same service |
+| engine pitch in the air +0xc / -5 (+1 every 3rd near max) | per game-time tick: 719 / 300 a second |
+| rumble: large count <= 32, small through vState, -1 each | per tick of real time: 59.94 steps a second, <= 533 ms |
+| padfx crash: speed drop > 1800 per frame | per game-time tick (drop / n): 108,000 a second |
+| padfx surface debounce 3 frames; settle filter 0.08; survey 600 frames | 3 game-time ticks (50 ms); 1 - 0.92^n; counts weighted by n |
+| `fadeMusicOut` (after a race / Track Editor): per video field (50 Hz in Europe) | per tick of real time (the same length in Europe) |
+
+Not changed (already in ms or once per event): `speaker::frame` (kStopMs 80), padfx flashes, menu haptics, ambient
+intervals, the scrape sound's choice. Left in other batches' files (not edited): the front end's sound block
+(`front.cpp` ~355-368: ambient, `SfxDoSfx`, music and the 26-tick wait, once per front-end tick, so slow below 60
+fps) and its exit fade loop (`front.cpp` ~638-645, per video field: 50 Hz in Europe after `leave()`): B4 can wrap them
+in `soundpace::take()` loops as main.cpp does. The fade lengths at the call sites (`main2.cpp`, `front_menu.cpp:46`,
+`front.cpp:936`, `hud.cpp:255`, `visfx8.cpp:716`) are tick counts that the service now runs in time: no edit needed.
+
+**Test aid** `RC_SOUND_PACE_LOG=1`: `[snd-pace] <host ms> <event> a b c` for `play`, `keyon`, `stop-fade`,
+`ambient-fade`, `pause-fade`, `music-out` / `music-in` / `music-chain` / `music-wait`, `engine-air` (player 0),
+`rumble` (pad, counts), `take` / `take-game` (when n > 1). Analysis: scratchpad `b5tools/sp.py`, `b5tools/motors.py`
+(`PS2X_RUMBLE_LOG=1` motor outputs).
+
+**Checks** (scratchpad `b8/b5-*`, `b5-set1.sh`..`b5-set3.sh`; level 1 autopilot races with a pause / resume /
+pause / Continue plan, `PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line naming its own folder):
+- **Same pace** (median, ms; old = `RC_REALTIME=0` at 60):
+
+| Item (expected) | old 60 | 30 | 60 | 144 | 240 | old 30 | EU 60 / 240 | EU old 60 |
+|---|---|---|---|---|---|---|---|---|
+| ambient fade down / up, 9 steps (150) | 150 / 154 | 137 / 134 | 150 / 149 | 154 / 153 | 150 / 150 | 299 / 298 | 150 / 151 | 182 / 166 |
+| pause fade out / in (167) | 166 / 167 | 166 / 167 | 166 / 167 | 167 / 165 | 165 / 164 | 333 / 340 | 167 / 167 | 201 / 199 |
+| music out 15 / in 14 / Continue in 24 (233 / 233 / 400) | 233 / 234 / 399 | 232 / 233 / 410 | 233 / 232 / 400 | 236 / 236 / 403 | 230 / 232 / 397 | 464 / 477 / 827 | 233 / 233 / 401 | 283 / 282 / 462 |
+| stop fade 4 steps (67) | 67.0 | 67.2 | 66.5 | 63.5 | 67.1 | 133 | 66.8 / 66.7 | 82.8 |
+| rumble large steps a second (59.9) | 59.6 | 59.6 | 59.9 | 68* | 59.9 | 30.3 | 59.9 / 59.7 | 58.9 |
+| engine rise a second (719) | 718 | 714 | 726 | 795* | 717 | 363 | 722 / 718 | 704 |
+
+  Runs `b5-u60-rt0a`, `b5-u30`, `b5-u60a`, `b5-u144`, `b5-u240a`, `b5-u30-rt0`, `b5-e60`, `b5-e240`, `b5-e60-rt0`
+  (the Europe old run ticks at 50 Hz, as before B0b). *At 144 the log's stamps fall on 144 Hz vblanks (13.9 / 20.8 ms
+  apart), which skews a per-interval median; 144 takes the same path as 60 and 240 (n = 1 per tick). Key-on: a play
+  keys on at the next service (median 0.1 ms after the play in the same tick; plays from tasks between ticks wait for
+  the next tick, up to 15 ms at 144/240, as before). The music chain: no chained fade happened in these races; the
+  chain call sits after the fade's last step in the same service, unchanged.
+- **Sound at 60** (`tools/audio_compare.py`, 3 floor pairs each): B5 on against B5 off (`b5-p60-off-a` vs `b5-p60-a`,
+  floors `p60-off` a/b, b/c, a/c): **inside the floor** (RMS median 0.31 dB). 240 against 60 (`b5-p60-b` vs
+  `b5-p240-a`, floors `p60` a/b, b/c, `p240` a/b): **inside the floor**. `RC_REALTIME=1` against `=0` at 60
+  (`b5-u60-rt0a` vs `b5-p60-c`, floors rt0 a/b, b/c, a/c): **outside** (RMS 90th percentile 3.74 against 2.93 + 0.5;
+  bands median 4.54 against 3.85): not B5's doing: with real time off the race itself differs from tick 12 on level 1
+  (the seed-free hash, below), so the two are different races; B5 alone changes nothing measurable.
+- **Low rates** (`b5-low150b` 6.5 fps, `b5-low300b` 3.3 fps, `b5-low150b-rt0`): every fade finishes in 1-2 frames
+  (pause 156 ms, music out 156, Continue in 310, stop fade in the frame; old at 6.5 fps: 1.53 s, 2.14 s, 3.68 s, 614
+  ms); rumble counts run down to 0 and stop (`b5-low150b`'s last rumble line count 1, nothing after); nothing stuck.
+- **Controller** (`PS2X_RUMBLE_LOG`, `RC_PADFX_LOG`): motor outputs at 60 and 240 on and off: large bursts 11-13 a
+  race, medians 351-565 ms either way (the autopilot re-raises them; the count rate above is the clean measure);
+  padfx surface changes 25-37 and crash knocks 3-12 a run at every rate (run-to-run spread); old at 30 fps 9 knocks
+  against 3 (the per-frame drop over two ticks).
+- **Simulation untouched:** random audit (`b5-u60a`, `b5-u240a`, `b5-u30`): only B0b's S callers draw the simulation
+  streams. Seed-free tick hashes (`RC_HASH_PARTS`, seed 15750): B5 on against off at 60 agree for 541-882 ticks (the
+  race start), as off against off (542) and 60 against 240 (542-560). `RC_REALTIME=0` against `=1` parts at tick 12 on
+  level 1 in every pair, with B5 on or off: earlier batches' (B1 camera trigger boxes or B2; the hash holds tints), not
+  investigated here.
+
+**Orchestrator's reading of the level-1 parting (2026-12-11).** `RC_REALTIME=0` is not the same race as `=1` by
+design: with it off, effects, ambient sounds and the camera shake draw from the simulation's `rand()` again (B0b), so
+the AI's draws, and everything after them, differ as soon as a presentation caller draws before an AI caller. Level 5
+happens to have none before the start; level 1 does (rain, ambient). So the rt0-vs-rt1 sound pair outside the floor is
+two different races, not a B5 or B1/B2 bug. Same-mode pairs (B5 on vs off, 60 vs 240) are the valid sound checks, and
+both are inside the floor.
+
 ## Pacing B2: effects and particles in real time (2026-12-11)
 
 REALTIME_PACING_DESIGN.md batch B2, decision D7. **In progress.** Behind `RC_REALTIME` (default on; `=0` the behaviour

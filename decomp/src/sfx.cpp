@@ -21,6 +21,7 @@
 #include "sfx_fuzz.h"
 #include "../rc_audio_mark.h"
 #include "../rc_speaker.h"
+#include "../rc_sound_pace.h"
 
 // Europe variant: SfxDoSfx differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -290,6 +291,8 @@ void SfxDoSfx()
         VoiceStruct &vc = voice(v);
         if (vc.wDelay == 1)
         {
+            if (soundpace::logOn()) // pacing B5 (a test aid): the key-on's time
+                soundpace::log("keyon", v, vc.wPlayId);
             if (v < 0x18)
                 core0Trigger += 1u << v;
             else
@@ -353,6 +356,8 @@ void SfxDoSfx()
         if (vc.noClickCount != 0)
         {
             vc.noClickCount = static_cast<uint8>(vc.noClickCount - 1);
+            if (soundpace::logOn()) // pacing B5 (a test aid): the no-click stop fade's steps
+                soundpace::log("stop-fade", v, vc.noClickCount);
             if (vc.noClickCount != 0)
             {
                 const int32_t n = vc.noClickCount;
@@ -488,6 +493,8 @@ int16 SfxPlay(int16 wSampleId, uint8 bVolume, uint8 bLRPan, uint8 bFBPan, int16 
         p.bVoice2 = -1;
     }
     SetEffectVolume(id);
+    if (soundpace::logOn()) // pacing B5 (a test aid): the play's time, for its key-on delay
+        soundpace::log("play", first, p.bVoice2, id);
     speaker::played(id, wSampleId); // enhancement, read-only: the Steam Controller speaker
     return id;
 }

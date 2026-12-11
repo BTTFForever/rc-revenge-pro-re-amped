@@ -21,6 +21,7 @@
 #include "stream_fuzz.h"
 #include "../rc_audio_mark.h"
 #include "../rc_realtime.h"
+#include "../rc_sound_pace.h"
 
 // Europe variant: RCMusicFadeControl differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -256,11 +257,15 @@ void RCMusicFadeControl()
         r.fade = fade - 1;
         setVolume(r.vol);
         MusicRPC(0xb0, r.vol);
+        if (soundpace::logOn()) // pacing B5 (a test aid): the fade's steps
+            soundpace::log("music-out", r.fade, r.vol);
         if (r.fade != 0)
             return;
         if (r.chainMode == 1)
         {
             const int8 rate = r.chainRate, to = r.chainTo;
+            if (soundpace::logOn())
+                soundpace::log("music-chain", to, rate);
             r.chainMode = 2;
             RCMusicChain(to, rate);
         }
@@ -279,6 +284,8 @@ void RCMusicFadeControl()
         // The front-end track starts fading in after 26 frames of silence.
         const int32_t waited = load<int32_t>(kFrontFade) + 1;
         store<int32_t>(kFrontFade, waited);
+        if (soundpace::logOn())
+            soundpace::log("music-wait", waited);
         if (waited < 0x1a)
             return;
         store<int32_t>(kFrontFade, 0);
@@ -288,6 +295,8 @@ void RCMusicFadeControl()
     r.vol = raised;
     setVolume(raised);
     MusicRPC(0xb0, r.vol);
+    if (soundpace::logOn())
+        soundpace::log("music-in", r.fade, r.vol);
     if (r.fade != 0)
         return;
     const int32_t user = r.userVol;

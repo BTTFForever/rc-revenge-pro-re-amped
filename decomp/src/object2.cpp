@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include "../rc_realtime.h"
+#include "../rc_sound_pace.h"
 
 namespace rc {
 
@@ -81,24 +82,31 @@ void ObjectEngineSFXParms(ptr32<_sObject> pObject, int32 flags)
     {
         const int16_t throttle = physics->inputEngineThrottle;
         const int32_t held = throttle < 0 ? -static_cast<int32_t>(throttle) : throttle;
-        if (s.engineMaxInAir - 0x50 < s.engine[0].pitch)
-            s.enginePitchRate = static_cast<int16>(s.enginePitchRate + 1);
-        else
-            s.enginePitchRate = 0;
-        if (held == 0 || held < s.engineOldPitch)
-            s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch - 5);
-        else if (s.enginePitchRate == 0)
-            s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch + 0xc);
-        else if (s.enginePitchRate % 3 == 1)
-            s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch + 1);
-        const int16_t now = s.engine[0].pitch;
-        if (s.engineMaxInAir < now)
-            s.engine[0].pitch = s.engineMaxInAir;
-        else if (now < s.enginePitchModify)
-            s.engine[0].pitch = s.enginePitchModify;
-        if (flags != 0)
-            s.engine[1].pitch = s.engine[0].pitch;
-        s.engineOldPitch = static_cast<int16>(held);
+        // Pacing B5 (rc_sound_pace.h): the slide steps once per tick of the race's game time this call stands for
+        // (1 at 60 fps and above), each step as the original's, the throttle held.
+        for (uint32_t k = soundpace::engineSteps(); k != 0; --k)
+        {
+            if (s.engineMaxInAir - 0x50 < s.engine[0].pitch)
+                s.enginePitchRate = static_cast<int16>(s.enginePitchRate + 1);
+            else
+                s.enginePitchRate = 0;
+            if (held == 0 || held < s.engineOldPitch)
+                s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch - 5);
+            else if (s.enginePitchRate == 0)
+                s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch + 0xc);
+            else if (s.enginePitchRate % 3 == 1)
+                s.engine[0].pitch = static_cast<int16>(s.engine[0].pitch + 1);
+            const int16_t now = s.engine[0].pitch;
+            if (s.engineMaxInAir < now)
+                s.engine[0].pitch = s.engineMaxInAir;
+            else if (now < s.enginePitchModify)
+                s.engine[0].pitch = s.enginePitchModify;
+            if (flags != 0)
+                s.engine[1].pitch = s.engine[0].pitch;
+            s.engineOldPitch = static_cast<int16>(held);
+        }
+        if (soundpace::logOn() && pObject->playerNo == 0)
+            soundpace::log("engine-air", s.engine[0].pitch, held, static_cast<int32_t>(soundpace::engineSteps()));
     }
     else
         s.engine[0].pitch = static_cast<int16>(pitch);

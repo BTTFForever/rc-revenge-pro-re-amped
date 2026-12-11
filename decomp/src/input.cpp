@@ -12,6 +12,7 @@
 #include "input_fuzz.h"
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_io_trace.h"
+#include "../rc_sound_pace.h"
 
 #include <cstring>
 #include <optional>
@@ -216,35 +217,43 @@ void InputHandler()
     InputSetPadMainMode(1);
 
     // The motors: the small one follows vState through the user's count, the large one fades from the user's level.
+    // Pacing B5 (rc_sound_pace.h): the counts step once per 59.94 Hz tick of real time this call stands for (1 at 60
+    // fps and above), so a rumble lasts as long at any frame rate; the pad is still sent the motors once a call.
+    const uint32_t rumbleTicks = rc::soundpace::take(rc::soundpace::Item::Rumble);
     for (uint32_t pad = 0; pad < 2; ++pad)
     {
         sMotors &motors = v.motors[pad];
         sMotors &user = v.userShockVals[pad];
-        if (v.vibrationFlags[pad] == 1)
+        if (rc::soundpace::logOn() && (user.motor0 != 0 || user.motor1 != 0))
+            rc::soundpace::log("rumble", static_cast<int32_t>(pad), user.motor0, user.motor1);
+        for (uint32_t k = 0; k < rumbleTicks; ++k)
         {
-            if (user.motor0 != 0)
+            if (v.vibrationFlags[pad] == 1)
             {
-                // vState is indexed by the count as it is (up to 255: past the table, as in the original).
-                motors.motor0 = *static_cast<uint8 *>(guest_host(inAddr(offsetof(inputClass, vState)) + user.motor0));
-                user.motor0 = static_cast<uint8>(user.motor0 - 1);
+                if (user.motor0 != 0)
+                {
+                    // vState is indexed by the count as it is (up to 255: past the table, as in the original).
+                    motors.motor0 = *static_cast<uint8 *>(guest_host(inAddr(offsetof(inputClass, vState)) + user.motor0));
+                    user.motor0 = static_cast<uint8>(user.motor0 - 1);
+                }
+                else
+                    motors.motor0 = 0;
+                if (user.motor1 != 0)
+                {
+                    motors.motor1 = static_cast<uint8>(user.motor1 * 3 + 0x50);
+                    user.motor1 = static_cast<uint8>(user.motor1 - 1);
+                }
+                else
+                    motors.motor1 = 0;
             }
             else
+            {
+                user.motor0 = 0;
+                user.motor1 = 0;
                 motors.motor0 = 0;
-            if (user.motor1 != 0)
-            {
-                motors.motor1 = static_cast<uint8>(user.motor1 * 3 + 0x50);
-                user.motor1 = static_cast<uint8>(user.motor1 - 1);
-            }
-            else
                 motors.motor1 = 0;
-        }
-        else
-        {
-            user.motor0 = 0;
-            user.motor1 = 0;
-            motors.motor0 = 0;
-            motors.motor1 = 0;
-            v.signalSent[pad] = 1;
+                v.signalSent[pad] = 1;
+            }
         }
     }
 }
