@@ -39,6 +39,8 @@ void RcRaceResultLog(bool all); // ai.cpp: RC_TICK_LOG
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
 void RcInterpBeginCamera(int32_t time);
+void RcCameraFrame(int32_t time);  // gametask.cpp (pacing B1)
+void RcCameraTrace(int32_t time);  // gametask.cpp (pacing B1, RC_CAM_TRACE)
 void RcRefreshRace(bool racing);
 
 
@@ -578,6 +580,7 @@ void MainGameProcess()
         guest_call(kVertAnimFrameUpdate, time);
         gameTime() = time;
         guest_call(kTaskProcess, time);
+        RcCameraFrame(static_cast<int32_t>(time));       // enhancement (pacing B1): the race cameras run once a drawn frame
         RcInterpBeginCamera(static_cast<int32_t>(time)); // enhancement: the frame's cameras between physics steps
         SetFrameWindow(0, static_cast<tTime>(gameTime()));
         if (!logic)
@@ -604,6 +607,7 @@ void MainGameProcess()
             call(kAIDoRaceOrder);
         }
         RcInterpBeginDraw(static_cast<int32_t>(time)); // enhancement: cars and cameras drawn between physics steps
+        RcCameraTrace(static_cast<int32_t>(time));
         guest_call(kMemset, temp, 0, 0xc);
         {
             const uint32_t t = gameTime();

@@ -11,6 +11,9 @@
 #include "../rc_cars.h"
 #include "../rc_frame_tick.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace rc {
 
 void PS2C_Vec16MulMat(ptr32<_sMat> pMat, ptr32<_sVec16> pIn, ptr32<_sVec32> pOut); // psxdefs.cpp
@@ -298,6 +301,20 @@ void TBoxProcess()
     }
 }
 
+// RC_CAM_TRACE (pacing B1, a test aid): the first time a camera's position fires each kind of trigger-box callback, a
+// "[tbox-cam]" line. The collision (index 10, the sci-fi doors) and animation (5) callbacks are simulation: a camera
+// firing them would make the camera feed the simulation (REALTIME_PACING_DESIGN.md section 9, open point 4).
+static void noteCameraBox(uint32_t index, uint32_t mask)
+{
+    static const bool on = [] { const char *v = std::getenv("RC_CAM_TRACE"); return v && *v && *v != '0'; }();
+    static uint32_t seen = 0;
+    if (!on || index >= 32u || (seen & (1u << index)) != 0u)
+        return;
+    seen |= 1u << index;
+    std::fprintf(stderr, "[tbox-cam] camera mask %08x fired callback index %u%s\n", mask, index,
+                 index == 5u || index == 10u ? " (SIMULATION: animation or collision)" : "");
+}
+
 void TBoxUpdate(ptr32<vec32> pPos, uint32 mask, ptr32<void> pData)
 {
     GuestFrame frame(0xa0);
@@ -354,6 +371,8 @@ void TBoxUpdate(ptr32<vec32> pPos, uint32 mask, ptr32<void> pData)
             continue;
         if (at<int16_t>(box + 0x10u) < absWord(at<int32_t>(s + 0x14u)))
             continue;
+        if (mask == 0xff000001u || mask == 0xff000002u) // the two cameras (TBoxProcess)
+            noteCameraBox(at<uint16_t>(box + 0x14u), mask); // RC_CAM_TRACE (pacing B1): what the cameras trigger
         guest_call(at<uint32_t>(kFns + 4u * at<uint16_t>(box + 0x14u)), box, pData.address);
     }
 }

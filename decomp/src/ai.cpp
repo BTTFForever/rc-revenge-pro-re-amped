@@ -569,6 +569,8 @@ void AINodeCreateLinkInfo()
 {
     sAINodeClass &ai = G(aiNodeVarG);
     srand(G(sysTimerVarG).tickTime);
+    if (std::getenv("RC_HASH_PARTS") != nullptr) // pacing B1's checks: the seed of the AI's route choices
+        std::fprintf(stderr, "[rand-seed] AINodeCreateLinkInfo srand(%u)\n", G(sysTimerVarG).tickTime);
     ai.iMinZ = 0x7fff;
     ai.iMaxZ = -0x7fff;
     ai.iMinX = 0x7fff;
@@ -2214,6 +2216,14 @@ uint32_t RcRaceStateHash()
         mix(static_cast<uint32_t>(obj.carAI.iTimeFinishedRace));
         mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 4u))); // tint
         mix(*static_cast<const uint32_t *>(guest_host(guest_addr(&obj) + 8u))); // target tint
+    }
+    // RC_HASH_PARTS=1 (pacing B1, a test aid): the same hash without the rand() state, which AINodeCreateLinkInfo seeds
+    // from the system timer at the level load (so it differs from run to run with the load's timing).
+    static const bool parts = std::getenv("RC_HASH_PARTS") != nullptr;
+    if (parts)
+    {
+        static uint32_t tick = 0;
+        std::fprintf(stderr, "[tick-hash-norand] %u %08x\n", tick++, h);
     }
     mix(randState());
     return h;

@@ -5,6 +5,9 @@
 // (ComputeCoeffs, SplinePoint); the follow camera's state is saved in copyCamG while the path runs.
 
 #include "ee_math.h"
+#include <algorithm>
+#include <climits>
+#include <cmath>
 #include "camera_fuzz.h"
 
 #include "rc_decomp.h"
@@ -53,6 +56,50 @@ const uint32_t kInputHit = sym::InputHit, kGetCameraFromTag = sym::GetCameraFrom
 const uint32_t kEndOfStartGridPathCallBack = sym::CameraEndOfStartGridPathCallBack, kStartGridHitFirstNodeCallBack = sym::CameraStartGridHitFirstNodeCallBack;
 const uint32_t kObjectList = sym::objectVarG, kCopyCam = sym::copyCamG, kCameras = sym::cameraVarG, kOrbitAngles = (sym::sec_sdata + 0x108u);
 const uint32_t kCameraSize = 0x5b8u;
+
+// Enhancement (pacing B1, REALTIME_PACING_DESIGN.md sections 5 and 8): the race camera once a drawn frame. Its filters
+// were tuned per 20 ms physics step (gameTaskTimeStep); per frame each runs for dt / 20 ms steps in the exact form, so
+// it responds the same at any frame rate: an approach by f per step covers 1 - (1 - f)^(dt / 0.02) of the way, a
+// per-step amount is scaled by dt / 0.02, and a counter of n steps is a timer of n x 20 ms. With RC_REALTIME=0 (or
+// outside CameraProcessFrame, g_dt < 0) the original per-step code runs.
+namespace rtcam {
+constexpr double kStep = 0.02; // seconds: the physics step the camera was tuned at
+struct State
+{
+    double spin = 0.0, wall = 0.0, back = 0.0; // spinCounter, timeCounter, backwardsCount as seconds left
+    double gotoSpeed = 10.0;                   // the approach's divisor (an integer per step in the original)
+    double tunnelFrac = 0.0;                   // inTunnelDelta's fraction
+    double collided = 0.0;                     // collided (0..16) with its fraction
+    double shakeAge = kStep;                   // the weapon-9 shake is drawn again every 20 ms
+    int32_t shake[3]{};
+    int32_t lookUntil = INT32_MIN;             // game time (ms) the latched lookBackwards lasts to
+};
+State states[2];
+float g_dt = -1.0f; // the frame's seconds while CameraProcessFrame runs, else < 0 (the step code)
+
+// The camera modes run once a drawn frame: the follow camera and the trackside cameras the trigger boxes choose (3, 8,
+// 10) or the car-fixed ones (4, 7), all placed from the car. The start-grid fly-by (11), the front-end path (1), the
+// debug cameras (2, 5, 13), the Track Editor's (12), the spin (16) and the empty modes stay on the step.
+bool frameMode(int32_t mode) { return mode == 0 || mode == 3 || mode == 4 || mode == 7 || mode == 8 || mode == 10; }
+
+// The real-time state of a race camera while CameraProcessFrame runs, else null (the original step code).
+State *stateFor(uint32_t cameraAddress)
+{
+    if (g_dt < 0.0f || cameraAddress < kCameras || cameraAddress >= kCameras + 2u * kCameraSize ||
+        (cameraAddress - kCameras) % kCameraSize != 0u)
+        return nullptr;
+    return &states[(cameraAddress - kCameras) / kCameraSize];
+}
+double steps() { return static_cast<double>(g_dt) / kStep; } // the frame in physics steps
+// The share of the way an approach by `perStep` of the remaining distance each step covers in this frame.
+double share(double perStep)
+{
+    if (perStep >= 1.0)
+        return 1.0;
+    return 1.0 - std::pow(1.0 - perStep, steps());
+}
+int32_t toward(int32_t from, double to, double part) { return static_cast<int32_t>(std::lround(from + (to - from) * part)); }
+} // namespace rtcam
 
 const ee_float kHeldStep = float_from_bits(0x3dcccccdu);    // 0.1, the six constants at 0x3275e0
 const ee_float kFovScale = float_from_bits(0x3cb60b61u);    // 0x3275f8: 60 degrees of field over 2700 zoom units
@@ -628,6 +675,8 @@ void CameraLvlInitCamera(ptr32<_sCamera> pCamera, int32 num, int32 i)
 
 void CameraLvlInit(int32 num)
 {
+    for (rtcam::State &state : rtcam::states) // enhancement (pacing B1): the real-time camera starts afresh
+        state = rtcam::State{};
     GuestFrame frame(0x70);
     sCameraClass &cameras = G(cameraVarG);
     cameras.readySteadyGo = 0;
@@ -1013,6 +1062,160 @@ void CameraOrbit(ptr32<_sCamera> pCamera)
     camera.pos.z = camera.matrix.trans.z + targetPos.z;
 }
 
+namespace {
+
+// One camera's mode, run once a frame (CameraProcess) or, in real time, once a physics step or once a drawn frame.
+void processCamera(const GuestFrame &frame, ptr32<_sCamera> pCamera, int32 split)
+{
+    _sCamera &camera = *pCamera;
+    const ptr32<vec32_> targetPos = frame.local<vec32_>(0);
+    switch (static_cast<uint32_t>(camera.mode))
+    {
+    case 0: // CAMERA_MODE_GAME_FOLLOW_PLAYER
+    {
+        const bool_ backwards = camera.lookBackwards;
+        if (camera.lookBackwardsOldState != backwards)
+            camera.hasChanged = 1;
+        camera.lookBackwardsOldState = backwards;
+        CameraFollowPlayer(pCamera, 0, 1);
+        break;
+    }
+    case 1: // CAMERA_MODE_FRONT_END
+        CameraFollowPath(pCamera);
+        break;
+    case 2: // CAMERA_MODE_FREE
+    case 13: // CAMERA_MODE_FREE_EDITOR
+        if (camera.mode == 13 || split == 0)
+            CameraFree(pCamera);
+        break;
+    case 3: // CAMERA_MODE_TRACK
+        targetPosition(*camera.pTarget->pPhysics, *targetPos);
+        CameraSetMatrixFromLookAt(pCamera, targetPos);
+        break;
+    case 4: // CAMERA_MODE_FOLLOW: the car's own matrix (its integer state's, with the 12 bytes after it)
+    {
+        const _sFPhysLibCar &physics = *camera.pTarget->pPhysics;
+        const uint32_t source = physics.pInteger.address + 0x28u;
+        const uint32_t matrix = pCamera.address + 0x24u;
+        targetPosition(physics, *targetPos);
+        // sMat is row-major, mat3n column-major: the copy transposes.
+        static const uint32_t kFrom[9] = {0x0, 0x6, 0xc, 0x2, 0x8, 0xe, 0x4, 0xa, 0x10};
+        for (uint32_t k = 0; k < 9; ++k)
+            at<uint16_t>(matrix + 2 * k) = at<uint16_t>(source + kFrom[k]);
+        for (uint32_t k = 0; k < 3; ++k)
+            at<uint32_t>(matrix + 0x14 + 4 * k) = at<uint32_t>(source + 0x14 + 4 * k);
+        Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(matrix), ptr32<vec32_>(pCamera.address + 0x38u));
+        camera.pos.x = camera.matrix.trans.x + targetPos->x;
+        camera.pos.y = camera.matrix.trans.y + targetPos->y;
+        camera.pos.z = camera.matrix.trans.z + targetPos->z;
+        break;
+    }
+    case 5: // CAMERA_MODE_ORBIT
+        if (split == 0)
+            CameraOrbit(pCamera);
+        break;
+    case 7: // CAMERA_MODE_SIDE: looking at the car's side
+    {
+        const _sFPhysLibCar &physics = *camera.pTarget->pPhysics;
+        const _sFMat &m = physics.mat;
+        _mat3n &r = camera.matrix.mat;
+        r.Xx = static_cast<int16>(ee_ftoi(-m.Zx));
+        r.Yx = static_cast<int16>(ee_ftoi(m.Yx));
+        r.Zx = static_cast<int16>(ee_ftoi(m.Xx));
+        r.Xy = static_cast<int16>(ee_ftoi(-m.Zy));
+        r.Yy = static_cast<int16>(ee_ftoi(m.Yy));
+        r.Zy = static_cast<int16>(ee_ftoi(m.Xy));
+        r.Xz = static_cast<int16>(ee_ftoi(-m.Zz));
+        r.Yz = static_cast<int16>(ee_ftoi(m.Yz));
+        r.Zz = static_cast<int16>(ee_ftoi(m.Xz));
+        targetPosition(physics, *targetPos);
+        Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(pCamera.address + 0x24u), ptr32<vec32_>(pCamera.address + 0x38u));
+        camera.pos.x = camera.matrix.trans.x + targetPos->x;
+        camera.pos.y = camera.matrix.trans.y + targetPos->y;
+        camera.pos.z = camera.matrix.trans.z + targetPos->z;
+        break;
+    }
+    case 8: // CAMERA_MODE_TRACK_ZOOM
+        targetPosition(*camera.pTarget->pPhysics, *targetPos);
+        CameraSetMatrixFromLookAt(pCamera, targetPos);
+        targetPos->x = targetPos->x - camera.pos.x;
+        targetPos->y = targetPos->y - camera.pos.y;
+        targetPos->z = targetPos->z - camera.pos.z;
+        CameraSetZoomMode(pCamera, guest_call<uint32>(kVec32Length, targetPos));
+        break;
+    case 10: // CAMERA_MODE_STATIC_ZOOM
+        towardsCar(camera, *camera.pTarget->pPhysics, *targetPos);
+        CameraSetZoomMode(pCamera, guest_call<uint32>(kVec32Length, targetPos));
+        break;
+    case 11: // CAMERA_MODE_START_GRID: a button skips the fly-by once past its first node
+    {
+        const bool skip = guest_call<bool_>(kInputHit, 0xe) != 0 || guest_call<bool_>(kInputHit, 0x1e) != 0;
+        if (skip && camera.path.curNodeOnPath >= 2)
+        {
+            if (G(mainVarG).splitScreen == 1)
+            {
+                const ptr32<_sCamera> other(camera.cameraNo == 0 ? kCameras + kCameraSize : kCameras);
+                CameraSetMode(other, 0);
+                copyVec(other->oldPos, other->pos);
+                CameraFollowPlayer(other, 1, 0);
+            }
+            CameraSetMode(pCamera, 0);
+            copyVec(camera.oldPos, camera.pos);
+            CameraFollowPlayer(pCamera, 1, 0);
+            G(cameraVarG).readySteadyGo = 1;
+        }
+        else
+            CameraStartGrid(pCamera);
+        break;
+    }
+    case 12: // CAMERA_MODE_TRACK_EDITOR
+    {
+        camera.freeangles.pitch = static_cast<int16>(CameraDampingProcess(camera.freeangles.pitch));
+        camera.freeangles.roll = static_cast<int16>(CameraDampingProcess(camera.freeangles.roll));
+        const int32 head = CameraDampingProcess(camera.freeangles.head);
+        camera.angles.pitch = static_cast<int16>(camera.rotAngles.pitch + camera.freeangles.pitch);
+        camera.angles.roll = static_cast<int16>(camera.rotAngles.roll + camera.freeangles.roll);
+        camera.angles.head = static_cast<int16>(camera.rotAngles.head + head);
+        camera.freeangles.head = static_cast<int16>(head);
+        guest_call(kMat3nBuildXYZ, ptr32<_mat3n>(pCamera.address + 0x24u), ptr32<_matAngles>(pCamera.address + 0x44u));
+        Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(pCamera.address + 0x24u), ptr32<vec32_>(pCamera.address + 0xcu));
+        camera.targetOffset.x = CameraDampingProcess(camera.targetOffset.x);
+        camera.targetOffset.y = CameraDampingProcess(camera.targetOffset.y);
+        const int32 z = CameraDampingProcess(camera.targetOffset.z);
+        const int32 lx = camera.desiredGoto.x + camera.targetOffset.x;
+        const int32 ly = camera.desiredGoto.y + camera.targetOffset.y;
+        const int32 lz = camera.desiredGoto.z + z;
+        camera.pos.x = camera.pos.x + lx;
+        camera.pos.y = camera.pos.y + ly;
+        camera.pos.z = camera.pos.z + lz;
+        camera.targetOffset.z = z;
+        camera.lookAtOffset.x = lx;
+        camera.lookAtOffset.y = ly;
+        camera.lookAtOffset.z = lz;
+        break;
+    }
+    case 16: // CAMERA_MODE_SPIN
+        CameraSpin(pCamera);
+        break;
+    default: // 6, 9, 14, 15, 17 (the menu camera clears a vector it does not use) and beyond
+        break;
+    }
+    camera.matrix.trans.x = camera.pos.x >> 8;
+    camera.matrix.trans.y = camera.pos.y >> 8;
+    camera.matrix.trans.z = camera.pos.z >> 8;
+}
+
+// The field of view from the last camera's zoom.
+void setFov(ptr32<_sCamera> pCamera)
+{
+    _sCamera &last = *pCamera;
+    if (last.mode != 2)
+        last.freeangles = last.angles;
+    G(lsVarG).fov = (F(60.0) - ee_itof(last.dValue) * kFovScale) + F(5.0);
+}
+
+} // namespace
+
 // Runs each camera's mode once a frame (split + 1 cameras) and sets the field of view from the last one's zoom.
 void CameraProcess(int32 time, int32 split)
 {
@@ -1026,149 +1229,64 @@ void CameraProcess(int32 time, int32 split)
         {
             pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
             cameras.pCamera = pCamera;
-            _sCamera &camera = *pCamera;
-            const ptr32<vec32_> targetPos = frame.local<vec32_>(0);
-            switch (static_cast<uint32_t>(camera.mode))
-            {
-            case 0: // CAMERA_MODE_GAME_FOLLOW_PLAYER
-            {
-                const bool_ backwards = camera.lookBackwards;
-                if (camera.lookBackwardsOldState != backwards)
-                    camera.hasChanged = 1;
-                camera.lookBackwardsOldState = backwards;
-                CameraFollowPlayer(pCamera, 0, 1);
-                break;
-            }
-            case 1: // CAMERA_MODE_FRONT_END
-                CameraFollowPath(pCamera);
-                break;
-            case 2: // CAMERA_MODE_FREE
-            case 13: // CAMERA_MODE_FREE_EDITOR
-                if (camera.mode == 13 || split == 0)
-                    CameraFree(pCamera);
-                break;
-            case 3: // CAMERA_MODE_TRACK
-                targetPosition(*camera.pTarget->pPhysics, *targetPos);
-                CameraSetMatrixFromLookAt(pCamera, targetPos);
-                break;
-            case 4: // CAMERA_MODE_FOLLOW: the car's own matrix (its integer state's, with the 12 bytes after it)
-            {
-                const _sFPhysLibCar &physics = *camera.pTarget->pPhysics;
-                const uint32_t source = physics.pInteger.address + 0x28u;
-                const uint32_t matrix = pCamera.address + 0x24u;
-                targetPosition(physics, *targetPos);
-                // sMat is row-major, mat3n column-major: the copy transposes.
-                static const uint32_t kFrom[9] = {0x0, 0x6, 0xc, 0x2, 0x8, 0xe, 0x4, 0xa, 0x10};
-                for (uint32_t k = 0; k < 9; ++k)
-                    at<uint16_t>(matrix + 2 * k) = at<uint16_t>(source + kFrom[k]);
-                for (uint32_t k = 0; k < 3; ++k)
-                    at<uint32_t>(matrix + 0x14 + 4 * k) = at<uint32_t>(source + 0x14 + 4 * k);
-                Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(matrix), ptr32<vec32_>(pCamera.address + 0x38u));
-                camera.pos.x = camera.matrix.trans.x + targetPos->x;
-                camera.pos.y = camera.matrix.trans.y + targetPos->y;
-                camera.pos.z = camera.matrix.trans.z + targetPos->z;
-                break;
-            }
-            case 5: // CAMERA_MODE_ORBIT
-                if (split == 0)
-                    CameraOrbit(pCamera);
-                break;
-            case 7: // CAMERA_MODE_SIDE: looking at the car's side
-            {
-                const _sFPhysLibCar &physics = *camera.pTarget->pPhysics;
-                const _sFMat &m = physics.mat;
-                _mat3n &r = camera.matrix.mat;
-                r.Xx = static_cast<int16>(ee_ftoi(-m.Zx));
-                r.Yx = static_cast<int16>(ee_ftoi(m.Yx));
-                r.Zx = static_cast<int16>(ee_ftoi(m.Xx));
-                r.Xy = static_cast<int16>(ee_ftoi(-m.Zy));
-                r.Yy = static_cast<int16>(ee_ftoi(m.Yy));
-                r.Zy = static_cast<int16>(ee_ftoi(m.Xy));
-                r.Xz = static_cast<int16>(ee_ftoi(-m.Zz));
-                r.Yz = static_cast<int16>(ee_ftoi(m.Yz));
-                r.Zz = static_cast<int16>(ee_ftoi(m.Xz));
-                targetPosition(physics, *targetPos);
-                Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(pCamera.address + 0x24u), ptr32<vec32_>(pCamera.address + 0x38u));
-                camera.pos.x = camera.matrix.trans.x + targetPos->x;
-                camera.pos.y = camera.matrix.trans.y + targetPos->y;
-                camera.pos.z = camera.matrix.trans.z + targetPos->z;
-                break;
-            }
-            case 8: // CAMERA_MODE_TRACK_ZOOM
-                targetPosition(*camera.pTarget->pPhysics, *targetPos);
-                CameraSetMatrixFromLookAt(pCamera, targetPos);
-                targetPos->x = targetPos->x - camera.pos.x;
-                targetPos->y = targetPos->y - camera.pos.y;
-                targetPos->z = targetPos->z - camera.pos.z;
-                CameraSetZoomMode(pCamera, guest_call<uint32>(kVec32Length, targetPos));
-                break;
-            case 10: // CAMERA_MODE_STATIC_ZOOM
-                towardsCar(camera, *camera.pTarget->pPhysics, *targetPos);
-                CameraSetZoomMode(pCamera, guest_call<uint32>(kVec32Length, targetPos));
-                break;
-            case 11: // CAMERA_MODE_START_GRID: a button skips the fly-by once past its first node
-            {
-                const bool skip = guest_call<bool_>(kInputHit, 0xe) != 0 || guest_call<bool_>(kInputHit, 0x1e) != 0;
-                if (skip && camera.path.curNodeOnPath >= 2)
-                {
-                    if (G(mainVarG).splitScreen == 1)
-                    {
-                        const ptr32<_sCamera> other(camera.cameraNo == 0 ? kCameras + kCameraSize : kCameras);
-                        CameraSetMode(other, 0);
-                        copyVec(other->oldPos, other->pos);
-                        CameraFollowPlayer(other, 1, 0);
-                    }
-                    CameraSetMode(pCamera, 0);
-                    copyVec(camera.oldPos, camera.pos);
-                    CameraFollowPlayer(pCamera, 1, 0);
-                    G(cameraVarG).readySteadyGo = 1;
-                }
-                else
-                    CameraStartGrid(pCamera);
-                break;
-            }
-            case 12: // CAMERA_MODE_TRACK_EDITOR
-            {
-                camera.freeangles.pitch = static_cast<int16>(CameraDampingProcess(camera.freeangles.pitch));
-                camera.freeangles.roll = static_cast<int16>(CameraDampingProcess(camera.freeangles.roll));
-                const int32 head = CameraDampingProcess(camera.freeangles.head);
-                camera.angles.pitch = static_cast<int16>(camera.rotAngles.pitch + camera.freeangles.pitch);
-                camera.angles.roll = static_cast<int16>(camera.rotAngles.roll + camera.freeangles.roll);
-                camera.angles.head = static_cast<int16>(camera.rotAngles.head + head);
-                camera.freeangles.head = static_cast<int16>(head);
-                guest_call(kMat3nBuildXYZ, ptr32<_mat3n>(pCamera.address + 0x24u), ptr32<_matAngles>(pCamera.address + 0x44u));
-                Vec32MulMatPsxT(ptr32<vec32_>(pCamera.address + 0x58u), ptr32<_matPsx>(pCamera.address + 0x24u), ptr32<vec32_>(pCamera.address + 0xcu));
-                camera.targetOffset.x = CameraDampingProcess(camera.targetOffset.x);
-                camera.targetOffset.y = CameraDampingProcess(camera.targetOffset.y);
-                const int32 z = CameraDampingProcess(camera.targetOffset.z);
-                const int32 lx = camera.desiredGoto.x + camera.targetOffset.x;
-                const int32 ly = camera.desiredGoto.y + camera.targetOffset.y;
-                const int32 lz = camera.desiredGoto.z + z;
-                camera.pos.x = camera.pos.x + lx;
-                camera.pos.y = camera.pos.y + ly;
-                camera.pos.z = camera.pos.z + lz;
-                camera.targetOffset.z = z;
-                camera.lookAtOffset.x = lx;
-                camera.lookAtOffset.y = ly;
-                camera.lookAtOffset.z = lz;
-                break;
-            }
-            case 16: // CAMERA_MODE_SPIN
-                CameraSpin(pCamera);
-                break;
-            default: // 6, 9, 14, 15, 17 (the menu camera clears a vector it does not use) and beyond
-                break;
-            }
-            camera.matrix.trans.x = camera.pos.x >> 8;
-            camera.matrix.trans.y = camera.pos.y >> 8;
-            camera.matrix.trans.z = camera.pos.z >> 8;
+            processCamera(frame, pCamera, split);
         }
     }
-    _sCamera &last = *pCamera;
-    if (last.mode != 2)
-        last.freeangles = last.angles;
-    G(lsVarG).fov = (F(60.0) - ee_itof(last.dValue) * kFovScale) + F(5.0);
+    setFov(pCamera);
 }
+
+// Enhancement (pacing B1, REALTIME_PACING_DESIGN.md): the race's cameras in real time. The physics step
+// (GameTaskProcess) runs only the modes that stay on it: the start-grid fly-by (its path progress, its skip button and
+// its end callback, which starts the countdown), the debug cameras and anything else not listed in rtcam::frameMode;
+// the race loop blends those as before (RcInterpBeginCamera). The follow camera and the trackside cameras (modes 0, 3,
+// 4, 7, 8, 10) run once a drawn frame instead (CameraProcessFrame), from the car as drawn.
+void CameraProcessStep(int32 time, int32 split)
+{
+    (void)time;
+    GuestFrame frame(0xc0);
+    sCameraClass &cameras = G(cameraVarG);
+    ptr32<_sCamera> pCamera(kCameras);
+    for (int32_t i = 0; i <= split; ++i)
+    {
+        pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+        cameras.pCamera = pCamera;
+        if (!rtcam::frameMode(static_cast<int32_t>(pCamera->mode)))
+            processCamera(frame, pCamera, split);
+    }
+    setFov(pCamera);
+}
+
+void CameraProcessFrame(int32 time, int32 split, float dt)
+{
+    if (!(dt > 0.0f)) // paused, or a loop's first frame: nothing moves
+        return;
+    GuestFrame frame(0xc0);
+    sCameraClass &cameras = G(cameraVarG);
+    ptr32<_sCamera> pCamera(kCameras);
+    rtcam::g_dt = dt;
+    for (int32_t i = 0; i <= split; ++i)
+    {
+        pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+        cameras.pCamera = pCamera;
+        _sCamera &camera = *pCamera;
+        if (!rtcam::frameMode(static_cast<int32_t>(camera.mode)))
+            continue;
+        if (camera.mode == 0)
+        {
+            // lookBackwards is set by the player's control task every 20 ms and cleared by the look-back placement
+            // (lookBehind): latched for a task period, so the frames between two control runs keep looking back.
+            rtcam::State &s = rtcam::states[i];
+            if (camera.lookBackwards != 0)
+                s.lookUntil = time + 21;
+            camera.lookBackwards = time < s.lookUntil ? 1 : 0;
+        }
+        processCamera(frame, pCamera, split);
+    }
+    rtcam::g_dt = -1.0f;
+    setFov(pCamera);
+}
+
+bool CameraRunsPerFrame(int32 mode) { return rtcam::frameMode(mode); }
 
 // ---- CameraFollowPlayer: the follow camera ----------------------------------------------------------------------
 //
@@ -1225,9 +1343,16 @@ int32_t limitedPush(int32_t step, int32_t limit)
 }
 
 // The tunnel blend raised by 500 (to 1800 at most) when a side ray hits a ceiling outside a tunnel.
-void ceilingHit(_sCamera &camera, const _sColNormalPSX &normal)
+void ceilingHit(_sCamera &camera, const _sColNormalPSX &normal, rtcam::State *rt)
 {
-    if (normal.y < F(0.0) && camera.inTunnel == 0)
+    if (normal.y < F(0.0) && camera.inTunnel == 0 && rt != nullptr)
+    {
+        // pacing B1: +500 per step as +25000 a second while the ray hits
+        const double delta = std::min(camera.inTunnelDelta + rt->tunnelFrac + 25000.0 * rtcam::g_dt, 1800.0);
+        camera.inTunnelDelta = static_cast<int32>(std::floor(delta));
+        rt->tunnelFrac = delta - std::floor(delta);
+    }
+    else if (normal.y < F(0.0) && camera.inTunnel == 0)
     {
         const int64_t delta = static_cast<int64_t>(camera.inTunnelDelta) + 500;
         camera.inTunnelDelta = static_cast<int32>(delta > 1800 ? 1800 : delta);
@@ -1246,6 +1371,7 @@ struct Follow
     ptr32<_sFPhysLibCar> physics; // its physics as the call began
     bool spinning = false;
     bool insideWall = false; // the camera's old position was inside a wall (frame +0x194)
+    rtcam::State *rt = nullptr; // enhancement (pacing B1): once a drawn frame, in real time
 
     template <typename T>
     T &local(uint32_t offset) const { return *frame.local<T>(offset); }
@@ -1273,17 +1399,37 @@ void followStart(Follow &f)
     if (f.straight)
         camera.gotoSpeed = 1;
     f.spinning = kSpinLimit <= ee_abs(f.physics->angVel.y);
-    if (f.spinning)
-        camera.spinCounter = 60;
+    if (f.rt != nullptr)
+    {
+        // pacing B1: the spin counter (60 steps) as 1.2 s; the tunnel blend +125 / -63 per step as +6250 / -3150 a second
+        rtcam::State &s = *f.rt;
+        const double dt = rtcam::g_dt;
+        s.spin = f.spinning ? 60 * rtcam::kStep : std::max(0.0, s.spin - dt);
+        camera.spinCounter = static_cast<int32>(std::ceil(s.spin / rtcam::kStep - 1e-6));
+        s.gotoSpeed = f.straight ? 1.0 : 10.0 + s.spin / rtcam::kStep;
+        camera.gotoSpeed = static_cast<int32>(s.gotoSpeed);
+        double delta = camera.inTunnelDelta + s.tunnelFrac;
+        if (camera.inTunnel != 0 || camera.forceInTunnel != 0)
+            delta = std::min(delta + 6250.0 * dt, 4096.0);
+        else
+            delta = std::max(delta - 3150.0 * dt, 0.0);
+        camera.inTunnelDelta = static_cast<int32>(std::floor(delta));
+        s.tunnelFrac = delta - std::floor(delta);
+    }
     else
     {
-        camera.spinCounter = camera.spinCounter - 1;
-        if (camera.spinCounter < 0)
-            camera.spinCounter = 0;
+        if (f.spinning)
+            camera.spinCounter = 60;
+        else
+        {
+            camera.spinCounter = camera.spinCounter - 1;
+            if (camera.spinCounter < 0)
+                camera.spinCounter = 0;
+        }
+        if (!f.straight)
+            camera.gotoSpeed = camera.gotoSpeed + camera.spinCounter;
+        CameraHandleTunnels(f.pCamera);
     }
-    if (!f.straight)
-        camera.gotoSpeed = camera.gotoSpeed + camera.spinCounter;
-    CameraHandleTunnels(f.pCamera);
     camera.forceInTunnel = 0;
 
     copyVec(camera.offset, camera.origOffset);
@@ -1297,7 +1443,18 @@ void followStart(Follow &f)
 
     const _sFPhysLibCar &physics = *f.physics;
     camera.driveDir = ee_ftoi(physics.vel.x * physics.mat.Xz + physics.vel.z * physics.mat.Zz);
-    if (camera.driveDir < 0 && F(8000.0) < physics.speed && physics.inputBrake == 0)
+    const bool reversing = camera.driveDir < 0 && F(8000.0) < physics.speed && physics.inputBrake == 0;
+    if (f.rt != nullptr)
+    {
+        // pacing B1: the backwards counter (10 steps, held while spinning) as 0.2 s
+        rtcam::State &s = *f.rt;
+        if (reversing)
+            s.back = 10 * rtcam::kStep;
+        else if (!f.spinning)
+            s.back = std::max(0.0, s.back - rtcam::g_dt);
+        camera.backwardsCount = static_cast<int32>(std::ceil(s.back / rtcam::kStep - 1e-6));
+    }
+    else if (reversing)
         camera.backwardsCount = 10;
     else if (!f.spinning)
     {
@@ -1406,24 +1563,77 @@ void approach(Follow &f)
 {
     _sCamera &camera = f.camera;
     const int32_t offX = div256(camera.offset.x), offZ = div256(camera.offset.z);
-    const int32_t time = camera.timeCounter;
-    if (time > 0)
-        camera.gotoSpeed = camera.gotoSpeed + time / 3;
-    camera.timeCounter = time - 1;
-    if (camera.timeCounter < 0)
-        camera.timeCounter = 0;
-    if (f.straight)
-        camera.gotoSpeed = 1;
-    if (camera.gotoSpeed <= 0)
-        camera.gotoSpeed = 1;
-    const int32_t speed = camera.gotoSpeed;
-    if (!f.insideWall)
+    double rtSpeed = 0.0; // pacing B1: the divisor with its fraction
+    if (f.rt != nullptr)
     {
-        camera.pos.x = camera.pos.x + ee_div(camera.desiredGoto.x - camera.pos.x, speed);
-        camera.pos.z = camera.pos.z + ee_div(camera.desiredGoto.z - camera.pos.z, speed);
+        // the wall counter (60 steps) as 1.2 s; the divisor 1/gotoSpeed per step, 1/10 for the height
+        rtcam::State &s = *f.rt;
+        const double left = s.wall / rtcam::kStep;
+        double speed = s.gotoSpeed + (left > 0.0 ? left / 3.0 : 0.0);
+        s.wall = std::max(0.0, s.wall - rtcam::g_dt);
+        camera.timeCounter = static_cast<int32>(std::ceil(s.wall / rtcam::kStep - 1e-6));
+        if (f.straight || speed < 1.0)
+            speed = 1.0;
+        s.gotoSpeed = rtSpeed = speed;
+        camera.gotoSpeed = static_cast<int32>(speed);
+        if (!f.insideWall)
+        {
+            const double part = rtcam::share(1.0 / speed);
+            camera.pos.x = rtcam::toward(camera.pos.x, camera.desiredGoto.x, part);
+            camera.pos.z = rtcam::toward(camera.pos.z, camera.desiredGoto.z, part);
+        }
+        camera.pos.y = rtcam::toward(camera.pos.y, camera.desiredGoto.y, f.straight ? 1.0 : rtcam::share(0.1));
     }
-    camera.pos.y = camera.pos.y + ee_div(camera.desiredGoto.y - camera.pos.y, f.straight ? 1 : 10);
+    else
+    {
+        const int32_t time = camera.timeCounter;
+        if (time > 0)
+            camera.gotoSpeed = camera.gotoSpeed + time / 3;
+        camera.timeCounter = time - 1;
+        if (camera.timeCounter < 0)
+            camera.timeCounter = 0;
+        if (f.straight)
+            camera.gotoSpeed = 1;
+        if (camera.gotoSpeed <= 0)
+            camera.gotoSpeed = 1;
+        const int32_t speed = camera.gotoSpeed;
+        if (!f.insideWall)
+        {
+            camera.pos.x = camera.pos.x + ee_div(camera.desiredGoto.x - camera.pos.x, speed);
+            camera.pos.z = camera.pos.z + ee_div(camera.desiredGoto.z - camera.pos.z, speed);
+        }
+        camera.pos.y = camera.pos.y + ee_div(camera.desiredGoto.y - camera.pos.y, f.straight ? 1 : 10);
+    }
+    const int32_t speed = camera.gotoSpeed;
 
+    if (f.rt != nullptr)
+    {
+        // pacing B1: the ring around the car in full precision (the original's whole-unit direction moves the camera
+        // by up to a unit sideways from one step to the next, which shows as jitter at high frame rates)
+        const _sFPhysLibCar &physics = *f.physics;
+        const double carX = static_cast<float>(physics.pos.x), carZ = static_cast<float>(physics.pos.z);
+        const double offX = div256(camera.offset.x), offZ = div256(camera.offset.z);
+        const double wanted = std::sqrt(offX * offX + offZ * offZ) * 256.0;
+        const double dx = carX - camera.pos.x, dz = carZ - camera.pos.z;
+        double distance = std::sqrt(dx * dx + dz * dz);
+        if (distance == 0.0)
+            distance = 1.0;
+        const double ringX = carX - dx * wanted / distance, ringZ = carZ - dz * wanted / distance;
+        if (wanted < distance)
+        {
+            camera.pos.x = static_cast<int32_t>(std::lround(ringX));
+            camera.pos.z = static_cast<int32_t>(std::lround(ringZ));
+        }
+        else if (!f.insideWall && camera.rayCollided == 0)
+        {
+            // eased onto the ring by 1/(gotoSpeed - 10) per step (at once at the base speed)
+            const double part = rtcam::share(1.0 / std::max(rtSpeed - 10.0, 1.0));
+            camera.pos.x = rtcam::toward(camera.pos.x, ringX, part);
+            camera.pos.z = rtcam::toward(camera.pos.z, ringZ, part);
+        }
+        camera.rayCollided = 0;
+        return;
+    }
     const _sColCellVecPSX &car = f.carPos();
     const int32_t dx = ee_ftoi(car.x - ee_itof(div256(camera.pos.x)));
     const int32_t dz = ee_ftoi(car.z - ee_itof(div256(camera.pos.z)));
@@ -1460,6 +1670,26 @@ void pushOff(Follow &f, int32_t stepX, int32_t stepZ)
     const int32_t hitY = ee_ftoi(poi.y);
     const int32_t hitX = ee_ftoi(poi.x + ee_itof(stepX));
     const int32_t hitZ = ee_ftoi(poi.z + ee_itof(stepZ));
+    if (f.rt != nullptr)
+    {
+        // pacing B1: 5/8 of the way per step, each axis limited to (collided / 2 + 2) units per step; in full
+        // precision from the camera's own position (the original's whole units would round a frame's push to nothing)
+        const double steps = rtcam::steps(), part = rtcam::share(0.625);
+        const double limit = (static_cast<int32_t>(f.rt->collided) / 2 + 2) * steps;
+        const auto push = [&](int32_t &axis, double hit)
+        {
+            const double from = axis / 256.0;
+            const double d = std::clamp(hit - from, -limit, limit);
+            axis = static_cast<int32_t>(std::lround((from + d * part) * 256.0));
+        };
+        push(camera.pos.x, static_cast<float>(poi.x) + stepX);
+        push(camera.pos.y, static_cast<float>(poi.y));
+        push(camera.pos.z, static_cast<float>(poi.z) + stepZ);
+        camera.rayCollided = 1;
+        camera.timeCounter = 60;
+        f.rt->wall = 60 * rtcam::kStep;
+        return;
+    }
     const int32_t collided = camera.collided;
     const int32_t limit = collided / 2 + 2;
     const int32_t dy = ee_ftoi(ee_itof(hitY) - cam.y), dx = ee_ftoi(ee_itof(hitX) - cam.x),
@@ -1503,13 +1733,13 @@ void sideRays(Follow &f)
     const ptr32<_sColNormalPSX> normal = f.at<_sColNormalPSX>(0x80);
     if (CameraGeneralRayCast(f.at<_sColCellVecPSX>(0x50), f.at<_sColCellVecPSX>(0xa0), poi, normal))
     {
-        ceilingHit(camera, *normal);
+        ceilingHit(camera, *normal, f.rt);
         pushOff(f, -nz, nx);
     }
     toCellVec(camera.pos, cam);
     if (CameraGeneralRayCast(f.at<_sColCellVecPSX>(0x50), f.at<_sColCellVecPSX>(0x90), poi, normal))
     {
-        ceilingHit(camera, *normal);
+        ceilingHit(camera, *normal, f.rt);
         pushOff(f, nz, -nx);
     }
 }
@@ -1530,6 +1760,8 @@ void aboveGround(Follow &f)
     {
         if (f.straight)
             y = ee_ftoi((ground + F(150.0)) * F(256.0));
+        else if (f.rt != nullptr) // pacing B1: 0.15625 of the way per step
+            y = rtcam::toward(y, static_cast<float>((ground + F(150.0)) * F(256.0)), rtcam::share(0.15625));
         else
         {
             const ee_float step = ((ground + F(150.0)) * F(256.0) - ee_itof(y)) * F(0.25);
@@ -1564,12 +1796,29 @@ void lookAtCar(Follow &f)
     camera.targetPos.z = ee_ftoi(physics.pos.z + ee_itof(v.z));
     copyVec(f.local<vec32_>(0x80), camera.targetPos);
     _sObject &target = *f.target;
-    if (target.weaponAffect == 9)
+    if (target.weaponAffect == 9 && f.rt != nullptr)
+    {
+        // pacing B1: a new shake every 20 ms of real time, held in between
+        rtcam::State &s = *f.rt;
+        s.shakeAge += rtcam::g_dt;
+        if (s.shakeAge >= rtcam::kStep)
+        {
+            s.shakeAge = std::fmod(s.shakeAge, rtcam::kStep);
+            for (int32_t &shake : s.shake)
+                shake = prand() % 0xff;
+        }
+        int32 *axes[3] = {&camera.targetPos.x, &camera.targetPos.y, &camera.targetPos.z};
+        for (int k = 0; k < 3; ++k)
+            *axes[k] = ee_ftoi(ee_itof(*axes[k]) + ee_itof(s.shake[k]) * target.shakeCameraStrength);
+    }
+    else if (target.weaponAffect == 9)
         for (int32 *axis : {&camera.targetPos.x, &camera.targetPos.y, &camera.targetPos.z})
         {
             const int32_t shake = prand() % 0xff; // enhancement: the presentation random source (rc_realtime.h, pacing B0b)
             *axis = ee_ftoi(ee_itof(*axis) + ee_itof(shake) * target.shakeCameraStrength);
         }
+    else if (f.rt != nullptr)
+        f.rt->shakeAge = rtcam::kStep; // the next shake starts with a fresh draw
     CameraSetMatrixFromLookAt(f.pCamera, ptr32<vec32_>(f.pCamera.address + 0x58cu));
 }
 
@@ -1668,13 +1917,23 @@ void CameraFollowPlayer(ptr32<_sCamera> pCamera, bool_ goStraightThere, bool_ do
     _sCamera &camera = *pCamera;
     Follow f{frame, pCamera, camera, goStraightThere != 0, doCollision != 0, G(mainVarG).splitScreen, camera.pTarget,
              camera.pTarget->pPhysics};
+    f.rt = rtcam::stateFor(pCamera.address);
     followStart(f);
     if (!f.straight && f.collide)
         f.insideWall = wallHit(f);
+    if (f.rt != nullptr && f.insideWall)
+        f.rt->wall = 60 * rtcam::kStep;
     approach(f);
     if (f.collide)
         sideRays(f);
-    if (camera.rayCollided != 0)
+    if (f.rt != nullptr)
+    {
+        // pacing B1: collided +-1 per step (0..16) as +-50 a second
+        const double moved = camera.rayCollided != 0 ? rtcam::steps() : -rtcam::steps();
+        f.rt->collided = std::clamp(f.rt->collided + moved, 0.0, 16.0);
+        camera.collided = static_cast<int32>(f.rt->collided);
+    }
+    else if (camera.rayCollided != 0)
     {
         camera.collided = camera.collided + 1;
         if (camera.collided > 16)

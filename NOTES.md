@@ -269,6 +269,117 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Pacing B1: the camera in real time (2026-12-11)
+
+REALTIME_PACING_DESIGN.md batch B1, decision D5. Done. Behind `RC_REALTIME` (default on); `RC_REALTIME=0` runs the
+camera on the physics step and blends it between steps, as before. Files: decomp/src/camera.cpp (`rtcam`,
+`CameraProcessStep`, `CameraProcessFrame`), gametask.cpp (`RcCameraFrame`, the test aids), main.cpp (the call), tbox.cpp
+and ai.cpp (test aids only).
+- **Where it runs.** `GameTaskProcess` (gametask.cpp) calls `CameraProcessStep` in real time: only the modes that stay
+  on the 20 ms step run there: the start-grid fly-by (11: its path progress, its skip button and
+  `CameraEndOfStartGridPathCallBack`, which sets `readySteadyGo` and so starts the countdown), the debug cameras (2, 5,
+  13), the Track Editor's (12), the spin (16) and the empty modes (6, 9, ...). `RcInterpBeginCamera` still blends
+  those. The race loop (main.cpp) calls `RcCameraFrame` after `TaskProcess` each drawn frame: it puts each camera's
+  target car at its blended pose (the one `RcInterpBeginDraw` will draw; `interp::blendFields`, shared with it), runs
+  `CameraProcessFrame` (camera.cpp) for the modes that run per frame (0 follow, 3/8/10 trackside, 4/7 car-fixed;
+  `rtcam::frameMode`), and puts the car block back byte for byte. Those cameras are not blended. A paused frame or a
+  loop's first frame (`frametime::dt()` 0) runs nothing.
+- **The follow camera's constants** (`rtcam` in camera.cpp, `f.rt` in the `Follow` phases): every per-step filter in the
+  exact form, `share(f) = 1 - (1 - f)^(dt / 20 ms)`, so its response is the same at any rate; the camera's state keeps
+  the fractions the integer fields drop (`rtcam::State`, one per race camera, reset in `CameraLvlInit`).
+
+| Item (original, per 20 ms step) | Real time |
+|---|---|
+| x/z towards the desired point by 1/gotoSpeed (base 10) | `share(1/g)`, g with its fraction |
+| y towards it by 1/10 | `share(0.1)` |
+| onto the ring around the car: at once when outside, else by 1/(g - 10) (at once at g 10) | the same, `share`; the ring in full precision (the original's whole-unit direction moves the camera up to a unit sideways per step) |
+| spinCounter 60 when spinning, -1 a step; g = 10 + spinCounter | 1.2 s timer; g = 10 + seconds left / 20 ms |
+| timeCounter 60 on a wall hit or push, -1 a step; g += timeCounter / 3 | 1.2 s timer; g += (seconds left / 20 ms) / 3 |
+| backwardsCount 10 when reversing, -1 a step (held while spinning) | 0.2 s timer, held while spinning |
+| inTunnelDelta +125 / -63 a step (0..0x1000) | +6250 / -3150 a second |
+| ceiling ray hit: inTunnelDelta + 500 a step, at most 1800 | + 25000 a second, at most 1800 |
+| wall push: 5/8 of the way, each axis at most collided/2 + 2 units | `share(0.625)`, the limit x dt / 20 ms; in 1/256 units from the camera's own position (whole units would round a 240 fps push to nothing) |
+| collided +-1 a step, 0..16 | +-50 a second |
+| ground lift 0.15625 of the way when under 150 units (80 a hard floor) | `share(0.15625)`; the floor stays instant |
+| weapon-9 shake: `prand() % 0xff` per axis per step | drawn again every 20 ms of real time, held between |
+| `lookBackwards`: set by the player task every 20 ms, cleared by the look-back placement | latched: a frame that sees it set keeps looking back for 21 ms of game time, so the frames between two control runs look back too |
+
+- **Test aids** (all off by default): `RC_CAM_TRACE=1` writes a `[cam]` line per drawn race frame (camera 0 and its car
+  as drawn, the car's direction in the camera's axes, the camera's distance, the car's heading and the camera's bearing
+  from it; gametask.cpp `RcCameraTrace`) and a `[tbox-cam]` line the first time a camera fires each kind of trigger box
+  (tbox.cpp). `RC_CAM_KICK=1` knocks follow camera 0 60 degrees round its car and 200 units up, at most every 4 s and
+  only after 300 ms of straight driving, to time its return. `RC_HASH_PARTS=1` adds `[tick-hash-norand]` (the tick hash
+  without the `rand()` state) and `[rand-seed]`: `AINodeCreateLinkInfo` seeds `rand()` from the system timer at the
+  level load, so two runs only compare through the race start when that seed is the same. Analysis scripts in the
+  scratchpad's `b1tools/` (`camstat.py`, `kick2.py`, `hashcmp.py`).
+
+**Checks** (scratchpad `b8/b1-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, every run's `[settings]` line naming its own
+folder; level 5 autopilot races, `RC_TICK_LOG=2 RC_RAND_AUDIT=1 RC_PRAND_SEED=1`):
+- **Same pace.** The filters in closed form close a step change in the same time at any rate (to the frame):
+
+| Filter (per 20 ms step) | 90% of a step change: original steps | per frame at 30 / 60 / 120 / 144 / 240 fps |
+|---|---|---|
+| x/z and height, 1/10 | 440 ms | 467 / 450 / 442 / 437 / 437 ms |
+| ground lift, 0.15625 | 280 ms | 300 / 283 / 275 / 278 / 275 ms |
+| wall push, 5/8 | 60 ms | 67 / 50 / 50 / 49 / 50 ms |
+| while spinning, 1/70 | 3220 ms | 3233 / 3217 / 3208 / 3201 / 3204 ms |
+
+  In the game, the kicked camera's height offset (the 1/10 filter alone; `kick2.py`, 150 to 40 units, 251 ms in theory)
+  takes: old camera at 60 233 ms (`b1-j60-rt0`, `b1-k60-rt0`); real time 30 fps 233 (`b1-k30`), 60 249 / 250
+  (`b1-j60`, `b1-k60`), 120 241 (`b1-k120`), 240 242 / 245 (`b1-j240`, `b1-k240`), "uncapped" 242 (`b1-kunc`). Halving
+  takes 130-133 ms in every real-time run (132 in theory) and 150 ms with the old camera: its blend draws it a step late.
+  The bearing returns at the same rate frame by frame (side by side, the bearing shrinks by 0.74, 0.73, 0.72, 0.71, 0.70
+  per 33 ms in both `b1-j60-rt0` and `b1-j60`, the old camera's curve one step later), but the car's own motion pulls
+  the camera into line as well, so per-kick times depend on its speed and medians scatter (40 to 10 degrees: 145-267 ms
+  across all runs, 167 and 267 in the two old-camera runs).
+  At steady speed the camera sits 446.5 units from the car with the car at view (0.001, -0.210) in every run, old and new,
+  60 to 240 (`b1-u60-rt0`, `b1-u60`, `b1-u120`, `b1-u144`, `b1-u240`, `b1-u240-rt0`, `camstat.py`).
+- **"Uncapped":** `PS2X_REFRESH_HZ=500` does not lift the race above the 240 setting (`b1-uunc`, `b1-kunc`: 217-222
+  frames/s), so 240 is the highest rate tested.
+- **Low rates.** `b1-klow150` (`RC_TEST_PASS_SLEEP_MS=150`, 6.5 frames/s, every frame at the 100 ms clamp; and
+  `b1-u30` / `b1-k30`, ~30 fps): after a kick the bearing (-38.7 to -0.9 degrees) and height (+117 to +1 units) fall
+  monotonically within 4 frames, no overshoot or ringing. Note: at such rates game time advances only ~33 ms a frame
+  (B0b: the emulated vblank does not catch up) while `frametime` says 100 ms, so the camera catches up three times
+  faster than the slowed race moves (see the decisions below).
+- **Jitter.** The car's place on screen against its own average over +-25 ms (`camstat.py` "wobble"): median 0.12 and
+  95th percentile 0.28-0.36 (x1000, view units) in real time at 120-240, against 0.11 and 0.38 for the old camera at 240.
+  No step-rate wobble.
+- **Simulation untouched.** Random audit (`tools/rand_audit.py`, `b1-j60`): the simulation's streams are drawn only by
+  B0b's S callers (route choice 3.56/s, `AINodeCreateLinkInfo` 168, `MainSetCars` 27, `PickupAllSpawn` 22,
+  `AIWeaponDecideToFire`, `PickupGiveWeapon`, `pickupRounds`, `WeaponHitCar`); the camera draws only `prand`
+  (`CameraFollowPlayer`, the shake). Tick hashes: with the same seed (15750), real time at 60 and 240 agree for 535 ticks
+  (the race start, as B0b); the seed-free hash of the old camera (`RC_REALTIME=0`, whose effects draw `rand()` again)
+  against real time at 60 and 240: 540 and 535 ticks. Earlier runs with other seeds part at tick 0 by the seed alone
+  (the same `rand()` counts, `[hash-parts]`).
+- **Europe** (`b1-ej60`, `b1-ej60-rt0`): the race camera was on the 20 ms step in both versions already, so nothing is
+  regional. Kicked height 150 to 40 units: 248 ms real time, 251 ms old camera; distance 446.6 / 446.5, view y -0.210.
+- **Looks right.** Shots at 240 (`b1-u240-sanity`, `b1-split240`, `b1-l1-240`, `b1-l13-240`, `b1-l20-240`) and with the
+  old camera (`b1-split240-rt0`): the car framed as before on level 5 (water), level 1 (the house: stairs, narrow
+  corridors), level 13 (an 830-unit drop: the camera trails the fall to 395 units above the car and settles back to
+  ~180 smoothly, no dip below) and level 20 (water tunnels). The shot plan's "sequences" came out ~200 ms apart, not
+  consecutive frames, so frame-to-frame steadiness rests on the trace ("wobble"): level 1 0.37, level 13 0.34, level
+  20 0.89 (95th percentile; waves; no old-camera run of that level to compare).
+- **Split screen** (`b1-split240` against `b1-split240-rt0`, level 4, 4 cars, ~188 frames/s): both cameras behind their
+  cars; camera 0 at 585.7 / 586.2 units, view y -0.155 both, wobble 95th percentile 0.28 / 0.24. One frame shows
+  player 2's camera beside a wall in a corner (the old camera's run took another line, the seeds differ): worth the
+  user's eye in play.
+- **Camera readers in the simulation.** `TBoxProcess` tests both cameras' positions against the trigger boxes
+  (`TBoxUpdate`, masks ff000001/ff000002). On level 5 the cameras fire only callback 0 (reverb). A level whose
+  camera-mask box held the collision (10) or animation (5) callback would let the camera feed the simulation; that was
+  already so before B1 (the boxes saw the blended camera); `[tbox-cam]` reports it. Levels 1, 4, 5, 13 and 20: callback
+  0 only. Also known (B0a): `ObjectRender`'s drawn distance feeds `GameTaskGetShadowMaterialInfo` (a car not drawn for 3
+  steps skips its ground-material pass), so what the camera sees still reaches grip, as before B1.
+- **Not changed:** the front-end path camera (mode 1, `CameraFollowPath` on the front end's tick, blended by
+  `frontinterp`; its speed is batch B4's), the Track Editor's camera (mode 12, its own loop at the tick rate), the
+  debug cameras, the spin (16, no setter found) and the start-grid fly-by's path (blended as before). The pause menu
+  draws with dt 0: the cameras hold. There is no replay; the post-race and trackside views are the trigger boxes' modes
+  3, 8, 9 and 10, which run per frame (9 is empty).
+
+**For the user (feel):** (1) the follow camera now leads the old one by the blend's 20 ms step (its halving time 132 ms
+against 150): slightly more responsive, the same filter. (2) Below ~30 fps game time slows (B0b) while the camera runs in
+real time, so at 6 fps it catches up three times faster than the race moves; using game time for the camera's dt
+instead would keep it in step with the slowed race (one line in `RcCameraFrame`). (3) Split-screen wall corners (above).
+
 ## Pacing B0b: the shared clock and presentation random source (2026-12-10)
 
 REALTIME_PACING_DESIGN.md batch B0b, decisions D1 (a presentation random source), D2/D3 (USA's 60 Hz timings and a

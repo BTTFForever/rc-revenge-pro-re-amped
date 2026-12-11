@@ -553,7 +553,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 |---|---|---|---|
 | **B0a: simulation hygiene** (can ship before 0.5, behind no switch). **Done 2026-12-10** (below the table) | `AIDoRaceOrder` on the tick; `TBoxTintCallback` fix (hold obj+8..b between ticks, or reset per pass); shield shimmer on ticks | small (3 sites) | low; changes results only above 60 fps, back to the original's |
 | **B0b: the shared clock and presentation random source**. **Done 2026-12-10** (below the table) | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
-| **B1: camera** | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
+| **B1: camera**. **Done 2026-12-11** (below the table) | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
 | **B2: particles and effects** | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights** | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
 | **B4: HUD, menus and fades** | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
@@ -586,6 +586,23 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
   `MainSetCars`, the demo choice, `Math_Test`, the Track Editor's random track (`RandomGetRange`, S).
 - The logic tick is 16683 us (USA's) in both versions; Europe's front end (also without Smooth motion) and Track Editor
   run their vblank at that rate. `RC_RAND_AUDIT=1` and `tools/rand_audit.py`.
+
+**B1, done 2026-12-11** (NOTES "Pacing B1"). Behind `RC_REALTIME` (`=0`: the step camera and its blend).
+- The physics step runs only the modes that stay on it (`CameraProcessStep`): the start-grid fly-by (11; its path,
+  skip button and end callback, so the countdown starts on the step), the debug cameras, the Track Editor's, the spin
+  and the empty modes; those are still blended. The race loop runs modes 0, 3, 4, 7, 8 and 10 once a drawn frame
+  (`RcCameraFrame` -> `CameraProcessFrame`) from the target cars put at their blended pose for the call and restored
+  byte for byte after; those are not blended. dt 0 (paused) runs nothing.
+- Section 5's camera rows as written, in the exact form (`1 - (1 - f)^(dt / 20 ms)`): the follow approach by
+  1/gotoSpeed, the height by 1/10, the ring easing by 1/(gotoSpeed - 10), the ground lift by 0.15625, the wall push by
+  5/8 with its limit x dt / 20 ms, the tunnel blend +6250 / -3150 a second, the ceiling +25000 a second (cap 1800),
+  collided +-50 a second, spin / wall / backwards counters as 1.2 / 1.2 / 0.2 s timers, the weapon-9 shake redrawn every
+  20 ms. The ring around the car and the wall push work in full precision (whole units round a 240 fps step to nothing).
+  `lookBackwards` is latched for 21 ms of game time after each sighting (the control task sets it every 20 ms).
+- Checked at 30, 60, 120, 240 and the low clamp, USA and Europe, split screen, levels 1, 4, 5, 13, 20: a kicked
+  camera's height returns in the same time as the 60 Hz original to the frame (233-251 ms, 150 to 40 units); the
+  steady following distance and framing are equal; no overshoot at 6 fps; the simulation's random draws and tick
+  hashes to the race start are as B0b's. The front-end path camera is left to B4. Open: the feel items in NOTES.
 
 Order: B0a, B0b, then B1 to B5 in any order (B3 and B4 touch `hud.cpp` both: not in parallel). Once all are done the
 tick gating in `rc_frame_tick.h` stays only for the S per-frame list in section 5.

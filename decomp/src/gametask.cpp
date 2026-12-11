@@ -10,6 +10,7 @@
 #include "weapon.h"
 #include "rc_settings.h"
 #include "../rc_frame_tick.h"
+#include "../rc_realtime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,9 @@ void OColProcess(tTime);                                                   // oc
 void FPhysLibUpdateCarSpheres(ptr32<_sFPhysLibCar> pCar, int32_t bFullUpdate); // physics.cpp
 void CarColColDetCars();                                                   // collision.cpp
 void CameraProcess(int32 time, int32 split);                               // camera.cpp
+void CameraProcessStep(int32 time, int32 split);                           // camera.cpp (pacing B1)
+void CameraProcessFrame(int32 time, int32 split, float dt);               // camera.cpp (pacing B1)
+bool CameraRunsPerFrame(int32 mode);                                       // camera.cpp (pacing B1)
 int32_t PhysicsMotion();                                                   // physics2.cpp
 int32_t PhysicsCollisionResponseUpdate();
 
@@ -356,12 +360,40 @@ float distanceInts(const uint8_t *a, const uint8_t *b, uint32_t offset)
     return static_cast<float>(std::sqrt(d));
 }
 
+// A car's drawn fields between its state before the last step and `cur` (its state now), by t.
+void blendFields(const Car &c, const uint8_t *cur, float t)
+{
+    const uint32_t p = c.phys;
+    blendFloats(p, c.prev, cur, 0x8u, 3, t);  // renderPos
+    blendFloats(p, c.prev, cur, 0x14u, 3, t); // pos
+    blendFloatMatrix(p, c.prev, cur, 0x4cu, t);
+    blendFloatMatrix(p, c.prev, cur, 0x70u, t);
+    for (uint32_t w = 0; w < 4; ++w)
+        blendFloats(p, c.prev, cur, 0xacu + w * 0x48u, 3, t); // the wheel's position
+    if (get<uint32_t>(cur, 0x1e8u) == p + 0x1ecu && get<uint32_t>(c.prev, 0x1e8u) == p + 0x1ecu)
+    {
+        blendInts(p, c.prev, cur, 0x1ecu + 4u, 3, t);    // integer renderPos
+        blendInts(p, c.prev, cur, 0x1ecu + 0x10u, 3, t); // integer pos
+        blendShortMatrix(p, c.prev, cur, 0x1ecu + 0x28u, t);
+        blendShortMatrix(p, c.prev, cur, 0x1ecu + 0x3cu, t);
+    }
+}
+
 // A step that moves a car or camera further than this (a respawn, a camera cut) is drawn without blending. In the
 // physics' units (world units x 256); RC_INTERP_JUMP overrides it.
 float jumpLimit()
 {
     static const float limit = [] { const char *v = std::getenv("RC_INTERP_JUMP"); return v ? static_cast<float>(std::atof(v)) : 65536.0f; }();
     return limit;
+}
+
+// The camera's car (RcCameraFrame) at its drawn pose: false when it is not blended (a jump, as RcInterpBeginDraw).
+bool blendCarFields(const Car &c, const uint8_t *cur, float t)
+{
+    if (distance(c.prev, cur, 0x14u) > jumpLimit())
+        return false;
+    blendFields(c, cur, t);
+    return true;
 }
 
 } // namespace interp
@@ -427,6 +459,95 @@ float blendFactor(int32_t time)
 }
 } // namespace interp
 
+// RC_CAM_KICK=1 (pacing B1, a test aid): from 20 s of race time on, at most every 4 s and only once its car has kept
+// its heading (within 3 degrees) for 300 ms, follow camera 0 is knocked out of place once, turned 60 degrees round its
+// car and raised 200 units ("[cam-kick] <game ms>"), to time how fast it comes back (the same pace at any frame rate,
+// and with RC_REALTIME=0 on the step).
+static void camKick(int32_t time)
+{
+    static const bool on = [] { const char *v = std::getenv("RC_CAM_KICK"); return v && *v && *v != '0'; }();
+    static int32_t next = 20000;
+    static std::vector<std::pair<int32_t, double>> headings; // (game ms, the car's heading in degrees)
+    if (!on)
+        return;
+    const uint32_t cam = interp::kCameras;
+    const uint32_t target = at<uint32_t>(cam + 0xacu);
+    const uint32_t phys = target ? at<uint32_t>(target + 0x20u) : 0u;
+    if (phys == 0u)
+        return;
+    const double heading = std::atan2(-static_cast<float>(at<ee_float>(phys + 0x4cu + 0x18u)),
+                                      static_cast<float>(at<ee_float>(phys + 0x4cu + 0x20u))) * 57.29577951308232;
+    if (!headings.empty() && time < headings.back().first)
+        headings.clear(); // a new race
+    headings.emplace_back(time, heading);
+    while (headings.size() > 2 && headings[1].first <= time - 300)
+        headings.erase(headings.begin());
+    if (time < next || headings.front().first > time - 300)
+        return;
+    bool straight = true;
+    for (const auto &h : headings)
+        straight = straight && std::abs(std::remainder(h.second - heading, 360.0)) < 3.0;
+    if (!straight || at<int32_t>(cam) != 0)
+        return;
+    next = time + 4000;
+    const double carX = static_cast<float>(at<ee_float>(phys + 0x14u)), carZ = static_cast<float>(at<ee_float>(phys + 0x1cu));
+    const double dx = at<int32_t>(cam + 0x18u) - carX, dz = at<int32_t>(cam + 0x20u) - carZ; // oldPos
+    const double c = std::cos(1.0471975511965976), s = std::sin(1.0471975511965976);
+    at<int32_t>(cam + 0x18u) = static_cast<int32_t>(std::lround(carX + dx * c - dz * s));
+    at<int32_t>(cam + 0x20u) = static_cast<int32_t>(std::lround(carZ + dx * s + dz * c));
+    at<int32_t>(cam + 0x1cu) += 200 * 256;
+    std::fprintf(stderr, "[cam-kick] %d\n", time);
+}
+
+// Enhancement (pacing B1, REALTIME_PACING_DESIGN.md): the race cameras once a drawn frame, in real time. Called by the
+// race loop straight after TaskProcess, before RcInterpBeginCamera. The follow and trackside cameras (camera.cpp
+// rtcam::frameMode) run for the frame's elapsed time (rc::frametime) from their cars as drawn: each target car is put at
+// its blended pose (as RcInterpBeginDraw will draw it) while the cameras run, and then back exactly as the physics left
+// it. The cameras do not write the cars. With RC_REALTIME=0 the cameras stay on the physics step (GameTaskProcess).
+void RcCameraFrame(int32_t time)
+{
+    using namespace interp;
+    if (!realtime() || at<int32_t>(kCameraMode) == 1)
+        return;
+    const uint32_t split = at<uint8_t>(kMainVars + 0x368u);
+    struct Held
+    {
+        uint32_t phys;
+        uint8_t block[kPhysBytes];
+    };
+    static Held held[2];
+    uint32_t heldCount = 0;
+    if (enabled() && stepped)
+    {
+        const float t = blendFactor(time);
+        for (uint32_t k = 0; k <= split && k < 2; ++k)
+        {
+            const uint32_t target = at<uint32_t>(kCameras + k * kCameraBytes + 0xacu);
+            for (uint32_t i = 0; i < carCount; ++i)
+            {
+                Car &c = interpCars[i];
+                if (c.obj != target || !c.havePrev || c.phys == 0u || at<uint32_t>(c.obj + 0x20u) != c.phys ||
+                    at<uint32_t>(c.phys + 0x1e8u) == 0u)
+                    continue;
+                bool already = false;
+                for (uint32_t h = 0; h < heldCount; ++h)
+                    already = already || held[h].phys == c.phys;
+                if (already)
+                    break;
+                std::memcpy(held[heldCount].block, guest_host(c.phys), kPhysBytes);
+                if (blendCarFields(c, held[heldCount].block, t))
+                    held[heldCount++].phys = c.phys;
+                break;
+            }
+        }
+    }
+    if (frametime::dt() > 0.0f)
+        camKick(time);
+    CameraProcessFrame(time, static_cast<int32>(split), frametime::dt());
+    for (uint32_t h = 0; h < heldCount; ++h)
+        std::memcpy(guest_host(held[h].phys), held[h].block, kPhysBytes);
+}
+
 // Called by the race loop straight after TaskProcess, before the frame's first 3D window is set up: the cameras are
 // blended first, so the world (drawn with the render camera built from that set-up) and the cars use the same view.
 void RcInterpBeginCamera(int32_t time)
@@ -441,8 +562,10 @@ void RcInterpBeginCamera(int32_t time)
     {
         Cam &cam = cams[k];
         const uint32_t base = kCameras + k * kCameraBytes + 0xcu;
-        std::memcpy(cam.cur, guest_host(base), sizeof(cam.cur));
         camBlended[k] = false;
+        if (realtime() && CameraRunsPerFrame(at<int32_t>(kCameras + k * kCameraBytes)))
+            continue; // pacing B1: this camera ran for this frame (RcCameraFrame) and is drawn as it is
+        std::memcpy(cam.cur, guest_host(base), sizeof(cam.cur));
         const float camMoved = distanceInts(cam.prev, cam.cur, 0x24u - 0xcu + 0x14u);
         if (log && k == 0u)
             maxCamStep = std::max(maxCamStep, camMoved);
@@ -491,20 +614,8 @@ void RcInterpBeginDraw(int32_t time)
             c.spheres.resize(static_cast<size_t>(spheres) * kSphereBytes);
             std::memcpy(c.spheres.data(), guest_host(c.sphereAt), c.spheres.size());
         }
+        blendFields(c, c.cur, t);
         const uint32_t p = c.phys;
-        blendFloats(p, c.prev, c.cur, 0x8u, 3, t);  // renderPos
-        blendFloats(p, c.prev, c.cur, 0x14u, 3, t); // pos
-        blendFloatMatrix(p, c.prev, c.cur, 0x4cu, t);
-        blendFloatMatrix(p, c.prev, c.cur, 0x70u, t);
-        for (uint32_t w = 0; w < 4; ++w)
-            blendFloats(p, c.prev, c.cur, 0xacu + w * 0x48u, 3, t); // the wheel's position
-        if (get<uint32_t>(c.cur, 0x1e8u) == p + 0x1ecu && get<uint32_t>(c.prev, 0x1e8u) == p + 0x1ecu)
-        {
-            blendInts(p, c.prev, c.cur, 0x1ecu + 4u, 3, t);    // integer renderPos
-            blendInts(p, c.prev, c.cur, 0x1ecu + 0x10u, 3, t); // integer pos
-            blendShortMatrix(p, c.prev, c.cur, 0x1ecu + 0x28u, t);
-            blendShortMatrix(p, c.prev, c.cur, 0x1ecu + 0x3cu, t);
-        }
         applied = true;
         blended[i] = true;
         std::memcpy(blendedSnap[i], guest_host(p), kPhysBytes);
@@ -515,6 +626,48 @@ void RcInterpBeginDraw(int32_t time)
         std::fprintf(stderr, "[interp] largest step in the last 600 frames: car %.1f, camera %.1f (jump limit %.1f)\n", maxStep, maxCamStep, jumpLimit());
         maxStep = maxCamStep = 0.0f;
     }
+}
+
+// RC_CAM_TRACE=1 (pacing B1, a test aid): each drawn frame of a race, camera 0 as it is drawn and its car as drawn:
+// "[cam] <frame> <game ms> <dt ms> <mode> <camera x y z> <car x y z> <car in view: x/z y/z> <camera-car distance>
+// <car heading> <camera bearing from the car>"
+// (world units; the view coordinates are the car's direction from the camera in the camera's axes, so a car that sits
+// still on screen keeps them constant). The race loop calls it after RcInterpBeginDraw.
+void RcCameraTrace(int32_t time)
+{
+    static const bool on = [] { const char *v = std::getenv("RC_CAM_TRACE"); return v && *v && *v != '0'; }();
+    if (!on)
+        return;
+    static uint64_t frame = 0;
+    ++frame;
+    const uint32_t cam = interp::kCameras;
+    const uint32_t target = at<uint32_t>(cam + 0xacu);
+    const uint32_t phys = target ? at<uint32_t>(target + 0x20u) : 0u;
+    if (phys == 0u)
+        return;
+    double c[3], car[3], v[3], axes[3][3];
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        c[k] = at<int32_t>(cam + 0xcu + 4u * k) / 256.0;
+        car[k] = static_cast<float>(at<ee_float>(phys + 0x14u + 4u * k)) / 256.0;
+        v[k] = car[k] - c[k];
+    }
+    for (uint32_t a = 0; a < 3; ++a)
+        for (uint32_t k = 0; k < 3; ++k)
+            axes[a][k] = at<int16_t>(cam + 0x24u + 6u * a + 2u * k) / 4096.0;
+    double local[3];
+    for (uint32_t a = 0; a < 3; ++a)
+        local[a] = v[0] * axes[a][0] + v[1] * axes[a][1] + v[2] * axes[a][2];
+    const double z = std::abs(local[2]) > 1e-6 ? local[2] : 1e-6;
+    // the car's heading (its z axis across the ground) and the camera's bearing from the car, in degrees
+    const double kDeg = 57.29577951308232;
+    const double heading = std::atan2(-static_cast<float>(at<ee_float>(phys + 0x4cu + 0x18u)),
+                                      static_cast<float>(at<ee_float>(phys + 0x4cu + 0x20u))) * kDeg;
+    const double bearing = std::atan2(-v[0], -v[2]) * kDeg;
+    std::fprintf(stderr, "[cam] %llu %d %.2f %d %.2f %.2f %.2f %.2f %.2f %.2f %.5f %.5f %.2f %.3f %.3f\n",
+                 static_cast<unsigned long long>(frame), time, frametime::dt() * 1000.0f, at<int32_t>(cam), c[0], c[1], c[2],
+                 car[0], car[1], car[2], local[0] / z, local[1] / z, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]),
+                 heading, bearing);
 }
 
 // Called after drawing: the current state goes back exactly as the physics left it.
@@ -592,7 +745,17 @@ void GameTaskProcess(ptr32<void>, tTime time)
     PhysicsCollisionResponseUpdate();
     guest_call(kAnimUpdateAnims);
     if (at<int32_t>(kCameraMode) != 1) // CAMERA_MODE_FRONT_END
-        CameraProcess(time, at<uint8_t>(kMainVars + 0x368u));
+    {
+        // Enhancement (pacing B1): in real time only the modes that stay on the step run here; the race loop runs the
+        // others once a drawn frame (RcCameraFrame).
+        if (realtime())
+            CameraProcessStep(time, at<uint8_t>(kMainVars + 0x368u));
+        else
+        {
+            camKick(time);
+            CameraProcess(time, at<uint8_t>(kMainVars + 0x368u));
+        }
+    }
     at<int32_t>(kTask + 4u) = time + at<int32_t>(kTimeStep);
     interp::stepEnd(time);
     guest_call(weapon::kTaskCachedInsert, kTask); // a tail call
