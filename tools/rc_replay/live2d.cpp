@@ -103,7 +103,11 @@ namespace rc::replay
         // RC_REPLAY_SCALE (the enhanced picture, below): the reader keeps the triangles thinner than a GS pixel, as the
         // game's does for that picture.
         const char *scaleEnv = std::getenv("RC_REPLAY_SCALE");
-        m->readerPtr = std::make_unique<rc::live::Reader>(m->box, false, options.fast, true, 0u, false, 0u, scaleEnv && *scaleEnv);
+        // RC_REPLAY_SUBPIX=1 with it: the sub-pixel channel (NOTES "Vulkan: sub-pixel positions"), the vertices of the
+        // VU1 programs drawn at their float positions.
+        const char *subEnv = std::getenv("RC_REPLAY_SUBPIX");
+        const bool positions = scaleEnv && *scaleEnv && subEnv && *subEnv && *subEnv != '0';
+        m->readerPtr = std::make_unique<rc::live::Reader>(m->box, false, options.fast, true, 0u, false, 0u, scaleEnv && *scaleEnv, positions);
         m->reader = m->readerPtr.get();
         m->front = m->reader;
         if (options.thread)
@@ -163,6 +167,11 @@ namespace rc::replay
             o.scaled = m->scaleX >= 1.0f && m->scaleY >= 1.0f;
         }
         m->scaled = o.scaled;
+        if (const char *v = std::getenv("RC_REPLAY_SUBPIX"); o.scaled && v && *v && *v != '0')
+        {
+            o.positions = true;
+            std::printf("live2d: sub-pixel positions on (RC_REPLAY_SUBPIX)\n");
+        }
         if (const char *v = std::getenv("RC_REPLAY_SCALE_DIR"); v && *v)
             m->scaleDir = v;
         if (const char *v = std::getenv("RC_REPLAY_SCALE_EVERY"); v && *v)
@@ -369,7 +378,18 @@ namespace rc::replay
         const rc::live::Presenter::View v = m->presenter.record(cl, lists, m->scaled ? &want : nullptr);
         rhi_submit(cl);
         rhi_wait_idle();
-        if (v.valid && !m->scaleDir.empty() && end.cycle % static_cast<uint64_t>(m->scaleEvery) == 0u)
+        // RC_REPLAY_SCALE_RANGE=<a>-<b>: only the pictures of cycles a to b (the run still draws every list from the start).
+        static const std::pair<uint64_t, uint64_t> range = []
+        {
+            const char *r = std::getenv("RC_REPLAY_SCALE_RANGE");
+            if (!r || !*r)
+                return std::pair<uint64_t, uint64_t>{0u, ~0ull};
+            char *end = nullptr;
+            const uint64_t a = std::strtoull(r, &end, 10);
+            return std::pair<uint64_t, uint64_t>{a, end && *end == '-' ? std::strtoull(end + 1, nullptr, 10) : a};
+        }();
+        if (v.valid && !m->scaleDir.empty() && end.cycle % static_cast<uint64_t>(m->scaleEvery) == 0u && end.cycle >= range.first &&
+            end.cycle <= range.second)
         {
             std::vector<uint8_t> picture;
             uint32_t pw = v.width, ph = v.height;
@@ -530,6 +550,9 @@ namespace rc::replay
         const rc::live::Presenter::Stats &ps = m->presenter.stats();
         const rc::live::Reader::Stats &rs = m->reader->stats();
         const double gpu = ps.gpuSamples ? ps.gpuMs / ps.gpuSamples : 0.0, gpuMax = ps.maxGpuMs;
+        if (ps.floatPrims)
+            std::printf("live2d: sub-pixel positions: %llu triangles at float positions, %llu vertices with a code\n",
+                        static_cast<unsigned long long>(ps.floatPrims), static_cast<unsigned long long>(ps.floatVertices));
         if (m->rhiUp)
         {
             m->presenter.destroy();

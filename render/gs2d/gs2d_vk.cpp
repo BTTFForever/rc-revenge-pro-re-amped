@@ -758,6 +758,7 @@ namespace rc::rd
         uint64_t culledSeen = 0;
         // 10.2's lever: no primitive after the list's last reading primitive needs stamping (nothing reads later).
         size_t cmdIndex = 0, lastReadCmd = 0;
+        size_t subpixHint = 0; // (sub-pixel positions) m_subpix->find's
         bool anyRead = false;
         if (pixelRule && readNow)
         {
@@ -1409,6 +1410,9 @@ namespace rc::rd
                     break;
                 }
                 int64_t lastPushed = -1;
+                // (NOTES "Vulkan: sub-pixel positions") The enhanced picture: the codes of this command's vertices from the
+                // channel beside the list, if it has them (one a vertex; 0 none).
+                const uint32_t *codes = m_subpix ? m_subpix->find(static_cast<uint32_t>(cmdIndex), subpixHint) : nullptr;
                 for (uint32_t p = 0; p < cmd.b; ++p)
                 {
                     ++m_stats.prims;
@@ -1470,6 +1474,25 @@ namespace rc::rd
                         it.r.flags |= static_cast<uint32_t>(t.bias[k]) << (kPrimEdgeBiasShift + k);
                     }
                     doubleBits(t.invArea, it.r.invArea[0], it.r.invArea[1]);
+                    if (codes && (codes[3u * p] | codes[3u * p + 1u] | codes[3u * p + 2u]))
+                    {
+                        // Floats in pixels: the 1/16-pixel window coordinate plus what the program's FTOI4 dropped, for
+                        // each vertex with a code; one without keeps its 1/16-pixel position (the same float the shader
+                        // makes of it), so a shared vertex is the same in every triangle that has it.
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            const uint32_t c = codes[3u * p + static_cast<uint32_t>(k)] & m_subpixMask;
+                            const double fx = c ? static_cast<double>((c >> 16) & 0x7FFFu) / 32768.0 : 0.0;
+                            const double fy = c ? static_cast<double>(c & 0x7FFFu) / 32768.0 : 0.0;
+                            const float x = static_cast<float>((static_cast<double>(t.x[k]) + fx) / 16.0);
+                            const float y = static_cast<float>((static_cast<double>(t.y[k]) + fy) / 16.0);
+                            std::memcpy(&it.r.px[k], &x, 4);
+                            std::memcpy(&it.r.py[k], &y, 4);
+                            m_last.floatVertices += c ? 1u : 0u;
+                        }
+                        it.r.flags |= kPrimFloatPos;
+                        ++m_last.floatPrims;
+                    }
                     applyFilter(it.r, tv);
                     it.box = box;
                     it.alpha = knownAlpha(tv, 3u);
@@ -1580,7 +1603,7 @@ namespace rc::rd
         return ok;
     }
 
-    bool Gs2dVk::record(const DrawList &list, RhiCommandList cl, bool stamps, const std::vector<uint32_t> *ranges)
+    bool Gs2dVk::record(const DrawList &list, RhiCommandList cl, bool stamps, const std::vector<uint32_t> *ranges, const SubpixSide *subpix)
     {
         if (!m_created || (m_opt.blend == kBlendRead && !m_haveRead))
             return false;
@@ -1588,7 +1611,21 @@ namespace rc::rd
         m_last = ListStats{};
         std::vector<Draw> draws;
         std::vector<RhiTexture> fresh;
-        if (!build(list, draws, fresh, cl))
+        m_subpix = m_scaled ? subpix : nullptr;
+        if (m_subpix && !m_subpixMask)
+        {
+            // The fraction's bits kept (RC_VK_SUBPIXEL_BITS, 1 - 15; default 4: 1/256 of a GS pixel, 0.035 of a window
+            // pixel at 2160 lines). A corner the programs compute twice by other arithmetic (another path, another pass)
+            // can differ in the float's last bits while its 1/16-pixel words are equal; fewer bits make those agree.
+            int bits = 4;
+            if (const char *e = std::getenv("RC_VK_SUBPIXEL_BITS"); e && *e)
+                bits = std::clamp(std::atoi(e), 1, 15);
+            const uint32_t keep = 0x7FFFu & ~((1u << (15 - bits)) - 1u);
+            m_subpixMask = 0x80000000u | keep << 16 | keep;
+        }
+        const bool built = build(list, draws, fresh, cl);
+        m_subpix = nullptr;
+        if (!built)
             return false;
         const bool readNow = readMode();
         stamps = stamps && rhi_timestamps_supported();

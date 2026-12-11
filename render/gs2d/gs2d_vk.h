@@ -174,6 +174,7 @@ namespace rc::rd
             double gpuMs = 0.0;
             double buildMs = 0.0, coverMs = 0.0; // CPU: building the records and draws; of it, the cover map's spans and stamps
             uint32_t rangeStamps = 0, rangesUnstamped = 0; // (step 8 batch 4) record()'s ranges timed, and those past the cap
+            uint64_t floatPrims = 0, floatVertices = 0; // (sub-pixel positions) triangles drawn at float positions; their vertices with a code
         };
 
         Gs2dVk() = default;
@@ -210,7 +211,10 @@ namespace rc::rd
         // timestamps 2 + 2k and 3 + 2k around its draws (k counts the stamped pairs, at most kMaxRangeStamps;
         // lastList().rangeStamps says how many).
         static constexpr uint32_t kMaxRangeStamps = 126u;
-        bool record(const DrawList &list, RhiCommandList cl, bool stamps = false, const std::vector<uint32_t> *ranges = nullptr);
+        // (NOTES "Vulkan: sub-pixel positions") subpix: the channel beside `list` (scaled only): its triangles' vertices with
+        // a code are placed at their float positions (kPrimFloatPos). Null: the list's 1/16-pixel positions.
+        bool record(const DrawList &list, RhiCommandList cl, bool stamps = false, const std::vector<uint32_t> *ranges = nullptr,
+                    const SubpixSide *subpix = nullptr);
         // (batch 5, live) The colour target `target` put in SHADER_READ for the presenter to sample (the next record()
         // takes it back); its id, or 0.
         RhiTexture sampleTarget(RhiCommandList cl, uint32_t target);
@@ -247,6 +251,8 @@ namespace rc::rd
             RhiTexture picture{}; // (scaled) the upload as a texture, drawn into the rectangle
         };
         std::vector<Blit> m_blits;
+        const SubpixSide *m_subpix = nullptr; // record()'s, during build()
+        uint32_t m_subpixMask = 0;            // the code's bits drawn (RC_VK_SUBPIXEL_BITS)
         std::vector<uint32_t> m_cmdDraw; // build(): the index of the first draw made from each command (and the count at the end)
         RhiBuffer m_blitStage{}; // the list's IMAGE_BLIT pixels (destroyed, deferred, once recorded)
         bool build(const DrawList &list, std::vector<Draw> &draws, std::vector<RhiTexture> &fresh, RhiCommandList cl);

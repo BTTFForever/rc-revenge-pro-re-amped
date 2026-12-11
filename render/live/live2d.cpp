@@ -250,6 +250,12 @@ namespace rc::live
             const uint32_t shift = static_cast<uint32_t>(merged.cmds.size());
             appendList(merged, next.list);
             next.list = std::move(merged);
+            if (!next.subpix.empty())
+            {
+                SubpixSide side;
+                side.append(next.subpix, shift);
+                next.subpix = std::move(side);
+            }
             for (uint32_t &r : next.k2Ranges)
                 r += shift;
             m_queue.pop_front();
@@ -268,7 +274,7 @@ namespace rc::live
     // --- Reader ----------------------------------------------------------------------------------------------------
     namespace
     {
-        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel)
+        FrameReader::Options readerOptions(bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel, bool positions)
         {
             FrameReader::Options o;
             o.fast = fast;
@@ -278,14 +284,15 @@ namespace rc::live
             o.planThread = static_cast<uint8_t>(planThread);
             o.gif.cullOffscreen = true;
             o.gif.cullKeepsSubpixel = subpixel;
+            o.subpix = positions;
             o.gif.path1Prims = true;   // (step 8 batch 4) K2 is drawn
             o.gif.frameUploads = true; // uploads into the frame buffers, in order with the draws
             return o;
         }
     }
 
-    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel)
-        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline, planThread, subpixel)), m_live(live)
+    Reader::Reader(Mailbox &box, bool live, bool fast, bool views, unsigned workers, bool pipeline, unsigned planThread, bool subpixel, bool positions)
+        : m_box(box), m_frame(readerOptions(fast, views, workers, pipeline, planThread, subpixel, positions)), m_live(live)
     {
         if (live)
             m_frame.startLive();
@@ -359,6 +366,7 @@ namespace rc::live
         p.height = info.end.refHeight ? info.end.refHeight : m_height;
         p.list = m_frame.list();
         p.k2Ranges = m_frame.path1Ranges();
+        p.subpix = m_frame.subpix();
         if (m_sink)
             m_sink(p.cycle, p.list, static_cast<uint32_t>(p.k2Ranges.size() / 2u));
         m_cycleNs += static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
@@ -735,13 +743,16 @@ namespace rc::live
         }
         const DrawList *one = &lists.front().list;
         const std::vector<uint32_t> *ranges = &lists.front().k2Ranges;
+        const SubpixSide *side = &lists.front().subpix;
         if (n > 1u)
         {
             m_merged.clear();
             m_ranges.clear();
+            m_mergedSubpix.clear();
             const auto whole = [this](const Published &p)
             {
                 const uint32_t shift = static_cast<uint32_t>(m_merged.cmds.size());
+                m_mergedSubpix.append(p.subpix, shift);
                 appendList(m_merged, p.list);
                 for (uint32_t r : p.k2Ranges)
                     m_ranges.push_back(r + shift);
@@ -758,6 +769,7 @@ namespace rc::live
             }
             one = &m_merged;
             ranges = &m_ranges;
+            side = &m_mergedSubpix;
             if (deferIndex < n)
             {
                 m_deferred = std::move(lists[deferIndex]);
@@ -765,7 +777,7 @@ namespace rc::live
                 m_haveDeferred = true;
             }
         }
-        if (m_vk.record(*one, cl, m_opt.timestamps, ranges))
+        if (m_vk.record(*one, cl, m_opt.timestamps, ranges, m_opt.positions && !side->empty() ? side : nullptr))
         {
             m_stamped[slot] = m_opt.timestamps && rhi_timestamps_supported();
             m_slotLists[slot] = drawn;
@@ -774,6 +786,8 @@ namespace rc::live
             for (Stats *s : {&m_stats, &m_window})
             {
                 s->readPrims += l.readPrims;
+                s->floatPrims += l.floatPrims;
+                s->floatVertices += l.floatVertices;
                 s->barriers += l.barriers;
                 s->draws += l.draws;
                 s->k2KicksUntimed += l.rangesUnstamped;

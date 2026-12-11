@@ -58,6 +58,12 @@ namespace rc::rd
             nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
             return triangle(nine);
         }
+        // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") The three entries above with sub-pixel codes beside
+        // them (decomp/vu1/vu_shape.h subpixCode): one a quadword of the packet, or the triangle's three corners'. Only
+        // with Options::subpix; a sink that does not carry them takes the plain entries.
+        virtual void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t * /*codes*/) { packet(data, bytes); }
+        virtual bool triangleSub(const uint32_t *nine, const uint32_t * /*codes*/) { return triangle(nine); }
+        virtual bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t * /*codes*/) { return triangleW(nine, tw); }
         // The state after the run. A checker beside the emulated machine may replace it (a run the machine cut short).
         virtual void runEnd(const Vu1Run &, uint8_t * /*vuData*/, float (*/*vf*/)[4]) {}
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the reader keeps it whole
@@ -119,6 +125,10 @@ namespace rc::rd
             // the program sends the packet at TOP unchanged and leaves every register as it was) copies that packet to
             // the sink without running a reference (RENDERER_P2_DESIGN.md 4.2's table).
             bool directEntries = false;
+            // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") The references and the fast paths note the screen
+            // positions they write with FTOI4 in a shadow of VU data memory, and packets and triangles go to the sink's
+            // *Sub entries with the codes of what the conversion dropped. Nothing else changes (the packets are the same).
+            bool subpix = false;
             // (P2 step 9 batches 3 and 4, RENDERER_P2_DESIGN.md 4.2) With the lean library: an MSCAL to a program with a
             // fast path (render/shape: TRdr entry 0, Env entries 0 and 0x78, the skin program, TERdr entry 0) runs the path
             // instead of the reference, unless the path declines the run (4.3); every other run is the lean reference's,
@@ -189,7 +199,14 @@ namespace rc::rd
         explicit Vif1Reader(const Options &options);
         ~Vif1Reader();
 
-        void setOptions(const Options &options) { m_options = options; }
+        void setOptions(const Options &options)
+        {
+            m_options = options;
+            if (!m_options.subpix)
+                m_subpix.clear();
+            else if (m_subpix.empty())
+                m_subpix.assign(0x400u * 4u, 0u);
+        }
         const Options &options() const { return m_options; }
 
         void reset();                                  // the machine's reset state
@@ -330,6 +347,7 @@ namespace rc::rd
 
         // 3. The executor's: VU data memory, the registers, the pending views, the counters.
         alignas(64) std::vector<uint8_t> m_data; // 16 KB
+        std::vector<uint32_t> m_subpix;          // Options::subpix: 4 words a quadword of m_data, or empty
         alignas(16) float m_vf[32][4] = {};
         std::vector<uint8_t> m_direct; // Options::directEntries: the packet copied from VU memory
         std::vector<View> m_views;     // pending, disjoint (Options::views)

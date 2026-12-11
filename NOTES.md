@@ -1695,6 +1695,100 @@ right on all three (no blank VRAM on Vulkan). On all three the picture then stay
 identical and the pad effects stop), so loading a state mid-race does not resume the game on any renderer; that predates
 this work and is left open.
 
+## Vulkan: sub-pixel positions (2026-12-11)
+
+RENDERER_PLAN P3 / R4 "Left: sub-pixel positions". The enhanced Vulkan picture now places the vertices the VU1
+programs compute at the positions they computed, not at the GS's 1/16 pixel: what the programs' FTOI4 drops travels
+from the references, the fast paths and the workers to the record builder through a channel of its own beside the draw
+lists. The lists are the strict reader's byte for byte, as before; the exact picture never reads the channel.
+`RC_VK_SUBPIXEL=0` turns it off (A/B). The GL path is not touched.
+
+**The channel.**
+- *The code.* `decomp/vu1/vu_shape.h` `subpixCode(x, y, xWord, yWord)`: the fractions of X * 16 and Y * 16 below the
+  integer words FTOI4 wrote, 15 bits each (X in bits 16-30, Y in 0-14), bit 31 set; 0 when a word is not that
+  truncation of the float (negative, clamped, odd). The product by 16 and the difference are exact and the last
+  conversion truncates, so the code is the same in any rounding mode and in both builds of the references. A float
+  position near 2,048 + 640 has 12 bits below the pixel, so 15 bits below the 1/16 pixel keep all of it.
+- *Where codes are made.* The references (`ShapeProgram::kickTriangle`, `writeQuickTriangle`: every screen position of
+  the six programs goes through one of the two) note each position they store in a shadow of VU data memory (4 words
+  a quadword: the X and Y words, the code), `ShapeProgram::storePosition`; at a kick, `subpixPacketCodes` gives the
+  packet one code a quadword where the shadow's X and Y words are the packet's (a quadword written since by anything
+  else no longer matches). The fast paths' quick triangle (`fast_simd.h` `quickTriangle`) writes its three corners'
+  codes after the nine quadwords (words 36 - 38; the nine-quadword buffers of the paths and the workers are now
+  `kNineStride` = 40 words), and its in-place kicks (`kickPacket`) read the shadow like the references.
+- *How they travel.* Beside every entry that carries a packet or a triangle, an entry with codes:
+  `FastSink`/`Path1Sink::packetSub`, `triangleSub`, `triangleWSub` (the plain ones are the defaults: a sink that does
+  not know the channel gets what it got before), `rc::vu1::Io::subpix` / `packetSub` for the references' kicks. The
+  shadow is the VIF1 reader's (`Vif1Reader::Options::subpix`). Through R3's pipe (`frame_reader.cpp`): a `kCodes`
+  event before a packet that has codes (4 bytes a quadword), the triangle events' spare header word saying the codes
+  follow the nine quadwords (copied, 12 bytes) or sit at word 36 of the worker's buffer (by pointer, as the
+  quadwords).
+- *Into the GIF reader.* `feedPath1(data, bytes, codes)`, `feedPath1Triangle(nine, codes)`: a PACKED XYZ2 / XYZ3 /
+  XYZF2 / XYZF3 write from a quadword with a code gives the vertex that code (`GifWalker::packedAt`), the vertex queue
+  keeps them with the vertices, and a primitive put into the list appends its vertices' codes to `SubpixSide`
+  (`gs_state.h`: per SCREEN_PRIMS command with any code, its index and one code a vertex), cleared with the list.
+  `FrameReader::subpix()`, `Published::subpix`; the mailbox's and the presenter's merges of lists carry it
+  (`SubpixSide::append` with the command shift).
+- *Into the records* (`Gs2dVk::record(..., subpix)`, scaled only). A triangle with a code at any vertex gets
+  `kPrimFloatPos` and float positions in pixels: the window coordinate (X - OFX) plus the code's fraction, for each
+  vertex with a code; a vertex without one keeps its 1/16-pixel position (the float the shader makes of the integer).
+  So a vertex shared by triangles is the same float in each of them (the programs compute a shared corner with the
+  same arithmetic each time), and edges meet as before. The vertex shader's float branch was there since R4.
+- *Bits drawn.* The builder keeps the code's top 4 bits a coordinate (1/256 of a GS pixel: 0.023 x 0.035 of a window
+  pixel at 2160 lines; `RC_VK_SUBPIXEL_BITS=1-15` for tests). Measured on the level 18 dump (`rc_replay lists`, below):
+  34.5 M of 46.8 M coded vertices repeat the X, Y and Z words of an earlier vertex of the cycle (shared corners, second
+  passes), and 674 K of those (2.0%) came with another code: the same corner reached by other arithmetic (another path
+  or program) lands on the same 1/16 pixel but not on the same float. In the top 8 bits 444 K still differ, in the top
+  4 bits 70 K (0.2%). Where two such floats differ, the triangles that share the corner can leave a sliver between
+  them as wide as the difference (at most 1/256 of a GS pixel with 4 bits); none was seen in the screenshots.
+
+**What is covered, and what is not.** Every vertex the six VU1 programs write: the track and scenery (TRdr, TERdr in
+the Track Editor, Rdr), the env-mapped passes (Env), water (the reference: it has no fast path), the cars and other
+skinned models (Skin, fast and reference), effects drawn through those programs; through the fast paths, the
+workers, the hard / odd / last triangles' reference steps and R3's pipe alike. On the dumps 99.97% of the triangle
+vertices in the lists have a code (level 18: 46,821,273 of 46,834,065). Not covered, and why:
+- PATH3's draws (the HUD, menus, 2D art, movies, the loading screens) and the packets a direct entry sends unchanged
+  (TRdr 0x2050, Env 0x2370, TERdr 0x2198): their positions were made on the EE as integers; there is no float to
+  hand over. 2D art stays on its pixels anyway (RENDERER_PLAN P3).
+- Lines, points and sprites (none come from the VU1 programs in the dumps), and vertices whose word is not a
+  truncation of the float (negative or clamped: 0.07% of the split-screen dump's).
+- The strict reader (`RC_VK_READER=strict`) and the exact picture: off (the channel needs the fast reader in the
+  game; `rc_replay` runs it on both readers to compare them).
+
+**Switches.** `RC_VK_SUBPIXEL=0` turns the channel off in the game (A/B; the log says `[vk-native] sub-pixel
+positions: on/off`). `RC_VK_SUBPIXEL_BITS=1-15` (default 4) sets the fraction's bits drawn. In `rc_replay`,
+`RC_REPLAY_SUBPIX=1` turns it on for `--consumer lists` (both readers, channels compared) and for live2d's scaled
+pictures (`RC_REPLAY_SCALE`, with `RC_REPLAY_SCALE_RANGE=a-b` for the cycles drawn to PNG).
+
+**Checks (2026-12-11; runs in scratchpad `b8/sp-*`, every run's `[settings]` line names its own folder; all runs
+with `PS2X_VRR=0;PS2X_VSYNC=off`, the later ones also `PS2X_AUDIO_MUTE=1`).**
+- Check (e), `--workers 3 --pipe --plan own --from-reset`, with `RC_REPLAY_SUBPIX=1` and without: PASS on r3-rec-18
+  (1500/1500 lists), r3-rec-17, r3-rec-eu24s, r3c-rec-s18 (split screen) and r4-rec-18; lists byte for byte the
+  strict reader's both ways (so the channel does not change them), strict and fast channels equal on every cycle,
+  0 spans not fitting their command (`b8/sp-e/*.sub.txt`, `*.plain.txt`).
+- Precision: a code moves a vertex by its truncated fraction, mean 0.031 GS pixel in x and y, at most 0.0624 (just
+  under 1/16). At 1920 x 1080 (x3, x4.5) that is 0.09 x 0.14 window pixel on average, at 3840 x 2160
+  (x6, x9) 0.19 x 0.28. Replay at 6x9 (r4-rec-18 cycle 650, `b8/sp-r/d-on`, `d-off`, `diff.png`,
+  `crop_balusters.png`, `crop_car.png`): the on / off difference sits on edges and on texture across grazing
+  surfaces (the deck shifts its grain by up to 3 window pixels sideways there), no whole-region shift elsewhere,
+  no gaps and no background showing through between triangles.
+- Screenshots, USA and Europe, on and off: level 18, level 5 (water) and split screen on level 18
+  (`b8/sp-s-{usa,eu}-{on,off}-{18,5,split}`; Europe's off runs repeated as `sp-s-eu-off2-*` after a clash with a
+  running game), the exact picture (`sp-s-usa-exact-18`, channel off as designed), GL (`sp-s-usa-gl-18`, untouched:
+  the GS path has no hook), AA 4x + Aniso 16x + HUD sharp (`sp-s-usa-on-aa4`) and FXAA + nearest
+  (`sp-s-usa-on-fxaa`): all right, no cracks or seams, 0 failed lists. The validation count reads 0 in every run,
+  but the Khronos layer is not installed on this Windows machine (`rhi_vk: debugLayers: VK_LAYER_KHRONOS_validation
+  not installed; continuing without`), so 0 means unchecked.
+- Speed, level 18 at 120 fps, 1680 x 720, AA off (`r3_sum.py`, reader mean / p95 / cores; GPU from the presenter's
+  timestamps): off 5.49 / 4.92 / 5.84 ms, on 5.59 / 5.61 / 6.12 ms (`sp-p-{off,on}{1,2,3}-18`): about +0.3 ms a
+  cycle on the reader side, within the runs' own spread (0.9 ms between the off runs); GPU 0.7 - 0.98 ms a frame
+  both ways. 3840 x 2160 targets: GPU off 2.65 - 3.21, on 2.47 - 2.77 ms (`sp-p-off{2,3,4,6}-4k`,
+  `sp-p-on{3,5,6}-4k`); AA 4x + Aniso 16x: GPU off 3.22 / 3.28, on 3.14 / 2.91 (`sp-p-off2-aa4`, `sp-p-on2-aa4`).
+  Two early 4K runs with all 15 bits (`sp-p-on-4k`, `sp-p-on2-4k`) showed 5.1 ms of GPU; a run with the fractions
+  zeroed showed 2.6 (`sp-t-zero-4k`), but a later run with all 15 bits showed 2.68 / 2.54 (`sp-p-on3-4k`), and
+  with 4 or 8 bits 2.8 - 2.96 (`sp-t-q{4,8}-4k`): the 5.1 did not come back and is not explained; worth a look if
+  it is seen again.
+
 ## Where to pick up (2026-12-07): v0.3.0 published
 - Done: GitHub release v0.3.0, latest (https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases/tag/v0.3.0):
   the Windows zip (26.9 MB) and its .sha256, notes `tools/release/notes-v0.3.0.md`. Release folders built with

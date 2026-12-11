@@ -92,7 +92,11 @@ namespace rc::rd
                 if (at + item > bytes)
                     return false;
                 if (isPacked)
+                {
+                    m_packedAt = at;
                     packed(m_regs[m_regIndex], le64(data + at), le64(data + at + 8), sink);
+                    m_packedAt = ~0u;
+                }
                 else if (m_regs[m_regIndex] < 0xEu) // REGLIST: the 64 bits are the register; A+D and NOP do nothing
                 {
                     ++m_stats.regWrites;

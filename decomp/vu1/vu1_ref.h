@@ -41,6 +41,11 @@ struct Io
     uint32_t startPc, top;
     void (*packet)(void *user, const uint8_t *data, uint32_t bytes); // one XGKICK
     void *user;
+    // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") Optional: the shadow of VU data memory (4 words a
+    // quadword, vu_shape.h subpixPacketCodes) the run notes its screen positions in, and the entry a packet with
+    // sub-pixel codes goes to instead of `packet`. Null (the game, the checks): nothing noted.
+    uint32_t *subpix = nullptr;
+    void (*packetSub)(void *user, const uint8_t *data, uint32_t bytes, const uint32_t *codes) = nullptr;
 };
 enum Program { kTrdr, kEnv, kWater, kSkin, kTerdr, kRdr, kProgramCount };
 const char *programName(Program);

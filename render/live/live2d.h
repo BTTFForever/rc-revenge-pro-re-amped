@@ -46,6 +46,7 @@ namespace rc::live
         uint32_t fbp = 0, width = 640, height = 240; // the picture: DISPFB2's FBP, 640 x the version's lines
         rc::rd::DrawList list;
         std::vector<uint32_t> k2Ranges; // the cycle's VIF1 kicks: command index begin, end pairs of `list`
+        rc::rd::SubpixSide subpix;      // (sub-pixel positions) beside `list`: its VU1 vertices' codes, or empty
         double readerMs = 0.0;          // the reader's time in this cycle (on the EE thread, or the reader thread: batch 6)
     };
 
@@ -82,8 +83,10 @@ namespace rc::live
         // the game): threads inside a VIF1 kick; the same lists.
         // subpixel (the enhanced picture; Gif2dReader::Options::cullKeepsSubpixel): triangles that cover none of the GS's
         // sample points stay in the lists. The lists then differ from the exact picture's (more triangles).
+        // positions (NOTES "Vulkan: sub-pixel positions"; with fast): FrameReader::Options::subpix, Published::subpix
+        // filled. The lists are the same.
         Reader(Mailbox &box, bool live, bool fast = false, bool views = true, unsigned workers = 0, bool pipeline = false, unsigned planThread = 0,
-               bool subpixel = false);
+               bool subpixel = false, bool positions = false);
         // (P2 step 9 batch 6) The thread the reader runs on, for its report: "the EE thread" (default) or "the reader thread".
         void setThreadName(const char *name) { m_threadName = name; }
 
@@ -138,6 +141,9 @@ namespace rc::live
             // (Vulkan R4, NOTES "Vulkan R4") The enhanced picture: Gs2dVk::Options::scaled, the targets at the size
             // record()'s Request asks for. False: the exact picture, 640 x 256 targets, as before.
             bool scaled = false;
+            // (NOTES "Vulkan: sub-pixel positions") With scaled: the lists' Published::subpix are drawn (Gs2dVk::record's
+            // `subpix`): the VU1 vertices at their float positions. False: the lists' 1/16-pixel positions.
+            bool positions = false;
             // (Vulkan: the presenter drops stale lists, 2026-12-10) With several lists in one frame (the GPU fell behind),
             // a list that a later one of the same frame wholly redraws is not drawn: dropSuperseded() below. Its TEXTURE
             // commands are still applied. Off: every list is drawn (rc_replay's default).
@@ -178,6 +184,7 @@ namespace rc::live
             // be restored by drawing the list after them again
             uint64_t deferred = 0, redrawn = 0;
             uint64_t gpuSamples = 0, readPrims = 0, barriers = 0, draws = 0;
+            uint64_t floatPrims = 0, floatVertices = 0; // (sub-pixel positions) Gs2dVk::ListStats
             double gpuMs = 0.0, maxGpuMs = 0.0;
             // (step 8 batch 4, U3) K2 on the GPU: each VIF1 kick's draws between two timestamps, and per frame their sum.
             uint64_t k2KicksTimed = 0, k2FramesTimed = 0, k2KicksUntimed = 0;
@@ -243,6 +250,7 @@ namespace rc::live
         uint32_t m_viewTarget = 0;
         Stats m_stats, m_window;
         rc::rd::DrawList m_merged;
+        rc::rd::SubpixSide m_mergedSubpix; // (sub-pixel positions) beside m_merged
         std::vector<uint32_t> m_ranges;
         std::vector<uint8_t> m_drop;
         // (stale lists) The list held back from the last frame, the list drawn after it then (drawn again if the depth

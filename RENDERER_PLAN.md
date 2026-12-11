@@ -629,8 +629,11 @@ texture and HUD filters (the 2D Q marker is reusable), screenshots and the windo
   and 4x by supersampling, resolved in linear light) and the HUD and world texture filter settings. Depth is the
   GPU's own in the enhanced picture and blend is fixed function. Level 18 at 120: reader 4.9 ms as before, GPU 1.3 -
   1.6 ms a frame at 1680 x 720 (exact: 1.3), 2.0 with 2x, 3.7 with 4x, 3.5 at 3840 x 2160, Aniso 16x 2.4; check (e)
-  passes on the R3 dumps and on a new one. Left: sub-pixel positions (the float positions of P3 below: the lists
-  must stay the strict reader's, so they need a channel of their own from the fast paths), a GPU too slow for a list
+  passes on the R3 dumps and on a new one. Sub-pixel positions **done 2026-12-11** (NOTES "Vulkan: sub-pixel
+  positions"): the VU1 programs' float positions travel in a channel beside the lists (the lists stay the strict
+  reader's, check (e) passes with and without it), for the 3D world, cars and effects (99.97% of the triangle
+  vertices); not PATH3's 2D or the direct-entry packets; `RC_VK_SUBPIXEL=0` for A/B; to confirm: 0 validation
+  errors with the Khronos layer installed on Windows. Left: a GPU too slow for a list
   in 8.3 ms falls behind instead of slowing gently, and streaks in split screen on level 18 that the exact picture
   has too and GL has not.
 - Then `vk` as the default; GL stays the reference and fallback.

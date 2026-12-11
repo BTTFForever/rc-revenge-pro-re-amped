@@ -41,6 +41,9 @@ namespace rc::rd
         void feed(const uint8_t *data, uint32_t bytes, GifSink &sink);
         bool tagOpen() const { return m_open; }
         const Stats &stats() const { return m_stats; }
+        // (Sub-pixel channel) During a sink's call for a PACKED item: the item's byte offset in the data being fed;
+        // ~0 otherwise.
+        uint32_t packedAt() const { return m_packedAt; }
 
     private:
         bool resume(const uint8_t *data, uint32_t bytes, uint32_t &at, GifSink &sink);
@@ -53,6 +56,7 @@ namespace rc::rd
         uint32_t m_loops = 0, m_imageLeft = 0;
         bool m_oddReglist = false;
         uint32_t m_q = 0x3F800000u; // the Q a PACKED ST left for the next RGBAQ (1.0 at each tag)
+        uint32_t m_packedAt = ~0u;
         uint32_t m_vq = 0x3F800000u; // the reference's current Q for the next vertex (GifSink::vertexQ)
         Stats m_stats;
     };

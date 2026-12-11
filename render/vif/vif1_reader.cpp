@@ -68,7 +68,12 @@ namespace rc::rd
     const char *vu1LibraryName(Vu1Library l) { return l == Vu1Library::Lean ? "lean" : "strict"; }
 
     Vif1Reader::Vif1Reader() : m_micro(0x4000u, 0), m_data(0x4000u, 0) { reset(); }
-    Vif1Reader::Vif1Reader(const Options &options) : m_options(options), m_micro(0x4000u, 0), m_data(0x4000u, 0) { reset(); }
+    Vif1Reader::Vif1Reader(const Options &options) : m_options(options), m_micro(0x4000u, 0), m_data(0x4000u, 0)
+    {
+        if (m_options.subpix)
+            m_subpix.assign(0x400u * 4u, 0u);
+        reset();
+    }
     Vif1Reader::~Vif1Reader()
     {
         m_pool.reset(); // (its workers first)
@@ -84,6 +89,7 @@ namespace rc::rd
     {
         m_vif = VifRegs{};
         std::fill(m_data.begin(), m_data.end(), 0);
+        std::fill(m_subpix.begin(), m_subpix.end(), 0u);
         std::fill(m_micro.begin(), m_micro.end(), 0);
         std::memset(m_vf, 0, sizeof(m_vf));
         m_vf[0][3] = 1.0f;
@@ -285,6 +291,24 @@ namespace rc::rd
             u->sink->packet(data, bytes);
             u->sinkNs += (nowNs() - t0) * (u->sampleMask + 1u);
         }
+
+        // (Sub-pixel channel) onPacket with the packet's codes: the sink's packetSub.
+        void onPacketSub(void *user, const uint8_t *data, uint32_t bytes, const uint32_t *codes)
+        {
+            IoUser *u = static_cast<IoUser *>(user);
+            if (++u->packets > Vif1Reader::kMaxRunPackets || bytes >= 0x10000u * 16u)
+                throw Runaway{};
+            ++u->stats->packets;
+            u->stats->packetBytes += bytes;
+            if (u->tick++ & u->sampleMask)
+            {
+                u->sink->packetSub(data, bytes, codes);
+                return;
+            }
+            const uint64_t t0 = nowNs();
+            u->sink->packetSub(data, bytes, codes);
+            u->sinkNs += (nowNs() - t0) * (u->sampleMask + 1u);
+        }
     }
 
     namespace
@@ -296,17 +320,20 @@ namespace rc::rd
             IoUser *u;
             explicit FastAdapter(IoUser *user) : u(user) {}
             void packet(const uint8_t *data, uint32_t bytes) override { onPacket(u, data, bytes); }
-            bool triangle(const uint32_t *nine) override
+            void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes) override { onPacketSub(u, data, bytes, codes); }
+            bool triangle(const uint32_t *nine) override { return triangleSub(nine, nullptr); }
+            bool triangleW(uint32_t *nine, const uint32_t tw[3]) override { return triangleWSub(nine, tw, nullptr); }
+            bool triangleSub(const uint32_t *nine, const uint32_t *codes) override
             {
                 if (u->packets >= Vif1Reader::kMaxRunPackets)
                     throw Runaway{};
                 bool taken;
                 if (u->tick++ & u->sampleMask)
-                    taken = u->sink->triangle(nine);
+                    taken = codes ? u->sink->triangleSub(nine, codes) : u->sink->triangle(nine);
                 else
                 {
                     const uint64_t t0 = nowNs();
-                    taken = u->sink->triangle(nine);
+                    taken = codes ? u->sink->triangleSub(nine, codes) : u->sink->triangle(nine);
                     u->sinkNs += (nowNs() - t0) * (u->sampleMask + 1u);
                 }
                 if (taken)
@@ -317,17 +344,17 @@ namespace rc::rd
                 }
                 return taken;
             }
-            bool triangleW(uint32_t *nine, const uint32_t tw[3]) override
+            bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes) override
             {
                 if (u->packets >= Vif1Reader::kMaxRunPackets)
                     throw Runaway{};
                 bool taken;
                 if (u->tick++ & u->sampleMask)
-                    taken = u->sink->triangleW(nine, tw);
+                    taken = codes ? u->sink->triangleWSub(nine, tw, codes) : u->sink->triangleW(nine, tw);
                 else
                 {
                     const uint64_t t0 = nowNs();
-                    taken = u->sink->triangleW(nine, tw);
+                    taken = codes ? u->sink->triangleWSub(nine, tw, codes) : u->sink->triangleW(nine, tw);
                     u->sinkNs += (nowNs() - t0) * (u->sampleMask + 1u);
                 }
                 if (taken)
@@ -464,6 +491,11 @@ namespace rc::rd
             m_vf[(lane / 4u) & 31u][lane & 3u] = 0.0f;
         }
         rc::vu1::Io io{m_data.data(), m_vf, pc, top, &onPacket, &user};
+        if (!m_subpix.empty())
+        {
+            io.subpix = m_subpix.data();
+            io.packetSub = &onPacketSub;
+        }
         const uint64_t serial = m_viewSerial;
         const bool direct = m_options.directEntries && isDirectEntry(info.program, pc);
         const bool tryFast = !direct && m_options.fastPaths && m_options.library == Vu1Library::Lean && rc::shape::hasFastPath(info.program, pc);
@@ -526,6 +558,7 @@ namespace rc::rd
                      {
                          FastAdapter adapter(&user);
                          rc::shape::FastOptions fo;
+                         fo.subpix = m_subpix.empty() ? nullptr : m_subpix.data();
                          if (static_cast<int64_t>(k.cycle) >= m_options.fastFaultCycle)
                          {
                              fo.fault = m_options.fastFault;

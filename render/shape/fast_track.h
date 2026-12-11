@@ -414,7 +414,7 @@ namespace rc::shape::detail
                 const FastOutcome o = cls.classify(src.span(reader, 10, gathered), nine, noW);
                 *outcome++ = o;
                 if (o == kOutDrawn)
-                    nine += 36;
+                    nine += kNineStride;
             }
         }
     }
@@ -451,6 +451,8 @@ namespace rc::shape::detail
         const v::ScopedMode mode; // the caller's MXCSR (round toward zero) with FTZ and DAZ, restored on return or a throw
         const v::ShapeLayout &layout = K == Family::Trdr ? v::trdrLayout() : K == Family::Env ? v::envLayout() : v::terdrLayout();
         v::ShapeProgram p(mem, vf, layout, &onKick, &sink);
+        p.subpix = opt.subpix;
+        p.packetSubFn = &onKickSub;
 
         // Header packet, then the constants.
         if constexpr (K == Family::Trdr)
@@ -510,7 +512,7 @@ namespace rc::shape::detail
         const auto fast = [&](int reader) -> bool
         {
             ++st.in;
-            alignas(16) uint32_t local[36];
+            alignas(16) uint32_t local[kNineStride];
             uint32_t *nine = local;
             FastOutcome o;
             if (usePre)
@@ -518,7 +520,7 @@ namespace rc::shape::detail
                 o = static_cast<FastOutcome>(pre->outcome[ordinal]);
                 nine = preNine;
                 if (o == kOutDrawn)
-                    preNine += 36;
+                    preNine += kNineStride;
             }
             else
             {
@@ -603,7 +605,7 @@ namespace rc::shape::detail
                         ++st.in;
                         ++st.lastSteps;
                         if (usePre && pre->outcome[ordinal] == kOutDrawn)
-                            preNine += 36; // the worker classified it like the others
+                            preNine += kNineStride; // the worker classified it like the others
                         step(reader);
                     }
                     else if (!fast(reader))

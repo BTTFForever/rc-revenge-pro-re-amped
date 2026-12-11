@@ -53,6 +53,8 @@ namespace rc::shape
 
         const v::ScopedMode mode; // the caller's MXCSR (round toward zero) with FTZ and DAZ, restored on return or a throw
         v::ShapeProgram p(mem, vf, v::skinLayout(), &onKick, &sink);
+        p.subpix = opt.subpix;
+        p.packetSubFn = &onKickSub;
         v::skinPrologue(p);
 
         const auto vec = [&](int reg) { return _mm_loadu_ps(p.r[reg].f); };
@@ -141,7 +143,7 @@ namespace rc::shape
 
             const __m128 T[3] = {ld(mem, reader + 4), ld(mem, reader + 5), ld(mem, reader + 6)};
             const __m128i colour[3] = {_mm_castps_si128(ld(mem, reader + 7)), _mm_castps_si128(ld(mem, reader + 8)), _mm_castps_si128(ld(mem, reader + 9))};
-            alignas(16) uint32_t nine[36];
+            alignas(16) uint32_t nine[kNineStride];
             switch (quickTriangle(k, V, T, colour, tw, qc, nullptr, nine))
             {
             case Quick::Odd: ++st.odd; return false;

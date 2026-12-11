@@ -142,6 +142,7 @@ namespace rc::rd
             uint64_t path1Walked = 0;          // other packets, through the walker
             uint64_t clutMemoHits = 0, stateMemoHits = 0;
             uint64_t clutLoadsFromMemo = 0; // CLUT loads whose values the load memo held (the rest read memory)
+            uint64_t subpixVertices = 0;    // (sub-pixel channel) vertices put in the list with a code (subpix())
         };
 
         Gif2dReader();
@@ -155,6 +156,9 @@ namespace rc::rd
         void cycleEnd(const rc::rec::CycleInfo &info, const uint8_t *refRgba) override;
 
         const DrawList &list() const { return m_list; }
+        // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") The codes of the list's vertices that came with one
+        // (feedPath1, feedPath1Triangle): beside the list, cleared with it.
+        const SubpixSide &subpix() const { return m_subpix; }
         uint32_t kickFirstCommand() const { return m_kickFirstCmd; }
         // The last kick: primitives it drew (or dropped), image bytes and transfers it carried.
         uint32_t kickPrims() const { return m_kickPrims; }
@@ -181,18 +185,20 @@ namespace rc::rd
 
         // (step 8) PATH1: one VIF1 kick's XGKICK packets, in order. `k` (or null) for the cycle and the counters.
         void beginPath1Kick();
-        void feedPath1(const uint8_t *data, uint32_t bytes);
+        // (Sub-pixel channel) `codes`: null, or one a quadword of the packet (SubpixSide): a PACKED vertex write from a
+        // quadword with a code gives its vertex that code. Nothing else changes.
+        void feedPath1(const uint8_t *data, uint32_t bytes, const uint32_t *codes = nullptr);
         // guarded: the VIF1 reader stopped the kick (the registers PATH1 writes become unknown).
         void endPath1Kick(bool guarded);
         // (P2 step 9 batch 2) One triangle packet's nine data quadwords (36 words: per corner ST, RGBAQ, XYZ2 as PACKED
         // data) straight into the register file, the vertex queue and the list, as the walker would put them (RENDERER_P2_DESIGN.md
         // 4.4). False, with nothing changed: the caller must send the packet through the walker (the vertex queue is not
         // empty, PRIM is not a triangle list, the third corner has ADC, or a planted register fault is on in this cycle).
-        bool path1Triangle(const uint32_t *nine);
+        bool path1Triangle(const uint32_t *nine, const uint32_t *codes = nullptr); // codes: the three corners', or null
         // (P2 step 9 batch 3) A fast path's triangle (render/shape): the nine data quadwords of a packet whose tag the
         // path found to be the triangle tag with EOP (160 bytes), taken as feedPath1 would take that packet with
         // path1Direct. False, with nothing changed: the caller sends the 160-byte packet through feedPath1.
-        bool feedPath1Triangle(const uint32_t *nine);
+        bool feedPath1Triangle(const uint32_t *nine, const uint32_t *codes = nullptr);
         // A side tag's begin or end as a scope command (PATH1's spans: FrameReader places them between the runs).
         void scope(const rc::rec::Span &s);
         // The current cycle (for a caller's planted faults).
@@ -236,6 +242,7 @@ namespace rc::rd
             void reg(uint8_t addr, uint64_t value) override;
             void image(const uint8_t *data, uint32_t bytes) override;
             void vertexQ(uint32_t q) override { self->m_vertexQ = q; }
+            const uint32_t *codes = nullptr; // (sub-pixel channel) the packet being fed's, by quadword
         } m_path1Feed;
         GifWalker m_path1Walker;
         bool m_inPath1 = false; // between beginPath1Kick and endPath1Kick
@@ -243,6 +250,13 @@ namespace rc::rd
         // Primitive assembly.
         GsVertex m_queue[3] = {};
         uint32_t m_queued = 0;
+        // (Sub-pixel channel) The next vertex's code (Path1Feed::reg), the queue's, and those of the primitive being
+        // put in the list (null: none); m_subpix beside m_list.
+        uint32_t m_vertexCode = 0;
+        uint32_t m_queueCode[3] = {};
+        const uint32_t *m_primCodes = nullptr;
+        SubpixSide m_subpix;
+        void noteCodes(uint32_t n);
 
         // State cache: recomputed when a register a draw reads changed or memory changed (texture generations).
         bool m_stateDirty = true;

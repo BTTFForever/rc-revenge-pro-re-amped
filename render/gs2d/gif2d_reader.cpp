@@ -191,7 +191,14 @@ namespace rc::rd
             self->m_prov[addr] = kProvStream;
             return;
         }
+        if (codes && (addr == kGsXyz2 || addr == kGsXyz3 || addr == kGsXyzf2 || addr == kGsXyzf3))
+        {
+            const uint32_t at = self->m_path1Walker.packedAt();
+            if (at != ~0u)
+                self->m_vertexCode = codes[at / 16u];
+        }
         self->reg(addr, value);
+        self->m_vertexCode = 0u;
     }
 
     void Gif2dReader::Path1Feed::image(const uint8_t *data, uint32_t bytes)
@@ -209,7 +216,7 @@ namespace rc::rd
         m_inPath1 = true;
     }
 
-    void Gif2dReader::feedPath1(const uint8_t *data, uint32_t bytes)
+    void Gif2dReader::feedPath1(const uint8_t *data, uint32_t bytes, const uint32_t *codes)
     {
         if (!m_started)
             return;
@@ -226,7 +233,8 @@ namespace rc::rd
             {
                 uint32_t nine[36];
                 std::memcpy(nine, data + 16, sizeof(nine));
-                if (path1Triangle(nine))
+                const uint32_t corners[3] = {codes ? codes[3] : 0u, codes ? codes[6] : 0u, codes ? codes[9] : 0u};
+                if (path1Triangle(nine, codes ? corners : nullptr))
                 {
                     ++m_stats.path1Triangles;
                     return;
@@ -250,7 +258,9 @@ namespace rc::rd
                     return;
                 }
                 ++m_stats.path1Walked;
+                m_path1Feed.codes = codes;
                 m_path1Walker.feed(data, bytes, m_path1Feed);
+                m_path1Feed.codes = nullptr;
                 m_stateMemo.assign(data, data + bytes);
                 m_stateMemoRegSerial = m_regSerial;
                 m_stateMemoWrites = m_shadow.memory().writes();
@@ -260,7 +270,9 @@ namespace rc::rd
             else
                 ++m_stats.path1Walked;
         }
+        m_path1Feed.codes = codes;
         m_path1Walker.feed(data, bytes, m_path1Feed);
+        m_path1Feed.codes = nullptr;
         // Every PATH1 packet is one tag with EOP (RENDERER_3D_DESIGN.md 3.5): one left open is counted, and the next
         // packet continues it as the GS would.
         if (m_path1Walker.tagOpen())
@@ -309,6 +321,7 @@ namespace rc::rd
     void Gif2dReader::cycleBegin(uint64_t cycle)
     {
         m_list.clear();
+        m_subpix.clear();
         m_cycle = cycle;
         m_cycleRegWrites = 0;
         m_primsOpen = false;
@@ -556,10 +569,10 @@ namespace rc::rd
         return true;
     }
 
-    bool Gif2dReader::feedPath1Triangle(const uint32_t *nine)
+    bool Gif2dReader::feedPath1Triangle(const uint32_t *nine, const uint32_t *codes)
     {
         // feedPath1's first branch for a 160-byte packet with the triangle tag: the same conditions, the same counters.
-        if (!m_started || !m_opt.path1Direct || m_path1Walker.tagOpen() || !path1Triangle(nine))
+        if (!m_started || !m_opt.path1Direct || m_path1Walker.tagOpen() || !path1Triangle(nine, codes))
             return false;
         ++m_stats.path1Packets;
         m_stats.path1Bytes += 160u;
@@ -568,7 +581,7 @@ namespace rc::rd
         return true;
     }
 
-    bool Gif2dReader::path1Triangle(const uint32_t *w)
+    bool Gif2dReader::path1Triangle(const uint32_t *w, const uint32_t *codes)
     {
         // What the walker does with the packet (gif_walk.cpp packed(): per corner ST, then RGBAQ with the ST's Q, then XYZ2,
         // or XYZ3 with ADC, after vertexQ) and what reg() and vertex() do with those writes, for a triangle list with an
@@ -618,7 +631,9 @@ namespace rc::rd
         m_stats.regWrites += 9u;
         m_stats.vertices += 3u;
         m_vertexQ = vq;
+        m_primCodes = codes && (codes[0] | codes[1] | codes[2]) ? codes : nullptr;
         primitive(v, 3u);
+        m_primCodes = nullptr;
         return true;
     }
 
@@ -664,24 +679,33 @@ namespace rc::rd
         if (!needed)
             return; // reserved type: the GS ignores the vertex
         m_queue[m_queued < 3 ? m_queued : 2] = v;
+        m_queueCode[m_queued < 3 ? m_queued : 2] = m_vertexCode;
         ++m_queued;
         if (m_queued < needed)
             return;
         if (kick)
+        {
+            m_primCodes = (m_queueCode[0] | m_queueCode[1] | (needed > 2 ? m_queueCode[2] : 0u)) ? m_queueCode : nullptr;
             primitive(m_queue, needed);
+            m_primCodes = nullptr;
+        }
         switch (type)
         {
         case kPrimLineStrip:
             m_queue[0] = m_queue[1];
+            m_queueCode[0] = m_queueCode[1];
             m_queued = 1;
             break;
         case kPrimTriStrip:
             m_queue[0] = m_queue[1];
             m_queue[1] = m_queue[2];
+            m_queueCode[0] = m_queueCode[1];
+            m_queueCode[1] = m_queueCode[2];
             m_queued = 2;
             break;
         case kPrimTriFan:
             m_queue[1] = m_queue[2];
+            m_queueCode[1] = m_queueCode[2];
             m_queued = 2;
             break;
         default:
@@ -851,6 +875,31 @@ namespace rc::rd
         ++m_stats.stateCmds;
     }
 
+    // (Sub-pixel channel) The codes of the n vertices just appended to the open SCREEN_PRIMS command: a span for the
+    // command at its first vertex with a code (zeros for the vertices before it), then one code a vertex.
+    void Gif2dReader::noteCodes(uint32_t n)
+    {
+        const uint32_t cmd = static_cast<uint32_t>(m_list.cmds.size() - 1u);
+        const bool open = !m_subpix.spans.empty() && m_subpix.spans.back().cmd == cmd;
+        if (!m_primCodes)
+        {
+            if (open)
+                m_subpix.codes.insert(m_subpix.codes.end(), n, 0u);
+            return;
+        }
+        if (!open)
+        {
+            const uint32_t before = m_list.cmds.back().payloadBytes / static_cast<uint32_t>(sizeof(GsVertex)) - n;
+            m_subpix.spans.push_back({cmd, static_cast<uint32_t>(m_subpix.codes.size())});
+            m_subpix.codes.insert(m_subpix.codes.end(), before, 0u);
+        }
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            m_subpix.codes.push_back(m_primCodes[i]);
+            m_stats.subpixVertices += m_primCodes[i] ? 1u : 0u;
+        }
+    }
+
     void Gif2dReader::primitive(const GsVertex *v, uint32_t n)
     {
         if (!m_xfers.empty())
@@ -968,6 +1017,7 @@ namespace rc::rd
             ++m_stats.primCmds;
         }
         m_list.append(v, n * static_cast<uint32_t>(sizeof(GsVertex)));
+        noteCodes(n);
         DrawCmd &c = m_list.cmds.back();
         ++c.b;
         for (uint32_t i = 1; i < n; ++i)

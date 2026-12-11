@@ -69,6 +69,13 @@ namespace rc::rd
             v.workers = m_opt.fastPaths && m_opt.views ? m_opt.workers : 0u;
             m_vif.setOptions(v);
         }
+        if (m_opt.subpix)
+        {
+            // (Sub-pixel channel) The strict reader carries it too (rc_replay compares the two readers' codes).
+            Vif1Reader::Options v = m_vif.options();
+            v.subpix = true;
+            m_vif.setOptions(v);
+        }
     }
 
     // --- (R3) The pipeline: the VIF1 reader on its own thread, the GIF reader on the caller's ------------------------
@@ -92,6 +99,9 @@ namespace rc::rd
             kPacketPart,   // a: bytes; a piece of a packet too large for one event (kPacket ends it)
             kTriangle,     // nine quadwords
             kTriangleRef,  // a pointer to nine quadwords (a worker's, writable) and the three positions' w
+            // (Sub-pixel channel) The triangles' pad 1: the three corners' codes follow the nine quadwords (kTriangle: in
+            // the event; kTriangleRef: at the pointer's word 36).
+            kCodes,        // a: words; the codes of the next packet, one a quadword (Path1Sink::packetSub)
             kNextChunk,
             kEnd,          // a: the kick's result
         };
@@ -185,7 +195,7 @@ namespace rc::rd
             }
         }
         // Room for an event of `payload` bytes; returns its payload. The event is visible to the reader after done().
-        uint8_t *put(uint32_t type, uint32_t a, uint32_t payload)
+        uint8_t *put(uint32_t type, uint32_t a, uint32_t payload, uint32_t pad = 0u)
         {
             const uint32_t size = 16u + ((payload + 15u) & ~15u);
             if (wPos + size + 16u > kChunkBytes)
@@ -204,7 +214,7 @@ namespace rc::rd
                 wChunk = n;
                 wPos = wPublished = 0;
             }
-            const Header h{type, a, size, 0u};
+            const Header h{type, a, size, pad};
             std::memcpy(wChunk->data + wPos, &h, 16);
             ++events;
             bytes += size;
@@ -231,6 +241,10 @@ namespace rc::rd
             {
                 if (pipe->self->m_tap && !pipe->self->m_tap->packet(data, bytes))
                     return;
+                send(data, bytes);
+            }
+            void send(const uint8_t *data, uint32_t bytes)
+            {
                 while (bytes > kPartBytes)
                 {
                     std::memcpy(pipe->put(kPacketPart, kPartBytes, kPartBytes), data, kPartBytes);
@@ -241,22 +255,44 @@ namespace rc::rd
                 std::memcpy(pipe->put(kPacket, bytes, bytes), data, bytes);
                 pipe->done(bytes);
             }
-            bool triangle(const uint32_t *nine) override
+            void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes) override
+            {
+                if (pipe->self->m_tap && !pipe->self->m_tap->packet(data, bytes))
+                    return;
+                // The codes first, as an event of their own (a packet too large for them goes without).
+                const uint32_t words = bytes / 16u;
+                if (words * 4u <= kPartBytes)
+                {
+                    std::memcpy(pipe->put(kCodes, words, words * 4u), codes, words * 4u);
+                    pipe->done(words * 4u);
+                }
+                send(data, bytes);
+            }
+            bool triangle(const uint32_t *nine) override { return triangleSub(nine, nullptr); }
+            bool triangleSub(const uint32_t *nine, const uint32_t *codes) override
             {
                 if (!pipe->direct)
                     return false;
-                std::memcpy(pipe->put(kTriangle, 0u, 144u), nine, 144u);
-                pipe->done(144u);
+                uint8_t *at = pipe->put(kTriangle, 0u, codes ? 160u : 144u, codes ? 1u : 0u);
+                std::memcpy(at, nine, 144u);
+                if (codes)
+                {
+                    std::memcpy(at + 144, codes, 12u);
+                    std::memset(at + 156, 0, 4u);
+                }
+                pipe->done(codes ? 160u : 144u);
                 return true;
             }
-            bool triangleW(uint32_t *nine, const uint32_t tw[3]) override
+            bool triangleW(uint32_t *nine, const uint32_t tw[3]) override { return triangleWSub(nine, tw, nullptr); }
+            bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes) override
             {
                 if (!pipe->direct)
                 {
                     nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
                     return false;
                 }
-                uint8_t *at = pipe->put(kTriangleRef, 0u, 24u);
+                // codes: nine + 36 (fast_simd.h emitQuick), kept with the worker's quadwords until the kick ends
+                uint8_t *at = pipe->put(kTriangleRef, 0u, 24u, codes == nine + 36 ? 1u : 0u);
                 std::memcpy(at, &nine, sizeof(nine));
                 std::memcpy(at + 8, tw, 12);
                 pipe->done(24u);
@@ -426,16 +462,25 @@ namespace rc::rd
                 case Pipe::kPacketPart:
                     big.insert(big.end(), payload, payload + h.a);
                     break;
+                case Pipe::kCodes:
+                    m_path1Codes.assign(reinterpret_cast<const uint32_t *>(payload), reinterpret_cast<const uint32_t *>(payload) + h.a);
+                    break;
                 case Pipe::kPacket:
+                {
+                    const uint32_t *codes = m_path1Codes.empty() ? nullptr : m_path1Codes.data();
                     if (!big.empty())
                     {
                         big.insert(big.end(), payload, payload + h.a);
-                        gifPacket(big.data(), static_cast<uint32_t>(big.size()));
+                        if (codes && m_path1Codes.size() * 16u != big.size())
+                            codes = nullptr;
+                        gifPacket(big.data(), static_cast<uint32_t>(big.size()), codes);
                         big.clear();
                     }
                     else
-                        gifPacket(payload, h.a);
+                        gifPacket(payload, h.a, codes && m_path1Codes.size() * 16u == h.a ? codes : nullptr);
+                    m_path1Codes.clear();
                     break;
+                }
                 case Pipe::kTriangle:
                 case Pipe::kTriangleRef:
                 {
@@ -447,7 +492,7 @@ namespace rc::rd
                         std::memcpy(tw, payload + 8, 12);
                         nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
                     }
-                    if (!m_gif.feedPath1Triangle(nine))
+                    if (!m_gif.feedPath1Triangle(nine, h.pad ? nine + 36 : nullptr))
                     {
                         // The packet the triangle stands for, through the walker: one PACKED tag with EOP, NLOOP 3, NREG 3,
                         // ST RGBAQ XYZ2 (the fields the fast path checked in the tag it found; the tag's other bits are
@@ -456,7 +501,8 @@ namespace rc::rd
                         const uint64_t tag[2] = {3ull | (1ull << 15) | (3ull << 60), 0x512ull};
                         std::memcpy(packet, tag, 16);
                         std::memcpy(packet + 16, nine, 144);
-                        gifPacket(packet, 160u);
+                        const uint32_t quads[10] = {0u, 0u, 0u, h.pad ? nine[36] : 0u, 0u, 0u, h.pad ? nine[37] : 0u, 0u, 0u, h.pad ? nine[38] : 0u};
+                        gifPacket(packet, 160u, h.pad ? quads : nullptr);
                         ++m_stats.pipeTrianglesWalked;
                     }
                     break;
@@ -583,15 +629,17 @@ namespace rc::rd
             self->m_tap->runBegin(run);
     }
 
-    void FrameReader::Bridge::packet(const uint8_t *data, uint32_t bytes)
+    void FrameReader::Bridge::packet(const uint8_t *data, uint32_t bytes) { packetSub(data, bytes, nullptr); }
+
+    void FrameReader::Bridge::packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes)
     {
         FrameReader &f = *self;
         if (f.m_tap && !f.m_tap->packet(data, bytes))
             return;
-        f.gifPacket(data, bytes);
+        f.gifPacket(data, bytes, codes);
     }
 
-    void FrameReader::gifPacket(const uint8_t *data, uint32_t bytes)
+    void FrameReader::gifPacket(const uint8_t *data, uint32_t bytes, const uint32_t *codes)
     {
         FrameReader &f = *this;
         if (f.m_fault == VifFault::Packet && static_cast<int64_t>(f.m_cycle) == f.m_faultCycle && stateOnly(data, bytes) && f.m_faultSeen++ == f.m_faultN)
@@ -606,17 +654,25 @@ namespace rc::rd
             f.m_path1Bytes.insert(f.m_path1Bytes.end(), data, data + bytes);
             f.m_path1Packets.push_back(bytes);
         }
-        f.m_gif.feedPath1(data, bytes);
+        f.m_gif.feedPath1(data, bytes, codes);
     }
 
-    bool FrameReader::Bridge::triangle(const uint32_t *nine)
+    bool FrameReader::Bridge::triangle(const uint32_t *nine) { return triangleSub(nine, nullptr); }
+
+    bool FrameReader::Bridge::triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes)
+    {
+        nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
+        return triangleSub(nine, codes);
+    }
+
+    bool FrameReader::Bridge::triangleSub(const uint32_t *nine, const uint32_t *codes)
     {
         // Only where packet() would have done nothing but feed the GIF reader: no collection, no hash (the fast reader
         // has none), no tap that wants the packet. The planted packet fault drops state packets only.
         FrameReader &f = *self;
         if (!f.m_opt.fast || f.m_opt.collectPath1 || (f.m_tap && !f.m_tap->fastTriangles()))
             return false;
-        return f.m_gif.feedPath1Triangle(nine);
+        return f.m_gif.feedPath1Triangle(nine, codes);
     }
 
     void FrameReader::Bridge::runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4])

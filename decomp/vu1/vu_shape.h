@@ -47,6 +47,9 @@ namespace rc::RC_VU1_NAMESPACE {
 using KickList = std::vector<std::vector<uint8_t>>;
 // One XGKICK: the GIF packet as the program sends it (the references' Io entry, vu1_ref.h).
 using PacketFn = void (*)(void *user, const uint8_t *data, uint32_t bytes);
+// (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") The same with a code a quadword of the packet (subpixCode,
+// 0 for none), for the positions the program wrote with FTOI4.
+using PacketSubFn = void (*)(void *user, const uint8_t *data, uint32_t bytes, const uint32_t *codes);
 
 enum Lanes : int { X = 1, Y = 2, Z = 4, W = 8, XY = X | Y, XYZ = X | Y | Z, XYW = X | Y | W, XYZW = 15 };
 
@@ -156,6 +159,42 @@ inline float ftoi0(float value) { return fromBits(static_cast<uint32_t>(ftoiRaw(
 inline float ftoi4(float value) { return fromBits(static_cast<uint32_t>(ftoiRaw(norm(value), 16.0f))); }
 inline float itof0(float value) { return static_cast<float>(static_cast<int32_t>(bits(value))); }
 
+// (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") What FTOI4 dropped from a screen position: the fractions of
+// X * 16 and Y * 16 below the integer words the program wrote, 15 bits each (X in bits 16-30, Y in bits 0-14), bit 31
+// set; 0 when either word is not that truncation of the float (a negative, clamped or odd value). The same in any
+// rounding mode: the product by 16 and the difference are exact, the last conversion truncates.
+inline uint32_t subpixCode(float x, float y, uint32_t xWord, uint32_t yWord)
+{
+    const float fx = x * 16.0f - static_cast<float>(static_cast<int32_t>(xWord));
+    const float fy = y * 16.0f - static_cast<float>(static_cast<int32_t>(yWord));
+    if (!(fx >= 0.0f && fx < 1.0f && fy >= 0.0f && fy < 1.0f))
+        return 0u;
+    return 0x80000000u | static_cast<uint32_t>(fx * 32768.0f) << 16 | static_cast<uint32_t>(fy * 32768.0f);
+}
+
+// The shadow of VU data memory the sub-pixel channel keeps: four words a quadword (the X and Y words of a position
+// written there with FTOI4, its subpixCode, 0). The codes of a packet of `quads` quadwords read from VU memory at
+// `quad` (as copyGifPacket reads it, `data` its bytes): a quadword's code where the shadow's words are the packet's.
+// Null when no quadword has one.
+inline const uint32_t *subpixPacketCodes(const uint32_t *shadow, int quad, const uint8_t *data, uint32_t quads, std::vector<uint32_t> &out)
+{
+    bool any = false;
+    for (uint32_t i = 0; i < quads; ++i)
+    {
+        const uint32_t *e = shadow + ((quad + static_cast<int>(i)) & 0x3FF) * 4;
+        if (!e[2])
+            continue;
+        uint32_t w[2];
+        std::memcpy(w, data + i * 16u, 8);
+        if (w[0] != e[0] || w[1] != e[1])
+            continue;
+        if (!any)
+            out.assign(quads, 0u), any = true;
+        out[i] = e[2];
+    }
+    return any ? out.data() : nullptr;
+}
+
 // The reciprocal of a vector's length, as the VU's ERLENG computes it: zero for a zero vector.
 inline float reciprocalLength(const V &v)
 {
@@ -195,6 +234,11 @@ struct ShapeProgram
     PacketFn packetFn = nullptr;      // ... the Io entry hands each one to a callback
     void *packetUser = nullptr;
     std::vector<uint8_t> scratch;     // the packet being handed over (Io entry)
+    // (Sub-pixel channel) With a shadow (subpixPacketCodes), the positions the program writes are noted in it, and a
+    // packet with codes goes to packetSubFn instead of packetFn.
+    uint32_t *subpix = nullptr;
+    PacketSubFn packetSubFn = nullptr;
+    std::vector<uint32_t> subCodes;
     float acc[4]{};
     float q = 0.0f;
     uint32_t clipFlags = 0u;
@@ -212,6 +256,18 @@ struct ShapeProgram
         return out;
     }
     void store(int quad, const V &value) { std::memcpy(mem + (quad & 0x3FF) * 16, value.f, 16); }
+    // A position after FTOI4 (`x`, `y`: the floats it converted), noted in the sub-pixel shadow.
+    void storePosition(int quad, const V &value, float x, float y)
+    {
+        store(quad, value);
+        if (subpix)
+        {
+            uint32_t *e = subpix + (quad & 0x3FF) * 4;
+            e[0] = bits(value.f[0]);
+            e[1] = bits(value.f[1]);
+            e[2] = subpixCode(x, y, e[0], e[1]);
+        }
+    }
     int16_t loadInt(int quad, int lane) const
     {
         int16_t out;

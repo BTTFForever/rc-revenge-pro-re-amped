@@ -227,13 +227,13 @@ namespace rc::rd
                 if (!m_state[i].compare_exchange_strong(expected, 1, std::memory_order_acq_rel))
                     continue;
                 Task &t = m_tasks[i];
-                uint32_t *nine = arena.reserve(static_cast<size_t>(t.triangles) * 36u);
+                uint32_t *nine = arena.reserve(static_cast<size_t>(t.triangles) * rc::shape::kNineStride);
                 classifyFast(t.program, t.pre.consts, m_segments.get() + t.segFirst, t.segCount, m_blocks.get() + t.blockFirst, t.blockCount, m_mxcsr,
                              m_options, const_cast<uint8_t *>(t.pre.outcome), nine);
                 uint32_t drawn = 0;
                 for (uint32_t k = 0; k < t.triangles; ++k)
                     drawn += t.pre.outcome[k] == kOutDrawn;
-                arena.commit(static_cast<size_t>(drawn) * 36u);
+                arena.commit(static_cast<size_t>(drawn) * rc::shape::kNineStride);
                 t.pre.nine = nine;
                 m_state[i].store(2, std::memory_order_release);
             }

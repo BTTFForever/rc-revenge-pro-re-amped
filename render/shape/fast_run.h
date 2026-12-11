@@ -37,6 +37,12 @@ namespace rc::shape
             nine[11] = tw[0], nine[23] = tw[1], nine[35] = tw[2];
             return triangle(nine);
         }
+        // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") The same three with sub-pixel codes beside them
+        // (v::subpixCode): one a quadword of the packet, or the three corners' (`codes` = nine + 36). A sink that does not
+        // carry them takes the plain entries.
+        virtual void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t * /*codes*/) { packet(data, bytes); }
+        virtual bool triangleSub(const uint32_t *nine, const uint32_t * /*codes*/) { return triangle(nine); }
+        virtual bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t * /*codes*/) { return triangleW(nine, tw); }
 
     protected:
         ~FastSink() = default;
@@ -145,7 +151,13 @@ namespace rc::shape
     {
         FastFault fault = FastFault::None;
         uint8_t faultPrograms = 0xFF; // bit per program: where the fault is planted
+        // (Sub-pixel channel) The VIF1 reader's shadow of VU data memory (vu_shape.h subpixPacketCodes), or null: the
+        // run notes its positions there and hands codes to the sink's *Sub entries.
+        uint32_t *subpix = nullptr;
     };
+    // Words a drawn triangle takes in a nine-quadword buffer (FastPre::nine, the paths' own): the nine quadwords, then the
+    // three corners' sub-pixel codes (words 36 - 38) and a zero.
+    constexpr uint32_t kNineStride = 40;
 
     // (R3, NOTES "Vulkan R3") A run's triangles classified ahead of the run, on another thread. What the track family's
     // path computes per triangle up to the point where the outcomes part (culled, all behind, beyond one edge, quick with
@@ -183,8 +195,8 @@ namespace rc::shape
     {
         FastConsts consts;       // what the outcomes were computed with
         const uint8_t *outcome;  // one FastOutcome a triangle, in the input's order
-        uint32_t *nine;          // 36 words a kOutDrawn triangle, in order, 16-byte aligned; words 11, 23 and 35 (the
-                                 // positions' w) are not set
+        uint32_t *nine;          // kNineStride words a kOutDrawn triangle, in order, 16-byte aligned; words 11, 23 and 35
+                                 // (the positions' w) are not set; 36 - 38 the corners' sub-pixel codes
         uint32_t triangles;
     };
     // The count walk of a track-family run (TRdr 0, Env 0 / 0x78, TERdr 0) over `input` (views; count > 0) from TOP:

@@ -208,6 +208,10 @@ namespace rc::shape::detail
     constexpr uint64_t kFlushTag = 1ull << 15;
 
     inline void onKick(void *user, const uint8_t *data, uint32_t bytes) { static_cast<FastSink *>(user)->packet(data, bytes); }
+    inline void onKickSub(void *user, const uint8_t *data, uint32_t bytes, const uint32_t *codes)
+    {
+        static_cast<FastSink *>(user)->packetSub(data, bytes, codes);
+    }
 
     // What the quick path reads beside the triangle: constant for a run.
     struct QuickCtx
@@ -230,7 +234,7 @@ namespace rc::shape::detail
     // the quick path's three scratch registers' w lanes (`tw`), and `zBias` (TERdr: the bias the quick path adds to z,
     // or null). In the program's order.
     inline Quick quickTriangle(Chk &k, const __m128 V[3], const __m128 T[3], const __m128i colour[3], const uint32_t tw[3], const QuickCtx &c,
-                               const float *zBias, uint32_t nine[36])
+                               const float *zBias, uint32_t nine[kNineStride])
     {
         const __m128i kXYZ = lanes(7), kXY = lanes(3), kXYW = lanes(11), kAll = lanes(15), kZ = lanes(4);
         const float z0 = lane(V[0], 2), z1 = lane(V[1], 2), z2 = lane(V[2], 2);
@@ -300,6 +304,15 @@ namespace rc::shape::detail
             o[3] = w;
             return _mm_load_si128(reinterpret_cast<const __m128i *>(o));
         };
+        // (Sub-pixel channel) What the conversion dropped, a corner: words 36 - 38 (fast_run.h kNineStride).
+        const auto code = [](__m128 xy, __m128i words)
+        {
+            alignas(16) float f[4];
+            alignas(16) uint32_t w[4];
+            _mm_store_ps(f, xy);
+            _mm_store_si128(reinterpret_cast<__m128i *>(w), words);
+            return v::subpixCode(f[0], f[1], w[0], w[1]);
+        };
         __m128i *o = reinterpret_cast<__m128i *>(nine);
         _mm_store_si128(o + 0, _mm_castps_si128(S0));
         _mm_store_si128(o + 1, colour[0]);
@@ -310,6 +323,10 @@ namespace rc::shape::detail
         _mm_store_si128(o + 6, _mm_castps_si128(S2));
         _mm_store_si128(o + 7, colour[2]);
         _mm_store_si128(o + 8, position(c2, zC, tw[2]));
+        nine[36] = code(a2, o[2]);
+        nine[37] = code(b2, o[5]);
+        nine[38] = code(c2, o[8]);
+        nine[39] = 0u;
         return Quick::Drawn;
     }
 
@@ -333,7 +350,14 @@ namespace rc::shape::detail
                 break;
         } while (total < 0x10000u && static_cast<uint32_t>(at) + total <= 0x400u);
         if (static_cast<uint32_t>(at) + total <= 0x400u)
-            sink.packet(p.mem + at * 16, (total - (cut && total > 1u ? 1u : 0u)) * 16u);
+        {
+            const uint32_t bytes = (total - (cut && total > 1u ? 1u : 0u)) * 16u;
+            const uint32_t *codes = p.subpix ? v::subpixPacketCodes(p.subpix, at, p.mem + at * 16, bytes / 16u, p.subCodes) : nullptr;
+            if (codes)
+                sink.packetSub(p.mem + at * 16, bytes, codes);
+            else
+                sink.packet(p.mem + at * 16, bytes);
+        }
         else
             p.kick(quad);
     }
@@ -362,9 +386,12 @@ namespace rc::shape::detail
         uint64_t lo, hi;
         std::memcpy(&lo, tag, 8);
         std::memcpy(&hi, tag + 8, 8);
+        // (Sub-pixel channel) The corners' codes (words 36 - 38), when the run carries them.
+        const uint32_t *codes = p.subpix ? nine + 36 : nullptr;
         if ((lo & kTagFields) == kTriangleTag && (hi & 0xFFFu) == kTriangleRegs)
         {
-            if (preW ? sink.triangleW(nine, preW) : sink.triangle(nine))
+            if (codes ? (preW ? sink.triangleWSub(nine, preW, codes) : sink.triangleSub(nine, codes))
+                      : (preW ? sink.triangleW(nine, preW) : sink.triangle(nine)))
                 ++st.direct;
             else
             {
@@ -373,7 +400,13 @@ namespace rc::shape::detail
                 alignas(16) uint8_t packet[160];
                 std::memcpy(packet, tag, 16);
                 std::memcpy(packet + 16, nine, 144);
-                sink.packet(packet, 160u);
+                if (codes)
+                {
+                    const uint32_t quads[10] = {0u, 0u, 0u, codes[0], 0u, 0u, codes[1], 0u, 0u, codes[2]};
+                    sink.packetSub(packet, 160u, quads);
+                }
+                else
+                    sink.packet(packet, 160u);
                 ++st.rebuilt;
             }
         }
@@ -384,6 +417,14 @@ namespace rc::shape::detail
                 nine[11] = preW[0], nine[23] = preW[1], nine[35] = preW[2];
             for (int i = 0; i < 9; ++i)
                 std::memcpy(mem + ((slot + i) & 0x3FF) * 16, nine + 4 * i, 16);
+            if (codes)
+                for (int c = 0; c < 3; ++c)
+                {
+                    uint32_t *e = p.subpix + ((slot + 2 + 3 * c) & 0x3FF) * 4;
+                    e[0] = nine[12 * c + 8];
+                    e[1] = nine[12 * c + 9];
+                    e[2] = codes[c];
+                }
             kickPacket(p, sink, slot - 1);
             ++st.rebuilt;
         }

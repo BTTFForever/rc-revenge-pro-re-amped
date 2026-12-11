@@ -65,6 +65,8 @@ void runTrdrShape(uint8_t *memory, const float registers[32][4], uint32_t startP
 void runTrdrShapeIo(Io &io)
 {
     ShapeProgram p(io.memory, io.vf, kLayout, io.packet, io.user);
+    p.subpix = io.subpix;
+    p.packetSubFn = io.packetSub;
     body(p, io.startPc, io.top);
     std::memcpy(io.vf, p.r, sizeof(p.r));
 }

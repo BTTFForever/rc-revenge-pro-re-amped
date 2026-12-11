@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace rc::rec;
@@ -47,6 +48,10 @@ namespace rc::replay
                 f.gif.cullKeepsSubpixel = true; // the enhanced picture's lists
             f.gif.path1Prims = true;
             f.gif.frameUploads = true;
+            // (NOTES "Vulkan: sub-pixel positions") RC_REPLAY_SUBPIX=1: both readers carry the sub-pixel channel; the lists
+            // must still be equal, and the channels too (the fast paths' and the workers' codes are the references').
+            if (const char *v = std::getenv("RC_REPLAY_SUBPIX"); v && *v && *v != '0')
+                f.subpix = true;
             f.fast = fast;
             f.workers = fast ? o.workers : 0u;
             f.pipeline = fast && o.pipeline;
@@ -80,6 +85,16 @@ namespace rc::replay
     {
         ListsOptions opt;
         FrameReader strict, fast;
+        // (Sub-pixel channel) RC_REPLAY_SUBPIX: cycles whose channels differ (strict / fast); vertices of triangle
+        // commands, those with a code; the shift a code makes in GS pixels (sum, largest), and a histogram of it in
+        // sixteenths of the 1/16 pixel; spans that do not fit their command.
+        uint64_t subpixAllTriVertices = 0; // every triangle command's vertices, with a span or not
+        // Vertices with the same X, Y and Z words as another of the cycle's coded vertices: with the same code, with another.
+        uint64_t subpixSameWords = 0, subpixSameWordsOtherCode = 0, subpixSameWordsOther4 = 0, subpixSameWordsOther8 = 0;
+        std::unordered_map<uint64_t, uint32_t> subpixSeen;
+        uint64_t subpixDiffer = 0, subpixTriVertices = 0, subpixCoded = 0, subpixBadSpans = 0;
+        double subpixSumX = 0.0, subpixSumY = 0.0, subpixMax = 0.0;
+        uint64_t subpixHist[16] = {};
 
         // The VU registers after each run of the strict reader's kick, then compared run by run with the fast reader's.
         struct Lanes
@@ -295,6 +310,60 @@ namespace rc::replay
         encodeDlst(s.fast.list(), cycle, static_cast<uint32_t>(s.fast.path1Ranges().size() / 2u), s.encF);
         s.commands += s.strict.list().cmds.size();
         s.listBytes += s.encS.size();
+        {
+            const SubpixSide &a = s.strict.subpix(), &b = s.fast.subpix();
+            if (a.spans.size() != b.spans.size() || a.codes != b.codes ||
+                !std::equal(a.spans.begin(), a.spans.end(), b.spans.begin(), [](const SubpixSide::Span &x, const SubpixSide::Span &y)
+                            { return x.cmd == y.cmd && x.first == y.first; }))
+            {
+                if (s.subpixDiffer++ == 0)
+                    s.fail("cycle " + std::to_string(cycle) + ": the sub-pixel channels differ (strict / fast)");
+            }
+            const DrawList &l = s.fast.list();
+            s.subpixSeen.clear();
+            for (const DrawCmd &c : l.cmds)
+                if (c.op == kOpScreenPrims && c.a == kKindTriangles)
+                    s.subpixAllTriVertices += c.payloadBytes / sizeof(GsVertex);
+            for (size_t i = 0; i < b.spans.size(); ++i)
+            {
+                const SubpixSide::Span &sp = b.spans[i];
+                const size_t end = i + 1 < b.spans.size() ? b.spans[i + 1].first : b.codes.size();
+                if (sp.cmd >= l.cmds.size() || l.cmds[sp.cmd].op != kOpScreenPrims ||
+                    l.cmds[sp.cmd].payloadBytes / sizeof(GsVertex) != end - sp.first)
+                {
+                    ++s.subpixBadSpans;
+                    continue;
+                }
+                if (l.cmds[sp.cmd].a != kKindTriangles)
+                    continue;
+                const GsVertex *vv = l.vertices(l.cmds[sp.cmd]);
+                for (size_t k = sp.first; k < end; ++k)
+                {
+                    ++s.subpixTriVertices;
+                    const uint32_t c = b.codes[k];
+                    if (!c)
+                        continue;
+                    ++s.subpixCoded;
+                    {
+                        const GsVertex &gv = vv[k - sp.first];
+                        const uint64_t key = static_cast<uint64_t>(gv.x) | static_cast<uint64_t>(gv.y) << 16 | static_cast<uint64_t>(gv.z) << 32;
+                        const auto ins = s.subpixSeen.emplace(key, c);
+                        if (!ins.second)
+                        {
+                            ++s.subpixSameWords;
+                            s.subpixSameWordsOtherCode += ins.first->second != c ? 1u : 0u;
+                            s.subpixSameWordsOther4 += ((ins.first->second ^ c) & 0x78007800u) ? 1u : 0u;
+                            s.subpixSameWordsOther8 += ((ins.first->second ^ c) & 0x7F807F80u) ? 1u : 0u;
+                        }
+                    }
+                    const double fx = ((c >> 16) & 0x7FFFu) / 32768.0, fy = (c & 0x7FFFu) / 32768.0;
+                    s.subpixSumX += fx / 16.0;
+                    s.subpixSumY += fy / 16.0;
+                    s.subpixMax = std::max(s.subpixMax, std::max(fx, fy) / 16.0);
+                    ++s.subpixHist[static_cast<int>(std::max(fx, fy) * 16.0)];
+                }
+            }
+        }
         if (s.encS.size() == s.encF.size() && std::memcmp(s.encS.data(), s.encF.data(), s.encS.size()) == 0)
         {
             ++s.cyclesEqual;
@@ -307,7 +376,7 @@ namespace rc::replay
 
     bool ListsCheck::failed() const
     {
-        return m->cyclesDiffer || m->regKicksDiffer || m->runsSixDiffer || m->runCountDiffer || m->guardDiffer || m->cyclesEqual != m->cycles || m->cycles == 0;
+        return m->cyclesDiffer || m->regKicksDiffer || m->runsSixDiffer || m->runCountDiffer || m->guardDiffer || m->cyclesEqual != m->cycles || m->cycles == 0 || m->subpixDiffer || m->subpixBadSpans;
     }
 
     void ListsCheck::summary()
@@ -317,6 +386,23 @@ namespace rc::replay
         std::printf("lists: %s, %" PRIu64 " cycles: %" PRIu64 " lists equal byte for byte, %" PRIu64 " differ; %" PRIu64 " commands, %.1f MB encoded\n",
                     s.opt.fromReset ? "from boot (both readers from reset)" : "seeded at the first keyframe", s.cycles, s.cyclesEqual, s.cyclesDiffer,
                     s.commands, s.listBytes / 1048576.0);
+        if (s.subpixTriVertices || s.subpixDiffer || s.subpixBadSpans)
+        {
+            const double n = s.subpixCoded ? static_cast<double>(s.subpixCoded) : 1.0;
+            std::printf("lists: sub-pixel channel: %" PRIu64 " cycles with channels differing (strict / fast), %" PRIu64
+                        " spans not fitting their command; of %" PRIu64 " triangle vertices in the lists %" PRIu64 " in spans, %" PRIu64
+                        " with a code; the shift a code makes: mean x %.5f, y %.5f GS pixel, largest %.5f; at 1080p (x 3, y 4.5 window"
+                        " pixels a GS pixel) mean x %.3f, y %.3f window pixel; at 2160p (x 6, y 9) x %.3f, y %.3f\n",
+                        s.subpixDiffer, s.subpixBadSpans, s.subpixAllTriVertices, s.subpixTriVertices, s.subpixCoded, s.subpixSumX / n, s.subpixSumY / n, s.subpixMax,
+                        3.0 * s.subpixSumX / n, 4.5 * s.subpixSumY / n, 6.0 * s.subpixSumX / n, 9.0 * s.subpixSumY / n);
+            std::printf("lists: sub-pixel channel: %" PRIu64 " coded vertices with the X, Y and Z words of an earlier one in the cycle, %" PRIu64
+                        " of them with another code (%" PRIu64 " in its top 8 bits, %" PRIu64 " in its top 4)\n", s.subpixSameWords,
+                        s.subpixSameWordsOtherCode, s.subpixSameWordsOther8, s.subpixSameWordsOther4);
+            std::printf("lists: sub-pixel channel: the larger of the two shifts, by 1/256 GS pixel:");
+            for (uint64_t h : s.subpixHist)
+                std::printf(" %" PRIu64, h);
+            std::printf("\n");
+        }
         std::printf("lists: %" PRIu64 " VIF1 kicks (guarded: strict %" PRIu64 ", fast %" PRIu64 ", differing %" PRIu64 "), %" PRIu64
                     " PATH3 kicks; register file at %" PRIu64 " kicks: %" PRIu64 " differ\n",
                     s.path1Kicks, s.guardedStrict, s.guardedFast, s.guardDiffer, s.path3Kicks, s.regKicks, s.regKicksDiffer);

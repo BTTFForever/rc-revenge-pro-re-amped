@@ -161,6 +161,8 @@ void runRdrShape(uint8_t *memory, const float registers[32][4], uint32_t, uint32
 void runRdrShapeIo(Io &io)
 {
     ShapeProgram p(io.memory, io.vf, kLayout, io.packet, io.user);
+    p.subpix = io.subpix;
+    p.packetSubFn = io.packetSub;
     body(p);
     std::memcpy(io.vf, p.r, sizeof(p.r));
 }

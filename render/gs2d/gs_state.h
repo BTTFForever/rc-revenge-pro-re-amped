@@ -177,4 +177,42 @@ namespace rc::rd
         const GsState &state(const DrawCmd &c) const { return *reinterpret_cast<const GsState *>(data(c)); }
         const GsVertex *vertices(const DrawCmd &c) const { return reinterpret_cast<const GsVertex *>(data(c)); }
     };
+
+    // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") Beside a DrawList, never in it (the list stays the strict
+    // reader's byte for byte): for the SCREEN_PRIMS commands that have vertices from the VU1 programs, one code a vertex
+    // (decomp/vu1/vu_shape.h subpixCode: bit 31, then the 1/16-pixel fractions of X and Y the program's FTOI4 dropped,
+    // 15 bits each, X in bits 16-30; 0 for none), checked against the vertex's X and Y words where it was made.
+    struct SubpixSide
+    {
+        struct Span
+        {
+            uint32_t cmd;   // the command's index in the list
+            uint32_t first; // the index in `codes` of its first vertex's code
+        };
+        std::vector<Span> spans;     // in list order
+        std::vector<uint32_t> codes; // one a vertex of those commands, in order
+
+        void clear()
+        {
+            spans.clear();
+            codes.clear();
+        }
+        bool empty() const { return spans.empty(); }
+        // `from`'s spans for a list appended whole after `cmdShift` commands.
+        void append(const SubpixSide &from, uint32_t cmdShift)
+        {
+            const uint32_t base = static_cast<uint32_t>(codes.size());
+            for (const Span &s : from.spans)
+                spans.push_back({s.cmd + cmdShift, s.first + base});
+            codes.insert(codes.end(), from.codes.begin(), from.codes.end());
+        }
+        // The codes of command `cmd`'s vertices, or null. `hint`: where the last search ended (a caller walking the
+        // commands in order finds each in one step).
+        const uint32_t *find(uint32_t cmd, size_t &hint) const
+        {
+            while (hint < spans.size() && spans[hint].cmd < cmd)
+                ++hint;
+            return hint < spans.size() && spans[hint].cmd == cmd ? codes.data() + spans[hint].first : nullptr;
+        }
+    };
 }

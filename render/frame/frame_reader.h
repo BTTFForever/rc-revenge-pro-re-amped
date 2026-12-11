@@ -80,6 +80,9 @@ namespace rc::rd
             uint8_t planThread = 0;
             // (R3) Vif1Reader::Options::workers: threads that classify the track family's triangles ahead of the runs.
             unsigned workers = 0;
+            // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") Vif1Reader::Options::subpix, and the codes into the
+            // GIF reader beside its list (subpix()). The list is the same. (The game turns it on with the fast reader.)
+            bool subpix = false;
         };
         struct Stats
         {
@@ -131,6 +134,7 @@ namespace rc::rd
         // live presenter times K2's draws on the GPU by them).
         const std::vector<uint32_t> &path1Ranges() const { return m_path1Ranges; }
         const Stats &stats() const { return m_stats; }
+        const SubpixSide &subpix() const { return m_gif.subpix(); }
         bool started() const { return m_started; }
 
     private:
@@ -140,6 +144,9 @@ namespace rc::rd
             void runBegin(const Vu1Run &run) override;
             void packet(const uint8_t *data, uint32_t bytes) override;
             bool triangle(const uint32_t *nine) override;
+            void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes) override;
+            bool triangleSub(const uint32_t *nine, const uint32_t *codes) override;
+            bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes) override;
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override;
             bool readsVuMemory() const override;
         } m_bridge;
@@ -147,7 +154,7 @@ namespace rc::rd
         struct Pipe;
         std::unique_ptr<Pipe> m_pipe;
         bool pipedKick(const rc::rec::KickView &k, const rc::rec::RamView &ram, uint32_t mxcsr);
-        void gifPacket(const uint8_t *data, uint32_t bytes); // a PATH1 packet to the GIF reader (hash, collection, the planted fault)
+        void gifPacket(const uint8_t *data, uint32_t bytes, const uint32_t *codes = nullptr); // a PATH1 packet to the GIF reader (hash, collection, the planted fault)
 
         static Options resolve(Options o); // fast: the GIF reader's options it implies
         Options m_opt;
@@ -162,6 +169,7 @@ namespace rc::rd
         std::vector<uint32_t> m_path1Packets;
         std::vector<uint32_t> m_path1Ranges;
         std::vector<uint8_t> m_path1Big; // (R3) a packet that came through the pipeline in pieces
+        std::vector<uint32_t> m_path1Codes; // (sub-pixel channel) the codes of the next packet through the pipeline
         // The kick's side tags in stream order, placed as scope commands before the run at or after their offset.
         const rc::rec::KickView *m_kick = nullptr;
         std::vector<uint32_t> m_spanOrder;

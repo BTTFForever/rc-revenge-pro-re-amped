@@ -44,6 +44,7 @@ namespace rc::live
             std::unique_ptr<Presenter> presenter;
             bool gpu = false;
             bool enhanced = true; // (Vulkan R4) RC_VK_RESOLUTION is not native
+            bool positions = false; // (sub-pixel positions) the channel is on: enhanced, fast reader, RC_VK_SUBPIXEL not 0
             bool dropStale = true; // (stale lists) Presenter::Options::dropSuperseded; RC_VK_DROP_STALE=0 turns it off
             std::vector<Published> pending;
             std::string shotDir;
@@ -126,7 +127,16 @@ namespace rc::live
             planThread = std::strcmp(v, "own") == 0 ? 2u : std::strcmp(v, "reader") == 0 ? 1u : 0u;
         if (!pipeline || !workers)
             planThread = 0u;
-        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline, planThread, g_host->enhanced);
+        // (NOTES "Vulkan: sub-pixel positions") The enhanced picture with the fast reader places the VU1 programs' vertices
+        // at the positions they computed, finer than the GS's 1/16 pixel, through a channel beside the lists (the lists
+        // are the same). RC_VK_SUBPIXEL=0 turns it off (A/B comparisons): the 1/16-pixel positions of the lists.
+        g_host->positions = g_host->enhanced && fast && !on("RC_VK_SUBPIXEL", "0");
+        g_host->reader = std::make_unique<Reader>(g_host->box, true, fast, views, workers, pipeline, planThread, g_host->enhanced, g_host->positions);
+        std::fprintf(stderr, "[vk-native] sub-pixel positions: %s\n",
+                     g_host->positions ? "on (the VU1 programs' float positions beside the lists; RC_VK_SUBPIXEL=0 turns them off)"
+                     : !g_host->enhanced ? "off (the exact picture)"
+                     : !fast             ? "off (the strict reader)"
+                                         : "off (RC_VK_SUBPIXEL=0)");
         uint64_t every = 600;
         if (const char *v = std::getenv("RC_VK_NATIVE_REPORT"); v && *v)
             every = std::strtoull(v, nullptr, 10);
@@ -206,6 +216,7 @@ namespace rc::live
         else if (on("RC_VK_BLEND", "read"))
             o.blend = rc::rd::Gs2dVk::kBlendRead;
         o.scaled = g_host->enhanced;
+        o.positions = g_host->positions;
         // (Vulkan: the presenter drops stale lists, 2026-12-10) A frame that has several lists (the GPU fell behind)
         // draws only those the newest picture needs; RC_VK_DROP_STALE=0 draws every one, as before.
         o.dropSuperseded = !on("RC_VK_DROP_STALE", "0");
@@ -389,7 +400,8 @@ namespace rc::live
                          "redrew all they drew; %llu held back a frame, %llu of them with the list after drawn again; %llu frames had more than "
                          "one list; %s), %llu other FBP; GPU %.3f ms a frame with lists on average (largest %.3f, %llu samples); K2 %.3f ms a VIF1 kick (largest %.3f, "
                          "%llu timed), %.3f ms a frame (largest %.3f); %llu draws, %llu reading primitives, "
-                         "%llu barriers; Gs2dVk: %llu primitives, %llu clears, %llu textures, %llu unsupported states; %llu screenshots\n",
+                         "%llu barriers; Gs2dVk: %llu primitives (%llu at float positions, %llu vertices with a code), %llu clears, %llu textures, "
+                         "%llu unsupported states; %llu screenshots\n",
                          static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.framesWithLists),
                          static_cast<unsigned long long>(s.lists), static_cast<unsigned long long>(s.failures),
                          static_cast<unsigned long long>(s.dropped), static_cast<unsigned long long>(s.deferred),
@@ -401,6 +413,7 @@ namespace rc::live
                          s.k2FramesTimed ? s.k2FrameMs / s.k2FramesTimed : 0.0, s.maxK2FrameMs,
                          static_cast<unsigned long long>(s.draws), static_cast<unsigned long long>(s.readPrims),
                          static_cast<unsigned long long>(s.barriers), static_cast<unsigned long long>(g.prims),
+                         static_cast<unsigned long long>(s.floatPrims), static_cast<unsigned long long>(s.floatVertices),
                          static_cast<unsigned long long>(g.clears), static_cast<unsigned long long>(g.textures),
                          static_cast<unsigned long long>(g.unsupported), static_cast<unsigned long long>(g_host->shots));
         }

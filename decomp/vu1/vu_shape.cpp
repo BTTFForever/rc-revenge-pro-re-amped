@@ -44,6 +44,12 @@ void ShapeProgram::kick(int quad)
     }
     scratch.clear();
     copyGifPacket(mem, quad, scratch);
+    if (packetSubFn && subpix)
+        if (const uint32_t *codes = subpixPacketCodes(subpix, quad, scratch.data(), static_cast<uint32_t>(scratch.size() / 16u), subCodes))
+        {
+            packetSubFn(packetUser, scratch.data(), static_cast<uint32_t>(scratch.size()), codes);
+            return;
+        }
     packetFn(packetUser, scratch.data(), static_cast<uint32_t>(scratch.size()));
 }
 void ShapeProgram::clip(int reg)
@@ -111,12 +117,13 @@ void ShapeProgram::kickTriangle()
         addTo(position, position, r[9], XY);
         if (layout.biasInKick)
             position.f[2] = fadd(position.f[2], bias).value;
+        const float x = position.f[0], y = position.f[1];
         position.f[0] = ftoi4(position.f[0]);
         position.f[1] = ftoi4(position.f[1]);
         position.f[2] = ftoi0(position.f[2]);
         store(vi11 + i * 3, r[14 + i]);
         store(vi11 + i * 3 + 1, r[17 + i]);
-        store(vi11 + i * 3 + 2, position);
+        storePosition(vi11 + i * 3 + 2, position, x, y);
     }
     vi11 += 10;
     kick(vi11 - 11);
@@ -159,24 +166,26 @@ void ShapeProgram::writeQuickTriangle()
     if (layout.biasInQuickPath)
         for (int corner = 0; corner < 3; ++corner)
             r[11 + corner].f[2] = fadd(r[11 + corner].f[2], r[14].f[3]).value;
+    const float x0 = temp0.f[0], y0 = temp0.f[1], x1 = temp1.f[0], y1 = temp1.f[1];
     temp0.f[0] = ftoi4(temp0.f[0]);
     temp0.f[1] = ftoi4(temp0.f[1]);
     temp0.f[2] = ftoi0(r[11].f[2]);
     addTo(temp2, r[13], r[9], XY);
+    const float x2 = temp2.f[0], y2 = temp2.f[1];
     temp1.f[0] = ftoi4(temp1.f[0]);
     temp1.f[1] = ftoi4(temp1.f[1]);
     temp1.f[2] = ftoi0(r[12].f[2]);
     temp2.f[0] = ftoi4(temp2.f[0]);
     temp2.f[1] = ftoi4(temp2.f[1]);
     temp2.f[2] = ftoi0(r[13].f[2]);
-    store(vi11 + 2, temp0);
+    storePosition(vi11 + 2, temp0, x0, y0);
     if ((clipFlags & 0xF3CFu) != 0u)
     {
         scissor(layout.linkQuick, true);
         return;
     }
-    store(vi11 + 5, temp1);
-    store(vi11 + 8, temp2);
+    storePosition(vi11 + 5, temp1, x1, y1);
+    storePosition(vi11 + 8, temp2, x2, y2);
     const int packet = vi11 - 1;
     vi11 += 10;
     const bool wrapped = vi11 == layout.wrapAt;
