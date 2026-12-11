@@ -15,6 +15,10 @@ extern "C" {
 /* Number of validation-layer errors reported since rhi_init (still readable
  * after rhi_shutdown).  Always 0 when the layer is not installed. */
 uint32_t rhi_vk_validation_error_count(void);
+/* Warnings (validation, performance, best practices), the same way. */
+uint32_t rhi_vk_validation_warning_count(void);
+/* The Khronos validation layer is loaded (until rhi_shutdown). */
+bool rhi_vk_validation_layer_loaded(void);
 
 /* For rhi_vk_test's cache cell: the drop vkr_pipeline_cache_init makes.
  * `path` is the cache file as rhi_set_pipeline_cache_path takes it; when its

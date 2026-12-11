@@ -6267,3 +6267,28 @@ PS2X_VRR=0, PS2X_VSYNC=off, PS2X_AUDIO_MUTE=1 from gi1-eu-cross on):
   the same padfx frame as the pull that crosses 0.10 (gi1-eu-switch2: the knock report right after "in use").
 - Autopilot regression (gi1-eu-auto, RC_TEST_AUTOPILOT=1): never freed; 859 effect reports, 3 crash kicks, surface
   changes, 1195 virtual rumble values (rumble code untouched).
+
+## Vulkan validation on Windows (2026-12-11)
+
+**Correction.** Until 2026-12-11 the Khronos validation layer was not installed on the Windows PC, so every
+Windows `[vk-host] closed: ... 0 validation error(s)` in these notes (and in the scratchpad logs) checked nothing:
+rhi_vk wrote `VK_LAYER_KHRONOS_validation not installed; continuing without`. The Linux-era counts (the
+`vulkan-validation-layers` package, from 2026-11-19) were real. The layer is now in MSYS2
+(`C:\msys64\mingw64\bin\VkLayer_khronos_validation.dll`/`.json`, 1.4.363, not registered with Windows); a run
+turns it on with `ICO_VK_VALIDATION=1;VK_ADD_LAYER_PATH=C:\msys64\mingw64\bin` (docs/TESTING.md).
+
+**The counter** (third_party/ico_rhi/vk/vk_device.c `vkr_debug_callback`). Before: errors counted and each written
+in full to stderr on every repeat; warnings written but never counted; nothing from vkCreateInstance /
+vkDestroyInstance. Now: errors and warnings counted apart (`rhi_vk_validation_warning_count`); each message ID
+written once with its text (`rhi_vk validation error [VUID-... 0x...]: text`) for the first 20 distinct IDs, then
+counted only; at shutdown `rhi_vk validation: N error(s), M warning(s), K message ID(s)` and one count line per ID;
+the messenger is also chained to the instance create info. vk-host's last line now reads
+`N validation error(s), M warning(s)` and adds ` (no validation layer)` when the layer was not loaded, so a
+layer-less zero can no longer pass for a clean run. A spin lock guards the ID table (the layer calls from the
+pipeline compile threads too).
+
+Status (stopped early, user out of usage): the counter change is in; the sweep with the layer on (front end,
+level 18 / water races, split screen, pause, AA/FXAA/aniso, HUD sharp, native picture, Track Editor, results, quit,
+and one with synchronisation validation) was not run. Only the earlier boot-and-menus check with the layer
+(scratchpad `b8/vl-smoke3`, before this change) gave 0 errors. Run plans for the sweep are ready in the scratchpad:
+`b8/vl-run.sh`, `b8/vl-front.plan`, `b8/vl-race.plan` (pause menu path unverified), `b8/vl-plain.plan`.

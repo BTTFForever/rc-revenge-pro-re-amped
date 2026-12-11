@@ -519,6 +519,7 @@ typedef struct VkrState {
     bool validationOn;
     bool storageBarriers;
     uint32_t validationErrors;
+    uint32_t validationWarnings;
     bool deviceLost; /* a call returned VK_ERROR_DEVICE_LOST (rhi_device_lost) */
 
     /* GPU loss diagnostics (docs/port/RHI.md, "Device loss"; vk_device.c

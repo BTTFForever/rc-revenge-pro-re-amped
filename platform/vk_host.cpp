@@ -467,6 +467,8 @@ namespace
         }
         destroyGpuObjects();
         const uint32_t errors = rhi_vk_validation_error_count();
+        const uint32_t warnings = rhi_vk_validation_warning_count();
+        const bool layer = rhi_vk_validation_layer_loaded();
         rhi_shutdown();
         for (SDL_Gamepad *&pad : h.gamepads)
         {
@@ -477,9 +479,10 @@ namespace
         SDL_DestroyWindow(h.window);
         h.window = nullptr;
         SDL_Quit();
-        std::fprintf(stderr, "[vk-host] closed: %llu presents, %llu picture uploads, %llu skipped; %u validation error(s)\n",
+        std::fprintf(stderr, "[vk-host] closed: %llu presents, %llu picture uploads, %llu skipped; %u validation error(s), %u warning(s)%s\n",
                      static_cast<unsigned long long>(h.presents), static_cast<unsigned long long>(h.uploads),
-                     static_cast<unsigned long long>(h.skipped), errors);
+                     static_cast<unsigned long long>(h.skipped), errors, warnings,
+                     layer ? "" : " (no validation layer)");
     }
 
     void addGamepad(SDL_JoystickID id)

@@ -141,3 +141,27 @@ Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the intern
 multiple of the PS2's instead of the window's size (a test aid);
 `RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
+
+## Vulkan validation layer
+
+The Khronos validation layer checks every Vulkan call the renderer makes. On Windows it comes from MSYS2
+(`pacman -S mingw-w64-x86_64-vulkan-validation-layers`, giving `C:\msys64\mingw64\bin\VkLayer_khronos_validation.dll`
+and `.json`). It is not registered with Windows, so a run names its folder. Set both of these:
+
+    ICO_VK_VALIDATION=1
+    VK_ADD_LAYER_PATH=C:\msys64\mingw64\bin
+
+The session log then has `rhi_vk validation error [VUID-... 0x...]: <text>` (or `warning`) once for each message ID
+(the first 20 IDs; later ones are only counted), and at the end `rhi_vk validation: N error(s), M warning(s), K
+message ID(s)` with a count line per ID, and `[vk-host] closed: ... N validation error(s), M warning(s)`. When that
+last line ends in `(no validation layer)` the layer was not loaded and the zero means nothing
+(`VK_LOADER_DEBUG=layer` shows what the loader found).
+
+More checks through the layer's own settings (add to the two above):
+
+- synchronisation validation (missing barriers, hazards between draws and copies; what most often breaks on other
+  vendors' drivers): `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`;
+- best practices (warnings, many of them only advice): `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT`.
+
+The layer slows the game a lot (more with synchronisation validation): do not measure frame times with it on. Other
+layers on the PC (OBS's capture hook, NVIDIA's) can add messages of their own; such a message names that layer.

@@ -350,19 +350,91 @@ void vkr_pool_release(VkrPool *p, uint32_t id)
 }
 
 /* ------------------------------------------------------- debug messenger */
+/* Each message ID (messageIdNumber) is written once with its text, for the
+ * first VKR_MSG_PRINTED distinct IDs; repeats and later IDs are only
+ * counted, and vkr_validation_summary writes one count line per ID at
+ * shutdown.  Errors go to validationErrors (rhi_vk_validation_error_count),
+ * warnings (validation, performance, best practices) to validationWarnings.
+ * The layer calls from any thread (the pipeline compile threads too): a spin
+ * lock guards the table. */
+#define VKR_MSG_IDS 64
+#define VKR_MSG_PRINTED 20
+typedef struct {
+    int32_t id;
+    bool error;
+    char name[72];
+    uint32_t count;
+} VkrMsgId;
+static VkrMsgId s_msgIds[VKR_MSG_IDS];
+static uint32_t s_msgIdCount;
+static uint32_t s_msgOther; /* messages past the table's VKR_MSG_IDS IDs */
+static int s_msgLock;
+
 static VKAPI_ATTR VkBool32 VKAPI_CALL vkr_debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT types,
     const VkDebugUtilsMessengerCallbackDataEXT *data, void *user)
 {
-    (void)types;
     (void)user;
-    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+    const bool error = (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
+    if (!error && !(severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) {
+        return VK_FALSE;
+    }
+    const int32_t id = data ? data->messageIdNumber : 0;
+    const char *name = data && data->pMessageIdName ? data->pMessageIdName : "(no id name)";
+    bool print = false;
+    while (__atomic_exchange_n(&s_msgLock, 1, __ATOMIC_ACQUIRE)) {
+    }
+    if (error) {
         g_vkr.validationErrors++;
-        fprintf(stderr, "rhi_vk validation error: %s\n", data->pMessage);
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-        fprintf(stderr, "rhi_vk validation warning: %s\n", data->pMessage);
+    } else {
+        g_vkr.validationWarnings++;
+    }
+    uint32_t i = 0;
+    while (i < s_msgIdCount && (s_msgIds[i].id != id || s_msgIds[i].error != error)) {
+        i++;
+    }
+    if (i == s_msgIdCount && i < VKR_MSG_IDS) {
+        s_msgIds[i].id = id;
+        s_msgIds[i].error = error;
+        snprintf(s_msgIds[i].name, sizeof(s_msgIds[i].name), "%s", name);
+        s_msgIdCount++;
+        print = i < VKR_MSG_PRINTED;
+    }
+    if (i < VKR_MSG_IDS) {
+        s_msgIds[i].count++;
+    } else {
+        s_msgOther++;
+    }
+    __atomic_store_n(&s_msgLock, 0, __ATOMIC_RELEASE);
+    if (print) {
+        fprintf(stderr, "rhi_vk validation %s [%s 0x%08x%s]: %s\n", error ? "error" : "warning", name,
+                (unsigned)id, (types & VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) ? " perf" : "",
+                data && data->pMessage ? data->pMessage : "");
+        if (i + 1 == VKR_MSG_PRINTED) {
+            fprintf(stderr, "rhi_vk validation: %u message IDs written; later IDs are counted only\n",
+                    VKR_MSG_PRINTED);
+        }
+        fflush(stderr);
     }
     return VK_FALSE;
+}
+
+/* At shutdown: the totals and one line per message ID */
+static void vkr_validation_summary(void)
+{
+    if (!g_vkr.validationOn) {
+        return;
+    }
+    fprintf(stderr, "rhi_vk validation: %u error(s), %u warning(s), %u message ID(s)\n",
+            g_vkr.validationErrors, g_vkr.validationWarnings, s_msgIdCount);
+    for (uint32_t i = 0; i < s_msgIdCount; i++) {
+        fprintf(stderr, "rhi_vk validation:   %s %s 0x%08x x%u\n", s_msgIds[i].error ? "error  " : "warning",
+                s_msgIds[i].name, (unsigned)s_msgIds[i].id, s_msgIds[i].count);
+    }
+    if (s_msgOther) {
+        fprintf(stderr, "rhi_vk validation:   %u more message(s) past the table's %u IDs\n", s_msgOther,
+                VKR_MSG_IDS);
+    }
 }
 
 const char *vkr_test_last_limit(void)
@@ -400,6 +472,16 @@ uint32_t vkr_test_limit(const char *name)
 uint32_t rhi_vk_validation_error_count(void)
 {
     return g_vkr.validationErrors;
+}
+
+uint32_t rhi_vk_validation_warning_count(void)
+{
+    return g_vkr.validationWarnings;
+}
+
+bool rhi_vk_validation_layer_loaded(void)
+{
+    return g_vkr.validationOn;
 }
 
 /* ---------------------------------------------------------------- instance */
@@ -804,8 +886,19 @@ static bool vkr_create_instance(const RhiDeviceDesc *desc)
         .engineVersion = 1,
         .apiVersion = instanceApi,
     };
+    /* the messenger, also chained to the instance: messages from
+     * vkCreateInstance and vkDestroyInstance reach vkr_debug_callback too */
+    VkDebugUtilsMessengerCreateInfoEXT mci = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+        .messageSeverity =
+            VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+        .pfnUserCallback = vkr_debug_callback,
+    };
     VkInstanceCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pNext = g_vkr.debugUtils ? &mci : NULL,
         .flags = flags,
         .pApplicationInfo = &app,
         .enabledLayerCount = layerCount,
@@ -839,15 +932,6 @@ static bool vkr_create_instance(const RhiDeviceDesc *desc)
 #endif
 
     if (g_vkr.debugUtils) {
-        VkDebugUtilsMessengerCreateInfoEXT mci = {
-            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
-            .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-                               VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
-            .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-                           VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
-            .pfnUserCallback = vkr_debug_callback,
-        };
         VKR_CHECK(vkCreateDebugUtilsMessengerEXT(g_vkr.instance, &mci, NULL, &g_vkr.messenger));
     }
     return true;
@@ -3068,9 +3152,15 @@ void rhi_shutdown(void)
         vkDestroyInstance(g_vkr.instance, NULL);
     }
     vkr_alloc_table_free();
+    vkr_validation_summary();
     uint32_t errors = g_vkr.validationErrors;
+    uint32_t warnings = g_vkr.validationWarnings;
     memset(&g_vkr, 0, sizeof(g_vkr));
+    memset(s_msgIds, 0, sizeof(s_msgIds));
+    s_msgIdCount = 0;
+    s_msgOther = 0;
     g_vkr.validationErrors = errors; /* readable after shutdown, for tests */
+    g_vkr.validationWarnings = warnings;
 }
 
 RhiBackendKind rhi_backend(void)
