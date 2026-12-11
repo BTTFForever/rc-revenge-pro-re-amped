@@ -4,6 +4,7 @@
 #include "rc_decomp.h"
 #include "rc_realtime.h"
 #include "rc_settings.h"
+#include "rc_vfx_pace.h"
 
 #include <algorithm>
 #include <atomic>
@@ -273,6 +274,7 @@ void logSecond()
         return;
     const double s = std::chrono::duration<double>(now - last).count();
     const double glintSteps = (g_glintSteps - glint0) / s, rainSteps = (g_rainSteps - rain0) / s;
+    vfxpace::logSecond(s); // pacing B2: the effects' pace counters
     glint0 = g_glintSteps;
     rain0 = g_rainSteps;
     std::fprintf(stderr, "[tick] %u: %.1f passes/s, %.1f ticks/s, animated-texture frames %.1f/s, vblank counter %.1f/s, glint steps %.1f/s, rain "

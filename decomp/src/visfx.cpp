@@ -1120,19 +1120,20 @@ void VfxRenderer_Explosion(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
+    const float ph = vfx::phase(); // pacing B2: the chunks where they are at the frame's time
     for (int32_t index = vfx::ringHead(m); index != at<uint8_t>(m + 0x43); index = vfx::ringNext(m, index))
     {
         const uint32_t p = m + 0x44 + static_cast<uint32_t>(index) * 0x18u;
-        const int32_t red = std::max(100 - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 2, 0);
+        const int32_t red = std::max(vfx::aheadInt(100 - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 2, 2.0f, ph), 0);
         const int32_t green = std::max(100 - red * 2, 0);
         const int32_t blue = std::max(100 - red * 4, 0);
         const uint32_t sp = vfx::sprite();
-        at<float>(sp + vfx::spr::kPos) = ee_itof(at<int16_t>(m + 0x1c4) + (at<int16_t>(p) >> 5));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(m + 0x1c6) + (at<int16_t>(p + 2) >> 5));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(m + 0x1c8) + (at<int16_t>(p + 4) >> 5));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(at<int16_t>(m + 0x1c4) + (at<int16_t>(p) >> 5)), at<int16_t>(p + 8) / 32.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(at<int16_t>(m + 0x1c6) + (at<int16_t>(p + 2) >> 5)), at<int16_t>(p + 0xa) / 32.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(at<int16_t>(m + 0x1c8) + (at<int16_t>(p + 4) >> 5)), at<int16_t>(p + 0xc) / 32.0f, ph);
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>((100 - red) + green * 0x100 + blue * 0x10000);
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16));
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(p + 0x16)), at<int8_t>(p + 0x17), ph);
         VfxPS2SpriteRotated3D(0.0f);
     }
 }
@@ -1184,20 +1185,26 @@ void VfxRenderer_CarSmoke(ptr32<_sVfx_Object> mem)
     where.vz = static_cast<int16>(pos.z >> 8);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 4;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = texture;
+    const float ph = vfx::phase(); // pacing B2: the puffs where they are at the frame's time
     for (int32_t index = vfx::ringHead(m); index != at<uint8_t>(m + 0x43); index = vfx::ringNext(m, index))
     {
         const uint32_t p = m + 0x44 + static_cast<uint32_t>(index) * 0x18u;
         uint32_t sp = vfx::sprite();
         const uint32_t life = at<uint16_t>(p + 0x14) >> 1;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(G(svVelTemp).vx + (at<int16_t>(p) >> 5));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(G(svVelTemp).vy + (at<int16_t>(p + 2) >> 5));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(G(svVelTemp).vz + (at<int16_t>(p + 4) >> 5));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(G(svVelTemp).vx + (at<int16_t>(p) >> 5)), at<int16_t>(p + 8) / 32.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(G(svVelTemp).vy + (at<int16_t>(p + 2) >> 5)), at<int16_t>(p + 0xa) / 32.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(G(svVelTemp).vz + (at<int16_t>(p + 4) >> 5)), at<int16_t>(p + 0xc) / 32.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = at<uint8_t>(p + 0x16) & 1;
         sp = vfx::sprite();
-        at<uint32_t>(sp + vfx::spr::kRgb) = life * 0x10101;
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(at<uint8_t>(p + 0x16)) + 0x44 - (static_cast<int32_t>(life) >> 2));
+        at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life), -0.5f, ph)) * 0x10101;
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<float>(sp + vfx::spr::kScale) =
+            vfx::ahead(ee_itof(static_cast<int32_t>(at<uint8_t>(p + 0x16)) + 0x44 - (static_cast<int32_t>(life) >> 2)), 0.125f, ph);
         VfxPS2SpriteRotated3D(0.0f);
+        if (index == vfx::ringHead(m) && vfxpace::tracing("carsmoke")) // RC_VFX_TRACE: the oldest puff as drawn
+            vfxpace::trace("carsmoke", m + static_cast<uint32_t>(index), (at<int16_t>(p) >> 5) + at<int16_t>(p + 8) / 32.0f * ph,
+                           (at<int16_t>(p + 2) >> 5) + at<int16_t>(p + 0xa) / 32.0f * ph, static_cast<float>(at<uint16_t>(vfx::sprite() + vfx::spr::kAngle)),
+                           at<uint16_t>(p + 0x14) - ph);
     }
 }
 
@@ -1216,12 +1223,13 @@ void VfxRenderer_Sparks(ptr32<_sVfx_Object> mem)
     where.vy = static_cast<int16>(pos.y >> 8);
     where.vz = static_cast<int16>(pos.z >> 8);
     const ptr32<SVECTOR> head = frame.local<SVECTOR>(0), tail = frame.local<SVECTOR>(8);
+    const float ph = vfx::phase(); // pacing B2: the sparks where they are at the frame's time
     for (uint32_t index = at<uint8_t>(m + 0x42); index != at<uint8_t>(m + 0x43); index = (index + 1) & at<uint8_t>(m + 0x40))
     {
         const uint32_t p = m + 0x48 + index * 0x14;
-        head->vx = static_cast<int16>(where.vx + (at<int16_t>(p) >> 4));
-        head->vy = static_cast<int16>(where.vy + (at<int16_t>(p + 2) >> 4));
-        head->vz = static_cast<int16>(where.vz + (at<int16_t>(p + 4) >> 4));
+        head->vx = static_cast<int16>(vfx::aheadInt(where.vx + (at<int16_t>(p) >> 4), at<int16_t>(p + 8) / 16.0f, ph));
+        head->vy = static_cast<int16>(vfx::aheadInt(where.vy + (at<int16_t>(p + 2) >> 4), at<int16_t>(p + 0xa) / 16.0f, ph));
+        head->vz = static_cast<int16>(vfx::aheadInt(where.vz + (at<int16_t>(p + 4) >> 4), at<int16_t>(p + 0xc) / 16.0f, ph));
         tail->vx = static_cast<int16>(head->vx + (at<int16_t>(p + 8) >> 2));
         tail->vy = static_cast<int16>(head->vy + (at<int16_t>(p + 0xa) >> 2));
         tail->vz = static_cast<int16>(head->vz + (at<int16_t>(p + 0xc) >> 2));

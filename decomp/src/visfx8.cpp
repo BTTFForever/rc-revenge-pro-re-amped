@@ -368,10 +368,21 @@ void Vfx2Renderer_LightGlow(ptr32<_sVfx_TSFX> mem)
     if (!(static_cast<uint32_t>(distance - 1) < 0x2327u))
         return;
     spritePosAtScenery(tob);
-    const uint8_t phase = at<uint8_t>(m + 0x4b);
-    const ee_float turn = ee_itof(static_cast<int32_t>((phase << 7) & 0xf80));
-    if (frametick::logicPass()) // enhancement: the pulse steps once per logic tick (rc_frame_tick.h)
+    uint8_t phase = at<uint8_t>(m + 0x4b);
+    ee_float turn = ee_itof(static_cast<int32_t>((phase << 7) & 0xf80));
+    if (vfxpace::on())
+    {
+        // Enhancement (pacing B2, rc_vfx_pace.h): the pulse steps once per tick of the original's 59.94 Hz in real time
+        // (a 32-tick cycle, 534 ms), drawn part of the way to the next step.
+        const uint32_t n = vfxpace::ticks(m);
+        phase = static_cast<uint8_t>(phase + n);
+        at<uint8_t>(m + 0x4b) = phase;
+        vfxpace::note(vfxpace::Kind::GlowStep, n);
+        turn = ee_float((static_cast<float>(phase & 0x1f) + vfxpace::between(m)) * 128.0f);
+    }
+    else if (frametick::logicPass()) // enhancement: the pulse steps once per logic tick (rc_frame_tick.h)
         at<uint8_t>(m + 0x4b) = static_cast<uint8_t>(phase + 1);
+    vfxpace::trace("glow", m, static_cast<float>(turn), 0.0f, 0.0f, 0.0f); // RC_VFX_TRACE
     const ee_float sine = ee_sinf((turn + turn) * ee_float(at<float>(sym::lit4_32789c)));
     const int32_t pulse = ee_ftoi(sine * ee_float(4096.0f)) >> 9;
     const uint32_t rgb = lightColour(m, distance, pulse);

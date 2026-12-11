@@ -1,0 +1,60 @@
+// Enhancement: the effects' pace in real time (REALTIME_PACING_DESIGN.md batch B2, decision D7).
+//
+// The original steps its effects in two ways: the handlers every 25 ms of game time (VfxUpdate and Vfx2UpdateTSFX, on
+// the task list), and some renderers once per drawn frame, which was once per video field (59.94 Hz) on the PS2. Before
+// B2 those renderers stepped once per logic tick (pacing commit eb23813), so above 60 fps they moved in 60 Hz jumps and
+// below 60 fps they ran slow (one tick per pass). With RC_REALTIME on they run on the drawn frame's real time instead:
+//
+// - ticks(): a 59.94 Hz sub-clock per item (an effect's address and a slot), stepped by rc::frametime once per drawn
+//   frame. It gives the whole ticks of the original that this frame stands for (0 to 6 at the 100 ms clamp), so a
+//   count, an age or a spawn per tick keeps the original's rate per second at any frame rate, with no extra steps at
+//   high rates and at most the clamp's worth at low ones. A second call for the same item in the same frame (split
+//   screen's second view) gives 0. between() is how far the frame is into the next tick (0..1), to draw a step that is
+//   only part done.
+// - handlerPhase(): how far the frame's game time is into the effects' 25 ms period since VfxUpdate last ran (0..1), so
+//   a renderer can draw what a handler moves per run (a position, a spin, a size, a fade) where it is at the frame's
+//   time, not where the last run left it.
+//
+// With RC_REALTIME=0 ticks() is 1 on a logic pass and 0 between (the gating before B2), between() 0, and handlerPhase()
+// 0, so every converted site draws as before.
+#pragma once
+
+#include <cstdint>
+
+namespace rc::vfxpace {
+
+constexpr float kTickHz = 59.94f;     // the original's frame rate (USA video fields)
+constexpr float kHandlerMs = 25.0f;   // the effect handlers' period (VfxUpdate, Vfx2UpdateTSFX)
+
+bool on(); // rc::realtime()
+
+uint32_t ticks(uint32_t key, uint32_t slot = 0);
+float between(uint32_t key, uint32_t slot = 0);
+
+// dt (seconds) of this frame for the item's first call in the frame, else 0 (RC_REALTIME=0: 1/60 on a logic pass).
+float frameDt(uint32_t key, uint32_t slot = 0);
+
+// VfxUpdate / Vfx2UpdateTSFX ran for the given scheduled time (game ms).
+void handlerRan(int32_t scheduledTime);
+void tsfxRan(int32_t scheduledTime);
+// The frame's position in the 25 ms period after the last run, 0..1 (0 with RC_REALTIME=0 or before the first run).
+float handlerPhase();
+float tsfxPhase();
+
+// RC_TICK_LOG (a test aid): pace counters. note() adds one event of the given kind; logSecond() writes the counts and
+// clears them.
+enum class Kind : uint8_t
+{
+    RocketSmokeSpin, BombSpin, GlowStep, RouteStep, FlashStep, RocketCarPuff, GlintAge, GlintStart, RainStep, RainStart,
+    HopRoll, Count
+};
+void note(Kind kind, uint32_t amount = 1);
+void logSecond(double seconds);
+
+// RC_VFX_TRACE=<name> (a test aid): trace() writes "[vfx-trace] <name> <game ms> <frame s> <id> <a> <b> <c> <d>" for
+// the items whose name contains the value (RC_VFX_TRACE=all: every item), once per call: what a renderer drew, to time
+// its travel, spin and fade per second.
+bool tracing(const char *name);
+void trace(const char *name, uint32_t id, float a, float b, float c, float d);
+
+} // namespace rc::vfxpace

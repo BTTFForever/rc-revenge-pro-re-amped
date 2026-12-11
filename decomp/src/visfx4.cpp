@@ -453,21 +453,26 @@ void VfxRenderer_WheelDust(ptr32<_sVfx_Object> mem)
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     const int16_t wx = static_cast<int16_t>(wheel), wy = static_cast<int16_t>(wheel >> 16), wz = static_cast<int16_t>(wheel >> 32);
+    const float ph = vfx::phase(); // pacing B2: the puffs where they are at the frame's time
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3);)
     {
         const uint32_t p = m + kParticles + index * 0x18;
         const uint32_t sp = vfx::sprite();
         const uint32_t dust = sym::mtlG + static_cast<uint32_t>(at<uint16_t>(m + 0x1ca)) * 0x18 + 0xc; // mtlG.mtl[material].iDustRGB
-        at<float>(sp + vfx::spr::kPos) = ee_itof(wx + (at<int16_t>(p) >> 4));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(wy + (at<int16_t>(p + 2) >> 4));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(wz + (at<int16_t>(p + 4) >> 4));
-        const int32_t fade = 0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4;
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(wx + (at<int16_t>(p) >> 4)), at<int16_t>(p + 8) / 16.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(wy + (at<int16_t>(p + 2) >> 4)), at<int16_t>(p + 0xa) / 16.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(wz + (at<int16_t>(p + 4) >> 4)), at<int16_t>(p + 0xc) / 16.0f, ph);
+        const int32_t fade = vfx::aheadInt(0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4, 4.0f, ph);
         const auto channel = [&](uint32_t offset) { return std::min(std::max(static_cast<int32_t>(at<uint8_t>(dust + offset)) - fade, 0), 0x10); };
         const int32_t green = channel(1), blue = channel(2), red = channel(0);
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16));
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(p + 0x16)), at<int8_t>(p + 0x17), ph);
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(red + green * 0x100 + blue * 0x10000);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
+        if (index == at<uint8_t>(m + kRing + 2) && vfxpace::tracing("wheeldust")) // RC_VFX_TRACE: the oldest puff as drawn
+            vfxpace::trace("wheeldust", m + index, (at<int16_t>(p) >> 4) + at<int16_t>(p + 8) / 16.0f * ph,
+                           (at<int16_t>(p + 2) >> 4) + at<int16_t>(p + 0xa) / 16.0f * ph, static_cast<float>(at<uint16_t>(sp + vfx::spr::kAngle)),
+                           at<uint16_t>(p + 0x14) - ph);
         index = (index + 1) & at<uint8_t>(m + kRing);
     }
 }
@@ -489,25 +494,33 @@ void VfxRenderer_HeatRayDamage(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
+    // Pacing B2 (rc_vfx_pace.h): the flashes count down once per tick of the original's 59.94 Hz (in real time; with
+    // RC_REALTIME=0 once per logic tick).
+    const uint32_t flashTicks = vfxpace::ticks(m);
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3);)
     {
         const uint32_t p = m + kParticles + index * 0x18;
         const uint32_t sp = vfx::sprite();
-        const int32_t fade = 0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(G(svVelTemp).vx + (at<int16_t>(p) >> 5));
+        const float ph = vfx::phase(); // pacing B2: the sparks where they are at the frame's time
+        const int32_t fade = vfx::aheadInt(0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4, 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(G(svVelTemp).vx + (at<int16_t>(p) >> 5)), at<int16_t>(p + 8) / 32.0f, ph);
         int32_t green = 0x87 - fade * 2, blue = 0x87 - fade * 4;
         blue = blue > -1 ? blue : 0;
         green = green > -1 ? green : 0;
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(G(svVelTemp).vy + (at<int16_t>(p + 2) >> 5));
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(G(svVelTemp).vy + (at<int16_t>(p + 2) >> 5)), at<int16_t>(p + 0xa) / 32.0f, ph);
         at<float>(sp + vfx::spr::kScale) = ee_itof(((0x42 - fade) >> 1) + 0xc);
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>((0x87 - fade) + (green << 8) + (blue << 16));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(G(svVelTemp).vz + (at<int16_t>(p + 4) >> 5));
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(G(svVelTemp).vz + (at<int16_t>(p + 4) >> 5)), at<int16_t>(p + 0xc) / 32.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
         if (at<uint8_t>(p + 0x16) != 0)
         {
-            if (frametick::logicPass()) // enhancement: the flash counts down once per logic tick (rc_frame_tick.h)
-                at<uint8_t>(p + 0x16) = static_cast<uint8_t>(at<uint8_t>(p + 0x16) - 1);
+            {
+                const uint32_t flash = at<uint8_t>(p + 0x16);
+                const uint32_t steps = flashTicks < flash ? flashTicks : flash;
+                at<uint8_t>(p + 0x16) = static_cast<uint8_t>(flash - steps);
+                vfxpace::note(vfxpace::Kind::FlashStep, steps);
+            }
             at<uint32_t>(sp + vfx::spr::kRgb) = 0x204060;
             at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(1);
             at<float>(sp + vfx::spr::kScale) = 25.0f;

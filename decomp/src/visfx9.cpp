@@ -265,10 +265,25 @@ void VfxRenderer_Bomb(ptr32<_sVfx_Object> mem)
     }
     // Enhancement: the spin steps once per logic tick (rc_frame_tick.h); the passes between ticks draw it part of the
     // way to the next step, so it turns at the game's rate and smoothly at any frame rate.
-    const bool tick = frametick::logicPass();
-    const int32_t angle = tick ? at<int16_t>(m + 0x2c4)
-                               : static_cast<int16_t>(at<int16_t>(m + 0x2c4) -
-                                                      static_cast<int32_t>(static_cast<float>(at<int16_t>(m + 0x2c6)) * (1.0f - frametick::blend())));
+    // Pacing B2 (rc_vfx_pace.h): with RC_REALTIME on, the spin steps by its speed per tick of the original's 59.94 Hz in
+    // real time, drawn part of the way to the next step.
+    const bool realtime = vfxpace::on();
+    const bool tick = !realtime && frametick::logicPass();
+    int32_t angle;
+    if (realtime)
+    {
+        const uint32_t n = vfxpace::ticks(m);
+        for (uint32_t k = 0; k < n; ++k)
+            add16(m + 0x2c4, at<uint16_t>(m + 0x2c6));
+        vfxpace::note(vfxpace::Kind::BombSpin, n);
+        angle = static_cast<int16_t>(at<int16_t>(m + 0x2c4) +
+                                     static_cast<int32_t>(static_cast<float>(at<int16_t>(m + 0x2c6)) * vfxpace::between(m)));
+    }
+    else
+        angle = tick ? at<int16_t>(m + 0x2c4)
+                     : static_cast<int16_t>(at<int16_t>(m + 0x2c4) -
+                                            static_cast<int32_t>(static_cast<float>(at<int16_t>(m + 0x2c6)) * (1.0f - frametick::blend())));
+    vfxpace::trace("bombspin", m, static_cast<float>(angle), static_cast<float>(at<int16_t>(m + 0x2c6)), 0.0f, 0.0f); // RC_VFX_TRACE
     const ee_float turn(at<float>(sym::lit4_32785c));
     const uint32_t rot = frame.local<float>(0x20).address, mat = frame.local<float>(0x80).address;
     at<uint32_t>(rot + 0xc) = 0;

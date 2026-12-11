@@ -734,7 +734,11 @@ void Vfx2Renderer_RouteFinder(ptr32<_sVfx_Object> mem)
     if (G(cameraVarG).pCamera->pTarget.address != car)
         return;
     // Enhancement: the lights move on once per logic tick (rc_frame_tick.h).
-    const uint32_t counter = frametick::logicPass() ? (at<uint32_t>(m + 0x48) + 1) & 0x3f : at<uint32_t>(m + 0x48);
+    // Pacing B2 (rc_vfx_pace.h): with RC_REALTIME on, once per tick of the original's 59.94 Hz in real time (a 64-tick
+    // round, 1.07 s).
+    const uint32_t steps = vfxpace::ticks(m);
+    vfxpace::note(vfxpace::Kind::RouteStep, steps);
+    const uint32_t counter = steps != 0 ? (at<uint32_t>(m + 0x48) + steps) & 0x3f : at<uint32_t>(m + 0x48);
     at<uint32_t>(m + 0x48) = counter;
     AINodeRouteFinder(ptr32<_sObject>(car), 0x80, 0);
     const uint32_t sp = vfx::sprite();
@@ -1117,8 +1121,11 @@ void Vfx3Renderer_RocketCar(ptr32<_sVfx_Object> mem)
         const ptr32<MATRIX> matrix = VfxCarMatrixPoi(car);
         const ptr32<ee_float> vuMatrix = VfxPSXToVUMatrix(matrix);
         const ee_float spread = at<float>(sym::lit4_327914), push = at<float>(sym::lit4_327918);
-        if (at<uint8_t>(m + kRing + 1) < at<uint8_t>(m + kRing) && frametick::logicPass()) // enhancement: one puff a tick
+        // Enhancement: one puff a tick of the original's 59.94 Hz (pacing B2, rc_vfx_pace.h: in real time; RC_REALTIME=0 a
+        // logic tick), while the ring has room.
+        for (uint32_t puffs = vfxpace::ticks(m); puffs != 0 && at<uint8_t>(m + kRing + 1) < at<uint8_t>(m + kRing); --puffs)
         {
+            vfxpace::note(vfxpace::Kind::RocketCarPuff);
             const uint32_t p = m + 0x50 + static_cast<uint32_t>(at<uint8_t>(m + kRing + 3)) * 0x30u;
             at<float>(p) = 0.0f;
             at<float>(p + 4) = 11.0f;

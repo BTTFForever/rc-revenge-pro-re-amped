@@ -80,6 +80,7 @@ void Vfx2TSFXLvlTerm()
 // handler may add effects, so each next pointer is read after the handler has run.
 void Vfx2UpdateTSFX(ptr32<void>, int32 time)
 {
+    vfxpace::tsfxRan(time); // pacing B2: where the renderers' frames fall in the 25 ms period
     {
         GuestFrame frame(0x50);
         for (uint32_t fx = G(visFxVarG).vfxTSFXHeader.address; fx != 0; fx = at<uint32_t>(fx))

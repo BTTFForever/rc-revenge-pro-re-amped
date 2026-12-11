@@ -4,6 +4,7 @@
 
 #include "ee_math.h"
 #include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
 
 namespace rc {
 
@@ -92,6 +93,20 @@ inline uint32_t vfxTexture(uint32_t index) { return at<uint32_t>(G(visFxVarG).pV
 // rand() >> 15, the bits the effects use of the game's random numbers. Enhancement (pacing B0b, rc_realtime.h): the
 // effects draw from the presentation random source, so they no longer move the AI's rand() sequence.
 inline int32_t random15() { return prand15(); }
+
+// Enhancement (pacing B2, rc_vfx_pace.h): what a 25 ms handler moves per run (a position, a spin, a size, a life),
+// drawn where it is at the frame's time: the stored value plus its step per run times the phase, the part of the 25 ms
+// period gone since the handlers last ran. The phase is 0 with RC_REALTIME=0, and then each helper gives the stored
+// value unchanged. phase() for VfxUpdate's effects, tsfxPhase() for the scenery effects' (Vfx2UpdateTSFX).
+inline float phase() { return vfxpace::handlerPhase(); }
+inline float tsfxPhase() { return vfxpace::tsfxPhase(); }
+inline ee_float ahead(ee_float drawn, float perRun, float ph) { return ph > 0.0f ? drawn + ee_float(perRun * ph) : drawn; }
+// In whole units (for the draws that take shorts), rounded to the nearest.
+inline int32_t aheadInt(int32_t drawn, float perRun, float ph)
+{
+    return ph > 0.0f ? drawn + static_cast<int32_t>(perRun * ph + (perRun < 0.0f ? -0.5f : 0.5f)) : drawn;
+}
+inline uint16_t aheadAngle(uint16_t angle, int32_t perRun, float ph) { return static_cast<uint16_t>(aheadInt(angle, static_cast<float>(perRun), ph)); }
 
 // The scenery object instance's position, in whole units, becomes the sort position.
 inline void sortAtScenery(uint32_t mem, uint32_t frameSize, uint32_t localOffset = 0)

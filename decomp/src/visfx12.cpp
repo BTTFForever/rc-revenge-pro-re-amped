@@ -892,6 +892,7 @@ ptr32<_sVfx_Object> VfxAddNew(ptr32<_sObject> pPlayerObj, int32 iY, int32 iZ, in
 // (as in the original).
 void VfxUpdate(ptr32<void> arg0, tTime time)
 {
+    vfxpace::handlerRan(time); // pacing B2: where the renderers' frames fall in the 25 ms period
     GuestFrame frame(0xb0);
     const ptr32<memHandle> handle = frame.local<memHandle>(0);
     const uint32_t first = at<uint32_t>(kObjects);
@@ -1316,7 +1317,17 @@ void Vfx3Rain()
     // Enhancement: between logic ticks (rc_frame_tick.h) the drops are drawn where the tick left them: none start,
     // none fall or age, the streaks use the tick's camera motion, the splashes' jitter comes from a host generator
     // (the game's rand() sequence is left alone), and nothing the sound or the next tick reads is written.
-    const bool step = frametick::logicPass();
+    //
+    // Pacing B2 (rc_vfx_pace.h): the drops step once per tick of the original's 59.94 Hz, per view as the original, in
+    // real time: a frame that stands for n ticks lets them fall n steps (40 units and one life each, never past 0) and
+    // start up to 2n drops, takes the camera's motion per tick as its motion over the n ticks / n (and the look-ahead
+    // turn to the same 32 ticks), and draws the falling drops part of the way to the next step. RC_REALTIME=0: n is 1
+    // on a logic pass, else 0, as before.
+    const uint32_t screenNow = static_cast<uint32_t>(at<int32_t>(kWhichSplitScreen)) & 1u;
+    const uint32_t n = vfxpace::ticks(kParts, 1 + screenNow);
+    const float part = vfxpace::between(kParts, 1 + screenNow);
+    const bool step = n != 0;
+    const int32_t startCap = 2 * static_cast<int32_t>(n > 1 ? n : 1);
     static uint8_t tickMotion[2][16];
     static std::minstd_rand jitter(1u);
     if (step)
@@ -1328,7 +1339,7 @@ void Vfx3Rain()
     const uint32_t oldMat = kVisFx + static_cast<uint32_t>((screen << 6) + 0xde0);
 
     // Inside a rain area? (an octagonal distance from the camera, in whole units, against the area's radius)
-    int32_t starts = 2; // the drops that may still start this frame: none outside the rain
+    int32_t starts = startCap; // the drops that may still start this frame: none outside the rain
     const int32_t cx = sh16(kCamPos16), cy = sh16(kCamPos16 + 2), cz = sh16(kCamPos16 + 4);
     const auto apart = [](int32_t v, int32_t c) {
         const int32_t d = static_cast<int32_t>(static_cast<uint32_t>(v) - static_cast<uint32_t>(c));
@@ -1358,16 +1369,20 @@ void Vfx3Rain()
     vfx::vu0Sub(vu2, kCameraPos, oldCam);
     if (step)
     {
+        if (n > 1)
+            sceVu0ScaleVector(ptr32<ee_float>(vu2), ptr32<ee_float>(vu2), ee_float(1.0f / static_cast<float>(n)));
         std::memcpy(tickMotion[screen & 1], guest_host(vu2), 16);
         frametick::countRainStep();
+        vfxpace::note(vfxpace::Kind::RainStep, n);
     }
     else
     {
         std::memcpy(guest_host(vu2), tickMotion[screen & 1], 16);
-        starts = 2;
+        starts = startCap;
     }
     guest_call(kMulMatrix, ptr32<float>(mat), ptr32<float>((sym::visFxVarG + 0x170u)), ptr32<float>(oldMat));
-    for (int i = 0; i < 5; ++i)
+    const int squarings = n >= 4 ? 3 : n >= 2 ? 4 : 5; // the turn over n ticks raised to 32 / n
+    for (int i = 0; i < squarings; ++i)
         guest_call(kMulMatrix, ptr32<float>(mat), ptr32<float>(mat), ptr32<float>(mat));
     guest_call(kMulMatrix, ptr32<float>(mat), ptr32<float>((sym::visFxVarG + 0x170u)), ptr32<float>(mat));
 
@@ -1376,8 +1391,9 @@ void Vfx3Rain()
     {
         if (at<int16_t>(p + 0x10) == 0)
         {
-            if (starts >= 2)
+            if (starts >= startCap)
                 continue;
+            vfxpace::note(vfxpace::Kind::RainStart);
             at<float>(vu + 4) = 1024.0f;
             at<int16_t>(p + 0x12) = static_cast<int16_t>(((prand() >> 15) & 0x3f) + 0x1e);
             const ee_float ahead = ee_itof(prand()) * float_from_bits(0x35bb8000u) + ee_float(150.0f);
@@ -1419,9 +1435,15 @@ void Vfx3Rain()
         }
         else
         {
-            const ee_float y = step ? ee_float(at<float>(p + 4)) - ee_float(40.0f) : ee_float(at<float>(p + 4));
+            ee_float y = at<float>(p + 4);
             if (step)
-                at<uint16_t>(p + 0x10) = static_cast<uint16_t>(at<uint16_t>(p + 0x10) - 1);
+            {
+                const uint32_t life = at<uint16_t>(p + 0x10);
+                const uint32_t falls = n == 1 || life >= 0x8000u ? n : (n < life ? n : life);
+                for (uint32_t k = 0; k < falls; ++k)
+                    y = y - ee_float(40.0f);
+                at<uint16_t>(p + 0x10) = static_cast<uint16_t>(life - falls);
+            }
             ++drops;
             at<float>(vu) = at<float>(p);
             at<float>(vu + 8) = at<float>(p + 8);
@@ -1430,6 +1452,11 @@ void Vfx3Rain()
                 at<float>(p + 4) = y;
             sceVu0ScaleVector(ptr32<ee_float>(vu3), ptr32<ee_float>(vu2), 8.0f);
             vfx::vu0Sub(vu, vu, vu3);
+            if (part > 0.0f && at<uint16_t>(p + 0x10) != 0) // pacing B2: part of the way to the next step
+            {
+                at<float>(vu + 4) = ee_float(at<float>(vu + 4)) - ee_float(40.0f * part);
+                at<float>(p + 4) = y - ee_float(40.0f * part);
+            }
             const int32_t shade = at<int16_t>(p + 0x12);
             const uint32_t colour = static_cast<uint32_t>(shade + (shade << 16)) + (static_cast<uint32_t>(shade << 8) - 0x80000000u);
             VfxPutGT4rgba0(colour);
@@ -1438,6 +1465,8 @@ void Vfx3Rain()
             VfxPutGT4rgba3(colour);
             VfxPutGT4FacingPolyVU(ptr32<ee_float>(vu), ptr32<ee_float>(p), ptr32<_sGfxTexture>(at<uint32_t>(vfxRes() + 0x74)), 0x20,
                                   at<float>(p + 0x14), -10.0f);
+            if (part > 0.0f)
+                at<float>(p + 4) = y; // the drop's own height stays the step's
         }
     }
     if (step)

@@ -486,9 +486,12 @@ void Vfx3Glint()
     vfx::vu0Sub(offset.address, kCamera, kLastSpot + screen);
     const ee_float near(200.0f);
     bool nearLast = !(near < ee_abs(at<float>(offset.address))) && !(near < ee_abs(at<float>(offset.address + 4))) && !(near < ee_abs(at<float>(offset.address + 8)));
-    // Enhancement: between logic ticks (rc_frame_tick.h) the live glints are drawn as the tick left them: none start,
-    // age or die.
-    const bool step = frametick::logicPass();
+    // Enhancement: the glints step once per tick of the original's 59.94 Hz, per view as the original (pacing B2,
+    // rc_vfx_pace.h: in real time, the fade drawn part of the way to the next step; RC_REALTIME=0: once per logic
+    // tick). A frame without a tick draws the live glints as the last step left them: none start, age or die.
+    const uint32_t steps = vfxpace::ticks(kGlints, 1 + screen);
+    const bool step = steps != 0;
+    const float part = vfxpace::between(kGlints, 1 + screen);
     if (step)
         frametick::countGlintStep();
     const uint32_t sp = vfx::sprite();
@@ -518,6 +521,7 @@ void Vfx3Glint()
                 if (kind != 2 || at<uint8_t>(material) == 0xa)
                     continue;
                 at<int16_t>(glint + 0x10) = 1;
+                vfxpace::note(vfxpace::Kind::GlintStart);
                 sceVu0CopyVector(ptr32<ee_float>(kLastSpot + screen), ptr32<ee_float>(kCamera));
             }
             continue;
@@ -540,7 +544,10 @@ void Vfx3Glint()
         }
         const ee_float distance = (dx + dz) * ee_float(at<float>(sym::lit4_327908));
         if (step)
-            at<uint16_t>(glint + 0x10) = static_cast<uint16_t>(at<uint16_t>(glint + 0x10) + 1);
+        {
+            at<uint16_t>(glint + 0x10) = static_cast<uint16_t>(at<uint16_t>(glint + 0x10) + steps);
+            vfxpace::note(vfxpace::Kind::GlintAge, steps);
+        }
         int32_t away = ee_ftoi(distance);
         away = away < 0x100 ? away : 0xff;
         away = 0xff - away;
@@ -548,6 +555,12 @@ void Vfx3Glint()
         int32_t phase = (at<uint16_t>(glint + 0x10) & 0x3f) - 0x20;
         phase = phase > -1 ? phase : 0;
         phase = phase < 0x11 ? phase << 3 : (0x20 - phase) << 3;
+        if (part > 0.0f) // pacing B2: the fade part of the way to the next step
+        {
+            float f = static_cast<float>(at<uint16_t>(glint + 0x10) & 0x3f) + part - 32.0f;
+            f = f > 0.0f ? f : 0.0f;
+            phase = static_cast<int32_t>(f <= 16.0f ? f * 8.0f : (32.0f - f) * 8.0f);
+        }
         phase -= away;
         const uint32_t s2 = vfx::sprite();
         at<uint8_t>(s2 + vfx::spr::kFlipX) = static_cast<uint8_t>(i & 1);

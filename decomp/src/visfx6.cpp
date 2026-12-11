@@ -864,28 +864,41 @@ void VfxRenderer_RocketSmoke(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x140);
     const uint32_t m = mem.address;
     const uint32_t sp = vfx::sprite();
-    // Enhancement: the spin steps once per logic tick (rc_frame_tick.h), drawn part of the way to the next step between.
-    const bool tick = frametick::logicPass();
-    if (tick)
-        at<uint32_t>(m + 0x2d4) = at<uint32_t>(m + 0x2d4) + 0x20;
-    const uint16_t spin = tick ? at<uint16_t>(m + 0x2d4)
-                               : static_cast<uint16_t>(at<uint32_t>(m + 0x2d4) - static_cast<uint32_t>(32.0f * (1.0f - frametick::blend())));
+    // Enhancement (pacing B2, rc_vfx_pace.h): the spin steps 0x20 per tick of the original's 59.94 Hz in real time (1918
+    // a second), drawn part of the way to the next step. RC_REALTIME=0: once per logic tick, drawn behind between.
+    uint16_t spin;
+    if (vfxpace::on())
+    {
+        const uint32_t n = vfxpace::ticks(m);
+        at<uint32_t>(m + 0x2d4) = at<uint32_t>(m + 0x2d4) + 0x20 * n;
+        vfxpace::note(vfxpace::Kind::RocketSmokeSpin, 0x20 * n);
+        spin = static_cast<uint16_t>(at<uint32_t>(m + 0x2d4) + static_cast<uint32_t>(32.0f * vfxpace::between(m)));
+    }
+    else
+    {
+        const bool tick = frametick::logicPass();
+        if (tick)
+            at<uint32_t>(m + 0x2d4) = at<uint32_t>(m + 0x2d4) + 0x20;
+        spin = tick ? at<uint16_t>(m + 0x2d4)
+                    : static_cast<uint16_t>(at<uint32_t>(m + 0x2d4) - static_cast<uint32_t>(32.0f * (1.0f - frametick::blend())));
+    }
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
     int32_t index = static_cast<int8_t>(at<uint8_t>(m + kRing + 2));
+    const float ph = vfx::phase(); // pacing B2: the puffs where they are at the frame's time
     while (index != at<uint8_t>(m + kRing + 3))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index * 0x14);
         const uint32_t s = vfx::sprite();
         const uint32_t life = at<uint16_t>(p + 0x10);
-        at<float>(s + vfx::spr::kPos) = ee_itof(at<int16_t>(p));
-        at<float>(s + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(p + 2));
+        at<float>(s + vfx::spr::kPos) = vfx::ahead(ee_itof(at<int16_t>(p)), at<int16_t>(p + 8), ph);
+        at<float>(s + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(at<int16_t>(p + 2)), at<int16_t>(p + 0xa), ph);
         at<uint8_t>(s + vfx::spr::kFlipX) = 0;
-        at<float>(s + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(p + 4));
+        at<float>(s + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(at<int16_t>(p + 4)), at<int16_t>(p + 0xc), ph);
         at<uint16_t>(s + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
-        const uint32_t grey = life * 2 + 4;
+        const uint32_t grey = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life * 2 + 4), -2.0f, ph));
         at<uint32_t>(s + vfx::spr::kRgb) = grey * 0x10101;
-        at<float>(s + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(0x1f - life)) + ee_float(16.0f);
+        at<float>(s + vfx::spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(0x1f - life)) + ee_float(16.0f), 1.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
         index = static_cast<int8_t>(at<uint8_t>(m + kRing) & static_cast<uint8_t>(index + 1));
     }
@@ -900,6 +913,7 @@ void VfxRenderer_RocketSmoke(ptr32<_sVfx_Object> mem)
     at<float>(s + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(m + 0x18));
     at<uint16_t>(s + vfx::spr::kAngle) = spin;
     VfxPS2SpriteRotated3D(ee_float(0.0f));
+    vfxpace::trace("rocketspin", m, static_cast<float>(at<uint32_t>(m + 0x2d4)), static_cast<float>(spin), 0.0f, 0.0f); // RC_VFX_TRACE
     // The rocket's axes: z along its direction, x across it (z's x and z swapped, one negated), y the cross product.
     const ptr32<float> xAxis = frame.local<float>(0), yAxis = frame.local<float>(0x10), zAxis = frame.local<float>(0x20);
     at<float>(zAxis.address + 8) = ee_itof(at<int16_t>(m + 0x2d0));
