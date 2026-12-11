@@ -633,8 +633,65 @@ struct TriggerSeen
     uint64_t kickUntil = 0;  // a knock until (ms), and how strong
     int kickStrength = 0;
     const char *kickReason = nullptr;
+    // GitHub issue 1: whether the player drives with the analog throttle's triggers (see triggersInUse()). Kept for
+    // the session; true at first, so a player who drives with the triggers (the default bindings) feels the very
+    // first pull exactly as before.
+    bool inUse = true;
+    uint32_t otherTicks = 0; // 59.94 Hz ticks driven by other controls with the triggers at rest, since the last pull
 };
 TriggerSeen g_triggerSeen[ps2_padfx::kPorts];
+
+// GitHub issue 1 ("adaptive triggers still vibrate and are stiff when playing only with x/square"): the analog
+// throttle's triggers get the effects only while the player drives with them. A pull past kTriggerLatch (of the
+// analog throttle, which already has its own dead zone) marks them in use at once; driving by other controls
+// (drivenOtherwise()) with both triggers at rest for kTriggerRelease in all frees them (any pull starts the count
+// again). Counted while the player's own controls apply (the countdown included), not paused, not in the demo; the
+// state is kept for the session. While free, the analog throttle's triggers get no resistance and no knock; a
+// button bound to a trigger keeps its trigger's effects (triggerOf()), and the body rumble is not affected.
+constexpr float kTriggerLatch = 0.10f;
+constexpr uint32_t kTriggerRelease = 180; // 59.94 Hz ticks: 3 s
+
+// The player accelerating or reversing by other controls than the analog throttle, as PlayerGetInput reads them:
+// the layout's Accelerate or Reverse button held (the keyboard plays the pad's buttons), or, in a layout that
+// accelerates with the right stick (Accelerate on no button), that stick pushed past the start boost's 0x28. The
+// player's input only: a car the computer drives (RC_TEST_AUTOPILOT) never frees the triggers.
+bool drivenOtherwise(int port)
+{
+    const inputClass &in = G(inputVarG);
+    const uint8_t *keys = G(playerVarG).player[port].keys;
+    for (int k : {2, 3})
+        if (keys[k] != 0xff && (in.inactiveBuffer[keys[k] & 31] & 1) != 0)
+            return true;
+    if (keys[2] != 0xff)
+        return false;
+    const int y = (port == 0 ? &in.analog1A : &in.analog2A)[3];
+    return y <= -0x28 || y >= 0x28;
+}
+
+bool triggersInUse(int port, const _sObject *car, bool demo)
+{
+    TriggerSeen &seen = g_triggerSeen[port];
+    if (!car || !car->pPhysics || demo || !ps2_input_bindings::driving(port))
+        return seen.inUse;
+    float accelerate = 0.0f, brake = 0.0f;
+    ps2_input_bindings::throttle(port, &accelerate, &brake);
+    const char *change = nullptr;
+    if (accelerate >= kTriggerLatch || brake >= kTriggerLatch)
+    {
+        seen.otherTicks = 0;
+        if (!seen.inUse)
+            seen.inUse = true, change = "in use (pulled)";
+    }
+    else if (seen.inUse && accelerate <= 0.0f && brake <= 0.0f && drivenOtherwise(port) &&
+             (seen.otherTicks += g_raceTicks) >= kTriggerRelease)
+    {
+        seen.inUse = false;
+        change = "free (driven by other controls for 3 s)";
+    }
+    if (change && logOn())
+        std::fprintf(stderr, "[padfx] port %d analog triggers %s\n", port + 1, change);
+    return seen.inUse;
+}
 
 // Each car type's top speed as seen in races (not boosting), at least the starter cars' (about 17,600 on the first
 // level): kept for the session, so the stiffening suits a fast car once it has been driven flat out.
@@ -729,6 +786,7 @@ float springAndCrash(int port, const _sObject &car)
 void triggers(int port, const _sObject *car, bool demo)
 {
     TriggerSeen &seen = g_triggerSeen[port];
+    const bool inUse = triggersInUse(port, car, demo);
     const char *off = nullptr;
     if (!car || !car->pPhysics || demo)
         off = "off: no player";
@@ -791,10 +849,11 @@ void triggers(int port, const _sObject *car, bool demo)
     const uint8_t *keys = G(playerVarG).player[port].keys;
     const ps2_input_bindings::Player bindings = ps2_input_bindings::player(port);
     // Accelerate, then the brake: the analog throttle's triggers first (the default: right accelerates, left
-    // brakes); else the trigger the layout's Accelerate button is bound to, and Reverse's (which brakes a car going
-    // forwards), or the Handbrake's when Reverse is not on a trigger.
-    const int analogAccelerate = triggerOfSource(bindings.pad[ps2_input_bindings::AnalogAccelerate]);
-    const int analogBrake = triggerOfSource(bindings.pad[ps2_input_bindings::AnalogBrake]);
+    // brakes) while the player drives with them (triggersInUse()); else the trigger the layout's Accelerate button
+    // is bound to, and Reverse's (which brakes a car going forwards), or the Handbrake's when Reverse is not on a
+    // trigger (a button on a trigger is always the trigger the player drives with).
+    const int analogAccelerate = inUse ? triggerOfSource(bindings.pad[ps2_input_bindings::AnalogAccelerate]) : 0;
+    const int analogBrake = inUse ? triggerOfSource(bindings.pad[ps2_input_bindings::AnalogBrake]) : 0;
     const int accelerate = analogAccelerate ? analogAccelerate : triggerOf(bindings, keys[2]);
     const int reverse = analogBrake ? analogBrake : triggerOf(bindings, keys[3]);
     const int brake = reverse ? reverse : triggerOf(bindings, keys[4]);

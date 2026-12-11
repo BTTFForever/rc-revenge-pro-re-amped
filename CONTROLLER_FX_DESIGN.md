@@ -118,6 +118,20 @@ triggers", NOTES.md "Controller enhancements, batch 3b"), so **which trigger** i
 is bound to, and Brake (analog)'s; only when an analog entry is on no trigger, the rule above for that side. With the
 default bindings every layout has the Accelerate effect on the right trigger and the brake's on the left.
 
+*Only while the triggers drive (GitHub issue 1, 2026-12-11):* a player who drives with Cross and Square kept stiff,
+buzzing triggers they never pulled. So the analog throttle's triggers get the effects only while the player drives
+with them (`triggersInUse()`, per player, kept for the session): a pull past 0.10 of Accelerate (analog) or Brake
+(analog) (after the throttle's own dead zone) marks them in use at once; 3 s in all (180 ticks of 59.94 Hz game time)
+of driving by other controls (the layout's Accelerate or Reverse button held, the keyboard included, or in layouts 1
+and 3 the right stick past 0x28) with both triggers at rest frees them, and any pull starts that count again. Counted
+while the player's own controls apply (the countdown included), not paused, not in the demo; the computer's driving
+(`RC_TEST_AUTOPILOT`) never frees them. While free, the rule above goes on without the analog entries: a layout
+button bound to a trigger still gives that trigger its effect, otherwise no resistance and no knock on the triggers;
+the body rumble is unchanged. They start in use, so a trigger player feels the first pull exactly as before; after
+a spell of button driving the first pull is free up to 10% of its travel, then the resistance comes with the next
+padfx frame (one logic frame, about 17 ms, plus the pad's report). `RC_PADFX_LOG` logs `analog triggers in use
+(pulled)` and `free (driven by other controls for 3 s)`, and the triggers line then names no trigger.
+
 **Xbox impulse triggers:** the output is built (`SDL_RumbleGamepadTriggers` every 60 ms, 100 ms each, Motor Mash's
 levels: a resistance under 40 nothing, else force / 255 * 0.45; a vibration strength / 255 * 0.7 on every other send),
 behind `SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN`. **The hints were not changed**: SDL 3.4 reads Xbox pads through

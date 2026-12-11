@@ -6128,3 +6128,48 @@ Built with `tools\release\build.ps1 -Jobs 6` in a second checkout (`..\fork-rel0
 setup files copied in and `game` linked). Smoke test of the zip as published (scratchpad `rel04smoke`): the packaged
 USA and Europe exes with no settings.ini booted Vulkan, native sound and the host IOP, played into the Bronze Cup's
 first race and quit cleanly, 0 validation errors. The cup fix is on main as 161ea62.
+
+## GitHub issue 1: display sleep and adaptive triggers (2026-12-11)
+
+Reported by a player (probably on 0.3.0): the monitor went to its screensaver / sleep in fullscreen, and the adaptive
+triggers stayed stiff and buzzing while driving only with Cross / Square.
+
+**Display sleep.** Gamepad input does not reset Windows' idle timer and nothing kept the display awake (0.3: raylib /
+GLFW window, SDL only for the pads). Fix in the shared runtime (`ps2_runtime.cpp`, `keepDisplayAwake()`, "RC (GitHub
+issue 1)", game-neutral): `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)` from
+run()'s thread (both host loops, Vulkan's and raylib's, run on it and it outlives the game thread), checked once per
+loop pass and changed only on a change; `ES_CONTINUOUS` alone (released) while the window is minimised and at the
+loop's exit; never in a headless run. Logged as `[power] display and system kept awake / released`. Choice: released
+while minimised, since nobody watches a minimised game and the user's own power settings should apply then.
+
+**Triggers.** `rc_padfx.cpp` `triggersInUse()`: the analog throttle's triggers (Accelerate (analog) / Brake (analog),
+RT / LT by default) get the effects only while the player drives with them. Pull past 0.10 (of the throttle after its
+dead zone) = in use at once; 3 s in all (180 ticks of 59.94 Hz game time) of Accelerate / Reverse held (or the right
+stick past 0x28 in layouts 1 and 3) with both triggers at rest = free; any pull restarts the count. In use at first
+(session), so trigger players feel the first pull exactly as before. Free = no resistance, no knock on those triggers;
+a button bound to a trigger keeps its effects; body rumble unchanged. The computer's driving (RC_TEST_AUTOPILOT) never
+frees them (only the player's input counts). Logged with RC_PADFX_LOG as `[padfx] port N analog triggers ...`.
+
+*Checks.* The system-wide state (CallNtPowerInformation SystemExecutionState, scratchpad gi1/es.ps1,
+once a second) is noisy on this machine: another process holds display-required at times with no game running, so
+the game's own `[power]` lines (SetThreadExecutionState's return: the thread's previous state) are the main evidence.
+Test runs use EU (build-eu/play), since the other agent's USA games share build-decomp/play/session.log; with the
+launchers' PS2X_PAD1_DEVICE=pad2, player 1 is virtual pad 2 (plans use `pad2 ...`).
+
+Results (EU build, Vulkan default unless said; run folders scratchpad b8/gi1-*, all with valid `[settings]` lines;
+PS2X_VRR=0, PS2X_VSYNC=off, PS2X_AUDIO_MUTE=1 from gi1-eu-cross on):
+- Display, Vulkan (gi1-eu-switch3): `[power] kept awake (previous state 0x80000002)`, `released (previous
+  0x80000000)`; system-wide state 4 s display-required off before, 123 s on with the game, 8 s off after. SDL3 had
+  already set ES_CONTINUOUS | ES_DISPLAY_REQUIRED on that thread (0x80000002): 0.4's Vulkan path was likely awake.
+- Display, OpenGL (gi1-eu-gl, renderer=opengl): previous state 0x80000000 at start (nothing kept the display awake:
+  the 0.3 bug), 0x80000003 at release; system-wide 2 s off before, 142 s on, 17 s off after.
+- Minimised: not tested (no focus or window changes allowed in tests).
+- Cross only (gi1-eu-cross): 49 resistance reports while X held at the start (the triggers start in use), then
+  `free (driven by other controls for 3 s)`, one off report, then none for the rest of the race (air, road, a crash
+  kick all logged on "no trigger").
+- Triggers only (gi1-eu-trig): never freed; 245 resistance reports (04..28 with speed), Accelerate right, Brake left.
+- Switching (gi1-eu-switch3, 5 s trigger / 4.5 s X, twice): free -> 1 off report; pulled -> 57 resistance reports;
+  free again -> 1 off; pulled again -> logged in use (car airborne, so off by the surface rule). The effect goes out in
+  the same padfx frame as the pull that crosses 0.10 (gi1-eu-switch2: the knock report right after "in use").
+- Autopilot regression (gi1-eu-auto, RC_TEST_AUTOPILOT=1): never freed; 859 effect reports, 3 crash kicks, surface
+  changes, 1195 virtual rumble values (rumble code untouched).

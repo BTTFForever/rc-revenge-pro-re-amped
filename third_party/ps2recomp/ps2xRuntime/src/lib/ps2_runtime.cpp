@@ -3182,6 +3182,33 @@ struct FrameTimesLog
     }
 };
 
+// RC (GitHub issue 1, 2026-12-11): the display and the system kept awake while the game runs, in either host loop
+// (both run on run()'s thread, which outlives the game thread): a game is driven by a gamepad, whose input does not
+// reset Windows' idle timer, so the screensaver or display sleep came on mid-race. SetThreadExecutionState holds the
+// state for the calling thread until it is changed or the thread ends (an abnormal exit clears it too). Released
+// while the window is minimised (nobody is watching; the user's own power settings apply again) and on the loop's
+// exit; not at all in a headless run. Game-neutral.
+#if defined(_WIN32)
+extern "C" __declspec(dllimport) unsigned long __stdcall SetThreadExecutionState(unsigned long flags);
+#endif
+static void keepDisplayAwake(bool awake)
+{
+#if defined(_WIN32)
+    static int current = -1; // run()'s thread only
+    const int want = awake && !ps2_host_display::headless ? 1 : 0;
+    if (want == current)
+        return;
+    constexpr unsigned long kContinuous = 0x80000000ul, kSystemRequired = 0x1ul, kDisplayRequired = 0x2ul;
+    // The thread's previous state, 0 on failure.
+    const unsigned long previous = SetThreadExecutionState(want ? kContinuous | kSystemRequired | kDisplayRequired : kContinuous);
+    std::cerr << "[power] display and system " << (want ? "kept awake" : "released") << " (previous state 0x" << std::hex
+              << previous << std::dec << (previous ? ")" : ", failed)") << std::endl;
+    current = want;
+#else
+    (void)awake;
+#endif
+}
+
 // RC (renderer plan P0 step 3; Vulkan R1, 2026-12-08): the host loop with a host platform (ps2_host_platform.h) in
 // place of raylib's window. The same steps and pacing as the raylib loop in run(): V-Sync / adaptive / variable refresh
 // from the settings handed to the host's present mode, the frame cap at the frame-rate setting (hostTargetFps) with
@@ -3202,6 +3229,7 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
     bool appliedVrr = false, modeKnown = false;
     while (!runtime.isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
     {
+        keepDisplayAwake(!platform.minimized()); // RC (GitHub issue 1)
         if (platform.minimized())
         {
             if (!platform.pumpEvents() || ps2_host_display::quitRequested())
@@ -3431,6 +3459,7 @@ void PS2Runtime::run()
         runHostPlatformLoop(*this, *platform, gameThreadFinished, screenshotFields, hashImages, pacing, presentLog, frameTimes);
     while (!platform && !isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
     {
+        keepDisplayAwake(!IsWindowMinimized()); // RC (GitHub issue 1)
         if (IsWindowMinimized())
         {
             PollInputEvents();
@@ -3809,6 +3838,7 @@ void PS2Runtime::run()
         platform->close();
     else
         CloseWindow();
+    keepDisplayAwake(false); // RC (GitHub issue 1)
 
     RUNTIME_LOG("[run] exiting loop");
 }
