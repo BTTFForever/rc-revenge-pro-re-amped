@@ -46,7 +46,9 @@ float phaseAfter(int32_t ran, bool any)
 {
     if (!on() || !any)
         return 0.0f;
-    const float phase = static_cast<float>(gameTimeNow() - ran) / kHandlerMs;
+    // the frame's even presentation time when active (rc_frame_tick.h, presenttime), else its game time as before
+    const float phase = presenttime::active() ? static_cast<float>((presenttime::ms() - static_cast<double>(ran)) / kHandlerMs)
+                                              : static_cast<float>(gameTimeNow() - ran) / kHandlerMs;
     return std::clamp(phase, 0.0f, 1.0f);
 }
 
@@ -146,7 +148,10 @@ void projectilesDraw()
         }
         if (blend)
         {
-            const float t = std::clamp(static_cast<float>(now - p.runTime) / kHandlerMs, 0.0f, 1.0f);
+            // the even presentation time when active (rc_frame_tick.h): as the cars, a little before the run drawn
+            // that far back along it
+            const float t = presenttime::active() ? presenttime::factor(p.runTime, static_cast<int32_t>(kHandlerMs))
+                                                  : std::clamp(static_cast<float>(now - p.runTime) / kHandlerMs, 0.0f, 1.0f);
             int32_t d2 = 0;
             for (int k = 0; k < 3; ++k)
                 d2 += (p.after[k] - p.before[k]) * (p.after[k] - p.before[k]);

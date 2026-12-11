@@ -475,6 +475,9 @@ void RcInterpNoteWheelPlacement(uint32_t phys)
 namespace interp {
 float blendFactor(int32_t time)
 {
+    // Even presentation time (rc_frame_tick.h, presenttime): the frame-clock time held to game time, when active
+    if (presenttime::active())
+        return presenttime::factor(stepTime, at<int32_t>(kTimeStep));
     const int32_t step = std::max<int32_t>(at<int32_t>(kTimeStep), 1);
     return std::clamp(static_cast<float>(time - stepTime) / static_cast<float>(step), 0.0f, 1.0f);
 }
@@ -715,6 +718,11 @@ void RcInterpBeginCamera(int32_t time)
 void RcInterpBeginDraw(int32_t time)
 {
     using namespace interp;
+    // RC_VFX_TRACE=present (a test aid): per frame the presentation time against the game time and the latest step:
+    // "[vfx-trace] present <game ms> <frame s> 0 <presented ms> <step ms> <step period> <blend factor>"
+    if (vfxpace::tracing("present"))
+        vfxpace::trace("present", 0u, static_cast<float>(presenttime::ms()), static_cast<float>(stepTime),
+                       static_cast<float>(at<int32_t>(kTimeStep)), stepped ? blendFactor(time) : -9.0f);
     sceneryBlend(time, enabled() && stepped ? blendFactor(time) : 1.0f); // pacing B3
     applied = false;
     if (!enabled() || !stepped)

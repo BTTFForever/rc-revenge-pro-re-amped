@@ -101,3 +101,30 @@ double seconds();  // the loop's presentation time so far, the sum of dt (for ph
 uint64_t frames(); // frames drawn by the loop so far
 
 } // namespace rc::frametime
+
+// Even presentation time for the draw-time blends (NOTES.md "Even presentation time for the blends", 2026-12-11).
+// The race's blends between fixed steps (the cars and their wheels, the animated scenery, the rocket and bomb, the
+// effects' handler phase, and the cameras that follow the blended car) used the pass's game time (TimerGet, whole ms,
+// read when the pass starts). Against the frames' own clock (frametime) that time jitters (at 240 fps 4.2 ms a frame
+// with a spread of 1.2 ms), so motion that is even in game time is uneven on screen. ms() is a presentation time that
+// advances by each frame's frametime (times the game clock's own rate against it, measured over ~0.3 s, so it follows
+// game time where game time slows below ~30 fps) and is pulled gently towards the game time (a 120 ms time constant),
+// held within kLeadMs ahead and kLagMs behind it; a gap over kSnapMs (a hitch, a loop's first frame) is taken at once.
+// It never runs backwards. The race loop calls update() once a pass with the pass's game time, before anything reads
+// it. A pause stops both clocks (frametime 0, the timer stopped), so nothing drifts across it.
+// Used only with RC_REALTIME on and Smooth motion on (RC_PRESENT_TIME=0, a test aid, turns it off); otherwise ms() is
+// the pass's game time exactly and the blends are as before. The simulation never reads it.
+namespace rc::presenttime {
+
+constexpr double kLeadMs = 5.0, kLagMs = 10.0, kSnapMs = 40.0;
+
+void update(int32_t gameMs); // the race loop, once a pass, after reading the game time
+bool active();               // the presentation time differs from the game time (RC_REALTIME, Smooth motion)
+double ms();                 // the presentation time for this pass (game ms; the pass's game time when not active)
+// The blend factor for a state blended from its start at `fromMs` over `periodMs`: (ms() - from) / period, at most 1
+// (never past the latest state), at least 0, or -kBackShare when active: a presentation time a little before the
+// latest step draws the state that far back along the step (linear, as the blend), rather than hold.
+constexpr float kBackShare = 0.25f;
+float factor(int32_t fromMs, int32_t periodMs);
+
+} // namespace rc::presenttime

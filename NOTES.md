@@ -269,6 +269,82 @@ Frame drops (same day, the user's 120 Hz VRR setup, windowed tests): in the sess
 gap; the same level raced again straight after held 117/s with no gap over 14 ms. The GL renderer links its programs
 once at start, so it is not shader compilation; a first-sight cost (textures?) is the guess. Not found yet.
 
+## Even presentation time for the blends (2026-12-11)
+
+Follows B3's finding (the game clock jitters against the frame clock). **Done** (two points for the user, below). Files: decomp/rc_frame_tick.h/.cpp
+(`rc::presenttime`), decomp/src/gametask.cpp (`interp::blendFactor`, a trace), decomp/src/main.cpp (the call),
+decomp/rc_vfx_pace.cpp (the shared handler phase and the projectile blend).
+- **What:** every draw-time blend in the race (cars, wheel spin, scenery, rocket and bomb, the effects' handler phase,
+  B1's cameras through the car's blended pose, the step-mode camera blends) takes its factor from one presentation time
+  per pass, `presenttime::ms()`, instead of the pass's game time (`TimerGet`, whole ms, read at the pass's start).
+- **How it is derived:** each pass (`update(game ms)`, in the race loop right after `TimerGet`) it advances by the
+  frame's `frametime::dt()` times the game clock's rate against the frame clock (decaying sums over ~0.3 s: 1 above
+  ~30 fps, lower where game time slows, B0b), then is pulled towards the game time by `1 - exp(-dt / 120 ms)` of the
+  gap (drift is pulled back gently), held within 5 ms ahead and 10 ms behind the game time, and never goes backwards.
+  A gap over 40 ms (a hitch) or a loop's first frame takes the game time at once. Paused: the timer stops and dt is 0,
+  so it is held; nothing drifts across a pause.
+- **Held to the steps:** the blend factor `(ms - step) / period` is at most 1 (never past the latest simulated state:
+  a hold) and at least -0.25 (a time a little before the latest step draws the state that far back along that step,
+  the same linear blend, instead of a hold); the handler phase stays 0..1 (the `ahead` helpers hold at 0).
+- **Off:** `RC_REALTIME=0`, Smooth motion off, or `RC_PRESENT_TIME=0` (test aid, the "before" runs): the game time as
+  before, exactly (the old factor code path).
+- Test aid: `RC_VFX_TRACE=present`: per frame the presented time, latest step and factor. Scratchpad `pttools/`.
+
+**Checks** (scratchpad `b8/pt-*`, `pt-batch1.sh` / `pt-batch2.sh`; level 5 autopilot races as B3 (`b3-set1.sh`), windowed,
+`PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line names its own folder; "old" = `RC_PRESENT_TIME=0`, the code path
+before this change; analysis `pttools/pt.py`, `proj.py`, `eff.py`, `pause.py`):
+- **Smoothness against the frame clock** (frame-to-frame speed jump / mean speed, 90th percentile per track or per 1 s
+  window, median; old -> new):
+
+| | USA 60 | USA 144 | USA 240 | EU 60 | EU 144 | EU 240 |
+|---|---|---|---|---|---|---|
+| player's car (as drawn, `[cam]`) | 0.06 -> 0.01 | 0.14 -> 0.00 | 0.47 -> 0.02 | 0.07 -> 0.01 | 0.00 -> 0.00 | 0.47 -> 0.02 |
+| rocket / bomb (tracks at >= 1000 units/s) | - -> 0.04 | 0.13 -> 0.06 | 0.31 -> 0.10 | 0.07 -> 0.02 | 0.06 -> 0.06 | 0.41 -> 0.12 |
+| scenery (3 tracks) | 0.15 -> 0.12 | 0.14 -> 0.10 | 0.66 -> 0.10 | 0.15 -> 0.12 | 0.12 -> 0.10 | 0.66 -> 0.10 |
+| car's place on screen (wobble +-25 ms of frame time, x1000, p50 / p95) | .103/.233 -> .099/.216 | .108/.235 -> .109/.234 | .112/.239 -> .117/.269 | .103/.251 -> .099/.226 | .112/.244 -> .113/.274 | .112/.248 -> .112/.250 |
+
+  Runs `pt-u60(-old)`, `pt-u144(-old)`, `pt-u240(-old)`, `pt-e60(-old)`, `pt-e144(-old)`, `pt-e240(-old)`. The
+  remaining ~0.1 for scenery and projectiles is their whole-unit positions (a few units a frame at 240). The car's
+  place on screen was already steady (camera and car both followed the same game time) and stays so (same presentation
+  time for both); the p95 moves within run-to-run spread.
+- **Lag** (the latest step's end, step + period, minus the presented time, ms; mean / p50 / p99 / max; old = game time):
+  USA 240 10.49/10.0/20/20 -> 10.69/10.69/21.5/24.9; EU 240 10.46/10.0/20/20 -> 10.62/10.63/21.3/24.1; USA 144
+  10.51/11/20/20 -> 10.54/10.43/20.4/20.9; EU 144 10.52 -> 10.51 (max 20.6); USA 60 10.57 -> 10.53 (max 20.4); EU 60
+  10.50 -> 10.50 (max 20.4). The mean grows by at most 0.2 ms (240). The maximum passes a step only on the frames where
+  the presented time is a little before the latest step (240: 4.6% of frames, at most 0.25 step); the factor reaches 1
+  (a hold at the latest state) on 1.0-1.2% of frames at 240, 0.1-0.4% at 60-144.
+- **Why the -0.25 (`eff.py`, the drawn time's speed jump p90 / p99):** USA 240 0.035 / 0.15 as built; with a hold at 0
+  instead 0.118 / 0.78; with game time 0.62 / 1.16.
+- **Wheels** (level 1, `pt-w240-old` -> `pt-w240`, B3's `wheel.py` against the frame clock, `pttools/wheelf.py`:
+  |drawn turn rate / expected - 1| median / 90th percentile): 0.062 / 0.632 (one frame backwards) -> 0.012 / 0.043 (none
+  backwards). Same runs: car 0.91 -> 0.04, scenery (18 tracks) 0.63 -> 0.05.
+- **Low rates and pause** (`pause.py`): ~6.6 fps (`pt-ulow`, `RC_TEST_PASS_SLEEP_MS=150`, 100 ms frames, 33 ms of game
+  time each): the rate estimate follows the slowed game time (presented time 33.2 ms a frame median, 95% within 2.3 ms
+  of the game time; once a game second the game time itself moves 2 ms in a frame and then 33, drawn 6.9 then 27.5),
+  never held or backwards; two pauses in it and two at 240 (`pt-p240`, 618 and 643 paused frames): the
+  presented time is held while paused and goes on at the game's rate on resume (game time - presented 0.5 / 1.3 ms in
+  the frames after; no drift). The frame that enters the pause (frametime 0, game time +5 ms) takes the game time.
+- **~30 fps** (`RC_TEST_PASS_SLEEP_MS=30`, two pairs, `pt-u30(-old)`, `pt-u30b(-old)`; runs at this rate vary a lot):
+  the drawn time's jump p90 0.126 / 0.257 -> 0.094 / 0.119; scenery 0.25 / 0.35 -> 0.20 / 0.17; car 0.05 / 0.19 ->
+  0.09 / 0.10. Lag mean 8.9 / 9.0 -> 10.2 / 10.0 ms (+1 ms: the game time jitters most here, and the presented time
+  stays up to 5 ms behind its spikes); the drawn lag at most 25 ms.
+- **Split screen** (`pt-split240`, level 4, 4 cars, ~188 fps): car 0.02, scenery (8 tracks) 0.08; lag mean 10.49 ->
+  10.84 ms. Both views draw at the one presentation time.
+- **Looks right:** shots at 240 (`pt-s240`, level 5: boats, wakes, rockets) and split screen at 240 in both versions
+  (`pt-split240`, `pt-esplit240`): cars, scenery and effects in place; nothing doubled or frozen.
+- **Off is off:** `RC_REALTIME=0` (`pt-u240-rt0`) and Smooth motion off (`pt-u240-sm0`): presented = game time on every
+  frame.
+- **Simulation untouched** (`pt-a60`, `pt-a240`, level 5, `RC_TICK_LOG=2 RC_RAND_AUDIT=1 RC_HASH_PARTS=1`, seed 15750
+  both): the tick hashes agree for 535 ticks (the race start) between 60 and 240, as B1-B3; the simulation streams are
+  drawn only by B0b's S callers (`AINodeChooseNodeRoute`, `AINodeCreateLinkInfo` 168, `MainSetCars` 27, `PickupAllSpawn`
+  22, `AIWeaponDecideToFire`, `PickupGiveWeapon`, `WeaponHitCar`, `pickupRounds`).
+- **For the user:** (1) the presented time's lag behind the latest step: mean +0.2 ms at 240 (none at 60/144), +1 ms at
+  ~30 fps; its maximum passes one step by up to 0.25 step (5 ms) on the ~5% of frames at 240 that fall just before a
+  step that the game time had already crossed, drawn by extending the step's blend backwards. A hold there instead
+  keeps the maximum at one step but brings back p99 jumps of 0.78 (`eff.py`): `presenttime::kBackShare` (0.25 / 0).
+  (2) The front end's blends (`rc::frontinterp`) already use `frametick::blend()`, on the emulated vblank clock, the
+  same clock as frametime; not changed.
+
 ## Pacing B3: animated textures, lights and blends in real time (2026-12-11)
 
 REALTIME_PACING_DESIGN.md batch B3, decisions D2, D7. **Done** (one finding for the user, below). Behind `RC_REALTIME`

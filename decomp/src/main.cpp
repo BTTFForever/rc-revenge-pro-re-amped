@@ -595,6 +595,7 @@ void MainGameProcess()
         if (logic)
             call(kInputSnapshot);
         const uint32_t time = guest_call<uint32_t>(kTimerGet, kTimer);
+        presenttime::update(static_cast<int32_t>(time)); // the draw-time blends' even presentation time (rc_frame_tick.h)
         guest_call(kVertAnimFrameUpdate, time);
         gameTime() = time;
         guest_call(kTaskProcess, time);

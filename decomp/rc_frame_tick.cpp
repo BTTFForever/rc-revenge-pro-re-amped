@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -345,3 +346,61 @@ float dt() { return frametick::g_ftDt; }
 double seconds() { return frametick::g_ftSeconds; }
 uint64_t frames() { return frametick::g_ftFrames; }
 } // namespace rc::frametime
+
+namespace rc::presenttime {
+
+namespace {
+bool g_have = false;          // a presentation time is held (the race loop has run a pass since it was reset)
+double g_ms = 0.0;            // the presentation time (game ms)
+int32_t g_game = 0;           // the pass's game time it was last updated with
+double g_gameSum = 0.0, g_frameSum = 0.0; // the game clock's and the frame clock's recent advance (decaying sums)
+bool g_active = false;
+
+bool wanted()
+{
+    static const bool allowed = [] { const char *v = std::getenv("RC_PRESENT_TIME"); return !(v && *v == '0'); }();
+    return allowed && rc::realtime() && rc::settings::smoothMotion();
+}
+} // namespace
+
+void update(int32_t gameMs)
+{
+    const bool on = wanted();
+    const double dtMs = static_cast<double>(frametime::dt()) * 1000.0;
+    const double game = static_cast<double>(gameMs);
+    if (!on || !g_have || !g_active || std::abs(game - g_ms) > kSnapMs || (dtMs <= 0.0 && gameMs != g_game))
+    {
+        // off, the first pass, switched on, a hitch or a loop's first frame (dt 0 while the game time moved): the game
+        // time as it is, and the rate measured afresh
+        g_ms = game;
+        g_gameSum = g_frameSum = 0.0;
+    }
+    else if (dtMs > 0.0)
+    {
+        // the game clock's rate against the frame clock over the last ~0.3 s (1 above ~30 fps; below, game time slows)
+        const double keep = std::exp(-dtMs / 300.0);
+        g_gameSum = g_gameSum * keep + (game - static_cast<double>(g_game));
+        g_frameSum = g_frameSum * keep + dtMs;
+        const double rate = g_frameSum > 1.0 ? std::clamp(g_gameSum / g_frameSum, 0.0, 2.0) : 1.0;
+        double next = g_ms + rate * dtMs;
+        next += (game - next) * (1.0 - std::exp(-dtMs / 120.0)); // drift pulled back gently
+        next = std::clamp(next, game - kLagMs, game + kLeadMs);
+        g_ms = std::max(g_ms, next); // never backwards
+    }
+    // dt 0 with the game time unchanged (paused): held
+    g_game = gameMs;
+    g_have = true;
+    g_active = on;
+}
+
+bool active() { return g_active; }
+double ms() { return g_active ? g_ms : static_cast<double>(g_game); }
+
+float factor(int32_t fromMs, int32_t periodMs)
+{
+    const double period = static_cast<double>(std::max<int32_t>(periodMs, 1));
+    const float f = static_cast<float>((ms() - static_cast<double>(fromMs)) / period);
+    return std::clamp(f, g_active ? -kBackShare : 0.0f, 1.0f);
+}
+
+} // namespace rc::presenttime
