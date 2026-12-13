@@ -6292,3 +6292,14 @@ level 18 / water races, split screen, pause, AA/FXAA/aniso, HUD sharp, native pi
 and one with synchronisation validation) was not run. Only the earlier boot-and-menus check with the layer
 (scratchpad `b8/vl-smoke3`, before this change) gave 0 errors. Run plans for the sweep are ready in the scratchpad:
 `b8/vl-run.sh`, `b8/vl-front.plan`, `b8/vl-race.plan` (pause menu path unverified), `b8/vl-plain.plan`.
+
+## GitHub issue 2: scenery turning on the wrong axis (2026-12-13)
+
+Reported on v0.4.1: "Some of the trackside animations are running on the wrong axis" (the tornado). Cause: Pacing B3's
+scenery blend (gametask.cpp `sceneryBlend`) rebuilt the matrix from the blended angle for every angle-axis (flag 4)
+or Euler (flag 8) object, but TSORender only rebuilds objects with flag 2 set and the 0xc00000 test clear; the rest set
+their matrix another way, and the axis rebuild turned them (the tornado sideways). Fix: rebuild from the angles only
+where TSORender would, else blend the game's own matrix. `RC_VFX_TRACE=scenery` logs each object that keeps the game's
+matrix. Sweep (USA, levels 1-24, `scratchpad b8/gh2-l*`): 1 to 26 such objects on every level (flags 0004, 0014,
+0015, 0114, 0115, 0186, 0196), so more than the tornado was affected. The user watched the tornado in a test run:
+correct.

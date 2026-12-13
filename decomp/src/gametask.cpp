@@ -494,7 +494,7 @@ constexpr uint32_t kTsoStride = 0x3cu, kTsoBytes = 0x2cu; // +0x10 .. +0x3c
 struct Scenery
 {
     uint8_t prev[kTsoBytes]{}, saved[kTsoBytes]{};
-    bool havePrev = false, blended = false, rebuild = false;
+    bool havePrev = false, blended = false, rebuild = false, noted = false;
 };
 std::vector<Scenery> scenery;
 uint32_t sceneryHeader = 0;
@@ -541,7 +541,17 @@ void sceneryBlend(int32_t time, float t)
             blendInts(base, s.prev, now, 0u, 3, t);
             const auto angleStep = [&](uint32_t o) { return static_cast<int16_t>(get<uint16_t>(now, o) - get<uint16_t>(s.prev, o)); };
             const auto blendAngle = [&](uint32_t o) { return static_cast<uint16_t>(get<uint16_t>(s.prev, o) + static_cast<int32_t>(std::lround(angleStep(o) * t))); };
-            if ((flags & 4u) != 0 && std::memcmp(s.prev + 0xcu, now + 0xcu, 6u) == 0)
+            // GitHub issue 2: rebuild from the angles only where TSORender itself would (flag 2, the 0xc00000 test);
+            // other objects (the tornado) set their matrix another way, and an axis rebuild turns them sideways
+            const bool fromAngles = (flags & 2u) != 0 && (get<uint32_t>(now, 0x10u) & 0xc00000u) == 0;
+            if (!fromAngles && (flags & 0xcu) != 0 && trace && !s.noted)
+            {
+                s.noted = true;
+                std::printf("[scenery] object %u (flags %04x): matrix from the game, not rebuilt from its angles\n", i, flags);
+            }
+            if (!fromAngles)
+                blendShortMatrix(base, s.prev, now, 0x14u, t);
+            else if ((flags & 4u) != 0 && std::memcmp(s.prev + 0xcu, now + 0xcu, 6u) == 0)
             {
                 drawnAngle = blendAngle(0x26u);
                 AngleAxisToMatrix(ptr32<_matPsx>(tso + 0x24u), ptr32<vec16_>(tso + 0x1cu), static_cast<int16_t>(drawnAngle));
@@ -558,7 +568,7 @@ void sceneryBlend(int32_t time, float t)
             else
                 blendShortMatrix(base, s.prev, now, 0x14u, t);
             // a matrix due to be built from the angles (TSORender's test): the draw must keep the blended one
-            s.rebuild = (flags & 2u) != 0 && (get<uint32_t>(now, 0x10u) & 0xc00000u) == 0;
+            s.rebuild = fromAngles;
             if (s.rebuild)
                 at<uint16_t>(tso + 0x22u) = static_cast<uint16_t>(flags & 0xfffdu);
             s.blended = true;
