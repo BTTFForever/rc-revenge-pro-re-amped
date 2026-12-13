@@ -1300,6 +1300,12 @@ void VfxRenderer_BlastMoonrover(ptr32<_sVfx_Object> mem)
     sceVu0ApplyMatrix(vB, rotation, vB);
     vfx::vu0Add(vA.address, m + 0x50, vB.address);
     vfx::vu0Add(vB.address, m + 0x60, vB.address);
+    const float ph = vfx::phase(); // pacing B2: the beam's two points (moved by +0x70 a run) where they are at the frame's time
+    for (uint32_t axis = 0; axis < 3; ++axis)
+    {
+        vA[axis] = vfx::ahead(vA[axis], at<float>(m + 0x70 + axis * 4), ph);
+        vB[axis] = vfx::ahead(vB[axis], at<float>(m + 0x70 + axis * 4), ph);
+    }
     VfxPutGT4FacingPolyVU(vA, vB, ptr32<_sGfxTexture>(vfx::vfxTexture(0x19)), 0x12, 45.0f, 0.0f);
     const int32_t random = vfx::random15();
     vC[0] = ee_float(vB[0]) + ee_float(at<float>(m + 0x70));

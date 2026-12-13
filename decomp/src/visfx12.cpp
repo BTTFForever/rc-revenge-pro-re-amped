@@ -8,6 +8,7 @@
 // call (`j`) in the original runs after its frame is popped, so it is made outside the GuestFrame's scope here.
 
 #include "ee_math.h"
+#include <cstdio>
 #include "rc_decomp.h"
 
 // Europe variants: VfxUpdate and Vfx2PodiumPlay store in another order (the same body).
@@ -1027,6 +1028,26 @@ void VfxUpdate(ptr32<void> arg0, tTime time)
 // Draws the effects that have life and a renderer, depth-sorted, within 10000 units.
 void VfxCallRenderers()
 {
+    // RC_VFX_TRACE=weapon (pacing B2, a test aid): per drawn frame, each weapon effect's life as drawn (its life less
+    // the handler phase), to time its life and see it fall evenly at any frame rate.
+    if (vfxpace::tracing("weapon"))
+    {
+        static const struct { const char *name; Calls calls; } kWeapons[] = {
+            {"bomb", kBomb}, {"rocketsmoke", kRocketSmoke}, {"heatrayblast", kHeatRayBlast}, {"heatraydamage", kHeatRayDamage},
+            {"oildump", kOilDump}, {"oilslick", kOilSlick}, {"quake", kQuake}, {"quake2", kQuake2}, {"waterball", kWaterBall},
+            {"waterballflying", kWaterBallFlying}, {"carrocket", kCarRocket}, {"kaboom", kKaboom}, {"explosion", kExplosion},
+            {"spinpickup", kSpinPickup}, {"taketerror", kTakeTerror}, {"giveterror", kGiveTerror}, {"heatrayaerial", kHeatRayAerial}};
+        const float ph = vfxpace::handlerPhase();
+        for (uint32_t fx = at<uint32_t>(kFxHeader); fx != 0; fx = at<uint32_t>(fx))
+            for (const auto &w : kWeapons)
+                if (at<uint32_t>(fx + 8) == w.calls.handler && at<uint32_t>(fx + 0xc) == w.calls.renderer && at<uint16_t>(fx + 0x10) != 0)
+                {
+                    char name[40];
+                    std::snprintf(name, sizeof name, "weapon-%s", w.name);
+                    vfxpace::trace(name, fx, static_cast<float>(at<uint16_t>(fx + 0x10)) - ph, ph, 0.0f, 0.0f);
+                    break;
+                }
+    }
     drawSorted(
         kFxHeader, 10000.0f, [](uint32_t fx) { return at<uint16_t>(fx + 0x10) != 0 && at<uint32_t>(fx + 0xc) != 0; },
         [](uint32_t fx) { return at<uint16_t>(fx + 0x10) != 0 && at<uint32_t>(fx + 8) != 0; });

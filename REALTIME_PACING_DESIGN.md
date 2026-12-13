@@ -554,7 +554,7 @@ Each batch keeps `RC_REALTIME=0` (the tick-stepped behaviour) for comparison and
 | **B0a: simulation hygiene** (can ship before 0.5, behind no switch). **Done 2026-12-10** (below the table) | `AIDoRaceOrder` on the tick; `TBoxTintCallback` fix (hold obj+8..b between ticks, or reset per pass); shield shimmer on ticks | small (3 sites) | low; changes results only above 60 fps, back to the original's |
 | **B0b: the shared clock and presentation random source**. **Done 2026-12-10** (below the table) | `rc::frametime` (elapsed per drawn frame, clamped to 100 ms, 0 while paused, per loop); `rc::prand` and `prandND`; route the P `rand()` / `RandomGetND` call sites of 2.5, 2.6 and 2.8, `CarHeatRayBlast`'s ND draws, the camera shake; a fixed 60 Hz logic tick if D3 says so | medium (about 90 call sites, mechanical; `visfx.h`'s `random15` helps) | **medium/high: changes the AI's random sequence (D1)**; re-record the corpus |
 | **B1: camera**. **Done 2026-12-11** (below the table) | camera filters per frame with the constants of section 5, from the blended car; `lookBackwards` latched; start-grid path progress and its end callback stay on the step; drop the camera blend | medium (`camera.cpp` modes 0, 8, 10, 11; about 15 constants) | medium: feel; check against 60 Hz captures |
-| **B2: particles and effects**. **In progress 2026-12-11** (below the table) | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
+| **B2: particles and effects**. **Done 2026-12-13** (below the table) | handler visual halves: movers, spins and lifetimes to real time (or keep the 25 ms handlers and blend particle positions); tick-gated renderers (bomb, rocket smoke, glow, route-finder, heat-ray flash, rocket-car puffs, glint, rain) to rates; the M handlers keep their simulation part in `VfxUpdate` | large (about 75 handlers and 40 renderers in 12 files) | medium: many small edits; lifetimes must match |
 | **B3: animated textures and lights**. **Done 2026-12-11** (below the table) | animated textures, tint, light blips, shimmers, pickup and fake-pickup flicker, wheel-spin blend, animated-scenery blend in the race, projectile blend | medium | low/medium |
 | **B4: HUD, menus and fades**. **Done 2026-12-11** (below the table; k1 replay kept, a decision) | HUD task slide and blink, weapon icon fade, banner, scrolls, slider and repeat timers (values stay in whole units), podium timeline (D6), credits, front-end path camera speed (callbacks on the tick); retire the k1 replay where menus draw from real-time state | medium/large (amenu, front, hud, main2, visfx12) | medium: menu flow and input locks are S; front-end interp interplay |
 | **B5: sound fades and pitch, controller**. **Done 2026-12-11** (below the table) | `SfxDoSfx` stop fade and key-on delays in ms, ambient and pause fades, `RCMusicFadeControl` (fade in ms; keep the "fade ends, then chain" order), engine pitch slides, rumble timers, padfx thresholds per second | medium | medium: audio is on its own thread (Spu2Mixer); RPC batching per call |
@@ -604,14 +604,19 @@ so `RC_FRAME_TICK=0` (every pass a tick) gives the old behaviour.
   steady following distance and framing are equal; no overshoot at 6 fps; the simulation's random draws and tick
   hashes to the race start are as B0b's. The front-end path camera is left to B4. Open: the feel items in NOTES.
 
-**B2, in progress 2026-12-11** (NOTES "Pacing B2"). Behind `RC_REALTIME` (`=0`: the tick gating as before).
+**B2, done 2026-12-13** (NOTES "Pacing B2"). Behind `RC_REALTIME` (`=0`: the tick gating and the 25 ms steps as before).
 - `rc::vfxpace` (`decomp/rc_vfx_pace.h`): a 59.94 Hz sub-clock per item stepped by `frametime` once per drawn frame
-  (`ticks()`, `between()`), and the frame's phase in the effects' 25 ms period (`handlerPhase()`, `tsfxPhase()`).
-- Done: every tick-gated renderer of 2.5 C (rocket smoke spin, bomb spin, light glow, route finder, heat-ray flash,
-  rocket-car puffs, glint, rain) runs at the original's 59.94 Hz rate in real time; the podium hop stays with the podium
-  (B4). The handlers' renderers draw what a 25 ms run moves at the frame's time (positions, spins, sizes, fades) with
-  the handlers unchanged: wheel dust, car smoke, sparks, explosion, heat-ray damage, rocket smoke puffs so far; the
-  rest are listed in NOTES. Whether this meets D7 or the handlers must step per frame is open (B2 report).
+  (`ticks()`, `between()`), and the frame's phase in the effects' 25 ms period (`handlerPhase()`, `tsfxPhase()`, on the
+  presentation time when it is active).
+- Every tick-gated renderer of 2.5 C (rocket smoke spin, bomb spin, light glow, route finder, heat-ray flash, rocket-car
+  puffs, glint, rain) runs at the original's 59.94 Hz rate in real time (rain and glint per view, as the original).
+- D7 as the user chose it (2026-12-11): the 25 ms handlers are unchanged (lives, spawns, random draws and the M
+  handlers' simulation parts stay on the task), and every renderer draws what a run moves at the frame's time:
+  positions, spins, sizes, life-driven fades (`vfx::ahead*`). About 60 renderers in 10 files; the ones with nothing
+  per-run to draw (lightning, empty, rebuilt from the car) are listed in NOTES. Open point 1 is not needed by this
+  design.
+- Checked at 30-240 fps, 6 fps, Europe and split screen: the same pace (spins and rates per second, lives falling 40 a
+  second), smooth draws, the simulation's random streams and seed-free hashes untouched (NOTES).
 
 **B5, done 2026-12-11** (NOTES "Pacing B5"). Behind `RC_REALTIME` (`RC_SOUND_PACE=0`, a test aid: B5 alone off).
 - `rc::soundpace` (`decomp/rc_sound_pace.h`): `take()` gives the original's 59.94 Hz service ticks a call stands for

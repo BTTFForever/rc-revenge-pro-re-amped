@@ -72,6 +72,7 @@ void Vfx2Renderer_MonkeySmoke(ptr32<_sVfx_TSFX> mem)
     const uint32_t m = mem.address;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 0;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0x15);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the puffs' size where it is at the frame's time (they start still)
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
@@ -83,7 +84,8 @@ void Vfx2Renderer_MonkeySmoke(ptr32<_sVfx_TSFX> mem)
         const uint32_t s2 = vfx::sprite();
         at<uint32_t>(s2 + vfx::spr::kRgb) = 0x80808080;
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
-        at<float>(s2 + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(0xa0 - (static_cast<uint32_t>(at<uint16_t>(p + 0x10)) * 4 + 0x10)));
+        at<float>(s2 + vfx::spr::kScale) =
+            vfx::ahead(ee_itof(static_cast<int32_t>(0xa0 - (static_cast<uint32_t>(at<uint16_t>(p + 0x10)) * 4 + 0x10))), 4.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -97,18 +99,21 @@ void Vfx2Renderer_BigVolcano(ptr32<_sVfx_TSFX> mem)
     const SceneryPos where = sceneryPosition(m);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 4;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(5);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the smoke where it is at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
         const int32_t age = 0x7f - static_cast<int32_t>(at<uint16_t>(p + 0x10));
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + at<int16_t>(p));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + at<int16_t>(p + 2));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + at<int16_t>(p + 4));
-        const int32_t green = at<uint8_t>(m + 0x189) - age, red = at<uint8_t>(m + 0x188) - age, blue = at<uint8_t>(m + 0x18a) - age;
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + at<int16_t>(p)), at<int16_t>(p + 8), ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + at<int16_t>(p + 2)), at<int16_t>(p + 0xa), ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + at<int16_t>(p + 4)), at<int16_t>(p + 0xc), ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x189) - age, -1.0f, ph),
+                      red = vfx::aheadInt(at<uint8_t>(m + 0x188) - age, -1.0f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x18a) - age, -1.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(m + 0x18b) + age * 8);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(m + 0x18b) + age * 8), 8.0f, ph);
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
         at<uint32_t>(s2 + vfx::spr::kRgb) = fadedColour(red, green, blue);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
@@ -123,19 +128,22 @@ void fountainDrops(uint32_t m, int32_t dx, int32_t dy)
     const int16_t x = static_cast<int16_t>(where.x + dx), y = static_cast<int16_t>(where.y + dy), z = where.z;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the drops where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x18u;
         const uint32_t sp = vfx::sprite();
         const int32_t age = 0x50 - at<int32_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(y + (at<int16_t>(p + 2) >> 1));
-        at<float>(sp + vfx::spr::kPos) = ee_itof(x + (at<int16_t>(p) >> 1));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(z + (at<int16_t>(p + 4) >> 1));
-        const int32_t green = at<uint8_t>(m + 0x345) - age, red = at<uint8_t>(m + 0x344) - age * 2, blue = at<uint8_t>(m + 0x346) - age;
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x345) - age, -1.0f, ph),
+                      red = vfx::aheadInt(at<uint8_t>(m + 0x344) - age * 2, -2.0f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x346) - age, -1.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
-        at<float>(s2 + vfx::spr::kScale) = ee_itof(age * 2 + 0x50);
-        at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x14);
+        at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof(age * 2 + 0x50), 2.0f, ph);
+        at<uint16_t>(s2 + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x14), at<int16_t>(p + 0x16), ph);
         at<uint32_t>(s2 + vfx::spr::kRgb) = fadedColour(red, green, blue);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
@@ -164,20 +172,23 @@ void Vfx2Renderer_PipeSteam(ptr32<_sVfx_TSFX> mem)
     const SceneryPos where = sceneryPosition(m);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the steam where it is at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
         const int32_t age = static_cast<int32_t>(at<uint16_t>(p + 0x10)) * -2 + 0x50;
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 1));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 1));
-        const int32_t green = at<uint8_t>(m + 0x189) - age, red = at<uint8_t>(m + 0x188) - age, blue = at<uint8_t>(m + 0x18a) - age;
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x189) - age, -2.0f, ph),
+                      red = vfx::aheadInt(at<uint8_t>(m + 0x188) - age, -2.0f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x18a) - age, -2.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
         at<uint32_t>(s2 + vfx::spr::kRgb) = fadedColour(red, green, blue);
-        at<float>(s2 + vfx::spr::kScale) = ee_itof(age * 2 + 0x14);
+        at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof(age * 2 + 0x14), 4.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -191,21 +202,24 @@ void Vfx2Renderer_SciFiBubbles(ptr32<_sVfx_TSFX> mem)
     const SceneryPos where = sceneryPosition(m);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(7);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the bubbles where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
         const int32_t age = 0x50 - static_cast<int32_t>(at<uint16_t>(p + 0x10));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 2));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
-        const int32_t green = at<uint8_t>(m + 0x189) - age, red = (at<uint8_t>(m + 0x188) - age) - (age >> 1), blue = at<uint8_t>(m + 0x18a) - age;
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 0xa) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x189) - age, -1.0f, ph),
+                      red = vfx::aheadInt((at<uint8_t>(m + 0x188) - age) - (age >> 1), -1.5f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x18a) - age, -1.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         at<uint32_t>(vfx::sprite() + vfx::spr::kRgb) = fadedColour(red, green, blue);
         const int32_t wobble = vfx::random15() & 0xf;
         const uint32_t s2 = vfx::sprite();
         at<uint16_t>(s2 + vfx::spr::kAngle) = 0;
-        at<float>(s2 + vfx::spr::kScale) = ee_itof((age >> 1) + wobble + 8);
+        at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof((age >> 1) + wobble + 8), 0.5f, ph);
         VfxPS2SpriteRotated3D(ee_float(-80.0f));
     }
 }
@@ -220,20 +234,23 @@ void Vfx2Renderer_SciFiSteam(ptr32<_sVfx_TSFX> mem)
     const SceneryPos where = sceneryPosition(m);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the steam where it is at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
         const int32_t age = static_cast<int32_t>(at<uint16_t>(p + 0x10)) * -2 + 0x50;
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 1));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 1));
-        const int32_t green = at<uint8_t>(m + 0x189) - age, red = (at<uint8_t>(m + 0x188) - age) - (age >> 1), blue = at<uint8_t>(m + 0x18a) - age;
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x189) - age, -2.0f, ph),
+                      red = vfx::aheadInt((at<uint8_t>(m + 0x188) - age) - (age >> 1), -3.0f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x18a) - age, -2.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
         at<uint32_t>(s2 + vfx::spr::kRgb) = fadedColour(red, green, blue);
-        at<float>(s2 + vfx::spr::kScale) = ee_itof(age * 4 + 0x28);
+        at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof(age * 4 + 0x28), 8.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -247,18 +264,21 @@ void Vfx2Renderer_Smoking(ptr32<_sVfx_TSFX> mem)
     const SceneryPos where = sceneryPosition(m);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 4;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(5);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the puffs where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
         const int32_t age = 0x7f - static_cast<int32_t>(at<uint16_t>(p + 0x10));
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 2));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
-        const int32_t green = at<uint8_t>(m + 0x189) - age, red = at<uint8_t>(m + 0x188) - age, blue = at<uint8_t>(m + 0x18a) - age;
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 0xa) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
+        const int32_t green = vfx::aheadInt(at<uint8_t>(m + 0x189) - age, -1.0f, ph),
+                      red = vfx::aheadInt(at<uint8_t>(m + 0x188) - age, -1.0f, ph),
+                      blue = vfx::aheadInt(at<uint8_t>(m + 0x18a) - age, -1.0f, ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(m + 0x18b) + age * 2);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(m + 0x18b) + age * 2), 2.0f, ph);
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
         at<uint32_t>(s2 + vfx::spr::kRgb) = fadedColour(red, green, blue);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
@@ -276,21 +296,22 @@ void Vfx2Renderer_Gargoyle(ptr32<_sVfx_TSFX> mem)
     const int16_t x = static_cast<int16_t>(where.x + 0x226);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the water where it is at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
         const uint32_t life = at<uint16_t>(p + 0x10);
-        const int32_t fade = atLeastZero(static_cast<int32_t>(life) * -2 + 100);
+        const int32_t fade = atLeastZero(vfx::aheadInt(static_cast<int32_t>(life) * -2 + 100, 2.0f, ph));
         const int32_t green = atLeastZero(fade * -2 + 100), blue = atLeastZero(fade * -4 + 100);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(x + (at<int16_t>(p) >> 1));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 1));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
         const uint32_t s2 = vfx::sprite();
         at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
         at<uint32_t>(s2 + vfx::spr::kRgb) = static_cast<uint32_t>((100 - fade) + (green << 8) + (blue << 16));
-        at<float>(s2 + vfx::spr::kScale) = ee_itof((static_cast<int32_t>(life) * -2 + 0x50) * 2) + ee_float(28.0f);
+        at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof((static_cast<int32_t>(life) * -2 + 0x50) * 2) + ee_float(28.0f), 4.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -305,25 +326,28 @@ void Vfx2Renderer_CarRight(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
+    const float ph = vfx::phase(); // pacing B2: the dust where it is at the frame's time
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3);)
     {
         const uint32_t p = m + kParticles + index * 0x18;
         const uint32_t sp = vfx::sprite();
-        at<float>(sp + vfx::spr::kPos) = ee_itof(at<int16_t>(pos) + (at<int16_t>(p) >> 5));
-        const int32_t fade = 0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4;
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(at<int16_t>(pos) + (at<int16_t>(p) >> 5)), at<int16_t>(p + 8) / 32.0f, ph);
+        const int32_t fade = vfx::aheadInt(0x3c - static_cast<int32_t>(at<uint16_t>(p + 0x14)) * 4, 4.0f, ph);
         const int32_t red = atLeastZero(0x53 - fade * 2), blue = atLeastZero(0x49 - fade);
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(pos + 2) + (at<int16_t>(p + 2) >> 5));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(pos + 4) + (at<int16_t>(p + 4) >> 5));
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
+        at<float>(sp + vfx::spr::kPos + 4) =
+            vfx::ahead(ee_itof(at<int16_t>(pos + 2) + (at<int16_t>(p + 2) >> 5)), at<int16_t>(p + 0xa) / 32.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) =
+            vfx::ahead(ee_itof(at<int16_t>(pos + 4) + (at<int16_t>(p + 4) >> 5)), at<int16_t>(p + 0xc) / 32.0f, ph);
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(red + (red << 8) + (blue << 16));
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16) + 2);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(p + 0x16) + 2), at<int8_t>(p + 0x17), ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
         if ((vfx::random15() & 3) == 0)
         {
             const uint32_t s2 = vfx::sprite();
             at<uint32_t>(s2 + vfx::spr::kTexture) = vfx::vfxTexture(0xe);
             at<uint32_t>(s2 + vfx::spr::kRgb) = 0x40;
-            at<float>(s2 + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16) >> 1);
+            at<float>(s2 + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(p + 0x16) >> 1), at<int8_t>(p + 0x17) / 2.0f, ph);
             VfxPS2SpriteRotated3D(ee_float(0.0f));
             at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
         }
@@ -339,21 +363,23 @@ void rocketExhaust(uint32_t m, const SceneryPos &position, int32_t dropY, float 
 {
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the flames where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x18u;
         const uint32_t sp = vfx::sprite();
-        const int32_t age = static_cast<int32_t>(at<uint16_t>(p + 0x14)) * -8 + 0x80;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(position.x + at<int16_t>(p));
+        const int32_t age = vfx::aheadInt(static_cast<int32_t>(at<uint16_t>(p + 0x14)) * -8 + 0x80, 8.0f, ph);
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(position.x + at<int16_t>(p)), at<int16_t>(p + 8), ph);
         const int32_t green = atLeastZero(0x87 - (age + (age >> 2)));
         const int32_t blue = atLeastZero(age * -2 + 0x87);
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(position.y + at<int16_t>(p + 2) - dropY);
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(position.z + at<int16_t>(p + 4));
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(position.y + at<int16_t>(p + 2) - dropY), at<int16_t>(p + 0xa), ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(position.z + at<int16_t>(p + 4)), at<int16_t>(p + 0xc), ph);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
         const uint32_t s2 = vfx::sprite();
         at<uint32_t>(s2 + vfx::spr::kRgb) = static_cast<uint32_t>((0x87 - age) + (green << 8) + (blue << 16));
-        at<uint16_t>(s2 + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(at<uint8_t>(p + 0x16)) << 3);
+        at<uint16_t>(s2 + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<float>(sp + vfx::spr::kScale) =
+            vfx::ahead(ee_itof(static_cast<int32_t>(at<uint8_t>(p + 0x16)) << 3), at<int8_t>(p + 0x17) * 8.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(depth));
         if (!(at<uint16_t>(p + 0x14) < 0xc))
         {
@@ -446,18 +472,21 @@ void Vfx2Renderer_CartoonTrainSmoke(ptr32<_sVfx_TSFX> mem)
     const int16_t z = static_cast<int16_t>(where.z + at<int16_t>(offset + 4));
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the puffs where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t sp = vfx::sprite();
         const uint32_t life = at<uint16_t>(p + 0x10);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(x + (at<int16_t>(p) >> 1));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(y + (at<int16_t>(p + 2) >> 1));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(z + (at<int16_t>(p + 4) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
         at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
-        at<uint32_t>(sp + vfx::spr::kRgb) = life * 0x40004 + life * 0x400;
-        at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(life * static_cast<uint32_t>(-8) + 0x1c2));
+        // The grey of each channel, four times the life (0x40004 + 0x400 is 4 * 0x10101).
+        const uint32_t grey = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life * 4), -4.0f, ph));
+        at<uint32_t>(sp + vfx::spr::kRgb) = grey * 0x10001 + grey * 0x100;
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(life * static_cast<uint32_t>(-8) + 0x1c2)), 8.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -545,12 +574,25 @@ void Vfx2Renderer_SkullWave(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0xe0);
     const uint32_t m = mem.address;
     const uint32_t centre = frame.local<float>(0).address; // vuCentre; its fourth lane is a word of the stack nobody wrote
-    at<float>(centre) = ee_itof(at<int16_t>(m + 0x654));
-    at<float>(centre + 4) = ee_itof(at<int16_t>(m + 0x656));
-    at<float>(centre + 8) = ee_itof(at<int16_t>(m + 0x658));
+    // Pacing B2: the centre, the wave's points and its fade and scroll where they are at the frame's time (VfxHandler_Quake
+    // moves the centre by the shorts at +0x65c and each point by its velocity (+0x10), and counts the life down to 1).
+    const float ph = vfx::phase();
+    at<float>(centre) = vfx::ahead(ee_itof(at<int16_t>(m + 0x654)), at<int16_t>(m + 0x65c), ph);
+    at<float>(centre + 4) = vfx::ahead(ee_itof(at<int16_t>(m + 0x656)), at<int16_t>(m + 0x65e), ph);
+    at<float>(centre + 8) = vfx::ahead(ee_itof(at<int16_t>(m + 0x658)), at<int16_t>(m + 0x660), ph);
     const uint32_t life = at<uint16_t>(m + kLifeSpan);
-    const uint32_t colour = life * 4 + (life * 4 << 16);
-    ee_float u = ee_itof(static_cast<int32_t>(life)) * ee_float(at<float>(sym::lit4_3278ac));
+    const float lifeStep = life > 1 ? -1.0f : 0.0f;
+    const uint32_t shade = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life * 4), lifeStep * 4.0f, ph));
+    const uint32_t colour = shade + (shade << 16);
+    ee_float u =
+        vfx::ahead(ee_itof(static_cast<int32_t>(life)) * ee_float(at<float>(sym::lit4_3278ac)), lifeStep * at<float>(sym::lit4_3278ac), ph);
+    // Adds a point's move per run (its velocity times `scale`, as the handler reads it) to the three floats at dst (16-byte
+    // aligned, as the VU0 helpers address it).
+    const auto pointAhead = [ph](uint32_t dst, uint32_t point, float scale)
+    {
+        for (uint32_t lane = 0; lane < 12; lane += 4)
+            at<float>((dst & ~0xFu) + lane) = vfx::ahead(at<float>((dst & ~0xFu) + lane), at<float>(point + 0x10 + lane) * scale, ph);
+    };
     RdrPolyTexture(0, ptr32<_sGfxTexture>(vfx::vfxTexture(0x10)), 0x12);
     uint32_t index = at<uint8_t>(m + kRing + 2);
     if (index != at<uint8_t>(m + kRing + 3))
@@ -563,14 +605,18 @@ void Vfx2Renderer_SkullWave(ptr32<_sVfx_Object> mem)
             const uint32_t mask = at<uint8_t>(m + kRing);
             ++index;
             vfx::vu0Add(G(visFxVarG).pGT4.address, centre, here);
+            pointAhead(quad, here, 1.0f);
             if (mask == 0)
                 __builtin_trap(); // the original's divide traps
             const uint32_t next = m + 0x50 + (index % mask) * 0x30;
             vfx::vu0Add(quad + 0x10, centre, next);
+            pointAhead(quad + 0x10, next, 1.0f);
             scaleVectorXYZ(quad + 0x20, here, outer);
             vfx::vu0Add(quad + 0x20, centre, quad + 0x20);
+            pointAhead(quad + 0x20, here, outer);
             scaleVectorXYZ(quad + 0x30, next, outer);
             vfx::vu0Add(quad + 0x30, centre, quad + 0x30);
+            pointAhead(quad + 0x30, next, outer);
             const ee_float uEnd = u + step;
             VfxPutUV0(u, 0.0f);
             VfxPutUV1(uEnd, 0.0f);
@@ -584,8 +630,10 @@ void Vfx2Renderer_SkullWave(ptr32<_sVfx_Object> mem)
             RdrPoly(0, G(visFxVarG).pGT4);
             scaleVectorXYZ(quad + 0x20, here, inner);
             vfx::vu0Add(quad + 0x20, centre, quad + 0x20);
+            pointAhead(quad + 0x20, here, inner);
             scaleVectorXYZ(quad + 0x30, next, inner);
             vfx::vu0Add(quad + 0x30, centre, quad + 0x30);
+            pointAhead(quad + 0x30, next, inner);
             at<float>(quad + 0x24) = ee_float(at<float>(quad + 0x24)) + ee_float(220.0f);
             at<float>(quad + 0x34) = ee_float(at<float>(quad + 0x34)) + ee_float(220.0f);
             RdrPoly(0, G(visFxVarG).pGT4);
@@ -621,7 +669,8 @@ void Vfx2Renderer_UFOBurner(ptr32<_sVfx_Object> mem)
     const uint64_t position = VfxCarPositionVal(car);
     const ptr32<MATRIX> matrix = VfxCarMatrixPoi(car);
     const int16_t px = static_cast<int16_t>(position), py = static_cast<int16_t>(position >> 16), pz = static_cast<int16_t>(position >> 32);
-    uint32_t level = at<uint32_t>(m + 0x654) & 0x7f;
+    const float ph = vfx::phase(); // pacing B2: the swing where it is at the frame's time (the handler adds 8 a run)
+    uint32_t level = static_cast<uint32_t>(vfx::aheadInt(at<int32_t>(m + 0x654), 8.0f, ph)) & 0x7f;
     if (level > 0x40)
         level = 0x80 - level;
     const int32_t flicker = ((vfx::random15() + 0x28) & 0x3f);
@@ -665,20 +714,21 @@ void Vfx2Renderer_LavaSpit(ptr32<_sVfx_TSFX> mem)
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(0x15);
     at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(vfx::random15());
+    const float ph = vfx::tsfxPhase(); // pacing B2: the sparks where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x18u;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 2));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 0xa) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
         prand();
-        const int32_t age = std::max(0x10 - static_cast<int32_t>(at<uint16_t>(p + 0x14)), 0);
+        const int32_t age = std::max(vfx::aheadInt(0x10 - static_cast<int32_t>(at<uint16_t>(p + 0x14)), 1.0f, ph), 0);
         const int32_t blue = atLeastZero(at<uint8_t>(m + 0x34a) - age * 8);
         const int32_t red = atLeastZero(at<uint8_t>(m + 0x348) - age * 8);
         const int32_t green = atLeastZero(at<uint8_t>(m + 0x349) - age * 8);
         at<uint8_t>(sp + vfx::spr::kFlipX) = at<int16_t>(p + 0x12) < 1 ? 1 : 0;
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(red + green * 0x100 + blue * 0x10000);
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
         at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16));
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
@@ -838,10 +888,14 @@ void Vfx2Renderer_TTclock(ptr32<_sVfx_Object> mem)
         return;
     if (!(VfxHasCarBeenRendered(ptr32<_sObject>(car)) < 0x157c))
         return;
+    // Pacing B2: the clock, its pull to the camera, its hand and its puffs where they are at the frame's time (the handler
+    // moves the clock by +0x100, turns the hand by the spin at +0x112 while the life is 0x41 or more, counts the life down
+    // and moves the puffs). The copy to +0x20 stays the handler's position.
+    const float ph = vfx::phase();
     uint32_t sp = vfx::sprite();
-    at<float>(sp + vfx::spr::kPos) = at<float>(m + 0xf0);
-    at<float>(sp + vfx::spr::kPos + 4) = at<float>(m + 0xf4);
-    at<float>(sp + vfx::spr::kPos + 8) = at<float>(m + 0xf8);
+    at<float>(sp + vfx::spr::kPos) = vfx::ahead(at<float>(m + 0xf0), at<float>(m + 0x100), ph);
+    at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(at<float>(m + 0xf4), at<float>(m + 0x104), ph);
+    at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(at<float>(m + 0xf8), at<float>(m + 0x108), ph);
     sceVu0CopyVector(ptr32<ee_float>(m + 0x20), ptr32<ee_float>(m + 0xf0));
     const uint32_t offset = frame.local<uint8>(0).address; // vuOffset
     const uint32_t pos = frame.local<uint8>(0x10).address;  // vuPos
@@ -852,8 +906,9 @@ void Vfx2Renderer_TTclock(ptr32<_sVfx_Object> mem)
     vfx::vu0Add(offset, (sym::visFxVarG + 0x160u), offset);
     int32_t remaining = static_cast<int32_t>(at<uint16_t>(m + kLifeSpan)) - 0x40;
     remaining = remaining > -1 ? remaining : 0;
-    guest_call(sym::sceVu0InterVectorXYZ, ee_float(1.0f) - ee_itof(remaining) * ee_float(0.015625f), ptr32<ee_float>(pos), ptr32<ee_float>(offset),
-               ptr32<ee_float>(sp + vfx::spr::kPos)); // sceVu0InterVectorXYZ
+    const float remainingStep = remaining > 0 ? -1.0f : 0.0f;
+    guest_call(sym::sceVu0InterVectorXYZ, ee_float(1.0f) - vfx::ahead(ee_itof(remaining), remainingStep, ph) * ee_float(0.015625f),
+               ptr32<ee_float>(pos), ptr32<ee_float>(offset), ptr32<ee_float>(sp + vfx::spr::kPos)); // sceVu0InterVectorXYZ
     sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kRgb) = 0x80808080;
@@ -861,23 +916,29 @@ void Vfx2Renderer_TTclock(ptr32<_sVfx_Object> mem)
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3); index = (index + 1) & at<uint8_t>(m + kRing))
     {
         const uint32_t p = m + 0x48 + index * 0x14u;
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint16_t>(p + 0x10) + 6) * ee_float(at<float>(sym::lit4_3278dc)) + ee_float(at<float>(sym::lit4_3278e0));
+        at<float>(sp + vfx::spr::kScale) =
+            vfx::ahead(ee_itof(at<uint16_t>(p + 0x10) + 6) * ee_float(at<float>(sym::lit4_3278dc)) + ee_float(at<float>(sym::lit4_3278e0)),
+                       -at<float>(sym::lit4_3278dc), ph);
         const ee_float step = ee_float(0.00390625f);
         const ee_float dx = ee_itof(at<int16_t>(p) >> 4) * step, dy = ee_itof(at<int16_t>(p + 2) >> 4) * step, dz = ee_itof(at<int16_t>(p + 4) >> 4) * step;
-        at<float>(sp + vfx::spr::kPos) = ee_float(at<float>(pos)) + dx;
-        at<float>(sp + vfx::spr::kPos + 4) = ee_float(at<float>(pos + 4)) + dy;
-        at<float>(sp + vfx::spr::kPos + 8) = ee_float(at<float>(pos + 8)) + dz;
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_float(at<float>(pos)) + dx, at<int16_t>(p + 8) / 4096.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_float(at<float>(pos + 4)) + dy, at<int16_t>(p + 0xa) / 4096.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_float(at<float>(pos + 8)) + dz, at<int16_t>(p + 0xc) / 4096.0f, ph);
         at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(vfx::random15());
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
     remaining = static_cast<int32_t>(at<uint16_t>(m + kLifeSpan)) - 0x40;
     remaining = remaining > -1 ? remaining : 0;
-    at<float>(sp + vfx::spr::kScale) = ee_itof(remaining) * ee_float(at<float>(sym::lit4_3278e4)) + ee_float(at<float>(sym::lit4_3278e8));
+    at<float>(sp + vfx::spr::kScale) =
+        vfx::ahead(ee_itof(remaining) * ee_float(at<float>(sym::lit4_3278e4)) + ee_float(at<float>(sym::lit4_3278e8)),
+                   (remaining > 0 ? -1.0f : 0.0f) * at<float>(sym::lit4_3278e4), ph);
     guest_call(sym::TimerGet, ptr32<uint8>((sym::mainVarG + 0x10u))); // TimerGet(&mainVarG.gameTimer)
     const uint32_t time = guest_call<uint32_t>(sym::TimerGet, ptr32<uint8>((sym::mainVarG + 0x10u)));
     const ee_float turn = ee_itof(static_cast<int32_t>((time << 3) & 0xfff));
     const ee_float sine = ee_sinf((turn + turn) * ee_float(at<float>(sym::lit4_3278ec)));
-    at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(at<uint16_t>(m + 0x110) + (ee_ftoi(sine * ee_float(4096.0f)) >> 5));
+    const int32_t handStep = at<uint16_t>(m + kLifeSpan) < 0x41 ? 0 : at<int16_t>(m + 0x112); // what the next run turns the hand
+    at<uint16_t>(sp + vfx::spr::kAngle) =
+        vfx::aheadAngle(static_cast<uint16_t>(at<uint16_t>(m + 0x110) + (ee_ftoi(sine * ee_float(4096.0f)) >> 5)), handStep, ph);
     at<uint8_t>(sp + vfx::spr::kFlipX) = 1;
     sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kCode) = 0;
@@ -979,19 +1040,20 @@ void Vfx2Renderer_Cannon(ptr32<_sVfx_TSFX> mem)
     at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(0);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the smoke where it is at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const int32_t life = at<uint16_t>(p + 0x10);
-        const int32_t warm = std::max(life * -4 + 200, 0);
+        const int32_t warm = std::max(vfx::aheadInt(life * -4 + 200, 4.0f, ph), 0);
         const int32_t green = std::max(200 - (warm + (warm >> 1)), 0);
         const int32_t blue = std::max(warm * -4 + 200, 0);
         at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x12);
-        at<float>(sp + vfx::spr::kPos) = ee_itof(x + at<int16_t>(p));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(y + (at<int16_t>(p + 2) >> 3));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(z + (at<int16_t>(p + 4) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(x + at<int16_t>(p)), at<int16_t>(p + 8), ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(y + (at<int16_t>(p + 2) >> 3)), at<int16_t>(p + 0xa) / 8.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(z + (at<int16_t>(p + 4) >> 1)), at<int16_t>(p + 0xc) / 2.0f, ph);
         at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>((200 - warm) + green * 0x100 + blue * 0x10000);
-        at<float>(sp + vfx::spr::kScale) = ee_itof((life * -2 + 0x50) * 4) + ee_float(40.0f);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof((life * -2 + 0x50) * 4) + ee_float(40.0f), 8.0f, ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
@@ -1000,12 +1062,13 @@ void Vfx2Renderer_Cannon(ptr32<_sVfx_TSFX> mem)
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x14u;
         const uint32_t life = at<uint16_t>(p + 0x10);
-        at<float>(sp + vfx::spr::kPos) = ee_itof(x + (at<int16_t>(p) >> 1));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(y + (at<int16_t>(p + 2) >> 1));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(x + (at<int16_t>(p) >> 1)), at<int16_t>(p + 8) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(y + (at<int16_t>(p + 2) >> 1)), at<int16_t>(p + 0xa) / 2.0f, ph);
         at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(-static_cast<int32_t>(at<uint16_t>(p + 0x12)));
-        at<uint32_t>(sp + vfx::spr::kRgb) = life * 0x10101u;
-        at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>((life * static_cast<uint32_t>(-2) + 0x50) * 8)) + ee_float(20.0f);
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(z + at<int16_t>(p + 4));
+        at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life), -1.0f, ph)) * 0x10101u;
+        at<float>(sp + vfx::spr::kScale) =
+            vfx::ahead(ee_itof(static_cast<int32_t>((life * static_cast<uint32_t>(-2) + 0x50) * 8)) + ee_float(20.0f), 16.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(z + at<int16_t>(p + 4)), at<int16_t>(p + 0xc), ph);
         VfxPS2SpriteRotated3D(ee_float(0.0f));
     }
 }
@@ -1020,16 +1083,19 @@ void Vfx2Renderer_JungleFire(ptr32<_sVfx_TSFX> mem)
     const uint32_t sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kCode) = 4;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(5);
+    const float ph = vfx::tsfxPhase(); // pacing B2: the flames where they are at the frame's time
     for (int32_t index = ringHead(m); index != at<uint8_t>(m + kRing + 3); index = ringNext(m, index))
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x18u;
         const uint32_t life = at<uint16_t>(p + 0x14);
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 1) + 0x5a);
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<uint32_t>(sp + vfx::spr::kRgb) = (life + (life >> 2)) * 0x10101u;
-        at<float>(sp + vfx::spr::kScale) = ee_itof(at<uint8_t>(p + 0x16));
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) =
+            vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 1) + 0x5a), at<int16_t>(p + 0xa) / 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<uint32_t>(sp + vfx::spr::kRgb) =
+            static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life + (life >> 2)), -1.25f, ph)) * 0x10101u;
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(at<uint8_t>(p + 0x16)), at<int8_t>(p + 0x17), ph);
         VfxPS2SpriteRotated3D(ee_float(50.0f));
     }
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
@@ -1038,17 +1104,19 @@ void Vfx2Renderer_JungleFire(ptr32<_sVfx_TSFX> mem)
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index) * 0x18u;
         const uint32_t life = at<uint16_t>(p + 0x14);
-        const int32_t age = static_cast<int32_t>(life) * -2 + 0x40;
-        at<float>(sp + vfx::spr::kPos) = ee_itof(where.x + (at<int16_t>(p) >> 2));
-        at<float>(sp + vfx::spr::kPos + 8) = ee_itof(where.z + (at<int16_t>(p + 4) >> 2));
-        at<float>(sp + vfx::spr::kPos + 4) = ee_itof(where.y + (at<int16_t>(p + 2) >> 2) + 0x28);
+        const int32_t age = vfx::aheadInt(static_cast<int32_t>(life) * -2 + 0x40, 2.0f, ph);
+        at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(where.x + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(where.z + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
+        at<float>(sp + vfx::spr::kPos + 4) =
+            vfx::ahead(ee_itof(where.y + (at<int16_t>(p + 2) >> 2) + 0x28), at<int16_t>(p + 0xa) / 4.0f, ph);
         const int32_t green = std::max(age * -2 + 0x46, 0);
         const int32_t blue = std::max(age * -3 + 0x46, 0);
         const uint32_t size = at<uint8_t>(p + 0x16);
         at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
-        at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(size + (size >> 1)));
-        at<uint16_t>(sp + vfx::spr::kAngle) = at<uint16_t>(p + 0x10);
-        at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(static_cast<int32_t>(life * 2 + 0xd) + green * 0x100 + blue * 0x10000);
+        at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(size + (size >> 1))), at<int8_t>(p + 0x17) * 1.5f, ph);
+        at<uint16_t>(sp + vfx::spr::kAngle) = vfx::aheadAngle(at<uint16_t>(p + 0x10), at<int16_t>(p + 0x12), ph);
+        at<uint32_t>(sp + vfx::spr::kRgb) =
+            static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life * 2 + 0xd), -2.0f, ph) + green * 0x100 + blue * 0x10000);
         VfxPS2SpriteRotated3D(ee_float(50.0f));
     }
 }
@@ -1151,19 +1219,33 @@ void Vfx3Renderer_RocketCar(ptr32<_sVfx_Object> mem)
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(1);
     at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(vfx::random15());
+    // Pacing B2: the puffs where they are at the frame's time (Vfx3Handler_RocketCar moves each by its velocity at +0x10 and
+    // counts its life down, on VfxUpdate's list).
+    const float ph = vfx::phase();
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3); index = (index + 1) & at<uint8_t>(m + kRing))
     {
         const uint32_t p = m + 0x50 + index * 0x30u;
         const uint32_t life = static_cast<uint32_t>(at<int32_t>(p + 0x24)) * 2 + 10;
         if (static_cast<int32_t>(life) < 0)
-            at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(life >> 1)) + ee_itof(static_cast<int32_t>(life >> 1));
+            at<float>(sp + vfx::spr::kScale) =
+                vfx::ahead(ee_itof(static_cast<int32_t>(life >> 1)) + ee_itof(static_cast<int32_t>(life >> 1)), -2.0f, ph);
         else
-            at<float>(sp + vfx::spr::kScale) = ee_itof(static_cast<int32_t>(life));
-        at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(at<int32_t>(p + 0x24)) * 0x102u;
+            at<float>(sp + vfx::spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(life)), -2.0f, ph);
+        // The life times 0x102 and 0x40200, a byte at a time: (2, 1) and (2, 4) times the life in the low bytes.
+        const int32_t lifeNow = at<int32_t>(p + 0x24);
+        const uint32_t twice = static_cast<uint32_t>(vfx::aheadInt(lifeNow * 2, -2.0f, ph));
+        const uint32_t once = static_cast<uint32_t>(vfx::aheadInt(lifeNow, -1.0f, ph));
+        const uint32_t fourTimes = static_cast<uint32_t>(vfx::aheadInt(lifeNow * 4, -4.0f, ph));
+        at<uint32_t>(sp + vfx::spr::kRgb) = twice + (once << 8);
         sceVu0CopyVector(ptr32<ee_float>(sp + vfx::spr::kPos), pos);
         vfx::vu0Add(sp + vfx::spr::kPos, sp + vfx::spr::kPos, p);
+        for (uint32_t lane = 0; lane < 12; lane += 4)
+        {
+            const uint32_t lanePos = ((sp + vfx::spr::kPos) & ~0xFu) + lane;
+            at<float>(lanePos) = vfx::ahead(at<float>(lanePos), at<float>(p + 0x10 + lane), ph);
+        }
         VfxPS2SpriteRotated3D(ee_float(-10.0f));
-        at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>(at<int32_t>(p + 0x24)) * 0x40200u;
+        at<uint32_t>(sp + vfx::spr::kRgb) = (twice << 8) + (fourTimes << 16);
         at<float>(sp + vfx::spr::kScale) = ee_float(at<float>(sp + vfx::spr::kScale)) * ee_float(at<float>(sym::lit4_32791c));
         VfxPS2SpriteRotated3D(ee_float(-10.0f));
     }

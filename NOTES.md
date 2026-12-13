@@ -688,7 +688,7 @@ both are inside the floor.
 
 ## Pacing B2: effects and particles in real time (2026-12-11)
 
-REALTIME_PACING_DESIGN.md batch B2, decision D7. **In progress.** Behind `RC_REALTIME` (default on; `=0` the behaviour
+REALTIME_PACING_DESIGN.md batch B2, decision D7. **Done** (part 1 d70220d, part 2 below). Behind `RC_REALTIME` (default on; `=0` the behaviour
 before B2). New: `decomp/rc_vfx_pace.h/.cpp` (`rc::vfxpace`, included by `visfx.h`).
 - **`vfxpace::ticks(key, slot)`**: a 59.94 Hz sub-clock per item (an effect's address and a slot), stepped by
   `rc::frametime::dt()` once per drawn frame: the whole ticks of the original this frame stands for (0..6 at the 100 ms
@@ -701,7 +701,7 @@ before B2). New: `decomp/rc_vfx_pace.h/.cpp` (`rc::vfxpace`, included by `visfx.
 - **`RC_TICK_LOG=1`** adds a `[vfx-pace]` line per second: rocket-smoke spin units, bomb spin steps, glow steps,
   route-finder steps, heat-ray flash steps, rocket-car puffs, glint ages and starts, rain steps and starts, per second.
 
-**Progress (per file; a restart picks up here):**
+**What was converted:**
 - Tick-gated renderers to rates (section 2.5 C): RocketSmoke spin (visfx6), Bomb spin (visfx9), LightGlow (visfx8),
   RouteFinder (visfx5), rocket-car puffs (visfx5), HeatRayDamage flash (visfx4), Vfx3Glint (visfx7), Vfx3Rain
   (visfx12): **converted.** Rain and glint step per view, as the original (each view's call steps its own clock, so
@@ -712,27 +712,39 @@ before B2). New: `decomp/rc_vfx_pace.h/.cpp` (`rc::vfxpace`, included by `visfx.
   on the logic tick, `visfx.cpp` `VfxRender`; the podium timeline is B4's, D6).
 - Handlers (25 ms): the handlers themselves are unchanged (their runs keep every life, spawn, random choice and the M
   handlers' simulation parts on the 25 ms task, so lifetimes, spawn counts and travel per second are the original's
-  by construction); their renderers draw what the run moves where it is at the frame's time (`vfx::phase()`,
-  `vfx::ahead*`, visfx.h). Converted: `VfxRenderer_WheelDust`, `_HeatRayDamage` (visfx4), `_CarSmoke`, `_Sparks`,
-  `_Explosion` (visfx.cpp), `_RocketSmoke`'s puffs (visfx6). The rest: not started (list in section 2.5 A/B).
-  **Open for the user (D7):** this is draw-time evaluation of the 25 ms runs, not per-frame stepping of the handlers;
-  see the B2 report.
-  Still to convert the same way (renderer side; their handlers stay as they are): visfx.cpp Milk, BlastMoonrover,
-  BlastLightning, TakeTerror's particles; visfx2/3 scenery (Steaming, Feathers, Bees, Flies, Gulls, TumbleWeed,
-  SkullFart, Spray, OilCovered; on `tsfxPhase()`); visfx4 CarFire, ArmCannon, BargeOil, Kaboom, Firework, CarRocket,
-  OilDump, SpeedUp, CarRespawn, CarChangeOver, SargeLights, CarSkidMark, Quake; visfx5 MonkeySmoke, BigVolcano,
-  Fountain, MobyDick, PipeSteam, SciFiBubbles, SciFiSteam, Smoking, Gargoyle, CarRight, ScifiRocket(Old),
-  CartoonTrainSmoke, SkullWave, UFOBurner, LavaSpit, TTclock, Cannon, JungleFire, rocket-car puffs (the handler moves
-  them; the renderer spawns them); visfx6 CarHeatRayAerial, Quake2, WaterSploosh, OilSlick, Aerial, SpinPickup,
-  WaterBallFlying, ReadySteadyGo; visfx7 LightCandle, Butterflies, PirateLava, CarSplash; visfx9 CarWaterBall,
-  TakeTerror, AerialLightning, DamageLightning, BoatWake; visfx11 GiveTerror, CarHeatRayBlast, CarWaterCovered,
-  Invincible, FinishPosition. Weapon projectiles (the rocket at +0x14, the bomb) move in `WeaponProcess`: B3's
-  projectile blend. Open point 1 (Quake obj+0x1dc..0x1e4, OilDump obj+0x1d0/0x1d4): not needed by this approach (the
-  handlers keep writing them on the step); not settled.
-- Test aid `RC_VFX_TRACE=<name>` (`wheeldust`, `carsmoke`, `rocketspin`, `bombspin`, `glow`; `all`): a
+  by construction); their renderers draw what the run moves where it is at the frame's time (`vfx::phase()` for
+  VfxUpdate's list, `vfx::tsfxPhase()` for the scenery list; `vfx::ahead*`, visfx.h; the user chose this for D7,
+  2026-12-11). With `RC_REALTIME=0` the phase is 0 and every helper gives the stored value, so the draws are exact.
+  Per renderer: the stored value plus its change in one run x phase (position by the stored velocity at the
+  renderer's scale, `>>4` = vel/16 and so on; spins by their speed; sizes by velSize; life-driven fades and colours by
+  their step per life). The stored velocity is the next run's change wherever gravity or decay comes after the move;
+  where it comes first the exact next step is used (Kaboom/Firework `v - (v>>5)`, OilDump `vy + gravity`).
+  Converted (part 1): WheelDust, HeatRayDamage, CarSmoke, Sparks, Explosion, RocketSmoke's puffs. Part 2:
+  - visfx.cpp BlastMoonrover (beam ends); visfx3.cpp Steaming, Feathers, Bees, Flies, Gulls, TumbleWeed (height to the
+    exact next step), SkullFart (on VfxUpdate's list: `phase()`), OilCovered, Spray (far end).
+  - visfx4.cpp CarFire, ArmCannon, BargeOil, Kaboom, Firework, CarRocket, OilDump (phase 0 on its last run), SpeedUp /
+    BoostSpeedUp, CarRespawn, CarChangeOver, SargeLights, CarSkidMark (fade, only when the next run ages the marks),
+    Quake (centre and wave quad corners).
+  - visfx5.cpp MonkeySmoke, BigVolcano, Fountain, MobyDick, PipeSteam, SciFiBubbles, SciFiSteam, Smoking, Gargoyle,
+    ScifiRocket(Old), CartoonTrainSmoke, LavaSpit, Cannon, JungleFire, CarRight, SkullWave, UFOBurner (swing), TTclock,
+    rocket-car puffs.
+  - visfx6.cpp CarHeatRayAerial, Quake2, WaterSploosh, OilSlick (fade), SpinPickup, WaterBallFlying, ReadySteadyGo;
+    visfx7.cpp Butterflies (VfxUpdate's list; y and flap by their average step, the rest exact), PirateLava,
+    CarSplash.
+  - visfx9.cpp CarWaterBall, TakeTerror (sparks), DamageLightning (fade), BoatWake (quad corners, age fade);
+    visfx11.cpp GiveTerror (sparks, glow), CarHeatRayBlast (scroll, pulse), CarWaterCovered, Invincible (scroll,
+    waves), FinishPosition.
+  Nothing to draw ahead (left as they are): Milk and Bats (empty), BlastLightning, AerialLightning and the bolts
+  (random per draw, ends on the cars), Aerial (rebuilt from the car each run), LightCandle, LightFlare, ShadowFoam,
+  RouteFinder (recomputed per draw; its counter is on a clock). Small approximations: a drop that lands or a feather
+  that resets this run is drawn up to one step past it; the scenery handlers' random nudges (bubbles, bees) are not
+  predicted. Weapon projectiles (rocket, bomb) are B3's projectile blend. Open point 1 (Quake obj+0x1dc..0x1e4,
+  OilDump obj+0x1d0/0x1d4): not needed by this design (the handlers keep writing them on the step), not settled.
+- Test aid `RC_VFX_TRACE=<name>` (`wheeldust`, `carsmoke`, `rocketspin`, `bombspin`, `glow`, `weapon` (every weapon
+  effect's drawn life per frame, `VfxCallRenderers`; `b2tools/weapon.py`); `all`): a
   `[vfx-trace]` line per draw. Analysis: scratchpad `b2tools/ptrace.py <session.log> <name>`.
 
-**Checks so far** (scratchpad `b8/b2-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line names its own
+**Checks, part 1** (scratchpad `b8/b2-*`, windowed, `PS2X_VRR=0 PS2X_VSYNC=off`, every `[settings]` line names its own
 folder; autopilot races, `RC_PRAND_SEED=1`; analysis `b2tools/ptrace.py`, `b2tools/spin.py`):
 - **Rates** (`[vfx-pace]`, `spin.py`): rocket smoke spin 1918.6 units/s at 30 fps (`b2-h30`), 1919.7-1920.2 at 60
   (`b2-d60`, `b2-r60`; the original 0x20 x 59.94 = 1918); light glow 7672/s at 60, 144, 240 and Europe 240
@@ -749,6 +761,36 @@ folder; autopilot races, `RC_PRAND_SEED=1`; analysis `b2tools/ptrace.py`, `b2too
   hashes agree for 535 ticks (the race start), as B1.
 - **Looks right:** shots at 60/240 and old at 240 on level 3 (rain, dust, smoke: `b2-r60`, `b2-r240`, `b2-r240-rt0`),
   split screen level 4 at 240 both ways (`b2-split240`, `b2-split240-rt0`): nothing missing or bursting.
+
+**Checks, part 2** (2026-12-13, after the rest of the renderers; scratchpad `b8/b2r-*`, `b2r-set5.sh` to `b2r-set7.sh`,
+windowed, `PS2X_VRR=0 PS2X_VSYNC=off PS2X_AUDIO_MUTE=1`, every `[settings]` line names its own folder; `b2r-w60-rt0`'s
+first try was invalid (its log not copied) and was run again; analysis `b2tools/weapon.py`, `ptrace.py`, `spin.py`):
+- **Weapon effects** (`RC_VFX_TRACE=weapon`, level 5 autopilot; the drawn life of each weapon effect per frame): the
+  drawn life falls 40.0 a second at 30, 60, 144, 240 and Europe 240 (`b2r-w30`, `b2r-w60`, `b2r-w144`, `b2r-w240`,
+  `b2r-s-e240`), as the 25 ms runs; the largest frame-to-frame fall off 40/s x the frame's game ms is 0.02-0.24 runs
+  at 60-240 (0.5 at 30 fps, frames of 33 ms against the smoothed presentation time) against 0.68 old (`b2r-w60-rt0`,
+  whole-run steps). Lives seen (first to last frame plus what the last frame still drew): kaboom 1573-1597 ms (old
+  1616), spin pickup 1549-1563 (1573), explosion 4961-4999 (5008), heat-ray damage 1978-1997 (2007), oil dump / slick
+  4987-5000; the handlers are unchanged, so the lives are the same runs, and the 10-30 ms differences are the old
+  path's last frame counting a whole run. Kinds seen: bomb, car rocket, explosion, heat-ray aerial / blast / damage,
+  kaboom, oil dump, oil slick, quake, rocket smoke, spin pickup, water ball and its flight. (Rocket smoke and the
+  heat-ray aerial count their life through 0 and the "until deleted" kinds read 0xffff: no fall to time.)
+- **Particles** (wheel dust, level 1): largest per-frame step off a straight line, median / 90%: 0.84 / 1.03 units at 60
+  (`b2r-d60`), 0.96 / 2.85 at 240 (`b2r-d240b`, 166 frames/s), 1.10 / 11.5 at ~24 fps (`b2r-h30`), against 9.46 /
+  17.9 old at 60 (`b2r-d60-rt0`); travel 568-625 units/s in every run. Glow 7672/s at 60-240 and ~24 fps, old 7667.
+  (`b2r-d240` ran beside another agent's game at 63 frames/s and is not used.)
+- **Low rates** (`b2r-hlow`, 150 ms sleeps, 6.3 frames/s): dust smooth (median 0.91 units), no bursts; effects follow the
+  slowed game time, the fades finish.
+- **Simulation untouched** (`b2r-b60`, `b2r-b240`, level 5, `RC_RAND_AUDIT=1 RC_HASH_PARTS=1`): only B0b's S callers on
+  the simulation streams (route choice, `AINodeCreateLinkInfo` 168, `MainSetCars` 27, `PickupAllSpawn` 22,
+  `AIWeaponDecideToFire`, `PickupGiveWeapon`, `WeaponHitCar`, `pickupRounds`); the seed-free tick hashes agree for 546
+  ticks, to the race start (the two runs' `rand()` seeds differed, 15750 / 31500).
+- **Looks right:** shots at 240 of rain (level 3, `b2r-s-r240`; old `b2r-s-r240-rt0`), water tunnels and wakes
+  (level 20, `b2r-s-l20-240`), split screen (level 4, `b2r-s-split240`) and Europe level 1 (`b2r-s-e240`): rain, dust,
+  smoke, wakes and spray as before; nothing missing, stretched or bursting.
+- **Reviewed before the checks** (part 2 came partly from sub-agents and was parked on `wip-b2-2026-12-11`): every
+  renderer edit only wraps the drawn value or writes the sprite, the GT4 quad or the renderer's own frame locals
+  (no effect state, handler, ring or random source); both versions build clean.
 
 ## Pacing B1: the camera in real time (2026-12-11)
 
