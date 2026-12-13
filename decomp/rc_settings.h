@@ -23,6 +23,8 @@
 //   modules on it, as in 0.3, the reference; audio_engine=emu implies emu; RC_IOP overrides; not in the menus;
 //   applies at the next start)
 //   loading_screens=2s|original (a loading movie stays at least 2 seconds, or ends as soon as the load does)
+//   tedit_view=whole|original (the Track Editor's grid and track drawn whole, or 3 units round the cursor as the game
+//   does; Track Editor > Options > View range; tedit_draw.cpp window())
 //   cars_single=0|2..12, cars_multi=0|2..12 (cars in a race, Game Setup's Number of Cars; 0: the memory card's; rc_cars.h)
 //   p1_device=auto|keyboard|pad1..pad4|keyboard+pad1|keyboard+pad2|none, p1_key_cross=F, p1_pad_cross=a, ... (players 1
 //   and 2: the race controls; p1_pad_analog_accelerate=+righttrigger, p1_pad_analog_brake=+lefttrigger the analog
@@ -40,7 +42,7 @@
 // An environment variable, where one exists, wins over the file for that run (RC_ASPECT / RC_WIDESCREEN,
 // RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, RC_ANTIALIAS, RC_HUD_FILTER, RC_TEXTURE_FILTER, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
 // PS2X_PAD1_DEVICE, PS2X_PAD2_DEVICE, PS2X_BIND_<button>, RC_MENU_HAPTICS, RC_LIGHT_BAR, RC_TRIGGER_EFFECTS,
-// RC_SPEAKER, RC_AUDIO_LATENCY=low|normal, RC_AUDIO=emu|native, RC_LOADING_SCREENS=2s|original, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
+// RC_SPEAKER, RC_AUDIO_LATENCY=low|normal, RC_AUDIO=emu|native, RC_LOADING_SCREENS=2s|original, RC_TEDIT_VIEW=whole|original, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
 // Test aids with no setting: PS2X_GS_HW_SCALE=<n> (a fixed render scale, a multiple of the PS2's resolution, instead of
 // the window's), PS2X_GS_HW_TARGET=<width>x<height> (render for a picture of that size whatever the window's),
 // PS2X_WINDOW_SIZE=<width>x<height> (the window's first size), PS2X_GS_HW_OVERLAY_TINT=1 (the draws marked as overlay
@@ -91,6 +93,7 @@ struct Settings
     bool nativeAudio = true;  // audio_engine: the native sound path (overrides/rc_audio_native.cpp) unless emu; at start-up
     bool hostIop = true;      // iop=: the host IOP mode (overrides/rc_revenge_pro_overrides.cpp) unless emu; at start-up
     bool loadingHold = true;  // loading_screens=2s: a loading movie shown at least 2 seconds (mpegOnInterruptTERM)
+    bool teditWholeView = true; // tedit_view=whole: the Track Editor draws the whole grid and track (rc::tedit::wholeView)
     int carsSingle = 0;       // cars in a single-player race, 2..12 (rc_cars.h); 0: the game's own (memory card) count
     int carsMulti = 0;        // cars in a two-player race, 2..12; 0: the game's own
     int renderer = RendererVulkan; // renderer=: the file's value (RC_RENDERER does not change it); at the next start

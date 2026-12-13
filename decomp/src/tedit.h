@@ -139,6 +139,12 @@ void TEditCopyHudMapForTrackLevelToVRAM();
 
 namespace tedit {
 
+// Enhancement (2026-12-13): the editor draws the whole grid and track, as its far view does (tedit_draw.cpp window()).
+// Set each editor pass from settings.ini's tedit_view by the host (rc_enhance_menu.cpp editorPass), never by the game's
+// own code, so it stays false (the game's 7 x 7 window round the cursor) wherever the host does not run, as in the
+// oracle.
+inline bool wholeView = false;
+
 template <typename T>
 T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 

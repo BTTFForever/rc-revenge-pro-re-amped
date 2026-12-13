@@ -324,6 +324,8 @@ void readFile(Settings &s)
         }
         else if (key == "loading_screens")
             s.loadingHold = value != "original";
+        else if (key == "tedit_view")
+            s.teditWholeView = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
         else if (key == "renderer")
@@ -421,6 +423,7 @@ void writeFile(const Settings &s)
         << "iop=" << (s.hostIop ? "host" : "emu") << "\n"
         << "# Loading screens: 2s (each loading movie shown at least 2 seconds) or original (gone as soon as the load is)\n"
         << "loading_screens=" << (s.loadingHold ? "2s" : "original") << "\n"
+        << "tedit_view=" << (s.teditWholeView ? "whole" : "original") << "\n"
         << "# Renderer: vulkan (the native renderer, the default) or opengl (the emulated PS2 graphics chip on OpenGL, the\n"
         << "# fallback). Applies at the next start; when Vulkan cannot start, that run uses OpenGL and this line is kept\n"
         << "renderer=" << kRendererNames[s.renderer] << "\n"
@@ -510,6 +513,8 @@ __attribute__((constructor(101))) void load()
     }
     if (envSet("RC_LOADING_SCREENS", v))
         s.loadingHold = std::strcmp(v, "original") != 0;
+    if (envSet("RC_TEDIT_VIEW", v))
+        s.teditWholeView = std::strcmp(v, "original") != 0;
     if (envSet("RC_SPLIT", v))
         s.split = splitFromText(v);
     if (envSet("RC_CARS_SINGLE", v))

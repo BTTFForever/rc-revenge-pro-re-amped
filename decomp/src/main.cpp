@@ -36,6 +36,10 @@ RC_VERSION_VARIANT(MainScreenGameInit)
 RC_VERSION_VARIANT(SetFrameWindow)
 
 namespace rc {
+
+namespace enhance {
+void editorPass(); // rc_enhance_menu.cpp: Track Editor > Options > View range
+}
 uint32_t &randState(); // ai.cpp: the game's rand() state
 uint32_t RcRaceStateHash(); // ai.cpp: RC_TICK_LOG=2
 void RcRaceResultLog(bool all); // ai.cpp: RC_TICK_LOG
@@ -388,6 +392,7 @@ void MainTrackEdProcess()
         if (guest_call<uint32_t>(kInit3dFrame, kWindow0, at<uint32_t>(kCurrentCamera) + 0x24u, time, 0) == 0)
             return;
         call(kTileFrameInit);
+        enhance::editorPass(); // enhancement: the editor's view distance (its Options page, tedit::wholeView)
         guest_call(kTEditDisplay, time, ++frameCount);
         countFrames(time, false);
         guest_call(kFontPrint, 0x294, 0x2e, (sym::sec_sdata + 0x2f8u));

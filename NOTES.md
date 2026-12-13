@@ -6406,3 +6406,105 @@ where TSORender would, else blend the game's own matrix. `RC_VFX_TRACE=scenery` 
 matrix. Sweep (USA, levels 1-24, `scratchpad b8/gh2-l*`): 1 to 26 such objects on every level (flags 0004, 0014,
 0015, 0114, 0115, 0186, 0196), so more than the tornado was affected. The user watched the tornado in a test run:
 correct.
+
+## Track Editor: saving a full-size track (2026-12-13)
+
+The report (0.4.x, the player's Europe copy, maybe either version): a track that "used up the entire allowed size just
+as I finished" crashed the game at the save ("I went to hit OK and it crashed"); the track had special pieces. No log
+survives (the game has no crash handler: a crash leaves nothing in session.log).
+
+**Not reproduced.** The save path read end to end, and driven to the end in tests with the virtual pad, in both
+versions, never crashed.
+
+The limit is the resource meter, not a piece count: every track unit placed costs `TileGetSize` = 1000 (a constant in
+the original, `TileGetSize_0x184a88`), and a cursor piece that would take `resourceErrorCheckMemoryUsed` past 0x19000
+is refused (`TEditPlaceModule`, error 4). So a track holds at most 102 units (102,000 <= 102,400), and since every
+module places at least one unit, at most 102 modules (start grid included). Complete Track checks the same meter before
+each piece (`tryPieces`), so it cannot pass it either.
+
+The save data: `writeTrackDesc` writes 0x18 bytes of description, 4 bytes a module and the -1 end mark, into the
+0x200-byte permanent buffer (`TEditAllocPermTrackStructures`) and from 0x204 of the 0x2000-byte card buffer, whose
+first 0x200 bytes are checksummed (`TEditInsertTrackDescToSaveBuffer`). 0x200 bytes hold 121 modules; a full track
+uses 0x18 + 4 x 103 = 432 bytes. The card file is always 0x2000 bytes (`STATE_DO_TRACK_SAVING_FINAL`), icon.sys and the
+icon fixed sizes: nothing in the save grows with the track. Special pieces (edit module ids 0x24-0x31) are module ids
+like any other in the save; `TEditGetTileSprPtr`'s 42-entry table covers every module the 50 edit modules name
+(checked in both ELFs), so the 2D map does not read past it. The decompiled `TEditSaveTrackDescToPermSaveBuffer`,
+`TEditInsertTrackDescToSaveBuffer` and `TEditGetTileSprPtr` match the recompiled reference (an unbounded list walk,
+the same 0x200 checksum, the same 42-entry search).
+
+Runs (scratchpad `b8\`, all VALID, PS2X_VRR=0, PS2X_VSYNC=off, PS2X_AUDIO_MUTE=1, a fresh card unless named):
+| run | track | card path | result |
+|---|---|---|---|
+| `te-u-full102b` | USA, 102 units, plain (the meter full) | new card, name AA | "Save successful", OK, no crash |
+| `te-e-full102` | Europe, the same | new card | "Save successful", OK, no crash |
+| `te-u-sp102` | USA, 102 units with 12 special pieces (ids 0x27, 0x2e) | new card | saved, no crash; the file: 102 modules, end mark at byte 432 |
+| `te-u-ow102` | USA, 102 plain | a card holding the full specials track: a second, new save beside it | saved, no crash |
+| `te-e-ow-sp102` | Europe, 102 with specials | overwriting the card's full track (Yes), new name | saved, no crash |
+| `te-u-loadrace2` | USA: the full specials track saved by `te-u-sp102` | Load Track from that card | "Load successful", the whole track rebuilt; the test race not reached (the plan left the far view on) |
+
+The plans build a 102-unit serpentine of 1 x 1 pieces from the start grid at (7, 7) (scratchpad `te\gen.py`,
+`te\mkplan.py`, `te\mkplan2.py`; the start grid takes two Crosses: place, then accept its direction), then Start, Save
+Track, the card, the name page (four Downs from A reach OK) and OK.
+
+**Found on the way (host card, not the crash):** overwriting a track save under a new name (the game deletes the old
+track file, renames the directory, writes the new file) leaves the deleted file's backup `.<old name>.rcbak` in the
+renamed directory (`te-e-ow-sp102`: `BESLES-50077TA\.BESLES-50077TAA.rcbak`). Hidden from the game, but at the next
+start `sceMcInit` takes it for an unfinished save and restores the old file inside the new directory: one stray file
+per such overwrite. Harmless to the game (it opens its files by name); against PADS_CARD_DESIGN 3.2's "nothing else in
+the card folders". Not changed here.
+
+**Open:** the player's exact steps (which special pieces, card state, which OK) or a crash caught with gdb on their
+own run of the test build.
+
+## Track Editor: whole-track view (2026-12-13)
+
+The user's request: no limit on how far the editor draws round the cursor (about 7 units), to see the whole track
+while building, as a Track Editor menu option.
+
+**The limit** is one function, `window()` in `decomp/src/tedit_draw.cpp` (TEDIT.c): the cursor's x and y +-3, clamped
+to the grid, a 7 x 7 window, used by `TEditRenderTrack` (the track's tiles, all three layers) and
+`TEditDisplay3DGridLines` (the grid lines) only. The editor's far view (R1, `trackState.currentMode == 3`) already
+widens it to the whole 16 x 16 grid. Nothing else limits it: no fog or far plane cut the near camera's view of a
+16-unit grid (checked in the pictures), and no other function uses the window.
+
+**The change:** `window()` also returns the whole grid when `tedit::wholeView` (tedit.h) is set: the far view's
+own window in every view. The flag is set each editor pass by the host (`enhance::editorPass`, called in main.cpp's
+editor loop before `TEditDisplay`) from settings.ini's `tedit_view=whole|original` (default whole; `RC_TEDIT_VIEW`
+overrides for a run). It is never set by the game's own code, so where the host does not run (the oracle) and with
+`original` the editor is exactly the game's. The camera, the cursor, the building controls and the far view are
+unchanged; only what is drawn in the near views.
+
+**The menu:** Track Editor > (Start) Options gets a last item, "View range: Original / Whole track", made by
+`rc_enhance_menu.cpp` (`editorPass`) the way the front end's pages are: a copy of the page's own first choice item
+(Track Theme) in guest memory, its own text and a two-value list, appended to the page whenever the page's item list
+does not hold it (the page comes from the editor's level file, reloaded at each visit). A change is saved to
+settings.ini at once (`[enhance] Track Editor view distance: ...` in the session log). The label is "View range", not
+"View distance": the game's `AmenuRemovePercentS` (the label of a two-line choice without its %s) drops every letter
+followed by a small s, and that s, so "View distance:" showed as "View dtance:". English only, like the port's other
+settings.
+
+**Buffers:** none enlarged. The whole grid is what the far view has always drawn (102 units at most, 17 x 16 x 2 grid
+lines), so the game's buffers already hold it; the runs show no failed list and no picture fault.
+
+Runs (scratchpad `b8\`, all VALID; each builds the full 102-unit track with 12 special pieces, then 25 s in the near
+view, the far view, then Options > View range changed):
+| run | renderer | view | failed lists | reader, median ms a cycle (95th) | GPU ms a frame |
+|---|---|---|---|---|---|
+| `te-vt-u-whole` | Vulkan, USA | whole (default) | 0 of 17,239 | 1.2-1.5 (1.4-1.8) | 0.6-0.8 |
+| `te-vt-u-orig` | Vulkan, USA | original (`RC_TEDIT_VIEW`) | 0 of 17,248 | 0.5-0.6 (0.7-0.8) | 1.3-1.4 |
+| `te-vt-e-whole` | Vulkan, Europe | whole | 0 of 18,356 | 1.0-1.5 (1.2-1.8) | 1.3-1.4 |
+| `te-vt-e-orig` | Vulkan, Europe | original | 0 of 18,387 | 0.4-0.6 (0.5-0.8) | 1.3-1.4 |
+| `te-vt-u-gl` | OpenGL, USA | whole, then original from the menu | (no lists) 0 errors | - | - |
+
+The whole view costs the Vulkan reader about 0.8 ms more a cycle (more tiles and lines to read), far inside a frame;
+the GPU time follows the window's size more than the view (the runs' windows differ). The pictures: every piece of
+the 102-unit track drawn to the grid's far edge, the same in Vulkan and OpenGL; Original is the game's 7 x 7 window, as
+before. The menu: "View range:" with "Whole track" / "Original" under it, changed both ways, saved
+(`tedit_view=original` in the run's settings.ini). Europe on OpenGL not checked: two runs (`te-vt-e-gl`,
+`te-vt-e-gl2`) lost the plan at the language screen (OpenGL starts slower; the presses chose Spanish and a race) and
+never reached the editor; the editor's drawing is the same code in both versions.
+
+Not run: the offline oracle (no `build-oracle` here); `tedit::wholeView` is false there, so `TEditRenderTrack` and
+`TEditDisplay3DGridLines` compare as before. The exact-picture (frame record) checks were not rerun; with the view
+Whole the Track Editor's pictures differ from earlier dumps by design, so a Track Editor frame-record check should set
+`RC_TEDIT_VIEW=original` or take new references.

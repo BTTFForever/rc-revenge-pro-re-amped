@@ -57,7 +57,7 @@ Window window()
         w.yStart = 0;
     if (!(w.yStop < t.cursor.yMax))
         w.yStop = static_cast<int8_t>(static_cast<uint8_t>(t.cursor.yMax) - 1u);
-    if (t.trackState.currentMode == 3)
+    if (t.trackState.currentMode == 3 || wholeView) // far view; enhancement: the whole track in every view
     {
         w.xStart = 0;
         w.yStart = 0;

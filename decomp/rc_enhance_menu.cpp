@@ -50,6 +50,7 @@
 #include "rc_speaker.h"
 #include "rc_settings.h"
 #include "rc_unlock.h"
+#include "src/tedit.h"
 #include "runtime/ps2_display_options.h"
 #include "runtime/ps2_input_bindings.h"
 
@@ -1254,6 +1255,89 @@ void poll()
         std::fprintf(stderr, "[enhance] settings changed and saved to %s\n", settings::filePath());
     }
     pollControls();
+}
+
+// Track Editor > Options (2026-12-13): "View range" (the view distance), Original (the grid and the track drawn 3
+// units round the cursor, as the game does) or Whole track (all 16 x 16 units, as the editor's far view draws them),
+// settings.ini's tedit_view. The page comes from the editor's level file, loaded again at each visit: the item (made
+// once, from a copy of the page's own first choice item, Track Theme) is appended whenever the page's list does not
+// hold it. Each editor pass (main.cpp) also hands the setting to the drawing code (tedit::wholeView). Nothing happens
+// before the front end has installed its pages (g.made), so outside the game (the oracle) the editor stays the
+// original.
+namespace {
+struct EditorView
+{
+    uint32_t item = 0, var = 0, text = 0, choices = 0, value = 0; // guest memory, made once
+    int last = -1;                                                // the value last seen on the page
+} g_editorView;
+} // namespace
+
+void editorPass()
+{
+    if (!g.made)
+        return;
+    EditorView &e = g_editorView;
+    const ptr32<sAMenuHeader> options = G(tEditVarG).pTrackOptionsMenu;
+    if (options && e.item == 0u)
+    {
+        e.item = alloc(kItemBytes);
+        e.var = alloc(kVarBytes);
+        // The value in the %s, on a second line as Track Theme's. No small s in the label: the game's
+        // AmenuRemovePercentS drops any letter followed by an s, and the s ("View distance" showed as "View dtance").
+        e.text = textGroup("View range:%s");
+        e.choices = textGroup("Original*Whole track");
+        e.value = alloc(16u);
+        if (!e.item || !e.var || !e.text || !e.choices || !e.value)
+            e.item = 0u;
+    }
+    bool present = false;
+    ptr32<sMenuItemStd> model = nullptr;
+    if (options && e.item != 0u)
+        for (ptr32<sMenuItemStd> p = options->pMenuStart; p; p = p->pNext)
+        {
+            present = present || p.address == e.item;
+            if (!model && p.address != e.item && p->pMenuVar && p->pMenuVar->pTextGroup)
+                model = p;
+        }
+    if (options && e.item != 0u && !present && model)
+    {
+        std::memcpy(guest_host(e.item), guest_host(model.address), kItemBytes);
+        std::memcpy(guest_host(e.var), guest_host(model->pMenuVar.address), kVarBytes);
+        ptr32<sMenuItemStd> item(e.item);
+        ptr32<sMenuItemVar> var(e.var);
+        item->pTextGroup = ptr32<sTextGroup>(e.text);
+        item->pMenuVar = var;
+        item->pLinkMenu = nullptr;
+        item->pNext = nullptr;
+        item->selectionTag = 0;
+        item->flags = 0;
+        item->statusFlags = static_cast<uint8>(item->statusFlags & ~1u); // not disabled
+        var->pTextGroup = ptr32<sTextGroup>(e.choices);
+        var->tagMVar = static_cast<int32>(0x10000f00u + PageCount * 0x40u); // in no link table
+        var->minValue = 0;
+        var->maxValue = 1;
+        var->pFeedbackVar = ptr32<int32>(e.value); // flags as Track Theme's: a list of choices, shown on two lines
+        e.last = settings::get().teditWholeView ? 1 : 0;
+        var->value = e.last;
+        *static_cast<int32_t *>(guest_host(e.value)) = e.last;
+        lastItem(options)->pNext = item;
+        options->menuItems = static_cast<uint8>(options->menuItems + 1u);
+        present = true;
+    }
+    if (present)
+    {
+        const int v = *static_cast<int32_t *>(guest_host(e.value));
+        if (v != e.last && (v == 0 || v == 1))
+        {
+            e.last = v;
+            settings::Settings s = settings::get();
+            s.teditWholeView = v != 0;
+            settings::set(s);
+            std::fprintf(stderr, "[enhance] Track Editor view distance: %s (saved to %s)\n", v ? "whole track" : "original",
+                         settings::filePath());
+        }
+    }
+    tedit::wholeView = settings::get().teditWholeView;
 }
 
 } // namespace rc::enhance
