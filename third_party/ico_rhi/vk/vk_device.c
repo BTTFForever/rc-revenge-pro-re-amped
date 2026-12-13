@@ -368,6 +368,13 @@ typedef struct {
 static VkrMsgId s_msgIds[VKR_MSG_IDS];
 static uint32_t s_msgIdCount;
 static uint32_t s_msgOther; /* messages past the table's VKR_MSG_IDS IDs */
+/* Messages not from the validation layer: the Vulkan loader's own ("Loader
+ * Message": a broken third-party layer registration on the PC, a layer name
+ * off the naming policy), and any message while the layer is not loaded.
+ * Written (the first VKR_MSG_FOREIGN_PRINTED) and counted apart, never as
+ * validation errors or warnings. */
+#define VKR_MSG_FOREIGN_PRINTED 8
+static uint32_t s_msgForeign;
 static int s_msgLock;
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL vkr_debug_callback(
@@ -382,6 +389,15 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL vkr_debug_callback(
     const int32_t id = data ? data->messageIdNumber : 0;
     const char *name = data && data->pMessageIdName ? data->pMessageIdName : "(no id name)";
     bool print = false;
+    if (!g_vkr.validationOn || !data || !data->pMessageIdName || strcmp(name, "Loader Message") == 0) {
+        const uint32_t n = __atomic_add_fetch(&s_msgForeign, 1u, __ATOMIC_RELAXED);
+        if (n <= VKR_MSG_FOREIGN_PRINTED) {
+            fprintf(stderr, "rhi_vk loader message, not validation (%s, not counted): %s\n", error ? "error" : "warning",
+                    data && data->pMessage ? data->pMessage : "");
+            fflush(stderr);
+        }
+        return VK_FALSE;
+    }
     while (__atomic_exchange_n(&s_msgLock, 1, __ATOMIC_ACQUIRE)) {
     }
     if (error) {
@@ -422,6 +438,9 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL vkr_debug_callback(
 /* At shutdown: the totals and one line per message ID */
 static void vkr_validation_summary(void)
 {
+    if (s_msgForeign) {
+        fprintf(stderr, "rhi_vk: %u loader message(s), not from the validation layer (not counted)\n", s_msgForeign);
+    }
     if (!g_vkr.validationOn) {
         return;
     }
@@ -485,6 +504,29 @@ bool rhi_vk_validation_layer_loaded(void)
 }
 
 /* ---------------------------------------------------------------- instance */
+#ifdef _WIN32
+/* ICO_VK_VALIDATION=1 only (a test run; never in normal play): a crash or
+ * abort() ends the process with one log line instead of a Windows error box
+ * that waits for someone to close it.  The MSYS2 build of the layer
+ * (1.4.363) crashes inside vkQueueSubmit after a few minutes of play
+ * (docs/TESTING.md, NOTES.md "Vulkan validation on Windows"). */
+static LONG WINAPI vkr_test_crash_filter(EXCEPTION_POINTERS *e)
+{
+    const EXCEPTION_RECORD *r = e ? e->ExceptionRecord : NULL;
+    fprintf(stderr, "rhi_vk: crash under the validation test run: exception 0x%08lx at %p; ending without the error box\n",
+            r ? (unsigned long)r->ExceptionCode : 0ul, r ? r->ExceptionAddress : NULL);
+    fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void vkr_test_no_crash_box(void)
+{
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    SetUnhandledExceptionFilter(vkr_test_crash_filter);
+}
+#endif
+
 static bool vkr_has_layer(const char *name)
 {
     uint32_t n = 0;
@@ -756,6 +798,11 @@ static bool vkr_create_instance(const RhiDeviceDesc *desc)
     const char *env = getenv("ICO_VK_VALIDATION");
     if (env && *env) {
         debug = env[0] != '0';
+#ifdef _WIN32
+        if (debug) {
+            vkr_test_no_crash_box();
+        }
+#endif
     }
     if (debug) {
         if (vkr_has_layer("VK_LAYER_KHRONOS_validation")) {
@@ -3159,6 +3206,7 @@ void rhi_shutdown(void)
     memset(s_msgIds, 0, sizeof(s_msgIds));
     s_msgIdCount = 0;
     s_msgOther = 0;
+    s_msgForeign = 0;
     g_vkr.validationErrors = errors; /* readable after shutdown, for tests */
     g_vkr.validationWarnings = warnings;
 }

@@ -163,5 +163,9 @@ More checks through the layer's own settings (add to the two above):
   vendors' drivers): `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`;
 - best practices (warnings, many of them only advice): `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT`.
 
+The MSYS2 build of the layer (1.4.363) crashes inside vkQueueSubmit after several minutes of play (NOTES.md,
+"Vulkan validation on Windows"); keep validation runs to about 3 minutes. With `ICO_VK_VALIDATION=1` a crash ends
+the game with a `rhi_vk: crash under the validation test run` line instead of a Windows error box.
+
 The layer slows the game a lot (more with synchronisation validation): do not measure frame times with it on. Other
 layers on the PC (OBS's capture hook, NVIDIA's) can add messages of their own; such a message names that layer.

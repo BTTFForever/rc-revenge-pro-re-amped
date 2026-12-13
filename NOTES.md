@@ -6329,11 +6329,72 @@ the messenger is also chained to the instance create info. vk-host's last line n
 layer-less zero can no longer pass for a clean run. A spin lock guards the ID table (the layer calls from the
 pipeline compile threads too).
 
-Status (stopped early, user out of usage): the counter change is in; the sweep with the layer on (front end,
-level 18 / water races, split screen, pause, AA/FXAA/aniso, HUD sharp, native picture, Track Editor, results, quit,
-and one with synchronisation validation) was not run. Only the earlier boot-and-menus check with the layer
-(scratchpad `b8/vl-smoke3`, before this change) gave 0 errors. Run plans for the sweep are ready in the scratchpad:
-`b8/vl-run.sh`, `b8/vl-front.plan`, `b8/vl-race.plan` (pause menu path unverified), `b8/vl-plain.plan`.
+The counter change shipped in v0.4.1 (327c263).
+
+**v0.4.1 package smoke test (2026-12-13, scratchpad `rel04smoke`).** (1) The packaged exe said `(no validation
+layer)`: the smoke script's variable had lost its backslashes (`VK_ADD_LAYER_PATH=C:msys64mingw64bin`), so the loader
+never looked in that folder. The layer DLL itself needs libstdc++, libgcc_s and SPIRV-Tools from mingw64\bin, but the
+loader finds them next to the DLL: `b8/vl-bp` loaded the layer from a shell without mingw64 on PATH. (2) The loader's
+own messages (a broken Rockstar Social Club layer registration, `loader_get_json: Failed to open JSON file
+...SocialClubVulkanLayer.json`; GOG Galaxy's layer names off the naming policy) were counted as validation errors and
+warnings. Now any message named `Loader Message`, with no ID name, or arriving while the layer is not loaded is written
+as `rhi_vk loader message, not validation (...)` (first 8) and counted apart (`rhi_vk: N loader message(s) ...`).
+
+**Best practices** (`b8/vl-bp`, boot to the main menu): 0 errors, 23 warnings, 3 IDs besides the settings notice:
+`BestPractices-vkBindBufferMemory-small-dedicated-allocation` x10 and `...vkBindImageMemory-small-dedicated-allocation`
+x10 (advice: sub-allocate small buffers and images; 20 objects at start-up, not acted on);
+`BestPractices-vkCreateSwapchainKHR-present-mode-no-surface` x2 (false positive: vk_swapchain.c queries the present
+modes through vkGetPhysicalDeviceSurfacePresentModes2EXT when it is there, which best practices does not track).
+
+**Sweep with the layer on** (2026-12-13, scratchpad `b8/vl-*`, `b8/vl-run.sh`: run.sh with
+`PS2X_VRR=0;PS2X_VSYNC=off;PS2X_AUDIO_MUTE=1;ICO_VK_VALIDATION=1;VK_ADD_LAYER_PATH=...`; every run's `[settings]` line
+names its folder; races `RC_BOOT_RACE=1 RC_TEST_AUTOPILOT=1`). Errors / warnings from the layer:
+
+| Scene | USA | Europe |
+|---|---|---|
+| intro movies, title | 0 / 0 `vl-u-front` | 0 / 0 `vl-e-intro` |
+| front end, Options, Display (aspect changed and back), Quit Game > Yes | 0 / 0 `vl-u-front` | 0 / 0 `vl-e-front` |
+| Track Editor (entry prompt, editor), Quit Game page | 0 / 0 `vl-u-tedit` | 0 / 0 `vl-e-tedit` |
+| level 18 race; pause; Display aspect changed while running; Graphics: AA Off > FXAA > 2x > 4x, HUD Sharp, texture filter to Aniso 16x and back; resume | 0 / 0 `vl-u-race18` (see the crash below), `vl-u-race18b` (race only) | 0 / 0 `vl-e-race18` |
+| water level 5 race, `antialias=4x texture_filter=aniso16 hud_filter=sharp` from the start | 0 / 0 `vl-u-water5` | 0 / 0 `vl-e-water5` |
+| 2-player split screen, level 18, 4 cars, FXAA | 0 / 0 `vl-u-split` | 0 / 0 `vl-e-split` |
+| exact picture `RC_VK_RESOLUTION=native`, `PS2X_WINDOW_SIZE=1000x562`, 2x | 0 / 0 `vl-u-native` | 0 / 0 `vl-e-native` |
+| front end Options > Display > Graphics... walk (AA to 4x, HUD Sharp, Aniso 16x and back), Quit Game | 0 / 0 `vl-u-front2` | (in-race walk only) |
+| Single Race from the menus, Horror World track 2, Reverse Mode On (cheats on in settings.ini) | 0 / 0 `vl-u-reverse` | |
+| the same with Mirror Mode On | 0 / 0 until the layer hung, `vl-u-mirror`, `vl-u-mirror2` | |
+| synchronisation validation: level 18 pause/Graphics walk; split screen FXAA | 0 / 0 `vl-u-sync-race18`, `vl-u-sync-split` (1 warning: the layer's own settings notice) | |
+
+With the layer on the game runs at about 40 fps (`vl-u-race18b`: 5537 presents in ~140 s), so a race takes ~3x as long.
+The synchronisation result is with the extra by-region barriers the renderer adds only under the layer
+(vk_device.c `storageBarriers`, vk_cmd.c `vkr_dst_order`): the layer does not model fragment shader interlock or
+rasterization-order attachment access, so a release run's draws ordered by those are not checked by it (a known
+limit of the layer, written there before).
+
+**Crashes in long runs with the layer: the layer's, not ours.** Two runs of several minutes ended in a Windows error
+box: `vl-u-mirror` (access violation, "referenced memory at 0xFFFFFFFFFFFFFFFF") and `vl-u-race18` (`[terminate]
+unhandled exception`, no exception object: one unwound through PS2Runtime::run). Neither used synchronisation
+validation; the 3-minute runs, sync ones included, all closed cleanly, and so does every run without the layer.
+gdb on `vl-u-mirror`: the window thread in `rhi_vk_submit` -> VkLayer_khronos_validation.dll (3 frames) ->
+libwinpthread-1.dll (a lock on a bad handle); the only other thread inside the layer is the layer's own worker,
+waiting; the reader, plan, VIF and game threads were in our CPU code, the pipeline compile threads idle. Just before,
+the layer wrote `INTERNAL-ERROR-VkSemaphore-state-timeout` ("The Validation Layers hit a timeout waiting for timeline
+semaphore state to update. completed_.payload=27777 wait_payload=27778") from vkGetSemaphoreCounterValue: the layer's
+own tracking of the timeline semaphore fell behind the driver. Our queue rules hold: in this game every queue call
+(vkQueueSubmit vk_sync.c, vkQueuePresentKHR vk_swapchain.c, vkDeviceWaitIdle, and the timeline reads and waits
+vk_sync.c `vkr_sync_reached` / `vkr_sync_wait`) runs on the window thread: no call guard or slot guard is installed
+(`rhi_set_call_guard` / `rhi_set_slot_guard` have no caller), so rhi_backend.c never lets a second thread submit; the
+frame reader threads hand finished lists to the window thread through a mailbox and make no Vulkan calls; the
+pipeline compile threads only create pipelines (VkPipelineCache internally synchronised); present wait is off. So:
+a bug of this layer build (MSYS2 1.4.363, MinGW), not a queue used from two threads; a later layer (the LunarG SDK's
+MSVC build) would tell. For the tests, `ICO_VK_VALIDATION=1` now also sets SEM_NOGPFAULTERRORBOX and an unhandled
+exception filter that writes `rhi_vk: crash under the validation test run: exception 0x... at ...` and ends the
+process (vk_device.c `vkr_test_no_crash_box`), so a crash leaves no box waiting; without that variable nothing changes.
+Checked with a temporary null write behind a test variable (`vl-crashtest`: the line, exit, no box; the write is
+removed). The repeat `vl-u-mirror2` did not crash but froze the same way: the layer wrote
+`INTERNAL-ERROR-VkQueue-state-timeout` from vkGetFenceStatus, then the window thread sat in the layer's timeline
+read (vkr_sync_reached -> layer) while the layer's worker thread waited in libwinpthread at the same function the
+first crash faulted in (libwinpthread-1.dll+0x4478); stopped by hand. Not covered because of it: the end of a race
+and the results screen with the layer on (a race takes ~3x as long under the layer, past the point where it fails).
 
 ## GitHub issue 2: scenery turning on the wrong axis (2026-12-13)
 
