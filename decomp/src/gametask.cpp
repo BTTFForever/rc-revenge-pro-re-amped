@@ -687,7 +687,10 @@ void RcCameraFrame(int32_t time)
     }
     if (frametime::dt() > 0.0f)
         camKick(time);
-    CameraProcessFrame(time, static_cast<int32>(split), frametime::dt());
+    // The frame's real time at the game clock's rate (the user's decision, 2026-12-15): 1 above ~30 fps, so the frame's
+    // own time; below, where game time slows (B0b), the camera keeps in step with the slowed race as everything else
+    // drawn does, instead of catching up faster than the car moves.
+    CameraProcessFrame(time, static_cast<int32>(split), static_cast<float>(frametime::dt() * presenttime::gameRate()));
     for (uint32_t h = 0; h < heldCount; ++h)
         std::memcpy(guest_host(held[h].phys), held[h].block, kPhysBytes);
 }

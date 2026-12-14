@@ -705,6 +705,13 @@ Open points (not proven by reading):
 USA's 60 Hz timings in both versions, the per-frame simulation items on a fixed 60 Hz tick in both regions; D4 fix the
 B0a bugs now, ahead of 0.5; D5-D7 full real time (camera B1, particles B2, podium and credits in seconds). D9 the Track Editor is in scope. Still open: D8 (later, as planned).
 
+**Decided (user, 2026-12-15, 0.5 stage 1; NOTES "0.5 stage 1, item 1"):** the menus' k1 replay stays (B4's open
+point); below ~30 fps the race cameras run at the game clock's rate (`presenttime::gameRate()`), in step with the
+slowed race, rather than in real time (B1's feel point 2); in split screen the rain's fall and the glints' ageing step
+once a frame, at single player's pace, instead of once per view (B2). The emulated vblank's catch-up limit
+(`kMaxVBlankCatchUpFields = 2`, the runtime's EeScheduler.cpp), which slows game time below ~30 fps, is kept as it is:
+the user chose not to raise it (players can lower the settings).
+
 1. **D1, MAJOR: a separate presentation random source.** With it, the AI's and pickups' random sequences come only
    from the simulation: races become independent of what is on screen, of split screen and of the frame rate. But at
    60 Hz they no longer match the PS2's, and recordings made before it drift (the corpus is re-recorded after B0b).

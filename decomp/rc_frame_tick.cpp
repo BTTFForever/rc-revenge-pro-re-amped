@@ -355,6 +355,10 @@ double g_ms = 0.0;            // the presentation time (game ms)
 int32_t g_game = 0;           // the pass's game time it was last updated with
 double g_gameSum = 0.0, g_frameSum = 0.0; // the game clock's and the frame clock's recent advance (decaying sums)
 bool g_active = false;
+// gameRate(): the game clock's and the frame clock's recent advance, measured with or without Smooth motion
+double g_rateGame = 0.0, g_rateFrame = 0.0;
+int32_t g_rateLast = 0;
+bool g_rateHave = false;
 
 bool wanted()
 {
@@ -368,6 +372,14 @@ void update(int32_t gameMs)
     const bool on = wanted();
     const double dtMs = static_cast<double>(frametime::dt()) * 1000.0;
     const double game = static_cast<double>(gameMs);
+    if (rc::realtime() && g_rateHave && dtMs > 0.0)
+    {
+        const double keep = std::exp(-dtMs / 300.0);
+        g_rateGame = g_rateGame * keep + std::max(0.0, game - static_cast<double>(g_rateLast));
+        g_rateFrame = g_rateFrame * keep + dtMs;
+    }
+    g_rateLast = gameMs;
+    g_rateHave = rc::realtime();
     if (!on || !g_have || !g_active || std::abs(game - g_ms) > kSnapMs || (dtMs <= 0.0 && gameMs != g_game))
     {
         // off, the first pass, switched on, a hitch or a loop's first frame (dt 0 while the game time moved): the game
@@ -395,6 +407,8 @@ void update(int32_t gameMs)
 
 bool active() { return g_active; }
 double ms() { return g_active ? g_ms : static_cast<double>(g_game); }
+
+double gameRate() { return g_rateFrame > 1.0 ? std::clamp(g_rateGame / g_rateFrame, 0.0, 1.0) : 1.0; }
 
 float factor(int32_t fromMs, int32_t periodMs)
 {

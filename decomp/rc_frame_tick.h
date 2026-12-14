@@ -126,5 +126,10 @@ double ms();                 // the presentation time for this pass (game ms; th
 // latest step draws the state that far back along the step (linear, as the blend), rather than hold.
 constexpr float kBackShare = 0.25f;
 float factor(int32_t fromMs, int32_t periodMs);
+// The game clock's rate against the frame clock over the last ~0.3 s, 0..1: 1 above ~30 fps, lower where game time
+// slows (B0b: below ~30 fps the emulated vblank does not catch up). Measured by update() whenever RC_REALTIME is on,
+// with or without Smooth motion; 1 before the first measurement. The race cameras run for frametime::dt() times this
+// (pacing loose ends, 2026-12-15: below ~30 fps the camera keeps in step with the slowed race, as everything else).
+double gameRate();
 
 } // namespace rc::presenttime

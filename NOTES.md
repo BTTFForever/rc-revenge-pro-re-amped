@@ -6508,3 +6508,53 @@ Not run: the offline oracle (no `build-oracle` here); `tedit::wholeView` is fals
 `TEditDisplay3DGridLines` compare as before. The exact-picture (frame record) checks were not rerun; with the view
 Whole the Track Editor's pictures differ from earlier dumps by design, so a Track Editor frame-record check should set
 `RC_TEDIT_VIEW=original` or take new references.
+
+## 0.5 stage 1, item 1: the user's three pacing decisions (2026-12-15)
+
+The open decisions from the pacing batches, as the user settled them ("use the defaults", 2026-12-15).
+REALTIME_PACING_DESIGN.md section 10 lists them too.
+
+- **(a) The menus' k1 replay stays** (`RC_REALTIME` / `frontinterp::k1`, B4's "Not done, for the user"). Menus keep
+  stepping and drawing in one call on the logic tick, and the front end's extra pictures replay that tick's 2D. The page
+  scroll, banner and smooth scroll are already at the original's pace (B4); a draw/logic split would only make them
+  smoother above 60 fps. No code change.
+- **(b) The camera below ~30 fps keeps in step with the slowed race.** B1's feel point (2): the race cameras ran for
+  the frame's real time (`frametime::dt()`), but below ~30 fps game time slows (the emulated vblank's catch-up limit,
+  below), so the camera caught up about three times faster than the car moved. Now `RcCameraFrame` (gametask.cpp) runs
+  the cameras for `frametime::dt() x presenttime::gameRate()`. `gameRate()` (rc_frame_tick.h/.cpp) is the game clock's
+  rate against the frame clock over the last ~0.3 s, clamped to 0..1, measured whenever `RC_REALTIME` is on (with or
+  without Smooth motion). Above ~30 fps it is 1, so nothing changes there.
+- **(c) Split-screen effects at single player's pace.** B2 kept two items stepping per view, as the original did, so
+  in split screen they ran twice as fast: the rain drops' fall (`Vfx3Rain`, visfx12.cpp) and the glints' ageing
+  (`Vfx3Glint`, visfx7.cpp). Both arrays are shared by the two views. Now the fall and the ageing step on one
+  `vfxpace` clock per frame (slots 3 and 0x40). The second view draws them where the first left them, part of the way
+  to the next step, with the same `between()`. Each view still starts and drops its own drops and glints ahead of its
+  own camera, on its own clock. Every other B2 renderer was already once a frame in split screen, and both views draw
+  at the same handler phase (`vfx::phase()`, `tsfxPhase()`, `vfx::ahead*`): the effects' draw-time positions were
+  already the same as single player's. `RC_REALTIME=0`: every view's call steps on a logic pass, as before.
+  `RC_TICK_LOG=1`'s `[vfx-pace]` now counts `rain-steps` on the fall clock and has a new `glint-clock` (the ageing
+  clock's ticks a second).
+- **Not changed:** B3's per-view items (the tint steps, the brake-light blips, the pickup and fake-pickup flicker) still
+  step once per view's draw, as the original did; they are not B2's effects. Ask the user whether they should follow (c).
+
+**Checks** (scratchpad `b8/s1-*`, `s1-set1.sh`; autopilot boot races, windowed, `PS2X_VRR=0 PS2X_VSYNC=off
+PS2X_AUDIO_MUTE=1`, every `[settings]` line names its own folder; `b1tools/kick2.py`):
+- **Camera kicks** (`RC_CAM_KICK=1`, level 5; kicked height offset 150 -> 40 units, game ms, median): ~6.5 fps
+  (`RC_TEST_PASS_SLEEP_MS=150`) **266** (`s1-klow150`; before: 35, `b1-klow150`); Europe ~6.5 fps 268
+  (`s1-eklow150`); ~30 fps 260 (`s1-k30`, n 17); 60 234 (n 20); 240 244 (n 18); B1's 60 Hz reference 233-251. At 6.5
+  fps a game ms is about 4.8 ms of wall-clock time (game time 0.21 of real time there; next point), so the 266 ms is
+  about 1.3 s on the wall clock (before: 35 ms, about 0.17 s), the same share of the slowed race as at 60. The low-rate runs saw one qualifying
+  kick each (the race moves 33 ms a frame).
+- **Game time below ~30 fps** (from the `[cam]` trace): 6.5 fps 0.21 of real time (about 33 ms of game time a 154 ms
+  frame), ~30 fps 0.98, 60 0.999, 240 0.994. The cause is the runtime's emulated vblank catch-up limit
+  (`kMaxVBlankCatchUpFields = 2`, EeScheduler.cpp): after a slow pass the emulated clock catches up at most two vblank
+  periods. **The user chose to keep it** (2026-12-15: players can lower the settings), so the game still slows below
+  ~30 fps and the camera now follows that.
+- **Rain and glints** (`[vfx-pace]` medians a second, level 3 rain; glints on level 5): single player 240 rain steps
+  59.8 (`s1-rain240`); split screen 240 59.8 (`s1-rsplit240`), 60 60.0 (`s1-rsplit60`), Europe 240 59.8
+  (`s1-esplit240`); `RC_REALTIME=0` split 240 119.6 (`s1-rsplit240-rt0`: the original's twice per tick, what B2 kept).
+  Glint ageing clock in split screen 59.7 (`s1-gsplit240`). Drops started: 109-112 a second in both single and split
+  screen (each view starts its own).
+- **Looks right:** shots every 5 s (`s1-rain240`, `s1-rsplit240`, `s1-esplit240`): rain streaks and splashes in both
+  views as in single player; nothing frozen or doubled.
+- The seed-free hashes are checked with item 2's build, which includes this change (item 2's notes).

@@ -1374,9 +1374,14 @@ void Vfx3Rain()
     // start up to 2n drops, takes the camera's motion per tick as its motion over the n ticks / n (and the look-ahead
     // turn to the same 32 ticks), and draws the falling drops part of the way to the next step. RC_REALTIME=0: n is 1
     // on a logic pass, else 0, as before.
+    // Split screen (the user's decision, 2026-12-15): the drops (one set for both views) fall on one clock a frame, so
+    // they fall at single player's pace; the original's second view made them fall again (twice per tick). Each view
+    // still starts drops ahead of its own camera on its own clock. In single player both clocks give the same ticks;
+    // RC_REALTIME=0 gives 1 to every view's call on a logic pass, as before.
     const uint32_t screenNow = static_cast<uint32_t>(at<int32_t>(kWhichSplitScreen)) & 1u;
     const uint32_t n = vfxpace::ticks(kParts, 1 + screenNow);
-    const float part = vfxpace::between(kParts, 1 + screenNow);
+    const uint32_t fallN = vfxpace::ticks(kParts, 3);
+    const float part = vfxpace::between(kParts, 3);
     const bool step = n != 0;
     const int32_t startCap = 2 * static_cast<int32_t>(n > 1 ? n : 1);
     static uint8_t tickMotion[2][16];
@@ -1424,8 +1429,9 @@ void Vfx3Rain()
             sceVu0ScaleVector(ptr32<ee_float>(vu2), ptr32<ee_float>(vu2), ee_float(1.0f / static_cast<float>(n)));
         std::memcpy(tickMotion[screen & 1], guest_host(vu2), 16);
         frametick::countRainStep();
-        vfxpace::note(vfxpace::Kind::RainStep, n);
     }
+    if (fallN != 0)
+        vfxpace::note(vfxpace::Kind::RainStep, fallN);
     else
     {
         std::memcpy(guest_host(vu2), tickMotion[screen & 1], 16);
@@ -1487,10 +1493,10 @@ void Vfx3Rain()
         else
         {
             ee_float y = at<float>(p + 4);
-            if (step)
+            if (fallN != 0)
             {
                 const uint32_t life = at<uint16_t>(p + 0x10);
-                const uint32_t falls = n == 1 || life >= 0x8000u ? n : (n < life ? n : life);
+                const uint32_t falls = fallN == 1 || life >= 0x8000u ? fallN : (fallN < life ? fallN : life);
                 for (uint32_t k = 0; k < falls; ++k)
                     y = y - ee_float(40.0f);
                 at<uint16_t>(p + 0x10) = static_cast<uint16_t>(life - falls);
@@ -1499,7 +1505,7 @@ void Vfx3Rain()
             at<float>(vu) = at<float>(p);
             at<float>(vu + 8) = at<float>(p + 8);
             at<float>(vu + 4) = y - ee_float(500.0f);
-            if (step)
+            if (fallN != 0)
                 at<float>(p + 4) = y;
             sceVu0ScaleVector(ptr32<ee_float>(vu3), ptr32<ee_float>(vu2), 8.0f);
             vfx::vu0Sub(vu, vu, vu3);

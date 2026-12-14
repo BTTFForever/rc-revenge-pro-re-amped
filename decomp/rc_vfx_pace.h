@@ -63,7 +63,7 @@ void projectilesRestore();
 enum class Kind : uint8_t
 {
     RocketSmokeSpin, BombSpin, GlowStep, RouteStep, FlashStep, RocketCarPuff, GlintAge, GlintStart, RainStep, RainStart,
-    HopRoll, Count
+    HopRoll, GlintClock, Count
 };
 void note(Kind kind, uint32_t amount = 1);
 void logSecond(double seconds);

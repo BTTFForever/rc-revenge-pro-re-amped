@@ -506,9 +506,15 @@ void Vfx3Glint()
     // Enhancement: the glints step once per tick of the original's 59.94 Hz, per view as the original (pacing B2,
     // rc_vfx_pace.h: in real time, the fade drawn part of the way to the next step; RC_REALTIME=0: once per logic
     // tick). A frame without a tick draws the live glints as the last step left them: none start, age or die.
+    // Split screen (the user's decision, 2026-12-15): the glints (one set for both views) age on one clock a frame, at
+    // single player's pace (the original's second view aged them again); each view starts and drops glints round its
+    // own camera on its own clock. RC_REALTIME=0: every view's call ages them on a logic pass, as before.
     const uint32_t steps = vfxpace::ticks(kGlints, 1 + screen);
     const bool step = steps != 0;
-    const float part = vfxpace::between(kGlints, 1 + screen);
+    const uint32_t ageSteps = vfxpace::ticks(kGlints, 0x40);
+    const float part = vfxpace::between(kGlints, 0x40);
+    if (ageSteps != 0)
+        vfxpace::note(vfxpace::Kind::GlintClock, ageSteps);
     if (step)
         frametick::countGlintStep();
     const uint32_t sp = vfx::sprite();
@@ -560,10 +566,10 @@ void Vfx3Glint()
             continue;
         }
         const ee_float distance = (dx + dz) * ee_float(at<float>(sym::lit4_327908));
-        if (step)
+        if (ageSteps != 0)
         {
-            at<uint16_t>(glint + 0x10) = static_cast<uint16_t>(at<uint16_t>(glint + 0x10) + steps);
-            vfxpace::note(vfxpace::Kind::GlintAge, steps);
+            at<uint16_t>(glint + 0x10) = static_cast<uint16_t>(at<uint16_t>(glint + 0x10) + ageSteps);
+            vfxpace::note(vfxpace::Kind::GlintAge, ageSteps);
         }
         int32_t away = ee_ftoi(distance);
         away = away < 0x100 ? away : 0xff;

@@ -188,7 +188,7 @@ void note(Kind kind, uint32_t amount)
 void logSecond(double seconds)
 {
     static const char *const names[] = {"rocket-smoke-spin", "bomb-spin", "glow-steps", "route-steps", "flash-steps", "rocket-car-puffs",
-                                        "glint-age", "glint-starts", "rain-steps", "rain-starts", "hop-rolls"};
+                                        "glint-age", "glint-starts", "rain-steps", "rain-starts", "hop-rolls", "glint-clock"};
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Kind::Count));
     char line[512];
     int n = std::snprintf(line, sizeof line, "[vfx-pace] %.3f s:", seconds);
