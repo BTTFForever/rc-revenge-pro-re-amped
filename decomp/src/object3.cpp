@@ -356,8 +356,9 @@ void ObjectRenderLights(ptr32<_sObject> pObject)
     const uint32_t obj = pObject.address;
     // Enhancement: the blips count down once per frame of the original, not per picture: once per logic tick
     // (rc_frame_tick.h), and with RC_REALTIME on (pacing B3, rc_vfx_pace.h) by the original's 59.94 Hz frames in real
-    // time (20 frames: 334 ms at any frame rate), per view as the original's draws. Never below 0.
-    const uint32_t steps = vfxpace::ticks(obj, vfxpace::kSlotLights + vfxpace::view());
+    // time (20 frames: 334 ms at any frame rate), in split screen once a frame (single player's pace, user 2026-12-15;
+    // RC_REALTIME=0 per view, as the original's draws). Never below 0.
+    const uint32_t steps = vfxpace::ticks(obj, vfxpace::kSlotLights);
     const auto countDown = [steps](uint32_t at8)
     {
         const uint32_t left = at<uint8_t>(at8);

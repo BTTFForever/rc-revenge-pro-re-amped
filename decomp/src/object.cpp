@@ -595,11 +595,12 @@ void ObjectRenderAll()
         const ptr32<_sObject> o = objectAt(i);
         o->lightsOn = static_cast<int8>(static_cast<uint8_t>(o->lightsOn) | 2u);
         // Enhancement (pacing B3, REALTIME_PACING_DESIGN.md): the tint steps 4 towards its target per frame of the
-        // original (59.94 a second, per view as the original's draws), in real time at any frame rate. RC_REALTIME=0:
+        // original (59.94 a second; in split screen once a frame, at single player's pace, user 2026-12-15), in real time at
+        // any frame rate. RC_REALTIME=0:
         // every pass, and the race loop puts the tint back after the passes between logic ticks, as before.
         if (rc::realtime())
         {
-            for (uint32_t n = vfxpace::ticks(o.address, vfxpace::kSlotTint + vfxpace::view()); n != 0; --n)
+            for (uint32_t n = vfxpace::ticks(o.address, vfxpace::kSlotTint); n != 0; --n)
                 ObjectInterpolateTint(o);
         }
         else

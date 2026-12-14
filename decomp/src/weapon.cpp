@@ -737,10 +737,11 @@ void WeaponRenderAll(int32 split)
             {
                 // Enhancement: the flicker steps once per frame of the original, not per picture: once per logic tick
                 // (rc_frame_tick.h), and with RC_REALTIME on (pacing B3, rc_vfx_pace.h) per 59.94 Hz frame of real
-                // time, per view as the original's draws. A picture with no step draws the state the last one left;
+                // time (in split screen once a frame, at single player's pace, user 2026-12-15). A picture with no
+                // step draws the state the last one left;
                 // one standing for several frames (below 60 a second) steps once, so the blink cannot freeze on one
                 // half (as the pickups' flicker, pickup.cpp).
-                const uint32_t steps = std::min<uint32_t>(vfxpace::ticks(p.address, vfxpace::kSlotFakeFlicker + vfxpace::view()), 1u);
+                const uint32_t steps = std::min<uint32_t>(vfxpace::ticks(p.address, vfxpace::kSlotFakeFlicker), 1u);
                 bool draw = w.misc != 1 || G(mainVarG).pauseMenu != 0;
                 for (uint32_t k = 0; k < steps; ++k)
                 {

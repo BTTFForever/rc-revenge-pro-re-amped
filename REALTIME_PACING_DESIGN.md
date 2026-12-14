@@ -710,7 +710,8 @@ point); below ~30 fps the race cameras run at the game clock's rate (`presenttim
 slowed race, rather than in real time (B1's feel point 2); in split screen the rain's fall and the glints' ageing step
 once a frame, at single player's pace, instead of once per view (B2). The emulated vblank's catch-up limit
 (`kMaxVBlankCatchUpFields = 2`, the runtime's EeScheduler.cpp), which slows game time below ~30 fps, is kept as it is:
-the user chose not to raise it (players can lower the settings).
+the user chose not to raise it (players can lower the settings). B3's per-view items (the tint, the light blips, the pickup and fake-pickup
+flicker) follow (c) too: once a frame in split screen (user, 2026-12-15).
 
 1. **D1, MAJOR: a separate presentation random source.** With it, the AI's and pickups' random sequences come only
    from the simulation: races become independent of what is on screen, of split screen and of the frame rate. But at

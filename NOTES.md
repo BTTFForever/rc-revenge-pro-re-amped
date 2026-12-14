@@ -6602,3 +6602,27 @@ and Smooth motion on, one run behind, as B3's projectiles.
 - **Not seen in the runs:** the dump tug's rock and sled. Level 5's field has no dump tug, so `RC_TEST_WEAPON=15` gave
   no rock. The code is shared with the fake pickup's path (`DrawnRendObj` without spin; the tip through the same
   `valueDrawn`).
+
+## 0.5 stage 1: B3's per-view items at single player's pace in split screen (2026-12-15)
+
+The user's answer to item 1's open point: like the rain and glints (decision (c)), B3's per-view items now step
+once per frame in split screen, not once per view's draw. They are the tint (`ObjectRenderAll`), the brake / head
+light blips (`ObjectRenderLights`), the pickup flicker (`PickupRenderAll`) and the fake pickup's flicker
+(`WeaponRenderAll`). Each one's `vfxpace::ticks` slot no longer adds `vfxpace::view()`, so the second view's call in
+the same frame gets 0. That view draws the state the first left; the state is shared by both views. Single player is
+unchanged. `RC_REALTIME=0`: every view's call steps on a logic pass, as the original.
+
+**Checks** (level 4, 4 cars, split screen, autopilot, `RC_VFX_TRACE=flicker,fake,tint,blip`, `b3tools/b3.py`,
+`s1tools/blip.py`):
+
+| Run | Tint (units/s while moving) | Pickup flicker (toggles/s) | Blip countdown (/s) |
+|---|---|---|---|
+| USA 240 (`s3-split240`) | 245 | 60.3 | 106 |
+| USA 60 (`s3-split60`) | 240 | 60.0 | 106 |
+| Europe 240 (`s3-esplit240`) | 243 | 60.6 | 105 |
+| `RC_REALTIME=0` 240 (`s3-split240-rt0`) | 488 | 105 | 168 |
+| Before (B3, `b3-split240`) | 482 | 108 | |
+
+- Single player's tint is 240 units/s (4 a 59.94 Hz frame).
+- The blip figure counts the counter's steps over its lit stretches (the same measure in every run; a stretch held
+  by the brake counts as time without steps). Split screen 240 now equals split screen 60.
