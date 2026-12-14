@@ -9,6 +9,7 @@
 
 #include "weapon.h"
 #include "../rc_frame_tick.h"
+#include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
 #include <algorithm>
 #include <cstring>
@@ -141,7 +142,9 @@ void WeaponRocketParanoiaCheck()
         objectAt(static_cast<int32_t>(i))->lockOnMe = 0;
 }
 
-void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime)
+void CameraWeaponShake(int32 cameraNo, int32 shake, int32 time); // camera.cpp (pacing loose ends)
+
+void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime time)
 {
     const int32_t owner = pWeapon->owner;
     if (owner >= 2)
@@ -161,6 +164,10 @@ void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime)
         y -= amount;
         z -= amount;
     }
+    // Pacing loose ends (2026-12-15): a camera run once a drawn frame (pacing B1) rebuilds its translation after this,
+    // so with RC_REALTIME on the shake is also handed to the camera, which adds it to each frame until the next run.
+    if (realtime())
+        CameraWeaponShake(owner, (misc & 1u) ? amount : -amount, static_cast<int32>(time));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -443,10 +450,23 @@ void WeaponProcess(ptr32<void> pData, tTime time)
     bool ended;
     // Enhancement (pacing B3, rc_vfx_pace.h): the rocket's and the bouncy bomb's drawn position before the run, to
     // draw them between their runs.
-    const bool projectile = (w.no == 1 || w.no == 11) && w.pVfx.address != 0u;
+    // Pacing loose ends (2026-12-15): the water balloon (5) as well, whose run moves its effect's svHookPos too.
+    const bool projectile = (w.no == 1 || w.no == 11 || w.no == 5) && w.pVfx.address != 0u;
     int16_t before[3] = {};
     if (projectile)
         std::memcpy(before, guest_host(w.pVfx.address + 0x14u), sizeof before);
+    // Pacing loose ends: the fake pickup's (3) fall and spin and the dump tug's (15, on land) rock and its sled's tip,
+    // drawn between the runs (vfxpace::valueRan / valueDrawn; WeaponRenderAll, ObjectDumptugSled). Read only here.
+    const bool drawnValues = vfxpace::on() && (w.no == 3 || w.no == 0xf);
+    const uint32_t tipAddress = w.no == 0xf && w.status < 2 ? objectAt(w.owner).address + 0x1ccu : 0u; // tipAngle
+    int32_t posBefore[3] = {}, headBefore = 0, tipBefore = 0;
+    if (drawnValues)
+    {
+        std::memcpy(posBefore, guest_host(pWeapon.address + 0xc8u), sizeof posBefore); // rendObj.pos
+        headBefore = at<uint16_t>(pWeapon.address + 0xd6u);                             // rendObj.angles.head
+        if (tipAddress != 0u)
+            tipBefore = at<int32_t>(tipAddress);
+    }
     {
         GuestFrame frame(0x30);
         switch (static_cast<int16_t>(w.no - 1))
@@ -488,6 +508,15 @@ void WeaponProcess(ptr32<void> pData, tTime time)
             vfxpace::projectileGone(w.pVfx.address);
         else
             vfxpace::projectileRan(w.pVfx.address, before, time);
+    }
+    if (drawnValues && !ended)
+    {
+        for (uint32_t k = 0; k < 3; ++k)
+            vfxpace::valueRan(pWeapon.address + 0xc8u + 4u * k, posBefore[k], at<int32_t>(pWeapon.address + 0xc8u + 4u * k), time);
+        if (w.no == 3)
+            vfxpace::valueRan(pWeapon.address + 0xd6u, headBefore, at<uint16_t>(pWeapon.address + 0xd6u), time);
+        if (tipAddress != 0u)
+            vfxpace::valueRan(tipAddress, tipBefore, at<int32_t>(tipAddress), time);
     }
     if (ended)
     {
@@ -644,6 +673,47 @@ void WeaponSpawn(ptr32<vec16_> pPos, ptr32<_sWeaponDef> pDef, tTime time)
 // ---------------------------------------------------------------------------------------------------------------------
 // Drawing: the fake pickups (3) and the dump tug's rock (15); the rest are effects.
 
+namespace {
+// Pacing loose ends (2026-12-15): the fake pickup's or the rock's render object at its position (and the fake's spin)
+// between the weapon's 25 ms runs (vfxpace::valueDrawn), for one RendObjRender; put back exactly after it. Not
+// blending (RC_REALTIME=0, Smooth motion off, no run recorded): nothing is written.
+struct DrawnRendObj
+{
+    uint32_t weapon = 0;
+    uint8_t saved[0x34]; // rendObj.pos, angles, flags and matrix (+0xc8..+0xfc)
+    explicit DrawnRendObj(uint32_t w, bool spin)
+    {
+        constexpr int32_t kMaxStep = 1000 * 256; // a jump of more than 1000 units a run is drawn where it is
+        int32_t pos[3];
+        bool moved = false;
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            const int32_t stored = at<int32_t>(w + 0xc8u + 4u * k);
+            pos[k] = vfxpace::valueDrawn(w + 0xc8u + 4u * k, stored, false, kMaxStep);
+            moved = moved || pos[k] != stored;
+        }
+        const uint16_t storedHead = at<uint16_t>(w + 0xd6u);
+        const uint16_t head = spin ? static_cast<uint16_t>(vfxpace::valueDrawn(w + 0xd6u, storedHead, true)) : storedHead;
+        if (!moved && head == storedHead)
+            return;
+        weapon = w;
+        std::memcpy(saved, guest_host(w + 0xc8u), sizeof saved);
+        for (uint32_t k = 0; k < 3; ++k)
+            at<int32_t>(w + 0xc8u + 4u * k) = pos[k];
+        if (head != storedHead)
+        {
+            at<uint16_t>(w + 0xd6u) = head;
+            guest_call(kMat3nBuildXYZ, ptr32<uint8>(w + 0xdcu), ptr32<uint8>(w + 0xd4u));
+        }
+    }
+    ~DrawnRendObj()
+    {
+        if (weapon != 0u)
+            std::memcpy(guest_host(weapon + 0xc8u), saved, sizeof saved);
+    }
+};
+} // namespace
+
 void WeaponRenderAll(int32 split)
 {
     GuestFrame frame(0xe0);
@@ -684,12 +754,18 @@ void WeaponRenderAll(int32 split)
                     w.misc = draw ? 0 : 1;
                 }
                 if (draw)
+                {
+                    const DrawnRendObj drawn(p.address, true);
                     RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
+                }
                 if (vfxpace::tracing("fake")) // RC_VFX_TRACE=fake (a test aid)
                     vfxpace::trace("fake", p.address, draw ? 1.0f : 0.0f, static_cast<float>(split), 0.0f, 0.0f);
             }
             else
+            {
+                const DrawnRendObj drawn(p.address, true);
                 RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
+            }
             RdrState_SetStateBlockToDefaults(fakeBlock);
             RdrState_ForceApplyStateBlock(fakeBlock);
         }
@@ -697,6 +773,7 @@ void WeaponRenderAll(int32 split)
         {
             RdrState_SetStateBlockToDefaults(rockBlock);
             RdrState_ForceApplyStateBlock(rockBlock);
+            const DrawnRendObj drawn(p.address, false);
             RendObjRender(rendObj, ptr32<SVECTOR>(nullptr), ptr32<SVECTOR>(nullptr), 0);
         }
     }

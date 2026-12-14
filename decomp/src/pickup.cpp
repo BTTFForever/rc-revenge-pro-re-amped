@@ -13,6 +13,8 @@
 #include "../rc_speaker.h"
 #include "weapon.h"
 #include "../rc_cars.h"
+#include <cstdlib>
+#include <vector>
 
 namespace rc {
 
@@ -268,6 +270,32 @@ int32 PickupGiveWeaponSpecial(int32 objectType)
 
 // The weapon a pickup gives: its own type if set, else the car's special weapon, else one from the table for the
 // race position (scaled to 8 positions in a smaller race), else one at random.
+namespace {
+// RC_TEST_WEAPON=<n>[,<n>...] (a test aid): every pickup taken gives the next weapon of the list in turn instead of
+// the one PickupGiveWeapon chose (its random draws are still made), to see weapons the computer seldom fires.
+int32_t testWeapon(int32_t chosen)
+{
+    static const std::vector<int32_t> list = []
+    {
+        std::vector<int32_t> v;
+        if (const char *e = std::getenv("RC_TEST_WEAPON"))
+            for (const char *c = e; *c;)
+            {
+                char *end = nullptr;
+                const long n = std::strtol(c, &end, 0);
+                if (end == c)
+                    break;
+                if (n > 0 && n < 0x14)
+                    v.push_back(static_cast<int32_t>(n));
+                c = *end == ',' ? end + 1 : end;
+            }
+        return v;
+    }();
+    static size_t next = 0;
+    return list.empty() ? chosen : list[next++ % list.size()];
+}
+} // namespace
+
 int32 PickupGiveWeapon(ptr32<_sPickup> pPickup, int32 playerType, int32 position)
 {
     GuestFrame frame(0x50);
@@ -357,7 +385,7 @@ void CarHitPickup(ptr32<_sObject> pCar, ptr32<_sPickup> pPickup)
         at<int32_t>(p + 0xb4u) = t;
         at<int32_t>(p + 0xacu) = t;
         guest_call(weapon::kTaskCachedInsert, p + 0xb0u);
-        const int32_t weaponNo = PickupGiveWeapon(pPickup, at<uint8_t>(car + 0x44u), at<int16_t>(car + 0x13cu));
+        const int32_t weaponNo = testWeapon(PickupGiveWeapon(pPickup, at<uint8_t>(car + 0x44u), at<int16_t>(car + 0x13cu)));
         VfxAddNew(pCar, static_cast<int32>(p), weaponNo, 0x15);
         at<uint8_t>(car + 0x196u) = 1;
         if (at<uint8_t>(car + 0x44u) != 2)

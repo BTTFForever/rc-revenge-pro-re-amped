@@ -7,6 +7,7 @@
 #include "rc_settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -177,6 +178,63 @@ void projectilesRestore()
             std::memcpy(guest_host(vfx + 0x14u), p.saved, sizeof p.saved);
             p.drawn = false;
         }
+}
+
+namespace {
+struct Value
+{
+    int32_t before, after, runTime;
+};
+std::unordered_map<uint32_t, Value> g_values;
+
+// The blend factor of a run made at runTime for this frame (as the projectiles'), or false when not blending.
+bool runFactor(int32_t runTime, float &t)
+{
+    if (!on() || !rc::settings::smoothMotion())
+        return false;
+    const int32_t now = gameTimeNow();
+    if (now - runTime > 100 || now - runTime < -100)
+        return false;
+    t = presenttime::active() ? presenttime::factor(runTime, static_cast<int32_t>(kHandlerMs))
+                              : std::clamp(static_cast<float>(now - runTime) / kHandlerMs, 0.0f, 1.0f);
+    return true;
+}
+} // namespace
+
+void valueRan(uint32_t key, int32_t before, int32_t after, int32_t runTime)
+{
+    if (!on())
+        return;
+    if (g_values.size() > 4096) // weapons come and go at reused addresses; stale entries only cost a lookup
+        g_values.clear();
+    g_values[key] = Value{before, after, runTime};
+}
+
+int32_t valueDrawn(uint32_t key, int32_t stored, bool wrap16, int32_t maxJump)
+{
+    if (g_values.empty())
+        return stored;
+    const auto it = g_values.find(key);
+    if (it == g_values.end())
+        return stored;
+    const Value v = it->second;
+    float t = 0.0f;
+    const bool same = wrap16 ? static_cast<uint16_t>(v.after) == static_cast<uint16_t>(stored) : v.after == stored;
+    if (!same || !runFactor(v.runTime, t))
+    {
+        if (!same || gameTimeNow() - v.runTime > 100)
+            g_values.erase(it);
+        return stored;
+    }
+    const int64_t d = wrap16 ? static_cast<int64_t>(static_cast<int16_t>(static_cast<uint16_t>(v.after - v.before)))
+                             : static_cast<int64_t>(v.after) - static_cast<int64_t>(v.before);
+    if (d > maxJump || -d > maxJump) // a jump (a reset, a respawn) is drawn where it is
+        return stored;
+    // drawn from the run's end back towards its start: (1 - t) of the run left to go
+    const int32_t drawn = static_cast<int32_t>(static_cast<int64_t>(stored) - std::llround(static_cast<double>(d) * (1.0 - t)));
+    if (tracing("wblend"))
+        trace("wblend", key, static_cast<float>(stored), static_cast<float>(drawn), t, static_cast<float>(gameTimeNow() - v.runTime));
+    return wrap16 ? static_cast<int32_t>(static_cast<uint16_t>(drawn)) : drawn;
 }
 
 void note(Kind kind, uint32_t amount)

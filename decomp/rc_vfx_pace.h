@@ -58,6 +58,16 @@ void projectileGone(uint32_t vfx);
 void projectilesDraw();
 void projectilesRestore();
 
+// Pacing loose ends (2026-12-15): other drawn values a weapon's 25 ms run moves, drawn between the runs as the
+// projectiles above (one run behind, Smooth motion and RC_REALTIME on): the fake pickup's fall and spin and the dump
+// tug's rock and its sled's tip. WeaponProcess calls valueRan() after a run for each value (keyed by its guest
+// address); a draw reads valueDrawn(key, stored) instead of the stored value. The stored value itself is never written
+// here, so the runs and the race state are as before. A value with no record, a record older than 100 ms of game time,
+// or a stored value that is no longer the run's (something else moved it) is drawn as stored. `wrap16`: a 16-bit angle
+// (the shorter way round). RC_VFX_TRACE=wblend (a test aid) traces each blended value per draw.
+void valueRan(uint32_t key, int32_t before, int32_t after, int32_t runTime);
+int32_t valueDrawn(uint32_t key, int32_t stored, bool wrap16 = false, int32_t maxJump = 0x7fffffff);
+
 // RC_TICK_LOG (a test aid): pace counters. note() adds one event of the given kind; logSecond() writes the counts and
 // clears them.
 enum class Kind : uint8_t

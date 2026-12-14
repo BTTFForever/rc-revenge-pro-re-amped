@@ -6558,3 +6558,47 @@ PS2X_AUDIO_MUTE=1`, every `[settings]` line names its own folder; `b1tools/kick2
 - **Looks right:** shots every 5 s (`s1-rain240`, `s1-rsplit240`, `s1-esplit240`): rain streaks and splashes in both
   views as in single player; nothing frozen or doubled.
 - The seed-free hashes are checked with item 2's build, which includes this change (item 2's notes).
+
+## 0.5 stage 1, item 2: the last weapons drawn evenly (2026-12-15)
+
+Pacing B2/B3 left a few weapons stepping on their 25 ms task (`WeaponProcess`, `task.time = time + 0x19`), so above
+~40 fps they moved in visible jumps. Their logic and timing are unchanged. Only the drawing changes, with `RC_REALTIME`
+and Smooth motion on, one run behind, as B3's projectiles.
+- **Water balloon (5):** added to B3's projectile set (`WeaponProcess`: `projectileRan` / `projectilesDraw` with the
+  rocket and the bouncy bomb). Its run moves the effect's `svHookPos` as theirs do.
+- **Fake pickup (3) and dump tug's rock (15):** `rendObj.pos` (w+0xc8) and, for the fake, its spin (`angles.head`, w+0xd6)
+  are recorded before and after each run (`vfxpace::valueRan`, new in rc_vfx_pace.h/.cpp: a map by guest address, the
+  run's game time). `WeaponRenderAll` draws them between the runs (`DrawnRendObj`: blended position, a spin wrapped to
+  16 bits, the rotation matrix rebuilt by `Mat3nBuildXYZ` when the spin changes). Everything is put back byte for byte
+  after the `RendObjRender`. A jump of more than 1000 units a run (a respawn) is drawn where it is.
+- **Dump tug's sled tip** (`tipAngle`, car +0x1cc, moved by the weapon's run while it holds the rock):
+  `ObjectDumptugSled` reads it through `vfxpace::valueDrawn`.
+- **Shock wave:** `WeaponShockwaveShake` moves the camera's translation on its run. Since B1 the camera runs once a
+  drawn frame and rebuilds the translation, so the shake was lost on frames without a run (only a one-frame jolt
+  survived). Now the run also hands the shake to the camera (`CameraWeaponShake`, camera.cpp). `CameraProcessFrame`
+  adds it to every frame until the next run: amplitude 25 down to 1, the sign alternating every 25 ms of game time, as
+  on the PS2. The shock wave's ring is a B2 effect (`VfxRenderer_Quake`), already even.
+- **Lightning and skull:** nothing drawn moves on their weapon runs. The lightning bolts are drawn anew from random
+  numbers each picture (`vfx::lightningBolt`, as on the PS2). The skull's wave (`SkullWave`) and its hit effects are B2
+  effects. No change.
+- `RC_REALTIME=0` or Smooth motion off: nothing is recorded or written; drawing is as before.
+- Test aid: `RC_TEST_WEAPON=<n>[,<n>...]` (pickup.cpp): every pickup taken gives the list's next weapon in turn, after
+  `PickupGiveWeapon`'s own random draws. `RC_VFX_TRACE=wblend,shake` traces the blends and the shake.
+
+**Checks** (scratchpad `b8/s2-*`, `s2-set1.sh`: level 5 autopilot, `RC_TEST_WEAPON=3,4,5,7,13,15`, 90 s each,
+`s1tools/wblend.py` and `wb3.py`; every `[settings]` line names its own folder):
+- **Fake pickups in flight** (moving phases, between run changes 30 ms or less apart): at 144 / 240 fps the drawn
+  position moved on every frame (1974 / 5062 frames) with an even step (step's coefficient of variation 0.01),
+  against the stored position's 1.73 / 2.24 (one jump a run, still between). Europe 240: 0.32 against 1.73; Europe's
+  50 Hz ticks run the 25 ms task at 20 / 40 ms, so the steps are less even, still far smoother than before.
+- **Water balloons and other projectiles:** per-frame speed jump (p90 over mean): 60 0.03, 144 0.06, 240 0.10,
+  ~30 fps 0.07, Europe 240 0.10, split screen 240 0.05.
+- **Shock wave shake:** traced on 38 / 90 / 78 frames (60 / 144 / split 240), amplitude at most 25, the sign changing
+  every 25 ms run, ages 0-24 ms: on every frame of its runs, not only the run's own.
+- **Simulation untouched** (`s2-a60`, `s2-a240`, no test weapon, `RC_TICK_LOG=2 RC_RAND_AUDIT=1 RC_HASH_PARTS=1`): the
+  seed-free tick hashes agree for 535 ticks (the race start) between 60 and 240, as B1-B5. The simulation streams are
+  drawn only by B0b's S callers (`AIWeaponDecideToFire`, `PickupGiveWeapon`, `PickupAllSpawn`, `WeaponHitCar`,
+  `pickupRounds`). This build includes item 1's changes.
+- **Not seen in the runs:** the dump tug's rock and sled. Level 5's field has no dump tug, so `RC_TEST_WEAPON=15` gave
+  no rock. The code is shared with the fake pickup's path (`DrawnRendObj` without spin; the tip through the same
+  `valueDrawn`).

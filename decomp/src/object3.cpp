@@ -49,7 +49,8 @@ void ObjectDumptugSled(ptr32<_sObject> pObject)
     at<int32_t>(sled + 4) += at<int32_t>(sp + 0x20) << 8;
     at<int32_t>(sled + 8) += at<int32_t>(sp + 0x24) << 8;
     at<int32_t>(sled + 0xc) += at<int32_t>(sp + 0x28) << 8;
-    const uint16_t pitch = at<uint16_t>(pObject.address + 0x1ccu);
+    // tipAngle; pacing loose ends (2026-12-15): drawn between the dump tug weapon's 25 ms runs (rc_vfx_pace.h valueDrawn)
+    const uint16_t pitch = static_cast<uint16_t>(vfxpace::valueDrawn(pObject.address + 0x1ccu, at<int32_t>(pObject.address + 0x1ccu)));
     at<uint16_t>(sp) = pitch;
     int k = 0;
     // ftoi(trig((float)a + (float)a) * K[k]) * 4096), a the angle's 12 bits.

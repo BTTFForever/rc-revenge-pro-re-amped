@@ -12,6 +12,7 @@
 
 #include "rc_decomp.h"
 #include "../rc_realtime.h"
+#include "../rc_vfx_pace.h"
 
 // Europe variant: CameraFree differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -73,6 +74,8 @@ struct State
     double shakeAge = kStep;                   // the weapon-9 shake is drawn again every 20 ms
     int32_t shake[3]{};
     int32_t lookUntil = INT32_MIN;             // game time (ms) the latched lookBackwards lasts to
+    int32_t weaponShake = 0;                   // the shock wave's last shake (y and z), drawn for its 25 ms run
+    int32_t weaponShakeTime = INT32_MIN;       // the game time of that run
 };
 State states[2];
 float g_dt = -1.0f; // the frame's seconds while CameraProcessFrame runs, else < 0 (the step code)
@@ -1281,12 +1284,33 @@ void CameraProcessFrame(int32 time, int32 split, float dt)
             camera.lookBackwards = time < s.lookUntil ? 1 : 0;
         }
         processCamera(frame, pCamera, split);
+        // Pacing loose ends (2026-12-15): the shock wave's shake (WeaponShockwaveShake, on the weapon's 25 ms task)
+        // moves the camera's translation; a camera run per frame rebuilds it, so the run's shake is added here to
+        // every frame until the next run: amplitude 25 down to 1, the sign alternating every 25 ms of game time, as
+        // the runs. The translation is drawn state (rebuilt from pos by the next run of the camera).
+        const rtcam::State &s = rtcam::states[i];
+        if (s.weaponShake != 0 && time - s.weaponShakeTime >= 0 && time - s.weaponShakeTime < 25)
+        {
+            camera.matrix.trans.y = camera.matrix.trans.y + s.weaponShake;
+            camera.matrix.trans.z = camera.matrix.trans.z + s.weaponShake;
+            if (vfxpace::tracing("shake")) // RC_VFX_TRACE=shake (a test aid)
+                vfxpace::trace("shake", static_cast<uint32_t>(i), static_cast<float>(s.weaponShake),
+                               static_cast<float>(time - s.weaponShakeTime), 0.0f, 0.0f);
+        }
     }
     rtcam::g_dt = -1.0f;
     setFov(pCamera);
 }
 
 bool CameraRunsPerFrame(int32 mode) { return rtcam::frameMode(mode); }
+
+void CameraWeaponShake(int32 cameraNo, int32 shake, int32 time)
+{
+    if (cameraNo < 0 || cameraNo > 1)
+        return;
+    rtcam::states[cameraNo].weaponShake = shake;
+    rtcam::states[cameraNo].weaponShakeTime = time;
+}
 
 // ---- CameraFollowPlayer: the follow camera ----------------------------------------------------------------------
 //
