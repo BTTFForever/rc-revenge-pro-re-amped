@@ -6626,3 +6626,34 @@ unchanged. `RC_REALTIME=0`: every view's call steps on a logic pass, as the orig
 - Single player's tint is 240 units/s (4 a 59.94 Hz frame).
 - The blip figure counts the counter's steps over its lit stretches (the same measure in every run; a stretch held
   by the brake counts as time without steps). Split screen 240 now equals split screen 60.
+
+## 0.5 stage 1, items 7 and 8: vertical split screen, the bar between the halves and player 2's countdown (2026-12-15)
+
+**7. The black bar between the halves is gone.** It was the game's own split-screen scissors (rc_split.cpp, from
+NOTES "Vertical split screen"): x 3..0x13d and 0x142..0x27d, a 4-PS2-pixel gap, about 12 pixels at 1080p and 16 at
+1440p. Neither the presenters nor the widescreen code add anything. The scissors are now 3..0x13f and 0x140..0x27d, so
+the halves meet at the screen's centre. Each half's centre (2048 -/+ 160), projection and culling planes were already
+those of a 320-pixel half, so nothing else in 3D moves. Two 2D places measured from the gap now measure from the
+line: the HUD's side-by-side map (`sideBySideMap`, `gap = 0`) and the spinning pickup's target box
+(`VfxRenderer_SpinPickup`, 320 -/+ x instead of 318 / 322).
+
+**8. Player 2's 3-2-1-GO now flies in from its own view's centre.** `VfxHandler_ReadySteadyGo` places the picture's
+start by the split-screen camera copy (`visFxVarG` +0x110 position, +0xdc rotation), which is one player's camera.
+Side by side, each half draws the picture through its own camera (NOTES "Vertical split screen"). In the other
+player's half the start lay off to the side, so the number flew in from that half's right edge. Now, side by side
+only, `VfxRenderer_ReadySteadyGo` moves the start by the difference between the drawing view's camera (position plus a
+quarter of its view direction, as the handler computes it) and the copy's. It is 0 for the copy's own view. Single
+screen and the horizontal split (drawn once, as the PS2) are unchanged.
+
+**Checks** (scratchpad `b8/s5-*`, `s6-*`: level 4, 4 cars, autopilot, a shot every ~250 ms through the countdown,
+`cd.plan`):
+- **Renderers:** native Vulkan (the default; `s5-cd-gs-*`), Vulkan with the emulated GS picture (`RC_RENDERER=vk`,
+  `s5-cd-vk-*`) and OpenGL (`RC_RENDERER=gs`, `s6-cd-gl-*`).
+- **Sizes and versions:** 16:9 and 4:3 at 1920x1080 and 2560x1440 windows, USA; Europe 16:9 1080 in each renderer
+  (`s5-cd-egs`, `s5-cd-evk`, `s6-cd-egl`).
+- **The seam:** the two pictures meet at x 960 / 1280 with no gap, nothing bleeding across, the map and the effects at
+  the seam whole. Before (`s3-cd-*`, same build less these changes): a 12-pixel black bar at 1080p.
+- **The countdown:** both halves' numbers fly in and settle at the same place in their own half. Before: player 2's
+  came from the half's right edge (`s3-cd-gs` shot c20).
+- **Horizontal split** (`s5-cdh-gs`, `s5-cdh-vk`, `s6-cdh-gl`): as before (the PS2's single draw).
+- **HUD:** the panels slide in from the outer edges during the countdown, as before, then sit at the corners.

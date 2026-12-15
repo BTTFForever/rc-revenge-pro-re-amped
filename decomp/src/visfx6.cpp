@@ -533,7 +533,7 @@ void VfxRenderer_SpinPickup(ptr32<_sVfx_Object> mem)
         // Vertical split screen (rc_split.h): toward the weapon box where the HUD now draws it (player 1's mirrored
         // into the left half, player 2's moved into the right one, both at the top), through the half's projection.
         const float px = static_cast<float>(at<int32_t>(hud + 0x84));
-        const float x = screen == 0 ? 318.0f - px : 322.0f + px;
+        const float x = screen == 0 ? 320.0f - px : 320.0f + px; // the halves meet at 320 (rc_split.cpp)
         const float y = static_cast<float>(at<int32_t>(sym::hudVarG + 0x8c)); // player 1's height for both
         at<float>(offset) = (x - (screen == 0 ? 160.0f : 480.0f)) * 270.0f / at<float>(kVisFx + 0x1b0);
         at<float>(offset + 4) = (static_cast<float>(kScreenLines / 2) - y) * 270.0f / at<float>(kVisFx + 0x1b4);
@@ -864,11 +864,27 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     }
     else
         at<uint32_t>(s3 + vfx::spr::kRgb) = 0x606060;
+    // Vertical split screen (0.5 stage 1, 2026-12-15): the handler places the picture by the split-screen camera copy
+    // (+0x110, +0xdc), one player's; drawn in the other player's half it flew in from that half's edge. Side by side
+    // the start is moved by the difference between this view's camera and that copy, so each half's picture flies in
+    // from its own camera's side as on the PS2's single screen (0 for the copy's own view). Nothing else changes.
+    int32_t viewShift[3] = {};
+    if (sideBySide)
+        for (uint32_t lane = 0; lane < 3; ++lane)
+            viewShift[lane] = (at<int16_t>(kVisFx + 0x108 + 2 * lane) + (at<int16_t>(kVisFx + 0xbc + 4 + 6 * lane) >> 2)) -
+                              (at<int16_t>(kVisFx + 0x110 + 2 * lane) + (at<int16_t>(kVisFx + 0xdc + 4 + 6 * lane) >> 2));
     if (ph > 0.0f)
     {
         // The drift's position (moved by the shorts at +0x198 a run) at the frame's time, scaled in place.
         for (uint32_t lane = 0; lane < 3; ++lane)
-            pos[lane] = static_cast<int16_t>(vfx::aheadInt(at<int16_t>(m + 0x188 + 2 * lane), at<int16_t>(m + 0x198 + 2 * lane), ph));
+            pos[lane] = static_cast<int16_t>(vfx::aheadInt(at<int16_t>(m + 0x188 + 2 * lane), at<int16_t>(m + 0x198 + 2 * lane), ph) + viewShift[lane]);
+        pos[3] = at<int16_t>(m + 0x18e);
+        PS2C_Vec16MulScaler(ptr32<_sVec16>(pos.address), ptr32<_sVec16>(pos.address), static_cast<int16_t>(t));
+    }
+    else if (sideBySide)
+    {
+        for (uint32_t lane = 0; lane < 3; ++lane)
+            pos[lane] = static_cast<int16_t>(at<int16_t>(m + 0x188 + 2 * lane) + viewShift[lane]);
         pos[3] = at<int16_t>(m + 0x18e);
         PS2C_Vec16MulScaler(ptr32<_sVec16>(pos.address), ptr32<_sVec16>(pos.address), static_cast<int16_t>(t));
     }

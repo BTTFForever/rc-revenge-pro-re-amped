@@ -4,7 +4,7 @@
 // The PS2 draws each half with the full screen's projection, its centre moved up or down by about a quarter of the
 // screen (the cameras' vertDrawOffset, the shape packets' y centre) and a scissor for its half. Side by side, each half
 // keeps the full screen's centre line, its x centre moves 160 pixels left or right (the shape packets' x centre, the
-// word before the y centre), and the scissors are the two halves with a 4-pixel black gap between them.
+// word before the y centre), and the scissors are the two halves, meeting with no gap.
 //
 // A half is 320 pixels by the whole height: in 4:3 a 2:3 picture, in 16:9 8:9. Keeping the full screen's scale would
 // keep the vertical view and cut the horizontal one to half; scaling the projection by the half's presented aspect

@@ -17,9 +17,10 @@ T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 
 bool splitByte() { return at<uint8_t>(sym::mainVarG + 0x368u) != 0; }
 
-// The halves side by side, in pixels: x 3..0x13d and 0x142..0x27d (the PS2's 3-pixel border kept outside, a 4-pixel gap
-// between them), centred 160 pixels either side of the screen's centre.
-constexpr int kLeftEnd = 0x13d, kRightStart = 0x142;
+// The halves side by side, in pixels: x 3..0x13f and 0x140..0x27d (the PS2's 3-pixel border kept outside), meeting at
+// the screen's centre with no gap (0.5 stage 1, 2026-12-15: the user asked for the black bar between them to go; it was
+// 4 pixels, 12 at 1080p), centred 160 pixels either side of the screen's centre.
+constexpr int kLeftEnd = 0x13f, kRightStart = 0x140;
 constexpr float kHalfShift = 160.0f;
 
 int g_lastVertical = -1;

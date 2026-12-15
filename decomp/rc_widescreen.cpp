@@ -143,7 +143,7 @@ void compose(float &k, float &b, float h, float w, float s, float a)
 // its half's centre.
 void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, float s)
 {
-    const int32_t top = kCentreY - kHalfLines, bottom = kCentreY + kHalfLines, gap = 2 << 4;
+    const int32_t top = kCentreY - kHalfLines, bottom = kCentreY + kHalfLines, gap = 0; // the halves meet (rc_split.cpp)
     const int32_t midX = (w.minX + w.maxX) / 2, midY = (w.minY + w.maxY) / 2;
     // The map (HudBottomLeft, drawn once, across the PS2's line; also while it slides in).
     const bool across = hud && anchor == 9;
