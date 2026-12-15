@@ -67,9 +67,23 @@ namespace rc::audio
 
     // ---- the ports
 
+    uint64_t NativeSound::MixerPort::stamp()
+    {
+        // setTickLead: a later tick of a slow frame plays at its own time. Whatever the port queues after delayed
+        // writes (the rest of the tick, the next frame's, a transfer after its address) waits for them: the port's
+        // order is kept.
+        if (!m_lead)
+            return Spu2Mixer::kNow;
+        const uint32_t lead = m_lead->load(std::memory_order_relaxed);
+        const uint64_t position = m_mixer.position();
+        if (lead != 0u)
+            return m_leadAt = std::max(m_leadAt, position + lead);
+        return m_leadAt > position ? m_leadAt : Spu2Mixer::kNow;
+    }
+
     void NativeSound::MixerPort::write16(uint32_t offset, uint16_t value)
     {
-        m_mixer.queueWrite(Spu2Mixer::kNow, offset, value);
+        m_mixer.queueWrite(stamp(), offset, value);
     }
 
     uint16_t NativeSound::MixerPort::read16(uint32_t offset)
@@ -79,8 +93,9 @@ namespace rc::audio
 
     void NativeSound::MixerPort::dmaWrite(uint32_t core, const uint8_t *bytes, size_t count)
     {
-        m_mixer.queueDmaStart(Spu2Mixer::kNow, core);
-        m_mixer.queueDmaWrite(Spu2Mixer::kNow, core, bytes, count);
+        const uint64_t at = stamp();
+        m_mixer.queueDmaStart(at, core);
+        m_mixer.queueDmaWrite(at, core, bytes, count);
         dmaBytes += count;
     }
 
@@ -97,7 +112,7 @@ namespace rc::audio
     // ---- set-up
 
     NativeSound::NativeSound(NativeSoundConfig config)
-        : m_config(std::move(config)), m_effectPort(m_mixer), m_musicPort(m_mixer), m_ram(m_config),
+        : m_config(std::move(config)), m_effectPort(m_mixer, &m_tickLead), m_musicPort(m_mixer), m_ram(m_config),
           m_sdr(m_effectPort, m_ram)
     {
         m_cache = std::make_unique<MusicStreamCache>(*m_config.disc);

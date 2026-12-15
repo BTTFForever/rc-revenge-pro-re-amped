@@ -390,9 +390,11 @@ void FrontEndProcess()
             }
             for (uint32_t k = 0; k < serviceTicks; ++k)
             {
+                soundpace::lead(k); // each tick's effect writes at its own time (rc_sound_pace.h)
                 guest_call<void>(sym::SfxDoSfx);
                 guest_call<void>(sym::RCMusicFadeControl);
             }
+            soundpace::leadEnd();
         }
         at<uint32_t>(sym::cameraVarG + 0xb70u) = sym::cameraVarG; // pCamera = camera
         // enhancement: this tick's drawn state kept, the 3D drawn between the last tick's and this one's

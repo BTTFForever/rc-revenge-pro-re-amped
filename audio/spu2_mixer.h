@@ -62,6 +62,8 @@ namespace rc::audio
         // (offset from 0x1F900000), for the host sdrdrv's ENDX and NAX (batch 3).
         uint16_t read16(uint32_t offset);
         uint32_t endFlags(uint32_t core);
+        // The voices (bits 0-23) of a core with a key-on queued for a later sample.
+        [[nodiscard]] uint32_t pendingKeyOns(uint32_t core) const;
         uint32_t nextAddress(uint32_t core, uint32_t voice);
         int32_t envelope(uint32_t core, uint32_t voice);
         [[nodiscard]] bool active(uint32_t core, uint32_t voice) const noexcept { return m_voices[core][voice].phase != 0u; }

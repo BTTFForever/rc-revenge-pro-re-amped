@@ -16,6 +16,7 @@
 #include "../audio/music_disc.h"
 #include "../audio/native_sound.h"
 #include "../decomp/rc_audio_mark.h"
+#include "../decomp/rc_sound_pace.h"
 #include "../decomp/rc_settings.h"
 
 #include "ps2_runtime.h"
@@ -135,6 +136,7 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     ps2x::iop::g_spu2Silent = true;
     if (rc::audiomark::on())
         rc::audiomark::setNativeSink([](int number) { sound->armMark(number); });
+    rc::soundpace::setLeadSink([](uint32_t samples) { sound->setTickLead(samples); });
     sound->start();
     std::fprintf(stderr, "[audio] native sound path: LIBSD, SDRDRV and MUSICIRX not run; SID 0x80000701 and 0x12345 on "
                          "the host, Spu2Mixer, SDL3 output%s\n",

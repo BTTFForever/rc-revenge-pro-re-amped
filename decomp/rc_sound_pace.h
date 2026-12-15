@@ -51,6 +51,15 @@ enum class GameItem : uint8_t
 bool on(); // rc::realtime()
 
 uint32_t take(Item item);         // service ticks this call stands for, >= 1 (RC_REALTIME=0: 1)
+// 0.5 stage 1 (the Dolby rear voice below 60 fps, user's choice A, 2026-12-15): the k-th tick of a call's ticks (k from
+// 0) is about to run its SfxDoSfx. The native sound path then plays that tick's effect writes k x 16.7 ms after the
+// first's (NativeSound::setTickLead), so a delay of one tick (the Dolby rear voice's, sfx.cpp) is heard as one tick at
+// any frame rate, not 0 when a slow frame runs its ticks back to back. leadEnd() after the ticks. Nothing with
+// RC_REALTIME=0 or RC_SOUND_PACE=0 (every call is one tick) or on the emulated path (no sink); RC_SOUND_LEAD=0 (a test
+// aid) turns it off alone.
+void lead(uint32_t k);
+void leadEnd();
+void setLeadSink(void (*sink)(uint32_t samples)); // overrides/rc_audio_native.cpp
 uint32_t takeGame(GameItem item); // the same counted in the race's game time (mainVarG.time)
 
 // The per-tick steps inside a function called once for several ticks (the ambient start fade, the engine pitch slide):

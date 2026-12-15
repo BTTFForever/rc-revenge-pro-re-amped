@@ -95,6 +95,26 @@ uint32_t take(Item item)
     return n;
 }
 
+namespace {
+void (*g_leadSink)(uint32_t) = nullptr;
+}
+
+void setLeadSink(void (*sink)(uint32_t samples)) { g_leadSink = sink; }
+
+void lead(uint32_t k)
+{
+    // RC_SOUND_LEAD=0 (a test aid): the ticks' writes at once, as before 0.5.
+    static const bool leadOn = [] { const char *v = std::getenv("RC_SOUND_LEAD"); return !(v && *v == '0'); }();
+    if (g_leadSink != nullptr && leadOn && on())
+        g_leadSink(static_cast<uint32_t>(std::lround(k * 48000.0 / kTickHz)));
+}
+
+void leadEnd()
+{
+    if (g_leadSink != nullptr)
+        g_leadSink(0u);
+}
+
 uint32_t takeGame(GameItem item)
 {
     const int32_t gameMs = *static_cast<int32_t *>(guest_host(sym::mainVarG + 0x1cu)); // mainVarG.time

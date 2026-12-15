@@ -184,6 +184,7 @@ void fadeMusicOut()
         serviced += ticks;
         for (uint32_t k = 0; k < ticks && at<uint32_t>(kMusic + 0x14u) != 0; ++k)
         {
+            soundpace::lead(k); // each tick's effect writes at its own time (rc_sound_pace.h)
             guest_call(kRevSfxPauseFade, 0);
             call(kSfxDoSfx);
             if (k == 0)
@@ -191,6 +192,7 @@ void fadeMusicOut()
             call(kRCMusicFadeControl);
         }
     }
+    soundpace::leadEnd();
     if (soundpace::logOn())
         soundpace::log("exit-fade-end", static_cast<int32_t>(passes), static_cast<int32_t>(serviced));
 }
@@ -394,8 +396,12 @@ void MainTrackEdProcess()
         guest_call(kTEditControl, time);
         for (uint32_t k = 0; k < uiPass.n; ++k) // pacing B4: the editor camera's damping, once per 59.94 Hz tick
             guest_call(kCameraProcess, time, 0);
-        for (uint32_t k = soundpace::take(soundpace::Item::EditorService); k != 0; --k) // pacing B5: the ticks of a slow pass
+        for (uint32_t k = 0, n = soundpace::take(soundpace::Item::EditorService); k < n; ++k) // pacing B5: a slow pass's ticks
+        {
+            soundpace::lead(k); // each tick's effect writes at its own time (rc_sound_pace.h)
             call(kSfxDoSfx);
+        }
+        soundpace::leadEnd();
         if (guest_call<uint32_t>(kInit3dFrame, kWindow0, at<uint32_t>(kCurrentCamera) + 0x24u, time, 0) == 0)
             return;
         call(kTileFrameInit);
@@ -733,10 +739,12 @@ void MainGameProcess()
             }
             for (uint32_t k = 0; k < serviceTicks; ++k)
             {
+                soundpace::lead(k); // each tick's effect writes at its own time (rc_sound_pace.h)
                 guest_call(kRevSfxPauseFade, 0);
                 call(kSfxDoSfx);
                 call(kRCMusicFadeControl);
             }
+            soundpace::leadEnd();
             padfx::frame(padfx::Where::Race); // enhancement: the controllers' light bars (rc_padfx.h)
         }
         if (splitScreen() != 0)

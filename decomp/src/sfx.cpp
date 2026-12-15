@@ -302,6 +302,8 @@ void SfxDoSfx()
             ((v < 0x18 ? (1u << v) & core0Ended : (1u << (v - 0x18)) & core1Ended) != 0) && (vc.wFlags & 2) == 0)
         {
             const int32_t id = vc.wPlayId;
+            if (soundpace::logOn()) // a test aid (0.5 stage 1): a voice freed when its sample ended
+                soundpace::log("free", v, id);
             vc.wFlags = 0;
             vc.wPlayId = -1;
             PlayStruct &p = play(id);

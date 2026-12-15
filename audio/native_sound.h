@@ -108,12 +108,21 @@ namespace rc::audio
         static constexpr uint32_t kMarkCore = 1u, kMarkVoice = 22u;
         void armMark(int number) { m_markArmed.store(number, std::memory_order_relaxed); }
 
+        // EE thread (0.5 stage 1, the Dolby rear voice below 60 fps): the sound effects' register writes from now on
+        // take effect `samples` output samples after the next render's start instead of at it, until set back to 0.
+        // The game's sound service sets k x 16.7 ms for the k-th of the 59.94 Hz ticks a slow frame runs back to back
+        // (rc_sound_pace.h lead()), so each tick's key-ons and volume steps play at their own tick's time. The
+        // effects' port keeps its order (anything it queues after a delayed write waits for it); the music's writes and
+        // all reads are not delayed, and reads of the end flags answer as if the queued key-ons had happened
+        // (Spu2Mixer::endFlags).
+        void setTickLead(uint32_t samples) { m_tickLead.store(samples, std::memory_order_relaxed); }
+
     private:
         // A driver's way into the mixer (one per driver: their own transfer path).
         class MixerPort final : public Spu2Port
         {
         public:
-            explicit MixerPort(Spu2Mixer &mixer) : m_mixer(mixer) {}
+            explicit MixerPort(Spu2Mixer &mixer, const std::atomic<uint32_t> *lead = nullptr) : m_mixer(mixer), m_lead(lead) {}
             void write16(uint32_t offset, uint16_t value) override;
             uint16_t read16(uint32_t offset) override;
             void dmaWrite(uint32_t core, const uint8_t *bytes, size_t count) override;
@@ -121,6 +130,9 @@ namespace rc::audio
 
         private:
             Spu2Mixer &m_mixer;
+            uint64_t stamp(); // the sample a write or transfer takes effect at (kNow unless delayed)
+            const std::atomic<uint32_t> *m_lead; // the effects' port only: setTickLead's samples
+            uint64_t m_leadAt = 0u;              // the last delayed write's sample: later writes never come before it
         };
 
         class Ram final : public IopRam
@@ -153,6 +165,7 @@ namespace rc::audio
         NativeSoundConfig m_config;
         std::mutex m_lock; // the audio lock
         Spu2Mixer m_mixer;
+        std::atomic<uint32_t> m_tickLead{0u};
         MixerPort m_effectPort;
         MixerPort m_musicPort;
         Ram m_ram;

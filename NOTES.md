@@ -6730,7 +6730,7 @@ The validation sweep (2026-12-13) left out the race's end (the layer was too slo
   - **The podium with cars.** In these runs a Cross press went from the results straight to the next race's start
     grid, before a shot caught a podium. Pressing later, or once, should show it.
 
-## 0.5 stage 1, item 4: the Dolby rear voice below 60 fps, measured (2026-12-15; fix awaiting the user's choice)
+## 0.5 stage 1, item 4: the Dolby rear voice below 60 fps, measured (2026-12-15; fixed, option A: next section)
 
 In Dolby mode the front voice of a sound keys on with delay 1 and the rear partner with delay 2: one sound tick, 16.7
 ms, later (sfx.cpp). The gap is measured with `RC_AUDIO_KON_LOG=1` (the mixer's own key-on sample) and
@@ -6786,3 +6786,49 @@ The user chose to count the limit in PS2 fields (16.7 ms), so every setting slow
 - **Seed-free hashes:** 60 against 240 agree for 535 ticks in USA (`s9-ua60`, `s9-ua240`) and 554 in Europe
   (`s9-ea60`, `s9-ea240`), the usual standard. `rand_audit.py`: the simulation streams come only from their own
   callers in all four runs.
+
+## 0.5 stage 1, item 4: the Dolby rear voice below 60 fps, fixed (option A, 2026-12-15)
+
+The user chose (A): each sound tick's effect writes take effect at that tick's own time.
+- **The game** (rc_sound_pace.h/.cpp `lead(k)` / `leadEnd()`): before the k-th of the 59.94 Hz ticks a slow frame
+  runs back to back, the service loop sets a lead of k x 16.7 ms (801 samples at 48 kHz); it is cleared after the
+  loop. The loops: the race's (main.cpp: pause fade, SfxDoSfx, music fade), the front end's (front.cpp), the Track
+  Editor's (main.cpp) and the exit fade's (`fadeMusicOut`). The lead is nothing with `RC_REALTIME=0` or
+  `RC_SOUND_PACE=0` (every call is one tick), on the emulated sound path (no sink), or with `RC_SOUND_LEAD=0` (a test
+  aid: the ticks' writes at once, as before).
+- **Native sound** (audio/native_sound.h/.cpp `setTickLead`): the effects' port (SDRDRV's) stamps its register writes
+  and transfers at the mixer's position plus the lead. Whatever it queues after a delayed write waits for it, so the
+  port's order is kept (a transfer after its address, the next frame's writes). The music's port and all reads are
+  not delayed.
+- **The mixer** (audio/spu2_mixer.cpp):
+  - An event stamped later than now no longer holds up the due events queued behind it (the music's writes behind a
+    later tick's effect writes). Events still apply in queue order, and the waiting ones keep their order. With
+    stamps that never go back (the replay tools', the game's without a lead) this is the same as before.
+  - Reads of the end flags (ENDX: `read16` 0x340/0x342, `endFlags`) answer as if queued key-ons had happened
+    (`pendingKeyOns`). So SfxDoSfx's next tick in the same frame does not free a voice keyed on in an earlier tick
+    whose key-on is not yet rendered.
+- **Checks** (scratchpad `b8/s9-*`; level 5 autopilot, `RC_SOUND_MODE=2 RC_AUDIO_KON_LOG=1 RC_SOUND_PACE_LOG=1`, muted;
+  `s1tools/dolby.py`, `s9tools/voices.py`, `vbuckets.py`):
+
+| Run | Pairs | Samples from front to rear key-on (count) | Before (item 4) |
+|---|---|---|---|
+| `s9-d30` (~30 fps) | 28 | **801 (25)** | 0 (35 of 39) |
+| `s9-ed30` (Europe, ~30 fps) | 18 | **801 (18)** | |
+| `s9-d60` (60 fps) | 34 | 960 (19), 480 (8) | 960, 480 |
+| `s9-ed60` (Europe, 60) | 17 | 960 (8), 480 (6) | |
+| `s9-d240` (240) | 31 | 960 (15), 480 (12) | 960, 480 |
+| `s9-d60-rt0` (`RC_REALTIME=0`) | 22 | 480 (13), 960 (8) | 480, 960 (unchanged) |
+| `s9-long-lead` (~30 fps, 170 s) | 96 | 801 (82) | |
+| `s9-long-old` (the same, `RC_SOUND_LEAD=0`) | 81 | 0 (72) | |
+
+  Below 60 the gap is now exactly one tick (801 samples). At 60 and above nothing changes: one tick a frame, no
+  lead, and the gap is the render period's rounding of a tick, as before. The few larger gaps (1,400-4,800 samples) in
+  every run, old and new, are plays the script pairs that are not Dolby partners.
+- **No lost or stuck voices** (the long race, ~30 fps, lead against old, 168 s of sound events): key-ons 468 / 422,
+  frees 155 / 164, plays per 30 s alike (68-128 / 62-98), voices keyed and not freed at the end 23 / 23 (the engines'
+  and ambient loops, stopped by key-off, not by a free). The shortest time from a key-on to its voice's free is 265 ms
+  (old 194 ms; every run 230-280 ms): no voice is freed straight after its key-on. The new free log is
+  `[snd-pace] <ms> free <voice> <play id>` (sfx.cpp, `RC_SOUND_PACE_LOG`).
+- **Replay** (`rc_audio_replay` on the mixer change: usa-dolby-l1, usa-l1, usa-split, eu-l1, usa-dolby-frontend):
+  PASS, PCM identical to the trace, every ENDX and NAX reply matches, IRQ counts equal.
+- A listening run was not needed: the measurements settle it.

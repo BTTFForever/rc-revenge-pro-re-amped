@@ -169,25 +169,49 @@ namespace rc::audio
     void Spu2Mixer::applyDue()
     {
         bool caughtUp = false;
-        while (m_eventHead < m_events.size())
+        // In the order queued; an event stamped later than now waits for its sample without holding up the due ones
+        // behind it (the sound effects' writes of a slow frame's later ticks, NativeSound::setTickLead: the music's
+        // and the transfers' writes behind them are not theirs to wait for). The waiting ones keep their order.
+        size_t kept = m_eventHead;
+        for (size_t i = m_eventHead; i < m_events.size(); ++i)
         {
-            const Event &event = m_events[m_eventHead];
+            const Event event = m_events[i];
             if (event.at != kNow && event.at > m_position)
-                break;
+            {
+                m_events[kept++] = event;
+                continue;
+            }
             if (!caughtUp)
             {
                 catchUpIdle(); // an event may change RAM, a pitch or a voice: idle walks first reach this point
                 caughtUp = true;
             }
             apply(event);
-            ++m_eventHead;
         }
+        m_events.resize(kept);
         if (m_eventHead == m_events.size())
         {
             m_events.clear();
             m_eventBytes.clear();
             m_eventHead = 0u;
         }
+    }
+
+    uint32_t Spu2Mixer::pendingKeyOns(uint32_t core) const
+    {
+        uint32_t bits = 0u;
+        for (size_t i = m_eventHead; i < m_events.size(); ++i)
+        {
+            const Event &event = m_events[i];
+            if (event.type != EventType::Write || (event.a & 0x7FEu) / kCoreStride != core)
+                continue;
+            const uint32_t local = (event.a & 0x7FEu) % kCoreStride;
+            if (local == kKeyOn0)
+                bits |= event.b & 0xFFFFu;
+            else if (local == kKeyOn1)
+                bits |= (event.b & 0xFFu) << 16;
+        }
+        return bits;
     }
 
     void Spu2Mixer::apply(const Event &event)
@@ -263,9 +287,9 @@ namespace rc::audio
         case kTransferAddressLow:
             return static_cast<uint16_t>(m_transferAddress[core]);
         case kEndFlags0:
-            return static_cast<uint16_t>(m_endx[core]);
+            return static_cast<uint16_t>(m_endx[core] & ~pendingKeyOns(core));
         case kEndFlags1:
-            return static_cast<uint16_t>(m_endx[core] >> 16);
+            return static_cast<uint16_t>((m_endx[core] & ~pendingKeyOns(core)) >> 16);
         default:
             return reg(offset);
         }
@@ -274,7 +298,9 @@ namespace rc::audio
     uint32_t Spu2Mixer::endFlags(uint32_t core)
     {
         settle();
-        return m_endx[core];
+        // A key-on queued for a later sample (NativeSound::setTickLead) clears its voice's flag when it is applied:
+        // answered as if it had been, so the game does not free a voice it has just keyed on.
+        return m_endx[core] & ~pendingKeyOns(core);
     }
 
     uint32_t Spu2Mixer::nextAddress(uint32_t core, uint32_t voice)
@@ -462,8 +488,8 @@ namespace rc::audio
         {
             applyDue();
             size_t span = frames - done;
-            if (m_eventHead < m_events.size() && m_events[m_eventHead].at != kNow)
-                span = static_cast<size_t>(std::min<uint64_t>(span, m_events[m_eventHead].at - m_position));
+            for (size_t i = m_eventHead; i < m_events.size(); ++i) // all waiting for later samples: up to the first
+                span = static_cast<size_t>(std::min<uint64_t>(span, m_events[i].at - m_position));
             renderSpan(out + done * 2u, span, done);
             done += span;
         }
