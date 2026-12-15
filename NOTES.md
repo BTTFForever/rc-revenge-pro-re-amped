@@ -6657,3 +6657,98 @@ screen and the horizontal split (drawn once, as the PS2) are unchanged.
   came from the half's right edge (`s3-cd-gs` shot c20).
 - **Horizontal split** (`s5-cdh-gs`, `s5-cdh-vk`, `s6-cdh-gl`): as before (the PS2's single draw).
 - **HUD:** the panels slide in from the outer edges during the countdown, as before, then sit at the corners.
+
+## 0.5 stage 1, item 3: the exit fade and the Track Editor's sound service checked (2026-12-15)
+
+Pacing B5 left two sound paths unmeasured: `fadeMusicOut` (main.cpp) and the Track Editor's `SfxDoSfx`
+(`soundpace::Item::EditorService`). Both are now measured at 30, 60, 144 and 240 fps, in both versions, with
+`RC_REALTIME=0` as the reference. **Nothing needed fixing.**
+- **Test aids:**
+  - `RC_SOUND_PACE_LOG=1` now also prints:
+    - `rate <item> <ticks> <calls>` about once a second, per item (rc_sound_pace.cpp);
+    - `exit-fade-begin <music fading>` and `exit-fade-end <passes> <ticks>` around `fadeMusicOut`'s wait.
+  - `RC_AUDIO_KON_LOG=1` (audio/spu2_mixer.cpp) prints `[kon] <output sample> <core> <voice>` for every key-on the
+    mixer applies (item 4).
+- **Track Editor** (`s5-te*`: enter from the main menu; ~22 one-second `rate` lines each):
+
+  | Run | Ticks/s | Calls/s |
+  |---|---|---|
+  | 60 | 60-61 | 60 |
+  | ~30 fps (`RC_TEST_PASS_SLEEP_MS=30`) | 60-61 | 33 (two ticks a slow pass) |
+  | 144 | 60 | 60 |
+  | 240 | 60 | 60 |
+  | `RC_REALTIME=0` 60 | 60 | 60 |
+  | Europe 240 | 60 | 60 |
+
+  The editor's own loop never runs faster than the tick rate, so above 60 it is one tick a pass.
+- **Leaving a race** (`s5-q*`: Quit Race and its OK): the music's fade-out runs in the race loop's sound service
+  before the exit. 15 steps over 229-235 ms (14 ticks of 16.7 ms) at ~30, 60, 144 and 240 fps, with
+  `RC_REALTIME=0`, and in Europe at 60 and 240 (`s1tools/qfade.py`). `fadeMusicOut` itself then finds the fade
+  finished (`exit-fade-begin 0`) and returns at once in every run; its loop is only reached when a fade is still
+  running at the exit.
+- **A race's end** (`s8-pod-vk`, `s8-pod-gl`: a 1-lap race through its results, 60 fps): here `fadeMusicOut`'s loop
+  runs. The music is still fading at the exit (`exit-fade-begin 10`), and the wait takes 10 passes, 10 ticks and
+  164-165 ms in both renderers: one tick a pass at 60, as before.
+- **Not covered:** leaving the Track Editor (its exit `fadeMusicOut`); the plan only enters the editor. The race-end
+  wait was not run at other rates.
+
+## 0.5 stage 1, item 6: split screen near walls, material for the user (2026-12-15)
+
+B1 noted one frame with player 2's camera beside a wall in a corner of level 4 ("worth the user's eye"). This is
+material for the user to judge; nothing was changed.
+- **Runs:** level 4, 4 cars, two-player autopilot, 60 fps, a shot every ~1.25 s for ~60 s, in scratchpad
+  `b8/item6/`:
+  - `wall-v`: vertical split, `RC_REALTIME` on;
+  - `wall-v-rt0`: vertical split, `RC_REALTIME=0`, the old per-tick camera;
+  - `wall-h`: horizontal split, the PS2's layout.
+- **What it shows:** shot `w20` of `wall-v` and of `wall-h` is the same moment. Player 2's follow camera runs along a
+  block's side and the block fills about a third of that player's picture. It does so in both layouts, so this is the
+  follow camera's own wall handling (`CameraFollowPlayer`: its side rays push it off a wall by five-eighths, its old
+  position kept when it would enter a wall), not the side-by-side projection. In the vertical layout the half is
+  narrower, so the same block takes a larger share of the picture.
+- **For the user:** whether the follow camera should keep further from walls in split screen (for example a stronger
+  push-off, or pulling in closer to the car near walls) is a design choice. On the PS2 it behaves the same.
+
+## 0.5 stage 1, item 5: Vulkan screens not yet covered (2026-12-15)
+
+The validation sweep (2026-12-13) left out the race's end (the layer was too slow) and the time trial. Runs with
+`ICO_VK_VALIDATION=1` (each under 3 minutes) against OpenGL (`RC_RENDERER=gs`), USA, 16:9, autopilot:
+- **New test aids** (overrides `bootFrontEnd`, with `RC_BOOT_RACE=1`):
+  - `RC_BOOT_LAPS=<n>` (1-9): the race's laps.
+  - `RC_BOOT_TIMETRIAL=1`: a time trial (raceType 0x100001fe, no other cars, no pickups, 9 laps unless
+    `RC_BOOT_LAPS`), as the menus set it up.
+- **Race end and results** (`s8-pod-vk`, `s8-pod-gl`: level 5, 1 lap, 4 cars, `RC_TEST_PODIUM=1`, Cross pressed from
+  ~70 s): the finish, "Press X to continue" and the results table (position, vehicle, P1) draw the same in both
+  renderers. Validation: 0 errors, 0 warnings (the only messages are the loader's, about other programs' layers).
+- **Time trial** (`s7-tt-vk`, `s7-tt-gl`: level 5, 2 laps): the target time and the HUD draw right; validation 0
+  errors, 0 warnings.
+- **Not covered:**
+  - **The ghost.** Nothing to draw: a fresh card has no record, and the autopilot's lap sets no best lap (the HUD's
+    "Best lap" stays empty on lap 2). It needs a human lap, or a card with a time-trial record.
+  - **The podium with cars.** In these runs a Cross press went from the results straight to the next race's start
+    grid, before a shot caught a podium. Pressing later, or once, should show it.
+
+## 0.5 stage 1, item 4: the Dolby rear voice below 60 fps, measured (2026-12-15; fix awaiting the user's choice)
+
+In Dolby mode the front voice of a sound keys on with delay 1 and the rear partner with delay 2: one sound tick, 16.7
+ms, later (sfx.cpp). The gap is measured with `RC_AUDIO_KON_LOG=1` (the mixer's own key-on sample) and
+`RC_SOUND_PACE_LOG=1` (each key-on's voice and play id), using `s1tools/dolby.py`. Level 5, autopilot,
+`RC_SOUND_MODE=2`, 40 s each.
+
+| Run | Pairs | Samples between front and rear key-on (count) |
+|---|---|---|
+| `s4-d60` (60 fps) | 22 | 960 (13), 480 (7) |
+| `s4-d240` (240 fps) | 20 | 960 (17), 480 (3) |
+| `s4-d60-rt0` (`RC_REALTIME=0`) | 21 | 480 (15), 960 (6) |
+| `s4-d30` (~30 fps) | 39 | **0 (35)** |
+
+- At 60 and above, the gap is one tick, rounded to the mixer's 10 ms render period.
+- Below 60, a frame runs its two or more sound ticks back to back, and native sound applies every write at the next
+  render ("now"). The rear voice therefore starts in the same sample as the front, and surround loses its
+  front/rear offset there.
+- **The options are with the user:**
+  - (A) Stamp each tick's writes k x 16.7 ms ahead in the mixer, with ENDX reads answering as if the queued key-ons
+    had happened.
+  - (B) The same, for the key-on writes only.
+  - (C) Leave it, as a known limit below 60 fps.
+- The test aid `RC_AUDIO_KON_LOG` is in audio/spu2_mixer.cpp.

@@ -174,9 +174,14 @@ void fadeMusicOut()
 {
     // Pacing B5: one video field a pass at the video mode's rate (50 Hz in Europe), each standing for the 59.94 Hz
     // ticks of real time it took (rc_sound_pace.h), so the fade is as long in both versions.
+    uint32_t passes = 0, serviced = 0;
+    if (soundpace::logOn()) // RC_SOUND_PACE_LOG (a test aid): the wait's length
+        soundpace::log("exit-fade-begin", static_cast<int32_t>(at<uint32_t>(kMusic + 0x14u)));
     while (at<uint32_t>(kMusic + 0x14u) != 0)
     {
         const uint32_t ticks = soundpace::take(soundpace::Item::ExitFade); // the last pass's time (1 on the first)
+        ++passes;
+        serviced += ticks;
         for (uint32_t k = 0; k < ticks && at<uint32_t>(kMusic + 0x14u) != 0; ++k)
         {
             guest_call(kRevSfxPauseFade, 0);
@@ -186,6 +191,8 @@ void fadeMusicOut()
             call(kRCMusicFadeControl);
         }
     }
+    if (soundpace::logOn())
+        soundpace::log("exit-fade-end", static_cast<int32_t>(passes), static_cast<int32_t>(serviced));
 }
 
 // Once a second: the frame rate.

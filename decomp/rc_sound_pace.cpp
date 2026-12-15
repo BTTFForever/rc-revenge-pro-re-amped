@@ -69,8 +69,29 @@ bool on()
 uint32_t take(Item item)
 {
     const uint32_t n = step(g_host[static_cast<size_t>(item)], hostSeconds(), kTickHz, kGapSeconds);
-    if (logOn() && n > 1)
-        log("take", static_cast<int32_t>(item), static_cast<int32_t>(n));
+    if (logOn())
+    {
+        if (n > 1)
+            log("take", static_cast<int32_t>(item), static_cast<int32_t>(n));
+        // once a second of calls: the ticks and calls of each item ("rate <item> <ticks> <calls> <ms>")
+        struct Rate
+        {
+            double start = -1.0;
+            uint32_t ticks = 0, calls = 0;
+        };
+        static Rate rates[static_cast<size_t>(Item::Count)];
+        Rate &r = rates[static_cast<size_t>(item)];
+        const double now = hostSeconds();
+        if (r.start < 0.0 || now - r.start > 2.0)
+            r = Rate{now, 0, 0};
+        r.ticks += n;
+        ++r.calls;
+        if (now - r.start >= 1.0)
+        {
+            log("rate", static_cast<int32_t>(item), static_cast<int32_t>(r.ticks), static_cast<int32_t>(r.calls));
+            r = Rate{now, 0, 0};
+        }
+    }
     return n;
 }
 

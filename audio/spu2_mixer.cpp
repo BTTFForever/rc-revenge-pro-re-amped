@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <numbers>
 
@@ -629,6 +631,10 @@ namespace rc::audio
 
     void Spu2Mixer::keyOn(uint32_t core, uint32_t index)
     {
+        // RC_AUDIO_KON_LOG=1 (a test aid): the output sample each voice keys on at (the Dolby pair's spacing).
+        static const bool konLog = [] { const char *v = std::getenv("RC_AUDIO_KON_LOG"); return v && *v == '1'; }();
+        if (konLog)
+            std::fprintf(stderr, "[kon] %llu %u %u\n", static_cast<unsigned long long>(m_position), core, index);
         Voice &voice = m_voices[core][index];
         if (voice.startA & 7u)
             voice.startA = ((voice.startA + 8u) & ~7u) & kAddressMask;
