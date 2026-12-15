@@ -6832,3 +6832,25 @@ The user chose (A): each sound tick's effect writes take effect at that tick's o
 - **Replay** (`rc_audio_replay` on the mixer change: usa-dolby-l1, usa-l1, usa-split, eu-l1, usa-dolby-frontend):
   PASS, PCM identical to the trace, every ENDX and NAX reply matches, IRQ counts equal.
 - A listening run was not needed: the measurements settle it.
+
+## 0.5 stage 1, item 3 and item 5 follow-up: the podium with cars and the Track Editor's exit (2026-12-15)
+
+- **Podium with cars:** `RC_TEST_PODIUM=1` acts only in a cup. A boot race (`RC_BOOT_RACE`) has no cup, so after the
+  results it goes on to the next race (`s9-pod-vk`, `s9-pod-gl`: 0 validation errors up to there, but no podium).
+  A Bronze Cup from the front end (`b4-race.sh`, autopilot, the cup ended after its first race) reaches the podium
+  after ~6 minutes. Runs: `s9-cup-vk` (native Vulkan), `s9-cup-gl` (`RC_RENDERER=gs`).
+  - Both draw the podium the same way: the cars on the three pedestals, the castle, the fireworks, "WELL DONE!" and
+    the place, and "Press X to continue".
+  - The two races ended differently (player 1 came 6th in one, 3rd in the other), so the shots are not the same
+    moment.
+  - Validation was not run: the cup run is longer than the MSYS2 layer build survives (~3 minutes).
+  - In `s9-cup-gl` a Cross press queued before the podium began went to the podium's menu and handed over after ~10
+    s. This was the test script's timing, not the renderer.
+- **Track Editor exit** (`te-exit.plan`: Start, Up to Quit, Cross, Up to Yes, Cross):
+  - At 60 fps the exit was reached (`s9-tex60c`, and `s9-tex30c-old` with the old sound path). `fadeMusicOut` logs
+    `exit-fade-begin 0` and ends at once: the editor's music volume is already 0 when it quits, so the exit fade has
+    no steps to time.
+  - **Not covered:**
+    - The run at ~30 fps (`s9-tex30c`) did not reach the exit within its 60 s.
+    - The Europe run (`s9-etex60c`) was stopped for a PC restart.
+    - Neither can differ from the 60 fps result while the fade has no steps.
