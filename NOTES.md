@@ -1559,7 +1559,7 @@ vertices beyond the GS's 16 bits; no crash or hang that GL does not share.
 | Championship (Bronze Cup, 6 races): results, rankings after each race | right; 225,500 lists, 0 failed | right |
 | After the cup's last race | castle camera over empty pedestals, then the front end with no menu (see below) | the same |
 | Single race results ("Press X to continue", position table) | right | right |
-| Time trial ("Trials from the Crypt", target time, laps 1-3) | right; no ghost on a first run | the same |
+| Time trial ("Trials from the Crypt", target time, laps 1-3) | right (the game has no ghost) | the same |
 | Pause menu; Display and Graphics changed mid-race (AA Off/FXAA/2x/4x, HUD filter, texture filter to Aniso 16x, aspect 21:9 -> 16:10 -> 16:9 -> 4:3 and back) | all live; render scale follows (`render scale ... window changed, targets resampled`) | all live |
 | Memory card: Save Game, overwrite prompt, "Save successful", Load Game | right | right |
 | Credits | right | right |
@@ -1583,7 +1583,7 @@ stand with no menu for over six minutes while X was pressed every 5 s. GL does t
 (a camera path or front-end state that does not end when the player is off the podium), not the picture. The podium
 with cars (a top-3 finish) was not reached: the autopilot does not win.
 
-Not covered: a ghost car in time trial (needs a saved best time first), the podium with cars, the Europe championship.
+Not covered: the podium with cars (the game has no time-trial ghost; 0.5 stage 1, item 5), the Europe championship.
 Screenshots and logs: scratchpad `b8/vd-*` (runs) and `b8/vd/*.png` (montages).
 
 ## Vulkan as the default (2026-12-10)
@@ -6708,6 +6708,8 @@ material for the user to judge; nothing was changed.
   narrower, so the same block takes a larger share of the picture.
 - **For the user:** whether the follow camera should keep further from walls in split screen (for example a stronger
   push-off, or pulling in closer to the car near walls) is a design choice. On the PS2 it behaves the same.
+- **Decided (user, 2026-12-15):** the user looked at the shots and is happy with the split-screen camera as it is. The
+  follow camera's wall handling stays unchanged, in both layouts.
 
 ## 0.5 stage 1, item 5: Vulkan screens not yet covered (2026-12-15)
 
@@ -6723,8 +6725,8 @@ The validation sweep (2026-12-13) left out the race's end (the layer was too slo
 - **Time trial** (`s7-tt-vk`, `s7-tt-gl`: level 5, 2 laps): the target time and the HUD draw right; validation 0
   errors, 0 warnings.
 - **Not covered:**
-  - **The ghost.** Nothing to draw: a fresh card has no record, and the autopilot's lap sets no best lap (the HUD's
-    "Best lap" stays empty on lap 2). It needs a human lap, or a card with a time-trial record.
+  - **The ghost: nothing to check.** The game has no time-trial ghost (confirmed by the user, 2026-12-15; no ghost or
+    recording function in the symbol table either): the time trial races target times only.
   - **The podium with cars.** In these runs a Cross press went from the results straight to the next race's start
     grid, before a shot caught a podium. Pressing later, or once, should show it.
 
@@ -6752,3 +6754,35 @@ ms, later (sfx.cpp). The gap is measured with `RC_AUDIO_KON_LOG=1` (the mixer's 
   - (B) The same, for the key-on writes only.
   - (C) Leave it, as a known limit below 60 fps.
 - The test aid `RC_AUDIO_KON_LOG` is in audio/spu2_mixer.cpp.
+
+## 0.5 stage 1: the emulated vblank's catch-up counted in PS2 fields (2026-12-15)
+
+Item 1 kept the runtime's catch-up limit (`kMaxVBlankCatchUpFields = 2`, EeScheduler.cpp) so that game time slows
+below ~30 fps. A measurement after item 1 found that the limit was counted in fields of the chosen race rate, not PS2
+fields. At the 240 setting two fields are 8.3 ms, so any frame longer than ~12.5 ms lost game time. Game speed against
+real time (`[cam]` trace, level 5 autopilot): setting 240 at 87 fps 0.741, at 60 fps 0.535; setting 144 at 80 fps 0.993.
+The user chose to count the limit in PS2 fields (16.7 ms), so every setting slows only below ~20 fps.
+- **The change** (third_party/ps2recomp/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp), two places, the same intent:
+  - The vblank's catch-up start (the approved line): at most `kMaxVBlankCatchUpFields x kVBlankPeriod` (33 ms) back,
+    instead of `x vblankPeriod()`.
+  - `hostCatchUp`'s give-up point: past 8 PS2 fields (133 ms) of lag (`kVBlankPeriodCycles`). It was 8 fields of the
+    chosen rate, 33 ms at 240. With the first line alone, the catch-up start (up to 33 ms back) went past it on every
+    slow frame, the EE clock stopped catching up, and the game gained one 4.2 ms field a frame: setting 240 at 60 fps
+    measured 0.25 (scratchpad `b8/old-s9/s9-k240s14`).
+- **Checks** (scratchpad `b8/s9-*`, `s9-set1.sh`; 60 s each, the last two thirds of the `[cam]` rows; pass sleeps by
+  `RC_TEST_PASS_SLEEP_MS`):
+
+| Setting | Frame rate | Game speed / real (before) |
+|---|---|---|
+| 240 | 77 fps (`s9-k240s10`) | 0.978 (0.741 at 87 fps) |
+| 240 | 59 fps (`s9-k240s14`) | 0.982 (0.535) |
+| 240, Europe | 76 fps (`s9-ek240s10`) | 0.984 |
+| 240 | 219 fps (`s9-k240`) | 0.993 |
+| 144 | 79 fps (`s9-k144s10`) | 0.993 (0.993) |
+| 60 | 30 fps (`s9-k60s30`) | 0.981 (0.98) |
+| 60 | 17 fps (`s9-k60s60`) | 0.604: below ~20 fps it slows, as chosen |
+
+  (A 10 ms sleep now gives 76-79 fps, not 87, so those rows are not the same frame rate as before.)
+- **Seed-free hashes:** 60 against 240 agree for 535 ticks in USA (`s9-ua60`, `s9-ua240`) and 554 in Europe
+  (`s9-ea60`, `s9-ea240`), the usual standard. `rand_audit.py`: the simulation streams come only from their own
+  callers in all four runs.

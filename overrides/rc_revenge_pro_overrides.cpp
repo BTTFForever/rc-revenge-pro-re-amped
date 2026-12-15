@@ -304,8 +304,8 @@ namespace
             rdram[kMain + 0x369u] = humans;
             rdram[kMain + 0x36Au] = static_cast<uint8_t>(std::max(1, static_cast<int>(rdram[kMain + 0x36Au]) - humans));
             // RC_BOOT_TIMETRIAL=1 (a test aid): a time trial instead (raceType 0x100001fe, no other cars, no pickups),
-            // as the menus' TimeTrial sets it up; its ghost follows from the second lap. RC_BOOT_LAPS=<n> (1..9): the
-            // race's laps (else what the boot leaves; the menus' time trial has 9).
+            // as the menus' TimeTrial sets it up (against target times; the game has no ghost). RC_BOOT_LAPS=<n>
+            // (1..9): the race's laps (else what the boot leaves; the menus' time trial has 9).
             if (const char *trial = std::getenv("RC_BOOT_TIMETRIAL"); trial && *trial == '1')
             {
                 word(kMain + 0x34Cu, 0x100001FEu);

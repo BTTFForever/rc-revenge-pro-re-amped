@@ -712,6 +712,11 @@ once a frame, at single player's pace, instead of once per view (B2). The emulat
 (`kMaxVBlankCatchUpFields = 2`, the runtime's EeScheduler.cpp), which slows game time below ~30 fps, is kept as it is:
 the user chose not to raise it (players can lower the settings). B3's per-view items (the tint, the light blips, the pickup and fake-pickup
 flicker) follow (c) too: once a frame in split screen (user, 2026-12-15).
+The catch-up limit is now counted in PS2 fields (16.7 ms), not fields of the chosen race rate (user, 2026-12-15), as is
+`hostCatchUp`'s give-up point (8 PS2 fields). Every setting now slows only below ~20 fps; before, the 240 setting
+slowed below ~80 fps (NOTES "0.5 stage 1: the emulated vblank's catch-up counted in PS2 fields").
+The split-screen follow camera near walls (B1's note on level 4; NOTES "0.5 stage 1, item 6") stays as it is: the
+user looked at both layouts and kept the original's wall handling (2026-12-15).
 
 1. **D1, MAJOR: a separate presentation random source.** With it, the AI's and pickups' random sequences come only
    from the simulation: races become independent of what is on screen, of split screen and of the frame rate. But at

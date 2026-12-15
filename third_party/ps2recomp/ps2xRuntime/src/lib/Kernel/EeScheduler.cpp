@@ -48,6 +48,9 @@ namespace
     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
     constexpr uint64_t kAlarmTickMicroseconds = 64u;
     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+    // The emulated vblank catches up at most this many PS2 fields (kVBlankPeriod, 16.7 ms) after a slow pass, whatever
+    // the field rate the port runs at (RC Revenge Pro 0.5: counted in fields of a 240 Hz rate the game slowed below
+    // ~80 fps; now every rate slows only below ~20 fps, where the PS2-era limit was meant to act).
     constexpr int kMaxVBlankCatchUpFields = 2;
     constexpr uint64_t kHostPacingCheckCycles = 65536u;
     std::atomic<bool> s_hostPacingDefault{false};
@@ -159,7 +162,10 @@ void EeScheduler::hostCatchUp() noexcept
     if (expected <= m_eeCycle + field / 2u)
         return;
     const uint64_t lag = expected - m_eeCycle;
-    if (lag > field * 8u)
+    // Gives up past eight PS2 fields (133 ms), whatever the field rate: counted in fields of a 240 Hz rate (33 ms) it
+    // gave up as soon as a pass's catch-up started up to two PS2 fields back (kMaxVBlankCatchUpFields), and the game
+    // then gained one field a frame (RC Revenge Pro 0.5).
+    if (lag > kVBlankPeriodCycles * 8u)
     {
         m_pacingRefTime = {};
         return;
@@ -2388,7 +2394,7 @@ void EeScheduler::processDueDeadlines()
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
                 const auto hostStart = std::max(scheduled.hostDeadline,
-                                                std::chrono::steady_clock::now() - kMaxVBlankCatchUpFields * vblankPeriod());
+                                                std::chrono::steady_clock::now() - kMaxVBlankCatchUpFields * std::chrono::duration_cast<std::chrono::microseconds>(kVBlankPeriod));
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                               hostStart + kVBlankDuration,
                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
