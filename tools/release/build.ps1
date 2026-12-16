@@ -56,8 +56,9 @@ Run ninja (@('-C', 'build-release-win-launcher') + $jobArgs)
 foreach ($v in $Versions) {
     if ($v -notin 'usa', 'eu') { throw "usa or eu, not $v" }
     Write-Host "== building $v"
-    # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static.
-    Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', "-DCMAKE_EXE_LINKER_FLAGS=$static")
+    # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static, no save states (a
+    # development aid: NOTES.md, "Save states: development builds only").
+    Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', "-DCMAKE_EXE_LINKER_FLAGS=$static")
     Run ninja (@('-C', "build-release-win-$v", 'rc_revenge_pro') + $jobArgs)
 }
 

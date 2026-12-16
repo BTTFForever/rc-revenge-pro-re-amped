@@ -26,6 +26,9 @@ void loadVuState(VU1Interpreter &vu, ps2x::state::Reader &in);
 void saveSyscallHostState(ps2x::state::Writer &out);
 void loadSyscallHostState(ps2x::state::Reader &in, uint8_t *rdram);
 
+// RC: PS2X_SAVE_STATES=0 (the release builds) leaves the save states themselves out. The graphics machine's part
+// (GSStateAccess, saveGraphics / loadGraphics) stays: the frame record and rc_replay use it.
+#if PS2X_SAVE_STATES
 namespace ps2x::savestate
 {
     namespace
@@ -202,6 +205,7 @@ namespace ps2x::savestate
         return true;
     }
 }
+#endif
 
 struct GSStateAccess
 {
@@ -394,6 +398,7 @@ void ps2x::savestate::loadGraphics(PS2Runtime &runtime, const uint8_t *blob, siz
         throw ps2x::state::Error("graphics state has trailing bytes");
 }
 
+#if PS2X_SAVE_STATES
 struct PS2VfsStateAccess
 {
     struct SavedDescriptor
@@ -490,6 +495,7 @@ void serialize(Ar &ar, GuestThread &value)
                { field(ar, payload); },
                value.wait.payload);
 }
+#endif
 
 template <typename Ar>
 void serialize(Ar &ar, PS2Memory::PendingTransfer &value)
@@ -503,6 +509,7 @@ void serialize(Ar &ar, PS2Memory::CodeRegion &value)
     ps2x::state::fields(ar, value.start, value.end, value.modified);
 }
 
+#if PS2X_SAVE_STATES
 namespace
 {
     struct SavedDeadline
@@ -929,3 +936,20 @@ bool EeScheduler::serviceStateRequests()
     notify("State loaded (field " + std::to_string(m_vsyncTick) + ")");
     return true;
 }
+#else
+bool EeScheduler::serviceStateRequests()
+{
+    [[maybe_unused]] static const bool told = []
+    {
+        for (const char *name : {"PS2X_STATE_SAVE_AT", "PS2X_STATE_LOAD_AT"})
+            if (const char *value = std::getenv(name); value && *value)
+            {
+                std::cerr << "[savestate] PS2X_STATE_SAVE_AT and PS2X_STATE_LOAD_AT ignored: this build has no save states"
+                          << std::endl;
+                return true;
+            }
+        return false;
+    }();
+    return false;
+}
+#endif

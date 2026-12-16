@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 
+// RC: defined only when the runtime is built with PS2X_SAVE_STATES (the game's RC_SAVE_STATES, OFF in the releases).
 namespace ps2x::savestate
 {
     using SaveFn = std::function<void(ps2x::state::Writer &)>;

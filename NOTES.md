@@ -1581,7 +1581,8 @@ its editor grid checked against GL.
 (Vulkan) and 5th (GL); the castle camera showed the position over empty pedestals, then the front end sat at the trophy
 stand with no menu for over six minutes while X was pressed every 5 s. GL does the same, so it is the game or the port
 (a camera path or front-end state that does not end when the player is off the podium), not the picture. The podium
-with cars (a top-3 finish) was not reached: the autopilot does not win.
+with cars (a top-3 finish) was not reached: the autopilot does not win. (Fixed: "Cup end off the podium", 161ea62 on
+main, 91e7ff8 on the release branch, shipped in v0.4.0.)
 
 Not covered: the podium with cars (the game has no time-trial ghost; 0.5 stage 1, item 5), the Europe championship.
 Screenshots and logs: scratchpad `b8/vd-*` (runs) and `b8/vd/*.png` (montages).
@@ -1735,7 +1736,7 @@ Tested with `RC_VK_TEST_FAIL=init` (`pb-state-gl`), on Vulkan (`pb-state-vk`) an
 save at field 1200 and load at 2400 log "State saved" / "State loaded" and the picture after the load is textured and
 right on all three (no blank VRAM on Vulkan). On all three the picture then stays frozen (three screenshots 12 and 5 s apart are
 identical and the pad effects stop), so loading a state mid-race does not resume the game on any renderer; that predates
-this work and is left open.
+this work (cause and decision: "Save states: development builds only", 2026-12-16).
 
 ## Vulkan: sub-pixel positions (2026-12-11)
 
@@ -5826,7 +5827,7 @@ the game runs without the IOP emulator. Runtime changes marked "RC:".
 **Left open.**
 - A second `RC_IOP=emu` USA pad run on a quiet machine (the first was one field late at boot, as in PC2).
 - Loading a save state (same mode) leaves the game stopped at the state's field, in both modes and with `RC_AUDIO=emu`:
-  older than this batch; for the renderer or save-state owner.
+  older than this batch (cause and decision: "Save states: development builds only", 2026-12-16).
 - The debug panel's host-mode line was not looked at on screen (no keyboard input in tests); `RC_DEBUG_DUMP`'s
   `iop mode=` line was not run either.
 - I2: the `RC_IOP_EMULATOR=OFF` build (host mode no longer calls the emulator for memory, RPCs, modules or cycles; the
@@ -6854,3 +6855,65 @@ The user chose (A): each sound tick's effect writes take effect at that tick's o
     - The run at ~30 fps (`s9-tex30c`) did not reach the exit within its 60 s.
     - The Europe run (`s9-etex60c`) was stopped for a PC restart.
     - Neither can differ from the 60 fps result while the fade has no steps.
+
+## Save states: development builds only (2026-12-16)
+
+0.5 stage 2, item 1. Loading a save state mid-race freezes the game (every renderer, both IOP modes, the 0.3 set-up).
+The cause is known and a fix is designed, but the user decided against building it for 0.5 ("turn save states off in the
+release instead"): they are a debug feature, and the fix is 400-700 lines across the runtime, the decompilation's main
+loops, the pacing clocks, the added menus and the native sound.
+
+**The cause** (measured on USA, Vulkan, host IOP: `RC_BOOT_LEVEL=1`, saved at field 1500, loaded at 2000;
+`PS2X_TRACE_SCHED` and gdb). Since the main loops are native C++ (`MainLoop`, `MainGameProcess`, `FrontEndProcess`,
+`MainTrackEdProcess`), the game's one EE thread runs on a host fiber, and its C++ frames are on that fiber's host stack,
+which a state does not hold. The frame waits for the vertical blank inside `EeScheduler::callGuestFromNative` until its
+`R5900Context` has `pc == kNativeReturnPc`. The load replaces the `GuestThread` objects, so that frame goes on watching
+the freed context; the new one's pc already is `kNativeReturnPc`, so `EeScheduler::run()` resumes the fiber, the frame
+sees nothing finished and yields, for ever. After the load the trace shows one dispatch (`S 1 pc=fffffff0`) and the
+field stays at 1500. Pointing the frame at the new context would not be enough: the frames belong to the moment of the
+load, not of the save, and host state outside the save (below) would not match.
+
+**The planned fix.**
+- *State points:* saves and loads only at the top of the three frame loops (race, front end, Track Editor), where no
+  scoped host state is open. The loop yields to the dispatcher there when a request is waiting; requests made during a
+  load or a movie wait for the next one. In a race thread 1 is the only EE thread.
+- *The way back in:* a load destroys the thread fibers and restarts thread 1 at `MainLoop` with the `$sp` it was entered
+  with and `$ra` 0. `MainLoop` and the loop functions get a resuming branch that skips the set-up and enters the saved
+  loop with its saved locals (the mode; the front end's `frameCnt` and `doCredits`; the editor's `frameCount`; the race's
+  `raceTicks`), so each `GuestFrame` lands at the same address. The `RC_BOOT_LEVEL` wrapper must let a resume through.
+- *Host clocks to reset:* `rc_frame_tick.cpp` (owner, periods, `beginPass`'s and `presentTicks`' last vblank, which wrap
+  when the field goes back), `rc_sound_pace.cpp`, `rc_ui_pace.cpp`, `rc_vfx_pace.cpp`, `rc_front_interp.cpp`,
+  gametask.cpp's interpolation, camera.cpp's `rtcam`, `rc_split.cpp`, `rc_padfx.cpp`, `rc_speaker.cpp`'s loops. The
+  vertical blank goes back to the video mode's period, then the loop sets its own.
+- *Host state to save:* `rc_enhance_menu.cpp`'s `g` and `g_editorView` and amenu_prompts.cpp's `g_text` (guest heap
+  addresses; the rows refreshed from the settings afterwards), `rc_cars.cpp`'s places and car counts, the passes
+  between ticks, `rc_speaker.cpp`'s copy of the sound data, and the native sound (mixer, sdrdrv and music hosts: plain
+  data under the audio lock; then the stream cache told the stream again). `registerExtension` takes these.
+  The pad ports' state is not in a state either; it matters for a load in a fresh process.
+- *State files:* a new version with a tag (game version, sound path, layout), older states refused before anything is
+  replaced.
+- The scheduler and state file half is on the local branch `wip-savestate-2026-12-16` (not pushed, never compiled).
+
+**What was done instead.** CMake option `RC_SAVE_STATES` (default ON; the runtime's `PS2X_SAVE_STATES`).
+`tools/release/build.ps1` passes OFF. With it off:
+- the requests, the quick slot, the state file code and the on-screen message are not compiled, and F5 / F9 are not read
+  in either window loop (`ps2_runtime.cpp`: `runHostPlatformLoop`, Vulkan, and the raylib loop, OpenGL). There was no
+  other way in: the debug panel has no save-state control, and nothing registers an extension or sets a quick slot;
+- `PS2X_STATE_SAVE_AT` and `PS2X_STATE_LOAD_AT` (the only two variables) are ignored, with one `[savestate]` line;
+- the graphics machine's half of `ps2_save_state.cpp` stays (`GSStateAccess`, `snapshotGs`, `saveGraphics`,
+  `loadGraphics`): the frame record's keyframes and `rc_replay` use it.
+
+The README, docs/CONTROLS.md and the release readme never mentioned save states; docs/TESTING.md now says they are in
+development builds only and that a load freezes the game.
+
+Checked:
+- a build with the option off (USA, its own folder, deleted afterwards): the executable has no "State saved" text. A race
+  with both variables set, saving at field 1500 and loading at 2000, on Vulkan (`ns-vk`) and OpenGL (`ns-gl`): one
+  "ignored" line, no state file, the race goes on past field 2000 and the game ends normally. Save Game on an empty
+  scratch card, then Load Game from it in a second run (`c2-m1-nostate`, `c2-m4-nostate`): the save reads back with the
+  same bytes and the card is not changed by the load;
+- in the same build the frame record wrote 1200 cycles with 5 keyframes (`ns-rec`), `rc_replay` read the file to its end,
+  and `rc_record_test` passed (its ring dumps start from keyframes);
+- the F5 / F9 keys by reading the code only (tests never press keys on the desktop);
+- development builds (option on) still save: "State saved (field 1500)" and a state file, USA and Europe (`dev-usa`,
+  `dev-eu`).

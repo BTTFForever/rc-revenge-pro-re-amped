@@ -108,8 +108,12 @@ is the Audio latency row for a run. `RC_AUDIO_NATIVE_GAIN=<0..4>` sets the nativ
 default is 0.6875, the level the emulated path and 0.3 play at; `1.0` is the mixer's own level, 3.25 dB louder.
 `RC_IOP=host|emu` picks the IOP for a run (`iop=` in the settings file; `host`, the default, runs without the IOP
 emulator; `emu` runs the disc's modules on it, as in 0.3, the reference; `RC_AUDIO=emu` implies it; NOTES "Pads and
-card I1"). In host mode a save state made with `RC_IOP=emu` is refused, and the reverse. The `[iop]` line in
-session.log says which ran.
+card I1"). The `[iop]` line in session.log says which ran.
+Save states (F5 saves, F9 loads `states/quick.state`; `PS2X_STATE_SAVE_AT=<field>:<path>` and `PS2X_STATE_LOAD_AT` do it
+at a field) are in development builds only: the release builds are made with `-DRC_SAVE_STATES=OFF` (CMake, default ON),
+where the keys do nothing and the variables are ignored with a `[savestate]` line. Loading one mid-race freezes the game
+(NOTES "Save states: development builds only"); saving works. In host mode a state made with `RC_IOP=emu` is refused,
+and the reverse.
 `RC_IOP_EMULATOR=OFF` (CMake, default ON) builds the game without the IOP emulator (`cmake -S . -B build-iopoff -G
 Ninja -DRC_IOP_EMULATOR=OFF`); the release builds keep it, dormant (PADS_CARD_DESIGN decision 11). In that build
 `RC_IOP=emu`, `iop=emu`, `RC_AUDIO=emu` and `audio_engine=emu` are reported as unavailable in session.log

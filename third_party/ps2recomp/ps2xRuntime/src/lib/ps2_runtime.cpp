@@ -3363,10 +3363,12 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
             }
         }
         ps2_host_input::sample();
+#if PS2X_SAVE_STATES
         if (platform.keyPressed(KEY_F5))
             ps2x::savestate::requestQuickSave();
         if (platform.keyPressed(KEY_F9))
             ps2x::savestate::requestQuickLoad();
+#endif
         if (const ps2x::capture::Hooks *hooks = ps2x::capture::g_hooks; hooks && hooks->hotkey && platform.keyPressed(KEY_F10))
             hooks->hotkey(); // RC frame record (batch 4)
         if (!open || ps2_host_input::liveQuit() || ps2_host_display::quitRequested())
@@ -3603,6 +3605,7 @@ void PS2Runtime::run()
             m_debugUiDrawCallback(*this, m_debugUiUserData);
         }
         ps2x::perfoverlay::draw();
+#if PS2X_SAVE_STATES
         {
             std::string stateText;
             float stateAlpha = 0.0f;
@@ -3614,6 +3617,7 @@ void PS2Runtime::run()
                 DrawText(stateText.c_str(), 24, 20, fontSize, Fade(RAYWHITE, stateAlpha));
             }
         }
+#endif
         if (!screenshotFields.empty() && eeScheduler().currentVSyncTick() >= screenshotFields.back())
         {
             if (const char *directory = std::getenv("PS2X_SCREENSHOT_DIR"))
@@ -3793,10 +3797,12 @@ void PS2Runtime::run()
         ps2_host_input::sample();
         if (IsKeyPressed(KEY_F3))
             ps2x::perfoverlay::toggle();
+#if PS2X_SAVE_STATES
         if (IsKeyPressed(KEY_F5))
             ps2x::savestate::requestQuickSave();
         if (IsKeyPressed(KEY_F9))
             ps2x::savestate::requestQuickLoad();
+#endif
         if (const ps2x::capture::Hooks *hooks = ps2x::capture::g_hooks; hooks && hooks->hotkey && IsKeyPressed(KEY_F10))
             hooks->hotkey(); // RC frame record (batch 4)
 

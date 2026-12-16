@@ -46,6 +46,11 @@ endif()
 # sound, logged (rc_settings.cpp).
 option(RC_IOP_EMULATOR "Build the IOP emulator (RC_IOP=emu, RC_AUDIO=emu)" ON)
 set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
+# Save states (F5 / F9, PS2X_STATE_SAVE_AT / _LOAD_AT): a development aid, left out of the release builds
+# (tools/release/build.ps1 passes OFF), since the game freezes after a load (NOTES.md, "Save states: development builds
+# only"). The frame record and rc_replay keep their own use of the same code either way.
+option(RC_SAVE_STATES "Build save states (F5 / F9; development only: a load freezes the game)" ON)
+set(PS2X_SAVE_STATES ${RC_SAVE_STATES} CACHE BOOL "" FORCE)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xIOP" ps2xIOP EXCLUDE_FROM_ALL)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xRuntime" ps2xRuntime EXCLUDE_FROM_ALL)
 
