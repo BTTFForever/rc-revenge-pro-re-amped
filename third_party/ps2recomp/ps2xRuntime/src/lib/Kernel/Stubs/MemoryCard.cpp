@@ -3,6 +3,7 @@
 #include "runtime/ps2_io_trace.h"
 
 #include <chrono>
+#include <map>
 #include <set>
 #include <thread>
 #ifdef _WIN32
@@ -10,6 +11,12 @@
 // RC: declared here rather than through <windows.h>, whose names clash with the host backend's.
 extern "C" __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *existing, const wchar_t *replacement,
                                                            unsigned long flags);
+extern "C" __declspec(dllimport) void *__stdcall CreateFileW(const wchar_t *name, unsigned long access, unsigned long share,
+                                                             void *security, unsigned long disposition, unsigned long flags,
+                                                             void *templateFile);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetFinalPathNameByHandleW(void *file, wchar_t *path, unsigned long size,
+                                                                                   unsigned long flags);
+extern "C" __declspec(dllimport) int __stdcall CloseHandle(void *object);
 #endif
 
 namespace ps2_stubs
@@ -383,6 +390,61 @@ namespace ps2_stubs
         // Backups made in this run (a file deleted, its rewrite not yet closed): sceMcInit leaves them to the save.
         std::set<std::filesystem::path> g_mcLiveBackups;
 
+        // (0.5) A track save overwritten under a new name: the game renames the save's directory, deletes the file that
+        // still has the old name in it and writes the new one. g_mcRenamedDirs: a directory renamed in this run, and the
+        // name it had; g_mcReplacements: the file to be written, and the deleted one's backup (a live backup too), which
+        // goes when that file is written, or comes back under its name.
+        std::map<std::filesystem::path, std::string> g_mcRenamedDirs;
+        std::map<std::filesystem::path, std::filesystem::path> g_mcReplacements;
+
+        // The backup was settled (removed or restored).
+        void forgetMcBackup(const std::filesystem::path &backupPath)
+        {
+            g_mcLiveBackups.erase(backupPath);
+            std::erase_if(g_mcReplacements, [&](const auto &item) { return item.second == backupPath; });
+        }
+
+        // A directory was renamed (both host paths): what is kept by path follows it.
+        void noteMcDirectoryRename(const std::filesystem::path &from, const std::filesystem::path &to)
+        {
+            std::set<std::filesystem::path> live;
+            for (const std::filesystem::path &path : g_mcLiveBackups)
+            {
+                live.insert(path.parent_path() == from ? to / path.filename() : path);
+            }
+            g_mcLiveBackups = std::move(live);
+            std::map<std::filesystem::path, std::filesystem::path> replacements;
+            for (const auto &[file, backup] : g_mcReplacements)
+            {
+                if (file.parent_path() == from)
+                {
+                    replacements[to / to.filename()] = to / backup.filename();
+                }
+                else
+                {
+                    replacements[file] = backup;
+                }
+            }
+            g_mcReplacements = std::move(replacements);
+            std::string name = from.filename().string();
+            if (const auto before = g_mcRenamedDirs.find(from); before != g_mcRenamedDirs.end())
+            {
+                name = before->second; // renamed twice with the file not yet replaced
+                g_mcRenamedDirs.erase(before);
+            }
+            g_mcRenamedDirs[to] = name;
+        }
+
+        // Whether `name` is another Track Editor track's name than the one whose directory this is ("BASLUS-20153T" /
+        // "BESLES-50077T" and the track's name; a track save's directory and its track file have the same name).
+        bool isOtherTrackName(const std::string &directory, const std::string &name)
+        {
+            constexpr size_t kPrefix = 13u;
+            return directory.size() > kPrefix && name.size() > kPrefix && directory[0] == 'B' &&
+                   directory[kPrefix - 1u] == 'T' && directory != name &&
+                   directory.compare(0u, kPrefix, name, 0u, kPrefix) == 0;
+        }
+
         // Moves one file over another: MoveFileEx (replace, write through) on Windows, else a rename.
         bool moveMcFileOver(const std::filesystem::path &from, const std::filesystem::path &to)
         {
@@ -402,7 +464,7 @@ namespace ps2_stubs
                              const char *why)
         {
             const bool ok = moveMcFileOver(backupPath, hostPath);
-            g_mcLiveBackups.erase(backupPath);
+            forgetMcBackup(backupPath);
             std::cerr << "[MC] " << why << ": " << hostPath.string()
                       << (ok ? " restored from its backup" : " could NOT be restored; its backup stays at " +
                                                                   backupPath.string())
@@ -423,6 +485,92 @@ namespace ps2_stubs
             return !ec;
         }
 
+        // Where a directory really is: tools/play.ps1's cards are junctions in a folder it deletes at the next start.
+        // Empty if that cannot be told.
+        std::filesystem::path realMcDirectory(const std::filesystem::path &dir)
+        {
+#ifdef _WIN32
+            void *const handle = CreateFileW(dir.wstring().c_str(), 0u, 0x7u, nullptr, 3u, 0x02000000u, nullptr); // OPEN_EXISTING, BACKUP_SEMANTICS
+            if (handle == reinterpret_cast<void *>(static_cast<intptr_t>(-1)))
+            {
+                return {};
+            }
+            std::wstring path(0x1000u, L'\0');
+            const unsigned long length = GetFinalPathNameByHandleW(handle, path.data(), static_cast<unsigned long>(path.size()), 0u);
+            CloseHandle(handle);
+            if (length == 0u || length >= path.size())
+            {
+                return {};
+            }
+            path.resize(length);
+            const std::wstring prefix = L"\\\\?\\"; // a path on a drive follows; a share has UNC there and keeps it
+            if (path.compare(0u, prefix.size(), prefix) == 0 && path.size() > 5u && path[5] == L':')
+            {
+                path.erase(0u, prefix.size());
+            }
+            return path;
+#else
+            std::error_code ec;
+            const std::filesystem::path path = std::filesystem::canonical(dir, ec);
+            return ec ? std::filesystem::path() : path;
+#endif
+        }
+
+        // (0.5) Files of another track in a track save's directory, left by an overwrite under a new name: the hidden
+        // backup of the track replaced, or the file an earlier version of this program restored from it. The game never
+        // opens them (it opens the file with the directory's name). Where that file is missing or empty, the overwrite
+        // was cut short and this is the only copy of the track: it takes the directory's name, so the track loads. Else
+        // the overwrite was finished: the old file is moved out of the card, into "replaced-tracks" beside the card's
+        // folder, never deleted. Anything unexpected (another size) is left as it is.
+        void settleOtherTracks(const std::filesystem::path &root, const std::vector<std::filesystem::path> &files)
+        {
+            for (const std::filesystem::path &path : files)
+            {
+                const std::filesystem::path dir = path.parent_path(), track = dir / dir.filename();
+                const std::filesystem::path oldTrack = isMcBackupName(path.filename().string()) ? mcBackedUpPathOf(path) : path;
+                std::error_code ec;
+                const uintmax_t bytes = std::filesystem::file_size(path, ec);
+                if (ec || bytes == 0u)
+                {
+                    continue;
+                }
+                const bool missing = !std::filesystem::exists(track, ec);
+                const uintmax_t trackBytes = missing ? 0u : std::filesystem::file_size(track, ec);
+                if (ec)
+                {
+                    continue;
+                }
+                if (trackBytes == 0u)
+                {
+                    restoreMcBackup(path, track, "a track's overwrite was left unfinished by the last run");
+                    continue;
+                }
+                if (trackBytes != bytes)
+                {
+                    std::cerr << "[MC] left as it is (its size is not the track's): " << path.string() << std::endl;
+                    continue;
+                }
+                const std::filesystem::path card = realMcDirectory(root);
+                if (card.empty())
+                {
+                    continue;
+                }
+                const std::filesystem::path keep = card.parent_path() / "replaced-tracks" / root.filename() / dir.filename();
+                std::filesystem::create_directories(keep, ec);
+                std::filesystem::path to = keep / oldTrack.filename();
+                for (int n = 2; std::filesystem::exists(to, ec) && n < 1000; ++n)
+                {
+                    to = keep / (oldTrack.filename().string() + "." + std::to_string(n));
+                }
+                if (!std::filesystem::exists(to, ec))
+                {
+                    std::filesystem::rename(path, to, ec);
+                    std::cerr << "[MC] the old version of an overwritten track moved out of the card: " << path.string() << " -> "
+                              << to.string() << (ec ? " (failed: " + ec.message() + ")" : std::string()) << std::endl;
+                }
+            }
+        }
+
         // Removes temporary files an unfinished save left in the card's root and its directories (the files they
         // were to replace are whole: the rename never happened), and settles backups a run left (it ended between a
         // delete and the rewrite's close): a file missing or empty comes back from its backup, else the backup goes.
@@ -434,7 +582,7 @@ namespace ps2_stubs
             {
                 return;
             }
-            std::vector<std::filesystem::path> stale, backups;
+            std::vector<std::filesystem::path> stale, backups, otherTracks;
             const auto scan = [&](const std::filesystem::path &dir)
             {
                 std::error_code dirEc;
@@ -454,6 +602,10 @@ namespace ps2_stubs
                     {
                         backups.push_back(entry.path());
                     }
+                    else if (dir != root && isOtherTrackName(dir.filename().string(), name) && g_mcRenamedDirs.count(dir) == 0u)
+                    {
+                        otherTracks.push_back(entry.path());
+                    }
                 }
             };
             scan(root);
@@ -472,9 +624,16 @@ namespace ps2_stubs
                 std::cerr << "[MC] removed a temporary file left by an unfinished save: " << path.string()
                           << (removeEc ? " (failed: " + removeEc.message() + ")" : std::string()) << std::endl;
             }
+            settleOtherTracks(root, otherTracks);
             for (const std::filesystem::path &backupPath : backups)
             {
                 const std::filesystem::path hostPath = mcBackedUpPathOf(backupPath);
+                if (backupPath.parent_path() != root &&
+                    isOtherTrackName(backupPath.parent_path().filename().string(), hostPath.filename().string()))
+                {
+                    settleOtherTracks(root, {backupPath});
+                    continue;
+                }
                 std::error_code sizeEc;
                 const bool missing = !std::filesystem::exists(hostPath, sizeEc);
                 if (missing || std::filesystem::file_size(hostPath, sizeEc) == 0u)
@@ -583,7 +742,7 @@ namespace ps2_stubs
                 {
                     std::error_code ec;
                     std::filesystem::remove(openFile.backupPath, ec);
-                    g_mcLiveBackups.erase(openFile.backupPath);
+                    forgetMcBackup(openFile.backupPath);
                 }
                 else
                 {
@@ -1157,6 +1316,10 @@ namespace ps2_stubs
                 {
                     openFile.backupPath = backupPath;
                 }
+                else if (const auto replaced = g_mcReplacements.find(hostPath); replaced != g_mcReplacements.end())
+                {
+                    openFile.backupPath = replaced->second; // the same track under its old name (0.5)
+                }
             }
             return openFile;
         }
@@ -1327,6 +1490,13 @@ namespace ps2_stubs
                                 // writing it again; the file is kept as a hidden backup until the rewrite closes, and
                                 // comes back if it fails or never closes (sceMcClose, a pulled card, the next start).
                                 g_mcLiveBackups.insert(mcBackupPathFor(hostPath));
+                                const std::filesystem::path dir = hostPath.parent_path();
+                                if (const auto renamed = g_mcRenamedDirs.find(dir);
+                                    renamed != g_mcRenamedDirs.end() && renamed->second == hostPath.filename().string())
+                                {
+                                    g_mcReplacements[dir / dir.filename()] = mcBackupPathFor(hostPath);
+                                    g_mcRenamedDirs.erase(renamed);
+                                }
                                 result = kMcResultSucceed;
                             }
                             else
@@ -1886,6 +2056,10 @@ namespace ps2_stubs
                     {
                         std::filesystem::rename(oldHostPath, newHostPath, ec);
                         result = ec ? kMcResultDeniedPermit : kMcResultSucceed;
+                        if (!ec && std::filesystem::is_directory(newHostPath, ec))
+                        {
+                            noteMcDirectoryRename(oldHostPath, newHostPath);
+                        }
                     }
                 }
             }

@@ -30,6 +30,8 @@ Files
 - Settings: %APPDATA%\rc-revenge-pro\ (settings.ini, launcher.ini)
 - Saves (memory cards), logs, shader cache: %LOCALAPPDATA%\rc-revenge-pro\usa or \eu
   (game\mc0, game\mc1; logs\session.log, the previous run's in session.prev.log)
+  game\replaced-tracks, if there: old versions of Track Editor tracks you overwrote, left over from earlier versions;
+  the game does not use them
 - Icon: the game draws its window icon from your disc's memory card icon (icon.ico in that folder) on the
   first run; the launcher then adds a Start menu shortcut, "RC Revenge Pro Re-Amped", with it.
 If the game stops unexpectedly, the launcher says so; please include logs\session.log when reporting it.

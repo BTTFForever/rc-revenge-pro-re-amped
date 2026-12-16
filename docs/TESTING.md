@@ -98,7 +98,7 @@ gives a card a state the host card never has by itself, to see the game's own pa
 `unformatted` (until the game formats it, which writes nothing), `new` (a changed card, once), `full` or `full=<KB
 free>`, `writefail` (a write fails half way; the card file keeps what it had), `readfail`, `pull@<n>` (the card is taken
 out at its n-th command; the `[MC] RC_CARD_FAULT ... pulled` line), `off`. `RC_CARD_FAULT=@<file>` reads the states
-from a file, again whenever it changes (a card taken out or put back during a run). The card host writes through a hidden `.rctmp` and keeps a hidden `.rcbak` of a save the game deletes to rewrite it, restoring it if the rewrite fails or is never closed (NOTES "Pads and card C2").
+from a file, again whenever it changes (a card taken out or put back during a run). The card host writes through a hidden `.rctmp` and keeps a hidden `.rcbak` of a save the game deletes to rewrite it, restoring it if the rewrite fails or is never closed (NOTES "Pads and card C2"). The old version of a track overwritten under a new name, where an earlier version left it in the track's folder, moves to `replaced-tracks` beside `mc0` at the next start (NOTES "Track overwritten under a new name").
 
 ## Sound
 

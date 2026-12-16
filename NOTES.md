@@ -6454,7 +6454,7 @@ track file, renames the directory, writes the new file) leaves the deleted file'
 renamed directory (`te-e-ow-sp102`: `BESLES-50077TA\.BESLES-50077TAA.rcbak`). Hidden from the game, but at the next
 start `sceMcInit` takes it for an unfinished save and restores the old file inside the new directory: one stray file
 per such overwrite. Harmless to the game (it opens its files by name); against PADS_CARD_DESIGN 3.2's "nothing else in
-the card folders". Not changed here.
+the card folders". (Fixed 2026-12-16: "Track overwritten under a new name: no stray backup".)
 
 **Open:** the player's exact steps (which special pieces, card state, which OK) or a crash caught with gdb on their
 own run of the test build.
@@ -6938,5 +6938,54 @@ Checked:
 Checked (`qg4-usa`, `qg4-es` on Vulkan, `qg4-es-gl` on OpenGL; virtual pads, scratch APPDATA): after No and after
 Triangle the highlight is on Quit Game (also in a picture taken right after the press), the page opens on No each time,
 its prompts read Back, Select, Move / Atrás, Elegir, Mover; Game Options still returns to "Race!"; "¿Seguro?" and the
-game's Track Editor question start without the gap. Not looked at in French and German this time (the same code; the
+game's Track Editor question start without the gap; Yes still ends the game with exit code 0 and settings.ini unchanged
+(`qg5-usa`). Not looked at in French and German this time (the same code; the
 prompts are the game's own text groups).
+
+## Track overwritten under a new name: no stray backup (2026-12-16)
+
+0.5 stage 2, item 3 (found in "Track Editor: saving a full-size track").
+
+**Cause.** A track save is a directory with a track file of the same name. Overwriting it under a new name, the game
+(`loadsave_process.cpp`) renames the directory, deletes the file that still has the old name in it, rewrites the icons
+and writes the file under the new name. The card host keeps a deleted file as a hidden `.<old name>.rcbak` until that
+name is written again, which never happens here. At the next start `sceMcInit` took it for an unfinished save and
+restored the old track file inside the new directory, where the game never opens it. A save cut short between the delete
+and the write was worse: the old track came back under a name the game does not open, so the track could not be loaded.
+
+**Fix** (`Kernel/Stubs/MemoryCard.cpp`).
+- `sceMcRename` notes a renamed directory and its old name (and re-keys the live backups under it); when `sceMcDelete`
+  then deletes the file with that old name, the backup is tied to `<directory>/<directory's name>`. Writing that file
+  takes the backup over: gone once the new file is in place, put back **under the new name** if the write fails or never
+  closes, so the old track stays loadable.
+- At `sceMcInit` (`settleOtherTracks`), for a file of another track in a track save's directory (the first 13 characters
+  alike, `BASLUS-20153T` / `BESLES-50077T`), hidden backup or visible:
+  - the directory's own track file missing or empty: the overwrite was cut short; the old file takes its name;
+  - whole and of the same size: the overwrite was finished; the old file moves out of the card to
+    `replaced-tracks/<mc0|mc1>/<directory>/` beside the card's folder (a release: `game\replaced-tracks`), numbered if
+    the name is taken, never deleted or written over, with one `[MC]` line;
+  - any other size: left as it is, with an `[MC]` line.
+  The card folder's real path is used (`GetFinalPathNameByHandleW`): `tools/play.ps1`'s cards are junctions inside a
+  folder it deletes at the next start. If that cannot be told, nothing moves.
+- Ordinary backups (a file deleted and rewritten under its own name) are settled as before.
+
+A track loads under another name: the game opens the file by its directory's name and checks only its contents (the
+recovered tracks below load).
+
+Checked on scratch cards, USA and Europe (runs `c2-f-*`, `st-*` in the session scratchpad `b8`):
+- *Overwrite under a new name* (AA to A, `ow-usa`, `ow-eu`): "Save successful", the directory holds only the new track,
+  icon.sys and the icon; it loads in the next run ("Load successful", `owld-*`).
+- *Interrupted:* a write failing from the start (`owwf-*`): "Save failed", the old track a hidden backup; the next start
+  restores it under the new name and it loads (`owwfld-*`; the full 102-unit track seen rebuilt in Europe). The card
+  pulled at the new track's write (USA) and close (Europe) (`owp25-usa`, `owp26-eu`): the old track is back under the new
+  name in the same run. Pulled at the delete, after the rename (`owp10-usa`): the next start renames the file, it loads.
+- *Strays players may have* (`st-usa`, `st-eu`, a made-up card with eight tracks): hidden and visible strays beside a whole
+  track moved to `replaced-tracks`, byte for byte, one numbered `.2` beside a file already there; tracks missing or empty
+  got their file back; the backup of another size and an untouched track were left alone; an ordinary finished backup was
+  removed as before. The card was a junction (`play.ps1`), the folder came out beside the real card. `rec-*`: a card left
+  by an overwrite cut short after the delete loads its track.
+- *Game saves* (`i3`, USA): save, overwrite, load in separate runs, the card unchanged by the load and nothing left over.
+
+Not covered: a real power cut (the kills above are the fault aid's); a card folder on a network share; a second overwrite
+tried in the same run after a failed one (handled in the code, not run). The Track Editor save crash did not show up, and
+nothing here points to its cause.
