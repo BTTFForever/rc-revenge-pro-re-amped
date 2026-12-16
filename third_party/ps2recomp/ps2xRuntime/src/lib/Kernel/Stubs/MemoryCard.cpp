@@ -1435,7 +1435,7 @@ namespace ps2_stubs
                 }
                 g_mcFiles.erase(it);
             }
-            else if (it != g_mcFiles.end())
+            else if (it = g_mcFiles.find(fd); it != g_mcFiles.end()) // again: a card pulled at this command closed its files
             {
                 closeMcOpenFile(it->second, false); // the card is gone: the descriptor goes with it
                 g_mcFiles.erase(it);

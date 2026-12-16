@@ -6977,13 +6977,16 @@ Checked on scratch cards, USA and Europe (runs `c2-f-*`, `st-*` in the session s
   icon.sys and the icon; it loads in the next run ("Load successful", `owld-*`).
 - *Interrupted:* a write failing from the start (`owwf-*`): "Save failed", the old track a hidden backup; the next start
   restores it under the new name and it loads (`owwfld-*`; the full 102-unit track seen rebuilt in Europe). The card
-  pulled at the new track's write (USA) and close (Europe) (`owp25-usa`, `owp26-eu`): the old track is back under the new
-  name in the same run. Pulled at the delete, after the rename (`owp10-usa`): the next start renames the file, it loads.
+  pulled at the new track's write (`owp25-usa`) and at its close (`owp26b-eu`, `owp26b-usa`): "Save failed", the old
+  track is back under the new name in the same run, and loads in the next. Pulled at the delete, after the rename (`owp10-usa`): the next start renames the file, it loads.
 - *Strays players may have* (`st-usa`, `st-eu`, a made-up card with eight tracks): hidden and visible strays beside a whole
   track moved to `replaced-tracks`, byte for byte, one numbered `.2` beside a file already there; tracks missing or empty
   got their file back; the backup of another size and an untouched track were left alone; an ordinary finished backup was
   removed as before. The card was a junction (`play.ps1`), the folder came out beside the real card. `rec-*`: a card left
   by an overwrite cut short after the delete loads its track.
+- *Found by these runs:* a crash in `sceMcClose` (`owp26-eu`, access violation) when `RC_CARD_FAULT`'s `pull@<n>` took
+  the card out at the close itself: the pull had already closed and freed the file the close then used. Fixed (the file
+  is looked up again). Only the test aid reaches it, so it is not the players' Track Editor crash.
 - *Game saves* (`i3`, USA): save, overwrite, load in separate runs, the card unchanged by the load and nothing left over.
 
 Not covered: a real power cut (the kills above are the fault aid's); a card folder on a network share; a second overwrite
