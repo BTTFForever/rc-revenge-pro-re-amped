@@ -213,7 +213,7 @@ def run_game(entry, version, exe, data, folder, extra, dump=False):
         env.pop(k, None) if v is None else env.update({k: v})
     if dump:
         env.update({'RC_FRAME_RECORD': os.path.join(folder, 'clip.rcfr'), 'RC_FRAME_RECORD_REF': 'off',
-                    'RC_FRAME_RECORD_DRAWLISTS': '1', 'RC_FRAME_RECORD_TAGS': '0', 'RC_FRAME_RECORD_AT': entry.get('clip', 'cycle:1200+45'),
+                    'RC_FRAME_RECORD_DRAWLISTS': '1', 'RC_DRAW2D': 'records', 'RC_FRAME_RECORD_TAGS': '0', 'RC_FRAME_RECORD_AT': entry.get('clip', 'cycle:1200+45'),
                     'PS2X_AUDIO_DUMP': os.path.join(folder, 'sound.wav'), 'RC_AUDIO_TRACE': os.path.join(folder, 'sound.rcat')})
     env.update(extra)
     began = time.time()

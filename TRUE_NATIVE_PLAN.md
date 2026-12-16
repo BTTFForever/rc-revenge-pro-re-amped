@@ -184,6 +184,10 @@ Real-time pacing (section 5) targets 0.5 or 0.6. It depends only on the phase 0 
 phases 1-4; it touches the game code's update functions, so it is not run at the same time as a phase working on
 the same files. Its study can start any time.
 
+**Release (user, 2026-12-17):** phases 2 to 5 move from 0.6 forward to 0.5, and 5.1/7.1 surround moves back to 0.6. Phase
+4 goes first (its first part, the HUD, fonts, sprites and menu boxes, is done: HUD_NATIVE_DESIGN.md), then 3 and 2, then 5.
+The loading-screen warm-up follows phase 4, since it prepares the pipelines that phase settles.
+
 ## 7. Decisions for the user (before each phase starts)
 
 - Phase 0: which screens must pass before Vulkan becomes the default; whether GL stays shipped as a fallback.
