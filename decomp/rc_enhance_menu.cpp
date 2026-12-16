@@ -106,7 +106,7 @@ constexpr Choice kChoices[] = {
     {"Split screen: %s", "Horizontal*Vertical", 2}, // two-player races (rc_split.h)
     {"Loading screens: %s", "Original*2 seconds", 2}, // the shortest a loading movie is shown (mpeg.cpp)
     // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
-    {"Renderer (next start): %s", "Vulkan*OpenGL", 2, true},
+    {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2, true},
 };
 constexpr int kEnhanceCount = static_cast<int>(sizeof(kChoices) / sizeof(kChoices[0]));
 

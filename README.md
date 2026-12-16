@@ -22,7 +22,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 **Picture**
 - A native Vulkan renderer, the default: the game's 3D and 2D drawn on the graphics card from the game's own data,
   instead of an emulation of the PS2's graphics chip. If Vulkan cannot start, the game falls back to the emulated chip on
-  OpenGL by itself, and **Graphics... > Renderer** chooses OpenGL for good (at the next start).
+  OpenGL by itself, and **Graphics... > Renderer** chooses OpenGL (Emulated) for good (at the next start).
 - Widescreen (16:9, 16:10, 21:9) that shows more of the track instead of stretching, with the HUD pinned to the
   corners and menus kept in shape.
 - Drawn at your window's or monitor's full resolution, with anti-aliasing (FXAA, 2x, 4x) and texture filtering
