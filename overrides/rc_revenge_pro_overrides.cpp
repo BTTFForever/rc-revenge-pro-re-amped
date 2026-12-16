@@ -6,6 +6,7 @@
 // numbers that cannot satisfy those reads. Here we report each file's real
 // position on the disc and serve all reads from the ISO, as the hardware does.
 
+#include "ps2x/iop/iop_subsystem.h"
 #include "../decomp/rc_widescreen.h"
 #include "runtime/ps2_check_log.h"
 #include "../decomp/rc_frame_tick.h"
@@ -74,7 +75,8 @@ static void rcInstallHostIopModules(PS2Runtime &runtime)
     runtime.setIopHostModules({"sio2man", "padman", "mcman", "mcserv"});
     runtime.setIopHostMode(true);
     std::fprintf(stderr, "[iop] host: no IOP emulator (modules answered as loaded, RPCs on the host, EE cycles not "
-                         "forwarded; RC_IOP=emu runs it)\n");
+                         "forwarded%s)\n",
+                 ps2x::iop::IopSubsystem::emulatorAvailable() ? "; RC_IOP=emu runs it" : "; this build has none");
 }
 
 namespace rc

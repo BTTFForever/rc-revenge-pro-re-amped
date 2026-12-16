@@ -7,7 +7,7 @@
     corpus.py compare A.log B.log           compares two check logs
 
 Options: --version usa|eu|both (default both), --build FOLDER (a build folder or an .exe; default build-decomp / build-eu),
---only game,picture,sound,card (what to compare), --set NAME=VALUE (an extra environment variable, to try a difference),
+--only game,picture,movie,sound,card (what to compare; leave movie out for a release build: another FFmpeg), --set NAME=VALUE (an extra environment variable, to try a difference),
 --data FOLDER (the local data; default $RC_CORPUS or ../corpus beside the repository), --jobs N (runs at once),
 --keep (keep every run's folder, not only the failed ones').
 
@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSIONS = {'usa': ('SLUS_201.53', 'RC Revenge Pro (USA).iso', 'build-decomp'),
             'eu': ('SLES_500.77', 'RC Revenge Pro (Europe).iso', 'build-eu')}
-KINDS = {'game': 'RFS', 'picture': 'L', 'sound': 'A', 'card': 'C'}
+KINDS = {'game': 'RFS', 'picture': 'L', 'movie': 'M', 'sound': 'A', 'card': 'C'}
 BLOCK = 60  # race ticks between two expected hashes, and display cycles in one picture hash
 BUTTONS = {'start': 0x0008, 'select': 0x0001, 'up': 0x0010, 'right': 0x0020, 'down': 0x0040, 'left': 0x0080,
            'l2': 0x0100, 'r2': 0x0200, 'l1': 0x0400, 'r1': 0x0800, 'triangle': 0x1000, 'circle': 0x2000,
@@ -261,27 +261,39 @@ def short(checks):
     ticks = checks['R']
     out += [t for i, t in enumerate(ticks) if i % BLOCK == 0 or i == len(ticks) - 1]
     out += checks['F'] + checks['S'] + checks['A'] + checks['C'] + checks['E']
-    lists = [l.split()[-1] for l in checks['L']]
+    # A movie's pictures apart (M): they depend on the FFmpeg that decoded them, which differs between the development
+    # builds (MSYS2's) and the release builds (the project's own static one).
+    lists = [(l.split()[-1], is_movie(l)) for l in checks['L']]
     for i in range(0, len(lists) - BLOCK + 1, BLOCK):
-        out.append(f'L {i} {hashlib.sha256(" ".join(lists[i:i + BLOCK]).encode()).hexdigest()[:16]}')
+        block = lists[i:i + BLOCK]
+        digest = lambda parts: hashlib.sha256(' '.join(parts).encode()).hexdigest()[:16]
+        out.append(f'L {i} {digest("movie" if movie else h for h, movie in block)}')
+        if any(movie for _, movie in block):
+            out.append(f'M {i} {digest(h for h, movie in block if movie)}')
     return out
+
+
+def is_movie(line):
+    """A display cycle of nothing but whole uploaded pictures (640x240 at least): a movie, or its still."""
+    _, _, kicks, commands, payload, _ = line.split()
+    return int(kicks) == 0 and 0 < int(commands) <= 3 and int(payload) >= 614400
 
 
 def compare(expected, checks, only, full=None):
     """The differences, one text per kind that differs. expected: short lines. full: the recorded run's whole log, for the
     exact tick or cycle."""
-    want = {k: [l for l in expected if l[:1] == k] for k in 'RFSLAC'}
-    have = {k: [l for l in short(checks) if l[:1] == k] for k in 'RFSLAC'}
+    want = {k: [l for l in expected if l[:1] == k] for k in 'RFSLMAC'}
+    have = {k: [l for l in short(checks) if l[:1] == k] for k in 'RFSLMAC'}
     out = []
     for group in only:
         for kind in KINDS[group]:
             a, b = want[kind], have[kind]
-            if kind == 'L' and abs(len(a) - len(b)) <= 3:  # the window closes a little after the end line
+            if kind in 'LM' and abs(len(a) - len(b)) <= 3:  # the window closes a little after the end line
                 a, b = a[:min(len(a), len(b))], b[:min(len(a), len(b))]
             if a == b:
                 continue
             at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-            what = {'R': 'race state', 'F': 'race result', 'S': 'scenes', 'L': 'picture lists', 'A': 'sound', 'C': 'memory card'}[kind]
+            what = {'R': 'race state', 'F': 'race result', 'S': 'scenes', 'L': 'picture lists', 'M': 'movie pictures', 'A': 'sound', 'C': 'memory card'}[kind]
             text = f'{what}: '
             if at >= len(a):
                 text += f'goes on past the recording ({len(b)} against {len(a)} checks), first "{b[at]}"'
@@ -291,7 +303,8 @@ def compare(expected, checks, only, full=None):
                 text += f'check {at + 1} of {len(a)} differs: "{b[at]}", recorded "{a[at]}"'
             if full and kind in 'RL' and at < len(a):
                 x, y = full[kind], checks[kind]
-                i = next((i for i in range(min(len(x), len(y))) if x[i].split()[-1] != y[i].split()[-1]), min(len(x), len(y)))
+                same = lambda p, q: p.split()[-1] == q.split()[-1] or (kind == 'L' and is_movie(p) and is_movie(q))
+                i = next((i for i in range(min(len(x), len(y))) if not same(x[i], y[i])), min(len(x), len(y)))
                 if kind == 'R' and i < min(len(x), len(y)):
                     text += f'; exactly at race tick {x[i].split()[1]} ({int(x[i].split()[2]) / 1000:.2f} s)'
                 elif i < min(len(x), len(y)):

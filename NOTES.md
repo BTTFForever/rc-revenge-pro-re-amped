@@ -2292,6 +2292,8 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
 - `runtime/ps2_test_clock.h`, `runtime/ps2_check_log.h` (new), `EeScheduler.cpp` / `ee_scheduler.h` (`advanceCycles`,
   `waitForEvent`, `processDueDeadlines`), `ps2_host_input.*` (`requestLiveQuit`) (2026-12-16, "The reference corpus"):
   `PS2X_TEST_CLOCK=1` makes the latest vertical blank's EE time the only clock; `RC_CHECK_LOG=<file>` the check lines.
+- `ps2xIOP/src/iop_subsystem.cpp` (2026-12-16): the host IOP mode no longer logs "physical IRX unavailable" for modules it
+  never looks for.
 
 ## Game overrides (`overrides/rc_revenge_pro_overrides.cpp`)
 Real disc positions for CD reads, reserved heap and stack layout, MPEG streaming and end detection, `sceGsSyncV` through
@@ -7029,6 +7031,10 @@ not the player's; the pixels (the lists are compared, not what the GPU makes of 
 (input is replayed above SDL); anything in the emulated-GS path or with `RC_AUDIO=emu`. Races at 60 and 120 fps are
 separate recordings. The picture lists stop applying when phase 4 changes how the game draws: `--only game,sound,card`.
 
+**Movies are a check of their own** (`movie`, display cycles that only upload whole pictures): the FFmpeg that decodes them
+is MSYS2's in the development builds and the project's static one in the releases, and their pictures are not bit-equal.
+Compare a release-type build with `--only game,picture,sound,card`.
+
 Two things found on the way: a frame record turned the menus' smoothing off and its object tags split draw batches, so a clip
 was not the run it came from; under the test clock smoothing stays, and the corpus records with `RC_FRAME_RECORD_TAGS=0`.
 The movies' player spins on the vertical blank, which is slow at a divisor of 16, so the `intro` entry uses 1 (same results).
@@ -7038,7 +7044,7 @@ first 40 s), split screen both ways, races driven by recorded pad input (one and
 trial, the demo, Reverse and Mirror chosen in the menus, the Bronze Cup from the menus through its first race
 (`RC_TEST_PODIUM=1` ends the cup there) to the results and the podium, the Track Editor (start grid, Complete Track, save,
 load), card save / load / overwrite, the menus ending with Quit Game, and a normal start with the movies.
-- `run quick --jobs 3`: 25 runs, 4 minutes (238 s measured). `run full --jobs 3`: 80 runs.
+- `run quick --jobs 3`: 25 runs, 4 minutes (238 s measured). `run full --jobs 3`: 80 runs, about 20 minutes (1,177 s measured).
 - `record full --jobs 3`: about 65 minutes. Local data: 2.8 GB. In the repository: under 1 MB.
 - Recorded 2026-12-16 on the development builds (an RTX 2070 SUPER); all 80 repeated.
 
@@ -7052,3 +7058,31 @@ load), card save / load / overwrite, the menus ending with Quit Game, and a norm
 ticks, as two runs of the old build do. One run of eleven differed from tick 0: `srand(tickTime)` at the load takes a
 count that steps about once a second, and that load fell in the next step (31500 for 15750; forcing that seed gives that
 run's hash). The PS2 code does the same.
+
+## The IOP emulator out of the releases (0.5 stage 3)
+`tools/release/build.ps1` passes `RC_IOP_EMULATOR=OFF` (batch I2 made the option); development builds keep it ON, the
+reference for `RC_IOP=emu` and `RC_AUDIO=emu`.
+
+**The disc's modules at boot, OFF build.** Nothing reads, loads or starts them. The game still asks for all seven (and reboots
+the IOP with its IOPRP image); each request only takes the name and answers an id: SIO2MAN, PADMAN, MCMAN and MCSERV in the
+IOP library's host mode (`load-hle`), LIBSD, SDRDRV and MUSICIRX in the native sound (`load-host`); the reboot clears the host
+IOP memory. `IopEmulator` is a stub in that build, so there is no loader to call. Those answers stay: the game waits for them,
+and they go with the SDK calls in phases 2 and 3. Two log lines were corrected: "physical IRX unavailable; using registered
+HLE provider" is no longer written in host mode (it read as a fault), and `[iop] host` no longer offers `RC_IOP=emu` there.
+
+**Checked** (both versions, `build-stage3off`, the release's options: static FFmpeg, no save states; removed after):
+- The corpus, all 80 runs: race state, pictures, sound and card the same as the recordings from the development builds with the
+  emulator. The movies' pictures differ, by the FFmpeg (above): with the emulator ON
+  and the same static FFmpeg, `intro`, `level-03` and `card-save` (USA) equal the OFF build in every check, the movies too.
+- A copy of the disc image with the seven modules and the IOPRP image blanked: `drive`, `card-save`, `card-load`, `editor`, 8 of
+  8 the same. The development build with `RC_IOP=emu` never reaches the front end on that image (stopped after about 8 minutes), so the blanking does bite.
+- In real time, with the sound device (muted): a race with `iop=emu` and `audio_engine=emu` in settings.ini, and one with the
+  variables: two `[settings] ... unavailable ...: using native / host` lines, then a normal start, 2,401 and 901 race ticks;
+  the movies from a normal start; the menus to Quit Game. 0 missing sound frames in all eight runs.
+- The executable (USA, the release's options): 41,681,920 bytes with the emulator, 41,387,008 without, stripped as
+  shipped: 295 KB (0.7%) less. The gain is the code that can no longer run, not the size.
+- **What players lose:** the `audio_engine=emu` fallback that docs/AUDIO.md offered; that page now says so.
+- What ships otherwise is the same: no file, DLL or licence belonged to the emulator alone (it is part of PS2Recomp, whose other
+  parts stay), so `third-party-notices.txt` is unchanged.
+
+Not covered: a package made with `build.ps1` itself (its build line is the one used here); real controllers; the sound by ear.

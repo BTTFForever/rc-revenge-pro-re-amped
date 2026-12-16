@@ -44,7 +44,7 @@ since 0.4 (corrected in PADS_CARD_DESIGN batch I2; the `[SIF module]` lines in s
 | MUSICIRX.IRX | 395 KB (mostly stabs) | the game's music streamer (SID 0x12345): CD stream into SPU2 voices | yes | native sound host (`load-host`) | native sound host | emulator |
 
 In the default no IOP emulator runs at all (the host IOP mode, PADS_CARD_DESIGN batch I1: IOP RAM a plain block, no
-EE cycles forwarded); `RC_AUDIO=emu` implies `RC_IOP=emu`. A build with `RC_IOP_EMULATOR=OFF` has the default column
+EE cycles forwarded); `RC_AUDIO=emu` implies `RC_IOP=emu`. A build with `RC_IOP_EMULATOR=OFF` (the releases from 0.5) has the default column
 only. The rest of this section describes the emulated path, 0.3's and today's reference.
 
 The SPU2 is advanced from the EE's cycle count (`PS2Runtime::advanceIopEeCycles` -> `IopSpu2::advanceTo`), so the

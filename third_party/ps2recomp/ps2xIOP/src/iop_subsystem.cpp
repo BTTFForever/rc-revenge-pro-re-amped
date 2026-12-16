@@ -236,7 +236,8 @@ namespace ps2x::iop
         if (hle.moduleId > 0)
         {
             m_impl->rebuildRoutes();
-            if (parsed.device != Ps2PathDevice::Rom0)
+            // RC: host mode looks for no module file, so there is no fallback to report.
+            if (parsed.device != Ps2PathDevice::Rom0 && !m_impl->hostMode)
                 m_impl->recordLoadOutcome(path, true);
         }
         else

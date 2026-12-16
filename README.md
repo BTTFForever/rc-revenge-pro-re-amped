@@ -57,7 +57,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 | Page | What's in it |
 |---|---|
 | [Display and game settings](docs/DISPLAY.md) | Every Display and Graphics setting, the pause menu, car counts, cheats |
-| [Sound](docs/AUDIO.md) | Native sound and what it changes, the Audio latency setting, the emulated path as a fallback |
+| [Sound](docs/AUDIO.md) | Native sound and what it changes, the Audio latency setting |
 | [Controls and controller features](docs/CONTROLS.md) | Devices, bindings, analog triggers, light bar, adaptive triggers, haptics, speaker |
 | [Environment variables and test aids](docs/TESTING.md) | One-run overrides, logs and the test hooks |
 | [Building from source](docs/BUILDING.md) | How the port works, building, the launcher, release builds, checking the decompilation, repository layout |
@@ -68,7 +68,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 
 All of the game's own code (1,730 functions) is native C++, checked against the original on both versions. What
 remains recompiled is the console SDK and C library. The PS2's I/O processor is no longer emulated in normal play:
-pads, memory card and sound are PC code (the emulated one stays as a reference for testing). The picture is drawn by
+pads, memory card and sound are PC code (development builds keep the emulated one as a reference; the releases from 0.5 leave it out). The picture is drawn by
 a native Vulkan renderer by default; the
 emulation of the PS2's graphics chip on OpenGL stays as the fallback and the reference. The `decomp-exact` branch
 keeps the accuracy-first decompilation (tag `decomp-exact-2026-11-22`); `main` is the enhanced port. This is a work in progress: please report problems with your

@@ -43,22 +43,17 @@ latency** (`audio_latency=normal|low` in the settings file). It applies at once.
 From one start of the game to the next the delay can differ by 10 ms at either setting (how the Windows output settles
 when it is opened), which is more than the setting itself changes.
 
-## The emulated path, as a fallback
+## The emulated path, in development builds only
 
-The old path is still there, unchanged, as the reference the native one is checked against, and as a fallback if
-the native sound misbehaves on your PC. To use it, set
+The releases 0.4 to 0.4.2 still held the old path, as a fallback. From 0.5 the releases are built without the emulated I/O
+processor it needs, so native sound is the only one. An `audio_engine=emu` line in
+`%APPDATA%\rc-revenge-pro\settings.ini`, or `RC_AUDIO=emu`, is then ignored: the game starts with native sound and
+`session.log` says `[settings] sound engine emu unavailable`. If the native sound misbehaves on your PC, please report it,
+with your `session.log`.
 
-```
-audio_engine=emu
-```
-
-in `%APPDATA%\rc-revenge-pro\settings.ini` (change the `audio_engine=native` line, or add the line if the file has
-none; it applies at the next start; there is no menu row), or set the environment variable `RC_AUDIO=emu` for one run. `session.log` says which one runs:
-`[settings] sound engine: native` or `emu`. On the emulated path Audio latency means what it did in 0.3: about 43 ms
-of sound buffered at Normal and about 21 at Low, where a stall can cut the sound briefly; the whole delay is about
-115 ms at Normal and 86 at Low.
-
-If you need the fallback, please report why, with your `session.log`.
+Builds made from the source keep the old path, unchanged, as the reference the native one is checked against; the same
+settings choose it there. On it Audio latency means what it did in 0.3: about 43 ms of sound buffered at Normal and about
+21 at Low, where a stall can cut the sound briefly; the whole delay is about 115 ms at Normal and 86 at Low.
 
 ## Test switches
 

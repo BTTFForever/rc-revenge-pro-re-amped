@@ -349,7 +349,7 @@ libmc and libcdvd are host stubs.
   interpreter, SIO2, SPU2, CDVD, module loader) is not reset, booted or run; module loads go to the host services or
   HLE ids; `runEeCycles` does nothing; an RPC to an unknown SID fails loudly with its SID (a hidden user found at once,
   not a hang).
-- Build: CMake `RC_IOP_EMULATOR=ON|OFF`. ON (0.4 default) links the emulator for `RC_IOP=emu`. OFF builds without
+- Build: CMake `RC_IOP_EMULATOR=ON|OFF` (the 0.5 releases: OFF). ON (the default, and the 0.4 releases) links the emulator for `RC_IOP=emu`. OFF builds without
   it and proves no host-mode path depends on it; `RC_IOP=emu` is then refused with a message.
 - The pads and the card need no switch of their own: their path is the same in both modes. In host mode only the four
   idle IRX are not loaded.
@@ -417,7 +417,8 @@ libmc and libcdvd are host stubs.
 10. **Second card.** Recommendation: **keep `mc1` always present and formatted**, as today.
 11. **The IOP emulator in the 0.4 release.** Recommendation: **linked but dormant** (`RC_IOP=host` default, `RC_IOP=emu`
     the reference, with `RC_AUDIO=emu`); the `RC_IOP_EMULATOR=OFF` build checked in batch I2; the emulator removed
-    from the build when `RC_AUDIO=emu` is retired (0.5 or later).
+    from the build when `RC_AUDIO=emu` is retired (0.5 or later). *Changed for 0.5 (2026-12-16):* the release builds pass
+    `RC_IOP_EMULATOR=OFF`; development builds keep it ON as the reference (NOTES "The IOP emulator out of the releases").
 12. **PCSX2 import/export.** Recommendation: **0.5**, except the `_pcsx2_*` filter in 0.4.
 13. **Save states across modes.** Recommendation: a new state version for host mode; emu-mode states load only with
     `RC_IOP=emu` (refused with a message otherwise).

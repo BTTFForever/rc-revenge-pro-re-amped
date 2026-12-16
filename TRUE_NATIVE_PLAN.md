@@ -72,6 +72,9 @@ Grouped by name; counts approximate.
 **Phase 1: the IOP gone** (0.4). Sound native, pads and card on host stubs, so nothing reaches the IOP except boot.
 Remove the IOP emulator, the IRX loading and the SIF RPC paths from the shipped build; disc reads that go through the
 IOP get a host path. Check: the corpus replays identically; the session log shows no IOP start.
+**Status 2026-12-16:** the releases are built without the emulator (`RC_IOP_EMULATOR=OFF`) and no module file is read
+(NOTES "The IOP emulator out of the releases"). Development builds keep it as the reference. The SIF RPC calls remain,
+answered on the host; they go with the SDK in phases 2 and 3.
 
 **Phase 2: the SDK made native, bit-exact.** Decompile the library functions the game still calls, as the game code
 was: VU0 macro maths, the C library and soft float first (leaf code, the shadow checker covers it), then the SDK

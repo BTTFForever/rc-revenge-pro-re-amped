@@ -115,7 +115,8 @@ where the keys do nothing and the variables are ignored with a `[savestate]` lin
 (NOTES "Save states: development builds only"); saving works. In host mode a state made with `RC_IOP=emu` is refused,
 and the reverse.
 `RC_IOP_EMULATOR=OFF` (CMake, default ON) builds the game without the IOP emulator (`cmake -S . -B build-iopoff -G
-Ninja -DRC_IOP_EMULATOR=OFF`). The release builds keep it, dormant (PADS_CARD_DESIGN decision 11). In that build
+Ninja -DRC_IOP_EMULATOR=OFF`). The release builds are made that way (`tools/release/build.ps1`); development builds keep
+the emulator as the reference. In that build
 `RC_IOP=emu`, `iop=emu`, `RC_AUDIO=emu` and `audio_engine=emu` are reported as unavailable in session.log
 (`[settings] ... unavailable (built without the IOP emulator ...): using host` / `native`) and the run uses the host
 IOP and the native sound. `RC_GAME_BUILD=<folder>` makes `tools\play.ps1` run another build folder (for example
@@ -152,7 +153,9 @@ python tools/corpus/corpus.py list
 ```
 
 One line per entry, pass or FAIL, then what differs first (the race tick, the display cycle, the second of sound) and the
-run's folder. `--build` takes a build folder or an exe (`{version}` in it becomes usa or eu), `--only game,sound` leaves
+run's folder. A build with another FFmpeg than the development
+builds', as the releases have, decodes the movies a little differently: use `--only game,picture,sound,card` for it.
+`--build` takes a build folder or an exe (`{version}` in it becomes usa or eu), `--only game,sound` leaves
 kinds of check out, `--set NAME=VALUE` adds a variable. It needs a version set up (`game/<version>`) and changes nothing of
 yours: each run has its own cards, settings and shader cache, no controller is opened and the sound is muted.
 
