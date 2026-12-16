@@ -5945,6 +5945,8 @@ Checked (runs `qg-*` under the session scratchpad `b8`; virtual pads, scratch AP
   Race into the two-player car select, the Track Editor's own "Are you sure you want to go to the ... Track Editor?"
   (OK/Cancel) and the editor itself.
 - The confirmation page shows the main menu's prompts (Select, Move): the main menu has no Back prompt; Triangle works.
+  (Since 2026-12-16 it has Back, and the highlight returns to Quit Game: "Quit Game page: highlight, Back prompt, the
+  Spanish question".)
 
 ## Cup end off the podium (2026-12-11)
 The Vulkan screens check (main's NOTES, "Not the renderer, both paths: no menu after the cup") saw the front end stay
@@ -6917,3 +6919,24 @@ Checked:
 - the F5 / F9 keys by reading the code only (tests never press keys on the desktop);
 - development builds (option on) still save: "State saved (field 1500)" and a state file, USA and Europe (`dev-usa`,
   `dev-eu`).
+
+## Quit Game page: highlight, Back prompt, the Spanish question (2026-12-16)
+
+0.5 stage 2, item 2; three points left by "Quit Game on the main menu".
+- **No and Triangle leave the highlight on Quit Game.** The menu code puts a menu's selection back to its first row when
+  one of its items opens a page (`amenu_process.cpp`), so every page of the main menu returns to "Race!".
+  `enhance::poll()` keeps the row last seen on the main menu and sets it again while the Quit Game page is up. Only for
+  this page: the game's own pages still return to "Race!".
+- **Back prompt.** The page was a copy of the main menu with its key hints (Select, Move). It now has Game Options' own:
+  Back, Select, Move, in the four languages.
+- **The gap in "¿Seguro?".** The font has the character (0xC1), but its width in the font's table is 19 texels for a mark
+  8 wide (read from the font in a save state's RAM; "S" is 12), so it looked like "¿ Seguro?". The same gap was in the
+  game's own questions ("¿Seguro que quieres ir al Editor de Pista ...?"). Fixed for all of them in `font.cpp`'s `kern`
+  (where "D" has its correction): the mark advances 8 less, in `FontPrint`, `FontPrintFX` and `FontLength`. The text is
+  unchanged. Not changed: "?" has the same 19-texel cell, but nothing follows it.
+
+Checked (`qg4-usa`, `qg4-es` on Vulkan, `qg4-es-gl` on OpenGL; virtual pads, scratch APPDATA): after No and after
+Triangle the highlight is on Quit Game (also in a picture taken right after the press), the page opens on No each time,
+its prompts read Back, Select, Move / Atrás, Elegir, Mover; Game Options still returns to "Race!"; "¿Seguro?" and the
+game's Track Editor question start without the gap. Not looked at in French and German this time (the same code; the
+prompts are the game's own text groups).

@@ -69,7 +69,12 @@ int16_t add16(int32_t a, int32_t b) { return static_cast<int16_t>(a + b); }
 // Enhanced recomp: the proportional fonts' "D" is drawn to the right edge of its 14-texel cell, and the one-texel
 // overlap the fonts' flag 1 gives every character left it touching the next letter ("Display", "Directions", "Debug").
 // It advances one more (only the advance: the glyph is drawn as before).
-int32_t kern(uint32_t c) { return c == 'D' ? 1 : 0; }
+// The opening question mark (0xC1) is 8 texels wide at the left of a 19-texel cell, so a question in Spanish began with
+// a gap: it advances 8 less, which leaves the space the letters have.
+int32_t kern(const font &f, uint32_t fontAddress, uint32_t c)
+{
+    return c == 'D' ? 1 : c == 0xc1 && charWidth(f, fontAddress, glyphIndex(f, c)) == 19u ? -8 : 0;
+}
 
 // A byte of a string as the recompiled code reads it: an address outside RAM (a wild text pointer) goes to the
 // runtime's hardware path (0 where nothing is mapped: an empty string) instead of wrapping into RAM.
@@ -150,7 +155,7 @@ uint32 FontLength(ptr32<char> pString)
             }
             else
             {
-                line = line + charWidth(f, fontPtr.address, glyphIndex(f, c)) - (fontPtr->flags & 1u) + static_cast<uint32_t>(kern(c));
+                line = line + charWidth(f, fontPtr.address, glyphIndex(f, c)) - (fontPtr->flags & 1u) + static_cast<uint32_t>(kern(f, fontPtr.address, c));
                 ++at;
             }
         }
@@ -258,7 +263,7 @@ ptr32<char> FontPrint(int16 x, int16 y, ptr32<char> pString)
                     pen = add16(pen, fontPtr->chWidth);
                 else
                 {
-                    pen = add16(pen, ch(widths + index) + kern(c)); // the width read again after the sprite is drawn
+                    pen = add16(pen, ch(widths + index) + kern(f, fontPtr.address, c)); // the width read again after the sprite is drawn
                     if ((fontPtr->flags & 1) != 0)
                         pen = add16(pen, -1);
                 }
@@ -372,7 +377,7 @@ int32_t FontPrintFX(int16 x, int16 y, ptr32<char> pString, uint16 fx, uint16 fxV
                 placeGlyph(f, fontPtr.address, index, raise, sprite);
                 p.x = pen;
                 SpriteRenderScaled(sprite, ptr32<_sSpriteParams>(kSpriteParams), 0.0f);
-                pen = add16(pen, ch(widths + index) + kern(c));
+                pen = add16(pen, ch(widths + index) + kern(f, fontPtr.address, c));
                 if ((fontPtr->flags & 1) != 0)
                     pen = add16(pen, -1);
             }

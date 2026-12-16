@@ -270,6 +270,7 @@ struct Built
     uint32_t quitText = 0;                      // "Quit Game" in the four languages
     uint32_t frontQuitLink = 0;                 // Quit Game at the end of the front end's main menu
     uint32_t mainMenu = 0;                      // that menu (this front end's)
+    int8_t mainSelection = 0;                   // its highlighted row, as last seen
     bool quitting = false;                      // Yes chosen: the window loop stops the game
     uint32_t moved[MovedCount]{};               // the pause menu's moved items (this level's)
     // a rebind waiting for its input
@@ -1102,6 +1103,11 @@ void install(ptr32<sUIgroup> pUIGroup)
                         if (p->selectionTag == 0x10000625u || p->selectionTag == 0x10000626u)
                             copyText4(g.defs[PageQuit].items[p->selectionTag == 0x10000626u ? 0 : 1].text, p->pTextGroup, 16);
             fill(set, PageQuit, mainMenu, choiceItem, optionsItem, mainMenu);
+            // Game Options' own key hints: Back, Select, Move (the main menu's have no Back).
+            const ptr32<sAMenuHeader> quitPage(set[PageQuit].header);
+            quitPage->pOptionsList = menu->pOptionsList;
+            quitPage->pOptionsList2 = menu->pOptionsList2;
+            quitPage->pOptionsList3 = menu->pOptionsList3;
             if (g.frontQuitLink || (g.frontQuitLink = alloc(kItemBytes)))
             {
                 makeLink(g.frontQuitLink, optionsItem, g.quitText, set[PageQuit].header);
@@ -1178,8 +1184,14 @@ void poll()
     {
         const ptr32<sMenuSystem> ms = G(pMenuSystemG);
         const ptr32<sAMenuHeader> page(g.front[PageQuit].header);
+        const ptr32<sAMenuHeader> mainMenu(g.mainMenu);
+        if (ms && ms->pActiveMenu == mainMenu)
+            g.mainSelection = mainMenu->selection;
         if (ms && ms->pActiveMenu == page)
         {
+            // The game puts a menu's highlight back to its first row when one of its pages opens: back on Quit Game,
+            // for No and Triangle.
+            mainMenu->selection = g.mainSelection;
             if (ms->executeCode == kQuitTag && !g.quitting)
             {
                 g.quitting = true;
