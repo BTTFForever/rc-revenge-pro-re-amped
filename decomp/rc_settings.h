@@ -1,5 +1,5 @@
 // The enhanced recomp's settings (README "Enhanced recomp"): kept in a settings file, changed in the game's own
-// Game Options > Display page (rc_enhance_menu.cpp) and read live by the code they affect.
+// Game Options > Display and Graphics pages (rc_enhance_menu.cpp) and read live by the code they affect.
 //
 // File: $XDG_CONFIG_HOME/rc-revenge-pro/settings.ini (else ~/.config/...), lines of key=value:
 //   aspect=4:3|16:9|16:10|21:9|auto (auto: the window's or monitor's shape, from 4:3 to 32:9)   hud=corrected|stretched   fullscreen=0|1

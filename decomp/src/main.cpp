@@ -559,7 +559,7 @@ void MainGameProcess()
         else
             guest_call(kRCMusicPlayTrackEdit, guest_call<uint32_t>(kTEditGetSoundTrackNdxForTrack));
     };
-    RcRefreshRace(true); // enhancement: the frame rate setting (Game Options > Display, PS2X_REFRESH_HZ)
+    RcRefreshRace(true); // enhancement: the frame rate setting (Game Options > Graphics, PS2X_REFRESH_HZ)
     frontinterp::k1Forget(1);
     if (status() == 0x10)
     {

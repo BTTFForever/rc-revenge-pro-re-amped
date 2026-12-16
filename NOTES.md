@@ -151,6 +151,36 @@ editor at 16:9 and Europe's menus at 4:3. Pixels (one clip of 8 cycles, `rc_repl
 sub-pixel positions off; with them 100 to 195 of 6.8 million colour samples differ. Level 18: the reader 6.22 to 6.26 ms a
 cycle, before 6.22 to 6.23. Vulkan validation: 0 errors in a split race and the menus.
 
+## Display and Graphics, two pages of Game Options (2026-12-17)
+
+User decisions. The renderers are named **Vulkan (Native)** and **OpenGL (Emulated)** (`renderer=vulkan|opengl` as before), and
+OpenGL stays in the game for good. **Graphics** is a row of Game Options, below Display, in the front end and the pause menu
+("Graphismes", "Grafik", "Gráficos"; the accented letter is in both fonts).
+
+**Where an option goes** (check every new one): Display is what is on the screen and how it is laid out; Graphics is how the
+picture is drawn, its quality and its smoothness; sound goes under Audio, devices under Controls. A new setting goes beside
+the rows it belongs with, in both the front end and the pause menu.
+- Display: Screen mode, Aspect ratio, HUD and menus, HUD scale, Menu scale, Split screen, Button prompts, Loading screens.
+- Graphics: Renderer, Frame rate, Smooth motion, V-Sync, Variable refresh, Anti-aliasing, Texture filter, Text and HUD filter.
+
+`rc_enhance_menu.cpp`: a setting's number is its `Setting` (its entry in `kChoices`); the pages' rows and their order are
+`kDisplayRows` and `kGraphicsRows` alone. The menu code returns from a page to the first row; for these pages (and Cheats, the
+pause menu's Audio Setup and Controls) `poll()` puts the highlight back on their own row, as for Quit Game. The game's own
+pages (Game Setup, Audio options, Controls in the front end) still return to the first row.
+
+The renderer row is the widest of its page, and the menu code does not measure a list's last choice: "OpenGL (Emulated)" fits
+because the panel is padded (about 15 of 640 pixels left); a longer name would not be allowed for. Labels on one line do not
+pass through `AmenuRemovePercentS`, so "next start" keeps its s.
+
+Checked (both versions): every row of both pages changed with the pad in the front end and in a race's pause menu, then
+settings.ini read: each changed its own key and no other, live; Screen mode was not changed (it would cover the desktop). 4:3 and
+16:9, menu scale 1.0x, all four languages in the front end, Spanish in the pause menu. Corpus: the card plans step over the
+new row (card files as before); `menus` now walks both pages; those four entries were recorded again.
+
+**The race HUD beyond 21:9** (decided 2026-12-17): it follows the screen's corners at every width, as it does. Looked at again at
+32:9 with one player and both splits: position, laps, speed and map at their corners (the vertical split's map on the dividing
+line); no weapon was held in those pictures.
+
 ## Window icon from the memory card icon (2026-12-03)
 
 The PS2 memory card browser shows a game save as a 3D model: for RC Revenge Pro the black van with red flames (the
@@ -1649,7 +1679,7 @@ RC_VK_PICTURE=native RC_VK_READER=fast` was (the enhanced picture at the window'
 (the emulated GS, raylib window) stays as the fallback and the reference.
 
 **Choosing the renderer.** `RC_RENDERER=vk|gs` for a run, else settings.ini's `renderer=vulkan|opengl`
-(Game Options > Display > Graphics... > "Renderer (next start)": Vulkan / OpenGL; `gl` is read as `opengl`), else
+(then Game Options > Display > Graphics..., since 2026-12-17 Game Options > Graphics, "Renderer (next start)": Vulkan / OpenGL; `gl` is read as `opengl`), else
 Vulkan. An unknown `RC_RENDERER` value is ignored. The choice is made by the static installer in `platform/vk_host.cpp`
 (before `main`); the settings file is read first (`rc_settings.cpp` runs at constructor priority 101) and hands its
 value over in `ps2_host_platform::g_rendererSetting` (-1 when the file has no `renderer=` line). The log says which

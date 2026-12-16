@@ -184,6 +184,10 @@ Real-time pacing (section 5) targets 0.5 or 0.6. It depends only on the phase 0 
 phases 1-4; it touches the game code's update functions, so it is not run at the same time as a phase working on
 the same files. Its study can start any time.
 
+**OpenGL stays (user, 2026-12-17).** The emulated renderer is kept for good, in the menu as "OpenGL (Emulated)" beside "Vulkan
+(Native)". So the game keeps building PS2 packets whenever OpenGL runs, and the emulated GS, VU1 and the packet path are not
+removed by phases 4 and 5; they are what the native path is checked against.
+
 **Release (user, 2026-12-17):** phases 2 to 5 move from 0.6 forward to 0.5, and 5.1/7.1 surround moves back to 0.6. Phase
 4 goes first (its first part, the HUD, fonts, sprites and menu boxes, is done: HUD_NATIVE_DESIGN.md), then 3 and 2, then 5.
 The loading-screen warm-up follows phase 4, since it prepares the pipelines that phase settles.

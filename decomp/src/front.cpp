@@ -365,7 +365,7 @@ void FrontEndProcess()
         }
         m.time = time;
         guest_call<void>(sym::TaskProcess, time);
-        enhance::poll(); // enhanced recomp: the settings pages (Game Options > Display, PC controls)
+        enhance::poll(); // enhanced recomp: the settings pages (Game Options > Display, Graphics, PC controls)
         padfx::frame(padfx::Where::Front); // enhancement: the controllers' light bars (rc_padfx.h)
         for (uint32_t k = 0; k < uiPass.n; ++k) // pacing B4: the scenery animations step with the path camera
             guest_call<void>(sym::AnimUpdateAnims);

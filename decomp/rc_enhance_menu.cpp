@@ -2,9 +2,8 @@
 // the game's own menus.
 //
 // Front end: Game Options > Screen Adjust (the PS2's picture position, not needed on a PC) becomes Display (the
-// screen settings: aspect ratio, HUD and menus, screen mode, Graphics... (a page: anti-aliasing, text and HUD filter,
-// texture filter, renderer at the next start), frame rate, smooth motion, V-Sync, variable refresh, HUD scale, menu scale, button prompts, split
-// screen, loading screens); the game's own Controller configuration page (Game
+// screen's contents and layout), with Graphics (how the picture is drawn) below it: the rows are kDisplayRows and
+// kGraphicsRows, the rule for what goes where is above kChoices; the game's own Controller configuration page (Game
 // Options > Controls) gets "Player 1 PC Controls..." and "Player 2 PC Controls...", then the controller effects' rows
 // (Menu haptics, Light bar, Trigger effects, Controller speaker: CONTROLLER_FX_DESIGN.md). The
 // developers' hidden "Debug Menus" item is shown.
@@ -20,7 +19,7 @@
 //
 // Pause menu (a race's, and a cup's, which shares its items): the race's own items (Resume, Restart, Quit / Quit
 // Championship, Show Track Directions), then "Game Options", which mirrors the front end's: Audio Setup (the pause
-// menu's own volume bars), Display, Controls (the vibration settings, the PC controls pages and the controller
+// menu's own volume bars), Display, Graphics, Controls (the vibration settings, the PC controls pages and the controller
 // effects' rows) and Debug Menus. Not
 // there: Game Setup (laps, weapons, number of cars: set before a race), Sound Mode (applied by the front end only),
 // the controller layouts ("Define Player n Controls": front-end pages), Load/Save Game, Load Track, Credits.
@@ -35,7 +34,7 @@
 // its contents are copied again from the current menus at every install, since the level data they point into
 // (colour and border sets, the moved items) is reloaded with each level. Names the front end has in its four
 // languages (Game Options, Audio Setup, Controls and their pages' titles) are copied from it for the pause menu;
-// "Display" is Display / Affichage / Anzeige / Pantalla; the settings themselves are in English.
+// "Display" is Display / Affichage / Anzeige / Pantalla, "Graphics" Graphics / Graphismes / Grafik / Graficos; the settings themselves are in English.
 //
 // A player's page (the race controls: outside a race every device has the runtime's fixed standard mapping, so a
 // binding never changes how the menus are worked): the device (Auto, keyboard, a gamepad or both), Buttons... and
@@ -61,6 +60,7 @@
 #include <cstring>
 #include <string>
 #include <functional>
+#include <iterator>
 #include <vector>
 
 namespace rc {
@@ -81,21 +81,29 @@ constexpr uint32_t kQuitTag = 0x10000ff0u;
 constexpr uint32_t kTextBytes = 96, kDeviceChoicesBytes = 768;
 constexpr int kPadFirst = 4; // the Controls page's first controller effect row (after two vibration items, two links)
 
-// ---- Display ----
+// ---- Display and Graphics ----
+// Where an option goes: Display is what is on the screen and how it is laid out; Graphics is how the picture is drawn, its
+// quality and its smoothness. Sound goes under Audio, devices under Controls. A new setting goes beside the rows it belongs
+// with, in both the front end and the pause menu (the pages are shared), and is checked against this rule first.
 struct Choice
 {
     const char *text;    // with %s for the value
     const char *choices; // '*' between them
     int count;
-    bool graphics = false; // on the Graphics... page (a link in the Display page's 4th row): fifteen rows do not fit one page
+};
+// A setting's number: its entry in kChoices. The pages' rows and their order are kDisplayRows and kGraphicsRows alone.
+enum Setting
+{
+    SetAspect, SetHud, SetScreenMode, SetAntiAlias, SetHudFilter, SetTextureFilter, SetFrameRate, SetSmoothMotion, SetVsync,
+    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, kEnhanceCount
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
     {"HUD and menus: %s", "Corrected*Stretched", 2},
     {"Screen mode: %s", "Window*Fullscreen", 2},
-    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4, true}, // the render resolution follows the window (settings key antialias)
-    {"Text and HUD filter: %s", "Original*Sharp*Nearest", 3, true}, // settings key hud_filter
-    {"Texture filter: %s", "Original*Nearest*Anisotropic 2x*Anisotropic 4x*Anisotropic 8x*Anisotropic 16x", 6, true}, // texture_filter
+    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4}, // the render resolution follows the window (settings key antialias)
+    {"Text and HUD filter: %s", "Original*Sharp*Nearest", 3}, // settings key hud_filter
+    {"Texture filter: %s", "Original*Nearest*Anisotropic 2x*Anisotropic 4x*Anisotropic 8x*Anisotropic 16x", 6}, // texture_filter
     {"Frame rate: %s", "60*90*120*144*165*240", 6}, // races, and the menus with Smooth motion (settings key race_fps)
     {"Smooth motion: %s", "Off*On", 2},
     {"V-Sync: %s", "Off*On*Adaptive", 3},
@@ -106,30 +114,33 @@ constexpr Choice kChoices[] = {
     {"Split screen: %s", "Horizontal*Vertical", 2}, // two-player races (rc_split.h)
     {"Loading screens: %s", "Original*2 seconds", 2}, // the shortest a loading movie is shown (mpeg.cpp)
     // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
-    {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2, true},
+    {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2},
 };
-constexpr int kEnhanceCount = static_cast<int>(sizeof(kChoices) / sizeof(kChoices[0]));
+static_assert(sizeof(kChoices) / sizeof(kChoices[0]) == kEnhanceCount);
+constexpr Setting kDisplayRows[] = {SetScreenMode, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
+constexpr Setting kGraphicsRows[] = {SetRenderer, SetFrameRate, SetSmoothMotion, SetVsync, SetVrr, SetAntiAlias, SetTextureFilter, SetHudFilter};
+static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
 
 int value(const settings::Settings &s, int i)
 {
     switch (i)
     {
-    case 0: return s.aspect;
-    case 1: return s.hudCorrected ? 0 : 1;
-    case 2: return s.fullscreen ? 1 : 0;
-    case 3: return s.antiAlias;
-    case 4: return s.hudFilter;
-    case 5: return s.textureFilter;
-    case 6: return s.raceFps;
-    case 7: return s.smoothMotion ? 1 : 0;
-    case 8: return s.vsync;
-    case 9: return s.vrr ? 1 : 0;
-    case 10: return s.hudScale;
-    case 11: return s.menuScale;
-    case 12: return s.prompts;
-    case 13: return s.split;
-    case 14: return s.loadingHold ? 1 : 0;
-    default: return s.renderer;
+    case SetAspect: return s.aspect;
+    case SetHud: return s.hudCorrected ? 0 : 1;
+    case SetScreenMode: return s.fullscreen ? 1 : 0;
+    case SetAntiAlias: return s.antiAlias;
+    case SetHudFilter: return s.hudFilter;
+    case SetTextureFilter: return s.textureFilter;
+    case SetFrameRate: return s.raceFps;
+    case SetSmoothMotion: return s.smoothMotion ? 1 : 0;
+    case SetVsync: return s.vsync;
+    case SetVrr: return s.vrr ? 1 : 0;
+    case SetHudScale: return s.hudScale;
+    case SetMenuScale: return s.menuScale;
+    case SetPrompts: return s.prompts;
+    case SetSplit: return s.split;
+    case SetLoading: return s.loadingHold ? 1 : 0;
+    default: return s.renderer; // SetRenderer
     }
 }
 
@@ -137,22 +148,22 @@ void apply(settings::Settings &s, int i, int v)
 {
     switch (i)
     {
-    case 0: s.aspect = v; break;
-    case 1: s.hudCorrected = v == 0; break;
-    case 2: s.fullscreen = v != 0; break;
-    case 3: s.antiAlias = v; break;
-    case 4: s.hudFilter = v; break;
-    case 5: s.textureFilter = v; break;
-    case 6: s.raceFps = v; break;
-    case 7: s.smoothMotion = v != 0; break;
-    case 8: s.vsync = v; break;
-    case 9: s.vrr = v != 0; break;
-    case 10: s.hudScale = v; break;
-    case 11: s.menuScale = v; break;
-    case 12: s.prompts = v; break;
-    case 13: s.split = v; break;
-    case 14: s.loadingHold = v != 0; break;
-    default: s.renderer = v; break;
+    case SetAspect: s.aspect = v; break;
+    case SetHud: s.hudCorrected = v == 0; break;
+    case SetScreenMode: s.fullscreen = v != 0; break;
+    case SetAntiAlias: s.antiAlias = v; break;
+    case SetHudFilter: s.hudFilter = v; break;
+    case SetTextureFilter: s.textureFilter = v; break;
+    case SetFrameRate: s.raceFps = v; break;
+    case SetSmoothMotion: s.smoothMotion = v != 0; break;
+    case SetVsync: s.vsync = v; break;
+    case SetVrr: s.vrr = v != 0; break;
+    case SetHudScale: s.hudScale = v; break;
+    case SetMenuScale: s.menuScale = v; break;
+    case SetPrompts: s.prompts = v; break;
+    case SetSplit: s.split = v; break;
+    case SetLoading: s.loadingHold = v != 0; break;
+    default: s.renderer = v; break; // SetRenderer
     }
 }
 
@@ -213,7 +224,7 @@ bool &cheatOf(settings::Settings &s, int i)
 }
 
 // ---- Pages ----
-// Display: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
+// Display, Graphics: the screen settings. Options, Sound: the pause menu's Game Options and its Audio Setup. Controls: the pause
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
@@ -261,6 +272,8 @@ struct Built
     PageDef defs[PageCount];
     Instance front[PageCount], pause[PageCount];
     uint32_t displayText = 0;                   // "Display" in the four languages
+    uint32_t graphicsText = 0;                  // "Graphics" in the four languages
+    uint32_t frontGraphicsLink = 0;             // Graphics, below Display in the front end's Game Options
     uint32_t copied[CopiedCount]{};
     uint32_t pauseLink = 0;                     // the pause menu's Game Options item
     uint32_t frontFallbackLink = 0;
@@ -272,6 +285,8 @@ struct Built
     uint32_t frontQuitLink = 0;                 // Quit Game at the end of the front end's main menu
     uint32_t mainMenu = 0;                      // that menu (this front end's)
     int8_t mainSelection = 0;                   // its highlighted row, as last seen
+    uint32_t optionsMenu = 0;                   // the current Game Options: the front end's menu, or the pause menu's page
+    int8_t optionsSelection = 0;                // its highlighted row, as last seen
     bool quitting = false;                      // Yes chosen: the window loop stops the game
     uint32_t moved[MovedCount]{};               // the pause menu's moved items (this level's)
     // a rebind waiting for its input
@@ -496,24 +511,30 @@ bool makeDefs()
     for (int i = 0; i < CopiedCount; ++i)
         if (!(g.copied[i] = textGroup4({english[i], english[i], english[i], english[i]}, kCopiedBytes)))
             return false;
-    PageDef &e = g.defs[PageDisplay];
-    e.title = g.displayText;
-    PageDef &gr = g.defs[PageGraphics];
-    gr.title = textGroup("Graphics");
-    for (int i = 0; i < kEnhanceCount; ++i)
+    // Latin-1's accented small letters 0x40 lower, as below: "Gr\xa1" "ficos" has the accented a.
+    g.graphicsText = textGroup4({"Graphics", "Graphismes", "Grafik", "Gr\xa1" "ficos"}, 16);
+    g.defs[PageDisplay].title = g.displayText;
+    g.defs[PageGraphics].title = g.graphicsText;
+    bool placed[kEnhanceCount]{};
+    const auto addRow = [&](PageId page, Setting i)
     {
-        const Choice &c = kChoices[i];
-        PageDef &d = c.graphics ? gr : e;
-        if (&d == &e && e.items.size() == 3u) // the Graphics... link in the 4th row
-            e.items.push_back({textGroup("Graphics..."), 0, 0, PageGraphics});
-        g.choicePage[i] = c.graphics ? PageGraphics : PageDisplay;
+        PageDef &d = g.defs[page];
+        g.choicePage[i] = page;
         g.choiceRow[i] = static_cast<int>(d.items.size());
-        d.items.push_back({textGroup(c.text), textGroup(c.choices), c.count, -1});
-    }
+        placed[i] = true;
+        d.items.push_back({textGroup(kChoices[i].text), textGroup(kChoices[i].choices), kChoices[i].count, -1});
+    };
+    for (const Setting i : kDisplayRows)
+        addRow(PageDisplay, i);
+    for (const Setting i : kGraphicsRows)
+        addRow(PageGraphics, i);
+    if (std::find(std::begin(placed), std::end(placed), false) != std::end(placed))
+        return false; // a setting on no page
     PageDef &o = g.defs[PageOptions];
     o.title = g.copied[CopiedGameOptions];
     o.items.push_back({g.copied[CopiedAudioSetup], 0, 0, PageSound});
     o.items.push_back({g.displayText, 0, 0, PageDisplay});
+    o.items.push_back({g.graphicsText, 0, 0, PageGraphics});
     o.items.push_back({g.copied[CopiedControls], 0, 0, PageControls});
     o.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedDebug});
     PageDef &snd = g.defs[PageSound];
@@ -983,6 +1004,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     const ptr32<sMenuItemStd> first = menu->pMenuStart;
     const bool front = first && first->pLinkMenu;
     Instance(&set)[PageCount] = front ? g.front : g.pause;
+    g.optionsMenu = 0; // set once its pages are in place
     const ptr32<sAMenuHeader> model = front ? ptr32<sAMenuHeader>(first->pLinkMenu) : menu;
     const ptr32<sMenuItemStd> choiceItem = twoChoiceItem(model);
     if (!choiceItem)
@@ -1008,7 +1030,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         const ptr32<sAMenuHeader> playersFrom = config ? config : ptr32<sAMenuHeader>(set[PageControls].header);
         std::fill(std::begin(g.moved), std::end(g.moved), 0u);
         fill(set, PageDisplay, model, choiceItem, linkItem, menu);
-        fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
+        fill(set, PageGraphics, model, choiceItem, linkItem, menu);
         fill(set, PageControls, model, choiceItem, linkItem, menu);
         for (int player = 0; player < 2; ++player)
         {
@@ -1057,6 +1079,15 @@ void install(ptr32<sUIgroup> pUIGroup)
                 last->pNext = ptr32<sMenuItemStd>(g.frontFallbackLink);
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
+        }
+        // Graphics, the row below Display.
+        const ptr32<sMenuItemStd> display = screenAdjust ? screenAdjust : ptr32<sMenuItemStd>(g.frontFallbackLink);
+        if (display && (g.frontGraphicsLink || (g.frontGraphicsLink = alloc(kItemBytes))) && display->pNext.address != g.frontGraphicsLink)
+        {
+            makeLink(g.frontGraphicsLink, linkItem, g.graphicsText, set[PageGraphics].header);
+            ptr32<sMenuItemStd>(g.frontGraphicsLink)->pNext = display->pNext;
+            display->pNext = ptr32<sMenuItemStd>(g.frontGraphicsLink);
+            menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
         }
         // Audio latency, the last row of the game's own Audio options page (the page holding the music volume).
         for (ptr32<sMenuItemStd> p = menu->pMenuStart; p; p = p->pNext)
@@ -1120,6 +1151,7 @@ void install(ptr32<sUIgroup> pUIGroup)
                 g.mainMenu = mainMenu.address;
             }
         }
+        g.optionsMenu = menu.address;
         return;
     }
     // The pause menu: the race's own items, then Game Options. In a cup the pause menu is another one, the first
@@ -1135,7 +1167,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     fill(set, PageOptions, model, choiceItem, linkItem, menu);
     fill(set, PageSound, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageDisplay, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
-    fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
+    fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageControls, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     for (int player = 0; player < 2; ++player)
     {
@@ -1144,6 +1176,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         fill(set, PageButtons1 + player, model, choiceItem, linkItem, back);
         fill(set, PageSticks1 + player, model, choiceItem, linkItem, back);
     }
+    g.optionsMenu = set[PageOptions].header;
 }
 
 // The active menu is one of the players' PC Controls pages. Their rows name the DualShock 2's controls ("L2 - Look
@@ -1203,6 +1236,18 @@ void poll()
         }
         else
             page->selection = 0; // No again the next time the page opens
+    }
+    // Game Options: back from one of these pages to its row, not the first (as above).
+    if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms && g.optionsMenu)
+    {
+        const ptr32<sAMenuHeader> options(g.optionsMenu);
+        if (ms->pActiveMenu == options)
+            g.optionsSelection = options->selection;
+        else
+            for (const int id : {PageDisplay, PageGraphics, PageSound, PageControls, PageCheats})
+                for (const Instance *inst : {&g.front[id], &g.pause[id]})
+                    if (inst->made && ms->pActiveMenu.address == inst->header && options->selection != g.optionsSelection)
+                        options->selection = g.optionsSelection;
     }
     settings::Settings s = settings::get();
     bool changed = false;

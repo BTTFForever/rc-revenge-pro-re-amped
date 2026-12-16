@@ -63,7 +63,7 @@ uint32_t logicPeriodUs() { return realtime() ? kLogicPeriodUs : videoPeriodUs();
 
 uint32_t raceHz()
 {
-    const uint32_t hz = static_cast<uint32_t>(settings::raceRefreshHz()); // Game Options > Display
+    const uint32_t hz = static_cast<uint32_t>(settings::raceRefreshHz()); // Game Options > Graphics
     if (hz == 0u || 1000000u / hz >= logicPeriodUs())                    // not faster than the logic tick
         return 0u;
     return hz;

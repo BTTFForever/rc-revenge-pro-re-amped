@@ -231,7 +231,7 @@ void sceneryStep(); // pacing B3: the animated scenery's state before a step
 
 bool enabled()
 {
-    // Game Options > Display, the settings file or RC_INTERP. Switched back on (in the pause menu): the states
+    // Game Options > Graphics, the settings file or RC_INTERP. Switched back on (in the pause menu): the states
     // kept from before are stale, so blending starts again after the next physics step.
     static bool was = settings::smoothMotion();
     const bool on = settings::smoothMotion();
@@ -419,7 +419,7 @@ bool blendCarFields(const Car &c, const uint8_t *cur, float t)
 
 } // namespace interp
 
-// The frame rate (settings: Game Options > Display, race_fps, PS2X_REFRESH_HZ): vblanks at n Hz while a race (or the
+// The frame rate (settings: Game Options > Graphics, race_fps, PS2X_REFRESH_HZ): vblanks at n Hz while a race (or the
 // demo) runs, so its loop draws up to n frames a second; the race keeps time on its own clock, and the loop's per-frame
 // logic runs on video-rate ticks (rc_frame_tick.h). The front end goes fast by itself (FrontEndProcess, with Smooth
 // motion); the other screens keep the video mode's rate.
@@ -438,7 +438,7 @@ void RcRefreshRace(bool racing)
     }
 }
 
-// The settings changed (Game Options > Display, in the front end or a race's pause menu): the new frame rate at once.
+// The settings changed (Game Options > Graphics, in the front end or a race's pause menu): the new frame rate at once.
 void RcRefreshRaceUpdate()
 {
     frametick::reapply();

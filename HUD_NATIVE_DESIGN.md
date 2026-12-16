@@ -50,6 +50,8 @@ the records can then move to a buffer of their own without changing the writers 
 is kept as the vertices are written, each record starts with the identity, and closing the element fills in the four
 floats of its records. No vertex is touched again. The reader applies the transform in float.
 
+Decided by the user 2026-12-17: the race HUD stays at the screen's corners at any width, 32:9 included.
+
 The rules themselves (which edge, HUD and menu scale, split halves, full-screen fades left alone) are one function used
 by both back ends.
 

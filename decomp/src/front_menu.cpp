@@ -1072,7 +1072,7 @@ void MenuInitScan(ptr32<sUIgroup> pUIGroup, int32_t flag)
             for (ptr32<sMenuItemStd> p = g->pSourceHeader->pMenuStart; p; p = p->pNext)
                 if (p->selectionTag == 0x10000078u)
                     p->flags = static_cast<uint16>(p->flags | 0x60u);
-    // Enhanced recomp: Game Options > Display (was Screen Adjust) and the PC controls pages, the pause menu's Game
+    // Enhanced recomp: Game Options > Display (was Screen Adjust), Graphics and the PC controls pages, the pause menu's Game
     // Options; Debug Menus shown. After the hiding above, so the items it moves keep it.
     enhance::install(pUIGroup);
     if (flag != 1)

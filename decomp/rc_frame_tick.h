@@ -2,7 +2,7 @@
 //
 // The race and front-end loops step much of their logic once per pass (menus, slider repeat, music fades, the effects
 // drawn with ageing particles, animated textures, ...), and a pass lasts one emulated vblank. When the vblank runs
-// faster than the video mode (Game Options > Display: Frame rate, above 60 USA / 50 Europe), a host clock says which
+// faster than the video mode (Game Options > Graphics: Frame rate, above 60 USA / 50 Europe), a host clock says which
 // passes are logic ticks (one per video-mode period: 16.68 ms USA, 20 ms Europe) and which only draw a picture between
 // two ticks. The loops call beginPass() at the top of each pass and skip their per-pass logic on the others.
 //
@@ -25,7 +25,7 @@ enum class Owner { None, Race, Front, Editor };
 // (its extra pictures are blended); the Track Editor never does. leave(): back to the video mode's rate.
 void setFast(Owner owner, bool fast);
 void leave();
-// The Display page changed the settings: the owner re-applies its rate.
+// The Graphics page changed the settings: the owner re-applies its rate.
 void reapply();
 Owner owner();
 bool fast();                   // the vblank is faster than the logic tick now
