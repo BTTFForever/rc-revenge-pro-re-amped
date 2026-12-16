@@ -22,6 +22,9 @@ namespace rc::rd
         // RGBAQ carries the last PACKED ST's Q) when a PACKED ST follows the RGBAQ of its vertex, as PATH1's clipped
         // triangles do.
         virtual void vertexQ(uint32_t /*qBits*/) {}
+        // (HUD_NATIVE_DESIGN.md) A quadword of a native 2D record (render/gfx/draw2d_record.h: a PACKED NOP tag with its
+        // magic), index 0 the place. The GS ignores them, and so does a sink that does not know them.
+        virtual void draw2d(uint32_t /*index*/, bool /*textured*/, uint64_t /*lo*/, uint64_t /*hi*/) {}
         virtual ~GifSink() = default;
     };
 
@@ -55,6 +58,8 @@ namespace rc::rd
         uint8_t m_regs[16] = {};
         uint32_t m_loops = 0, m_imageLeft = 0;
         bool m_oddReglist = false;
+        bool m_draw2d = false, m_draw2dTextured = false; // the open tag is a native 2D record
+        uint32_t m_draw2dIndex = 0;
         uint32_t m_q = 0x3F800000u; // the Q a PACKED ST left for the next RGBAQ (1.0 at each tag)
         uint32_t m_packedAt = ~0u;
         uint32_t m_vq = 0x3F800000u; // the reference's current Q for the next vertex (GifSink::vertexQ)

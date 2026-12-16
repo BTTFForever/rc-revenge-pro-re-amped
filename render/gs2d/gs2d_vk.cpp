@@ -1413,6 +1413,7 @@ namespace rc::rd
                 // (NOTES "Vulkan: sub-pixel positions") The enhanced picture: the codes of this command's vertices from the
                 // channel beside the list, if it has them (one a vertex; 0 none).
                 const uint32_t *codes = m_subpix ? m_subpix->find(static_cast<uint32_t>(cmdIndex), subpixHint) : nullptr;
+                const double middle = codes && m_subpix->spans[subpixHint].centred ? 0.5 : 0.0; // (SubpixSide::Span::centred)
                 for (uint32_t p = 0; p < cmd.b; ++p)
                 {
                     ++m_stats.prims;
@@ -1482,8 +1483,8 @@ namespace rc::rd
                         for (int k = 0; k < 3; ++k)
                         {
                             const uint32_t c = codes[3u * p + static_cast<uint32_t>(k)] & m_subpixMask;
-                            const double fx = c ? static_cast<double>((c >> 16) & 0x7FFFu) / 32768.0 : 0.0;
-                            const double fy = c ? static_cast<double>(c & 0x7FFFu) / 32768.0 : 0.0;
+                            const double fx = c ? static_cast<double>((c >> 16) & 0x7FFFu) / 32768.0 - middle : 0.0;
+                            const double fy = c ? static_cast<double>(c & 0x7FFFu) / 32768.0 - middle : 0.0;
                             const float x = static_cast<float>((static_cast<double>(t.x[k]) + fx) / 16.0);
                             const float y = static_cast<float>((static_cast<double>(t.y[k]) + fy) / 16.0);
                             std::memcpy(&it.r.px[k], &x, 4);

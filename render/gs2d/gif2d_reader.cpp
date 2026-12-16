@@ -1,4 +1,5 @@
 #include "gif2d_reader.h"
+#include "../gfx/draw2d_record.h"
 
 #include "../gfx/tags.h"
 #include "../record/chain_walk.h"
@@ -532,6 +533,43 @@ namespace rc::rd
             m_stateDirty = true;
     }
 
+    void Gif2dReader::draw2d(uint32_t index, bool textured, uint64_t lo, uint64_t hi)
+    {
+        if (index == 0u)
+        {
+            std::memcpy(m_draw2dPlace, &lo, 8);
+            std::memcpy(m_draw2dPlace + 2, &hi, 8);
+            return;
+        }
+        if (textured && (index & 1u))
+        {
+            m_draw2dAt[0] = lo;
+            m_draw2dAt[1] = hi;
+            return;
+        }
+        uint32_t q = 0x3F800000u; // a tag's without ST
+        uint64_t at = lo, zrgba = hi;
+        if (textured)
+        {
+            at = m_draw2dAt[0];
+            zrgba = m_draw2dAt[1];
+            q = static_cast<uint32_t>(hi);
+            reg(kGsSt, lo);
+        }
+        float xy[2];
+        std::memcpy(xy, &at, 8);
+        const draw2d::Placed x = draw2d::place(m_draw2dPlace[0], xy[0], m_draw2dPlace[1]),
+                             y = draw2d::place(m_draw2dPlace[2], xy[1], m_draw2dPlace[3]);
+        reg(kGsRgbaq, zrgba >> 32 | static_cast<uint64_t>(q) << 32);
+        float qv;
+        std::memcpy(&qv, &q, 4);
+        m_vertexQ = qv == 0.0f ? 0x3F800000u : q; // as the GS (gif_walk.cpp referenceQ)
+        m_vertexCode = draw2d::codeOf(x, y);
+        ++m_stats.draw2dVertices;
+        reg(kGsXyz2, static_cast<uint64_t>(x.fixed) | static_cast<uint64_t>(y.fixed) << 16 | zrgba << 32);
+        m_vertexCode = 0u;
+    }
+
     bool Gif2dReader::stateOnlyPacket(const uint8_t *data, uint32_t bytes)
     {
         // One PACKED tag whose data are register writes that leave the vertex queue, the vertex Q and GS memory alone:
@@ -890,7 +928,8 @@ namespace rc::rd
         if (!open)
         {
             const uint32_t before = m_list.cmds.back().payloadBytes / static_cast<uint32_t>(sizeof(GsVertex)) - n;
-            m_subpix.spans.push_back({cmd, static_cast<uint32_t>(m_subpix.codes.size())});
+            // PATH3's codes are the 2D records' (draw2d), PATH1's the VU1 programs'; a kick's commands are its own.
+            m_subpix.spans.push_back({cmd, static_cast<uint32_t>(m_subpix.codes.size()), m_inPath1 ? 0u : 1u});
             m_subpix.codes.insert(m_subpix.codes.end(), before, 0u);
         }
         for (uint32_t i = 0; i < n; ++i)

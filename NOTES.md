@@ -116,14 +116,40 @@ page were in shape, nothing overlapping or cut off.
 windows, both splits, the front end, the pause menu in a split, changed from the Display page mid-race, a live resize
 mid-race, and on OpenGL; a horizontal split in Europe; HUD scale 60%.
 
-**A wider view changes the race.** Not new, and not looked into: the same recorded race has the same state at 4:3 and
-16:9 but parts from them at 21:9 (level 3: tick 1739, on 4e981b2 too) and at 32:9 (tick 1373). Something in the
-simulation depends on what is on screen. Each aspect repeats exactly. A recording made at one aspect may therefore not
-replay at another, and the corpus stays at 16:9.
+**A wider view changes the race: the cause** (not changed). The same recorded race has the same state at 4:3 and 16:9 but
+parts from them at 21:9 (level 3: tick 1739, on 4e981b2 too) and at 32:9 (tick 1373); each aspect repeats exactly. It is
+a shortcut of the game's: `RendObjRender` reports a car outside the camera's side planes as 0x7fff away
+(`zShortestDrawnDist`), and `GameTaskGetShadowMaterialInfo` stops updating the ground height and the surface under the
+wheels of a car that has been out of sight, or past 0x2000, for three ticks. A wider view keeps more cars updated.
+Found by holding one widescreen input at a time at 16:9: only the side planes matter. With every car always updated
+(ignoring `fastMethod`) levels 3, 8 and 14 have one race state at 4:3, 16:9 and 21:9, but level 3's is not the recorded
+16:9 one from tick 1361, so the change would mean new race recordings. A recording made at one aspect may not replay at
+another; the corpus stays at 16:9.
 
 **Not a defect**: the view cone looked as if it kept its old width after an aspect change mid-race (`Init3dFrame`
 rebuilds it only for another window). It does not: the window pointer is cleared in between; lists with and without a
 forced rebuild were identical over 2,430 pictures.
+
+## The 2D as native draws (2026-12-17, 0.5 stage 4a)
+
+Design and reasons: HUD_NATIVE_DESIGN.md. Under the default renderer the triangles of the HUD, fonts, sprites and menu
+boxes are records inside the 2D packet (`render/gfx/draw2d_record.h`: a PACKED NOP tag with a magic number, one place an
+element, float positions) instead of GIF vertices. `decomp/rc_draw2d.*` writes them, `GifWalker` hands them to
+`Gif2dReader::draw2d`. Lines and register writes are still packets.
+
+- **When**: `rc::draw2d::native()`: the emulated GS is off and no recompiled function can share the open GIF tag
+  (`RC_DECOMP=0`, `RC_DECOMP_SKIP`, `RC_SHADOW`, the oracle). OpenGL and `RC_VK_GS=on` keep the packets.
+  `RC_DRAW2D=packets` forces them; `RC_DRAW2D=records` forces the records beside the emulated GS, for `RC_FRAME_RECORD`
+  (a clip recorded with the GS off has no texture memory: `rc_replay` draws it black).
+- **Positions**: the list holds the same 1/16 pixel as before; what rounding drops goes to `SubpixSide`, in spans marked
+  `centred` (the 2D rounds, the VU1 programs cut off). Only the enhanced picture uses it.
+- **Corpus**: the list hash (`L`) does not cover that rest, so the check log has an `N` line a display cycle for it.
+
+**Measured.** Draw lists with records against packets: identical in the quick corpus as recorded before the change, level
+18's whole race (27,152 pictures), a split race at 32:9 with HUD scale 60%, the menus at 21:9 with menu scale 70%, the
+editor at 16:9 and Europe's menus at 4:3. Pixels (one clip of 8 cycles, `rc_replay` at 3.3x4.5): identical with
+sub-pixel positions off; with them 100 to 195 of 6.8 million colour samples differ. Level 18: the reader 6.22 to 6.26 ms a
+cycle, before 6.22 to 6.23. Vulkan validation: 0 errors in a split race and the menus.
 
 ## Window icon from the memory card icon (2026-12-03)
 

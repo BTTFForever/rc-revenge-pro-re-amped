@@ -49,6 +49,11 @@ namespace rc::rd
             if (m_observer)
                 m_observer->vertexQ(q);
         }
+        void draw2d(uint32_t index, bool textured, uint64_t lo, uint64_t hi) override
+        {
+            if (m_observer)
+                m_observer->draw2d(index, textured, lo, hi);
+        }
 
         GsMemory m_mem;
         GifWalker m_walker;

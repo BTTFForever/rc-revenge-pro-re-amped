@@ -153,7 +153,7 @@ namespace rc::live
             g_host->queue = std::make_unique<KickQueue>(*g_host->reader, qo);
         }
         // (step 8 batch 4) RC_FRAME_RECORD_DRAWLISTS=1: each recorded cycle's list into the dump (DLST), for the live check.
-        g_host->reader->setListSink([](uint64_t cycle, const rc::rd::DrawList &list, uint32_t k2Kicks)
+        g_host->reader->setListSink([](uint64_t cycle, const rc::rd::DrawList &list, uint32_t k2Kicks, const rc::rd::SubpixSide &subpix)
                                     {
                                         if (ps2x::checklog::on()) // the corpus: each display cycle's list
                                         {
@@ -166,6 +166,21 @@ namespace rc::live
                                                                  static_cast<unsigned long long>(list.cmds.size()),
                                                                  static_cast<unsigned long long>(list.payload.size()),
                                                                  static_cast<unsigned long long>(hash.finish()));
+                                            // The native 2D draws' positions past the list's 1/16 pixel (draw2d_record.h).
+                                            rc::rec::Hash64 fine;
+                                            uint32_t vertices = 0;
+                                            for (size_t i = 0; i < subpix.spans.size(); ++i)
+                                            {
+                                                const rc::rd::SubpixSide::Span &span = subpix.spans[i];
+                                                if (!span.centred)
+                                                    continue;
+                                                const size_t end = i + 1 < subpix.spans.size() ? subpix.spans[i + 1].first : subpix.codes.size();
+                                                fine.update(&span.cmd, sizeof span.cmd);
+                                                fine.update(subpix.codes.data() + span.first, (end - span.first) * sizeof(uint32_t));
+                                                vertices += static_cast<uint32_t>(end - span.first);
+                                            }
+                                            ps2x::checklog::line("N %llu %u %016llx", static_cast<unsigned long long>(cycle), vertices,
+                                                                 static_cast<unsigned long long>(fine.finish()));
                                         }
                                         if (!rc::rec::drawListWanted(cycle))
                                             return;
@@ -400,6 +415,9 @@ namespace rc::live
                      static_cast<unsigned long long>(g_host->box.pushed()), static_cast<unsigned long long>(g_host->box.stripped()));
         std::fprintf(stderr, "[vk-native] PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap): %llu\n",
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().path1VerticesBeyond16));
+        std::fprintf(stderr, "[vk-native] native 2D vertices (RC_DRAW2D): %llu; triangles' vertices with a sub-pixel position: %llu\n",
+                     static_cast<unsigned long long>(g_host->reader->frame().gif().stats().draw2dVertices),
+                     static_cast<unsigned long long>(g_host->reader->frame().gif().stats().subpixVertices));
         std::fprintf(stderr, "[vk-native] reader %s\n", g_host->reader->totalStagesLine().c_str());
         if (g_host->presenter)
         {

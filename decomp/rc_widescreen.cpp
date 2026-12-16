@@ -3,6 +3,8 @@
 #include "rc_settings.h"
 #include "rc_widescreen.h"
 #include "rc_split.h"
+#include "rc_draw2d.h"
+#include "../render/gfx/draw2d_record.h"
 #include "runtime/ps2_display_options.h"
 
 #include <algorithm>
@@ -81,8 +83,7 @@ struct Walker
             maxY = std::max(maxY, y);
             return;
         }
-        const int32_t nx = std::clamp(static_cast<int32_t>(std::floor(kx * static_cast<float>(x) + bx + 0.5f)), 0, 0xffff);
-        const int32_t ny = std::clamp(static_cast<int32_t>(std::floor(ky * static_cast<float>(y) + by + 0.5f)), 0, 0xffff);
+        const int32_t nx = rd::draw2d::place(kx, static_cast<float>(x), bx).fixed, ny = rd::draw2d::place(ky, static_cast<float>(y), by).fixed;
         low = (low & ~0x0000ffff0000ffffull) | static_cast<uint64_t>(nx) | (static_cast<uint64_t>(ny) << 32);
     }
 
@@ -265,6 +266,7 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
     m_buffer = gfx.pDmaBuff.address;
     m_tag = gfx.gifTagIdx;
     m_start = gfx.buffIdx;
+    draw2d::begin();
 }
 
 void AnchorScope::apply()
@@ -284,6 +286,17 @@ void AnchorScope::apply()
     w.measure = true;
     walk();
     w.measure = false;
+    // The native draws (rc_draw2d.h) have their box already, and take the place as it is; packets are rewritten.
+    const draw2d::Box &drawn = draw2d::box();
+    w.minX = std::min(w.minX, drawn.minX);
+    w.maxX = std::max(w.maxX, drawn.maxX);
+    w.minY = std::min(w.minY, drawn.minY);
+    w.maxY = std::max(w.maxY, drawn.maxY);
+    const auto putInPlace = [&]
+    {
+        walk();
+        draw2d::place(w.kx, w.bx, w.ky, w.by);
+    };
     if (w.maxX < 0)
         return;
     // Outside the screen as drawn (the front end's version number "0.13R-NTSC" above the top, the HUD's "." that sets
@@ -301,7 +314,7 @@ void AnchorScope::apply()
     if (m_sideBySide)
     {
         sideBySideMap(w, m_kind == Hud, m_half, m_anchor, hs, s);
-        walk();
+        putInPlace();
         return;
     }
     if (hs >= 1.0f && s >= 1.0f)
@@ -347,7 +360,7 @@ void AnchorScope::apply()
     }
     compose(w.kx, w.bx, hs, static_cast<float>(wsAnchor), s, ax);
     compose(w.ky, w.by, 1.0f, 0.0f, s, ay);
-    walk();
+    putInPlace();
 }
 
 AnchorScope::~AnchorScope()
@@ -359,6 +372,7 @@ AnchorScope::~AnchorScope()
     if (g_outermost == this)
         g_outermost = nullptr;
     apply();
+    draw2d::end();
 }
 
 void packetSending()
@@ -369,6 +383,7 @@ void packetSending()
 
 void packetSent()
 {
+    draw2d::packetSent();
     if (AnchorScope *s = g_outermost)
     {
         const sGfxP2 &gfx = G(gGfxP2);

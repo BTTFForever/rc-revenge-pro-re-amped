@@ -102,7 +102,7 @@ namespace rc::live
         // Live: a line on stderr every `every` cycles (0: never) with the reader's time and the K2 kicks.
         void setReportEvery(uint64_t every) { m_reportEvery = every; }
         // (step 8 batch 4) Called at each cycle close with the list before it is published (the DLST writer).
-        using ListSink = std::function<void(uint64_t cycle, const rc::rd::DrawList &list, uint32_t k2Kicks)>;
+        using ListSink = std::function<void(uint64_t cycle, const rc::rd::DrawList &list, uint32_t k2Kicks, const rc::rd::SubpixSide &subpix)>;
         void setListSink(ListSink sink) { m_sink = std::move(sink); }
 
     private:

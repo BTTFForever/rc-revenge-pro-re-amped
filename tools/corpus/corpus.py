@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSIONS = {'usa': ('SLUS_201.53', 'RC Revenge Pro (USA).iso', 'build-decomp'),
             'eu': ('SLES_500.77', 'RC Revenge Pro (Europe).iso', 'build-eu')}
-KINDS = {'game': 'RFS', 'picture': 'L', 'movie': 'M', 'sound': 'A', 'card': 'C'}
+KINDS = {'game': 'RFS', 'picture': 'LN', 'movie': 'M', 'sound': 'A', 'card': 'C'}
 BLOCK = 60  # race ticks between two expected hashes, and display cycles in one picture hash
 BUTTONS = {'start': 0x0008, 'select': 0x0001, 'up': 0x0010, 'right': 0x0020, 'down': 0x0040, 'left': 0x0080,
            'l2': 0x0100, 'r2': 0x0200, 'l1': 0x0400, 'r1': 0x0800, 'triangle': 0x1000, 'circle': 0x2000,
@@ -149,6 +149,23 @@ def card_lines(folder):
             [f'{card}/{x}' for x in tree(os.path.join(folder, card))] if '.rctmp' not in l]
 
 
+def end_game(game):
+    """Ends a game that did not end by itself: asks its window to close, as the close button does, and kills it only if it
+    is still there a minute later (killed in the middle of a picture, a game was once left half ended in the graphics
+    driver). Returns a problem to report, or ''."""
+    subprocess.run(['taskkill', '/PID', str(game.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        game.wait(60)
+        return ''
+    except subprocess.TimeoutExpired:
+        game.kill()
+    try:
+        game.wait(30)
+        return 'hung: killed after ignoring a normal close for a minute'
+    except subprocess.TimeoutExpired:
+        return f'hung: process {game.pid} is still there after being killed'
+
+
 def run_game(entry, version, exe, data, folder, extra, dump=False):
     """Runs an entry in its own folder; returns (check lines by kind, problem or '', seconds)."""
     elf = VERSIONS[version][0]
@@ -212,9 +229,11 @@ def run_game(entry, version, exe, data, folder, extra, dump=False):
             if code:
                 problem = f'the game ended with exit code {code:#x}'
         except subprocess.TimeoutExpired:
-            game.kill()
-            game.wait()
-            problem = f'did not reach its end ({end}) in {entry.get("timeout", 600)} s'
+            problem = end_game(game)
+            problem = problem or f'did not reach its end ({end}) in {entry.get("timeout", 600)} s'
+        except BaseException:  # Ctrl+C: no game is left running
+            end_game(game)
+            raise
     seconds = time.time() - began
     with open(os.path.join(folder, 'session.log'), encoding='utf-8', errors='replace') as f:
         text = f.read()
@@ -241,7 +260,7 @@ DEFAULT_SETTINGS = {'race_fps': 60, 'smooth_motion': 1, 'aspect': '16:9', 'hud':
 def read_log(path):
     """The check log's lines by kind. What the game's thread wrote after the end line is dropped; the picture lines come
     from the reader's thread, a few cycles behind, and are kept."""
-    out = {k: [] for k in 'RFSLACE'}
+    out = {k: [] for k in 'RFSLNACE'}
     ended = False
     if os.path.exists(path):
         opener = gzip.open if path.endswith('.gz') else open
@@ -249,7 +268,7 @@ def read_log(path):
             for text in f:
                 text = text.rstrip('\n')
                 kind = text[:1]
-                if kind in out and (not ended or kind == 'L'):
+                if kind in out and (not ended or kind in 'LN'):
                     out[kind].append(text)
                     ended = ended or kind == 'E'
     return out
@@ -270,6 +289,9 @@ def short(checks):
         out.append(f'L {i} {digest("movie" if movie else h for h, movie in block)}')
         if any(movie for _, movie in block):
             out.append(f'M {i} {digest(h for h, movie in block if movie)}')
+    fine = [l.split()[-1] for l in checks['N']]  # the native 2D draws' positions past the lists' 1/16 pixel
+    for i in range(0, len(fine) - BLOCK + 1, BLOCK):
+        out.append(f'N {i} {hashlib.sha256(" ".join(fine[i:i + BLOCK]).encode()).hexdigest()[:16]}')
     return out
 
 
@@ -282,18 +304,18 @@ def is_movie(line):
 def compare(expected, checks, only, full=None):
     """The differences, one text per kind that differs. expected: short lines. full: the recorded run's whole log, for the
     exact tick or cycle."""
-    want = {k: [l for l in expected if l[:1] == k] for k in 'RFSLMAC'}
-    have = {k: [l for l in short(checks) if l[:1] == k] for k in 'RFSLMAC'}
+    want = {k: [l for l in expected if l[:1] == k] for k in 'RFSLNMAC'}
+    have = {k: [l for l in short(checks) if l[:1] == k] for k in 'RFSLNMAC'}
     out = []
     for group in only:
         for kind in KINDS[group]:
             a, b = want[kind], have[kind]
-            if kind in 'LM' and abs(len(a) - len(b)) <= 3:  # the window closes a little after the end line
+            if kind in 'LNM' and abs(len(a) - len(b)) <= 3:  # the window closes a little after the end line
                 a, b = a[:min(len(a), len(b))], b[:min(len(a), len(b))]
             if a == b:
                 continue
             at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-            what = {'R': 'race state', 'F': 'race result', 'S': 'scenes', 'L': 'picture lists', 'M': 'movie pictures', 'A': 'sound', 'C': 'memory card'}[kind]
+            what = {'R': 'race state', 'F': 'race result', 'S': 'scenes', 'L': 'picture lists', 'N': 'native 2D positions', 'M': 'movie pictures', 'A': 'sound', 'C': 'memory card'}[kind]
             text = f'{what}: '
             if at >= len(a):
                 text += f'goes on past the recording ({len(b)} against {len(a)} checks), first "{b[at]}"'
@@ -301,7 +323,7 @@ def compare(expected, checks, only, full=None):
                 text += f'stops early ({len(b)} of {len(a)} checks), next was "{a[at]}"'
             else:
                 text += f'check {at + 1} of {len(a)} differs: "{b[at]}", recorded "{a[at]}"'
-            if full and kind in 'RL' and at < len(a):
+            if full and kind in 'RLN' and at < len(a):
                 x, y = full[kind], checks[kind]
                 same = lambda p, q: p.split()[-1] == q.split()[-1] or (kind == 'L' and is_movie(p) and is_movie(q))
                 i = next((i for i in range(min(len(x), len(y))) if not same(x[i], y[i])), min(len(x), len(y)))

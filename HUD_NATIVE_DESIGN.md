@@ -26,11 +26,12 @@ move with the cars and the track.
 ## 3. Where the native draws travel: inside the 2D packet
 
 A native draw is a GIF tag in PACKED form whose only register is 0xF, **NOP**: the GS and every GIF walker skip its
-quadwords, all 128 bits of each. The tag's NLOOP quadwords are ours:
+quadwords, all 128 bits of each. A magic number in the tag's unused bits 16-45 says the NLOOP quadwords are ours
+(`render/gfx/draw2d_record.h`):
 
-    quadword 0                  magic, record kind, vertex count
-    transform record            kx, bx, ky, by (floats): the element's, for the draws that follow, until the next one
-    vertex, 3 quadwords each    x, y (float, GS pixels before the transform), z, rgba; s, t, q, flags
+    quadword 0                  the place: float kx, bx, ky, by
+    vertex, one quadword        float x, y (1/16 GS pixels, before the place), z, rgba
+      textured, one more        float s, t, q, 0
 
 Why not a list of our own beside the packet (the first idea: records anchored to a packet position, as the side tags):
 
@@ -45,16 +46,16 @@ the records can then move to a buffer of their own without changing the writers 
 
 ## 4. Anchor and scale at draw time
 
-`AnchorScope` measures an element (its box decides the side it keeps to) and then places it. With native draws it keeps
-the box as the vertices are written, and puts one transform record in front of the element when it opens (identity);
-closing it, it fills in the four floats. No vertex is touched again. The reader applies the transform in float.
+`AnchorScope` measures an element (its box decides the side it keeps to) and then places it. With native draws the box
+is kept as the vertices are written, each record starts with the identity, and closing the element fills in the four
+floats of its records. No vertex is touched again. The reader applies the transform in float.
 
 The rules themselves (which edge, HUD and menu scale, split halves, full-screen fades left alone) are one function used
 by both back ends.
 
 ## 5. The two back ends
 
-`decomp/rc_draw2d.h`: `vertex(s, t, rgba, x, y, z)` and the open element. Chosen once a frame:
+`decomp/rc_draw2d.h`: `vertex(...)` and the open element. Fixed for a run (`native()`):
 
 - **Native records**: Vulkan with the emulated GS off (the default).
 - **GIF packets**, as today: OpenGL; Vulkan while the emulated GS runs too (F7, `RC_VK_GS=on`, screenshot pairs,
@@ -76,16 +77,12 @@ pixel. The exact picture (`RC_VK_RESOLUTION=native`) ignores the channel.
 
 The corpus hashes the list, not the channel, so the 2D's codes get a line of their own in the check log.
 
-## 7. Batches
+## 7. State
 
-1. Defects and the Auto aspect. Done.
-2. Writer and reader: `rc_draw2d`, the records, the reader's decoding, unit test against the packet form. Sprites and
-   fonts. Check: quick corpus unchanged, pixels identical with the channel off.
-3. HUD strips and rectangles; transforms in `AnchorScope`.
-4. The channel for 2D vertices and its corpus line.
+Done in stage 4a: the defects and the Auto aspect; writer, records and reader for sprites, fonts, HUD and rectangles; the
+side channel for 2D vertices and its corpus line. Measurements: NOTES.md "The 2D as native draws".
 
-Each: both versions build, quick corpus, OpenGL by screenshot; at the end the full corpus, level 18 frame time, Vulkan
-validation.
+Left for later: lines (debug views), the register writes with the textures, and then a buffer of the 2D's own.
 
 ## 8. Risks
 

@@ -142,6 +142,7 @@ namespace rc::rd
             uint64_t path1Walked = 0;          // other packets, through the walker
             uint64_t clutMemoHits = 0, stateMemoHits = 0;
             uint64_t clutLoadsFromMemo = 0; // CLUT loads whose values the load memo held (the rest read memory)
+            uint64_t draw2dVertices = 0;    // native 2D records' vertices
             uint64_t subpixVertices = 0;    // (sub-pixel channel) vertices put in the list with a code (subpix())
         };
 
@@ -211,6 +212,11 @@ namespace rc::rd
         void vertexQ(uint32_t q) override { m_vertexQ = q; }
         uint32_t m_vertexQ = 0x3F800000u; // the reference's Q for the next vertex (GifSink::vertexQ)
 
+        // A native 2D record's quadword (gfx/draw2d_record.h): its vertices enter the register file, the vertex queue and
+        // the list as the packet's ST, RGBAQ and XYZ2 writes would, and what 1/16 pixel leaves out goes to m_subpix.
+        void draw2d(uint32_t index, bool textured, uint64_t lo, uint64_t hi) override;
+        float m_draw2dPlace[4] = {1.0f, 0.0f, 1.0f, 0.0f}; // kx, bx, ky, by
+        uint64_t m_draw2dAt[2] = {};                       // a textured vertex's first quadword
         void vertex(uint8_t addr, uint64_t value);
         void primitive(const GsVertex *v, uint32_t n);
         bool buildState(GsState &s, uint16_t &needSeeded, uint16_t &needDefault, uint32_t &dropReason);

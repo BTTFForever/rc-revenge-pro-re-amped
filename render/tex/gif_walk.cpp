@@ -1,4 +1,5 @@
 #include "gif_walk.h"
+#include "../gfx/draw2d_record.h"
 
 #include <algorithm>
 #include <cstring>
@@ -94,6 +95,8 @@ namespace rc::rd
                 if (isPacked)
                 {
                     m_packedAt = at;
+                    if (m_draw2d)
+                        sink.draw2d(m_draw2dIndex++, m_draw2dTextured, le64(data + at), le64(data + at + 8));
                     packed(m_regs[m_regIndex], le64(data + at), le64(data + at + 8), sink);
                     m_packedAt = ~0u;
                 }
@@ -145,6 +148,9 @@ namespace rc::rd
             }
             for (uint32_t i = 0; i < 16u; ++i)
                 m_regs[i] = static_cast<uint8_t>((hi >> (i * 4u)) & 0xFu);
+            m_draw2d = m_flg == 0u && draw2d::isTag(lo, hi);
+            m_draw2dTextured = m_draw2d && draw2d::textured(lo);
+            m_draw2dIndex = 0u;
             m_loops = nloop;
             m_regIndex = 0;
             m_imageLeft = nloop * 16u;

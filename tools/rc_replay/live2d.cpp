@@ -569,6 +569,8 @@ namespace rc::replay
                     m->listsTaken, ps.framesWithSeveral, ps.dropped, ps.deferred, ps.redrawn);
         std::printf("live2d: %" PRIu64 " PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap; fast reader only)\n",
                     m->reader->frame().gif().stats().path1VerticesBeyond16);
+        std::printf("live2d: %" PRIu64 " native 2D vertices; %" PRIu64 " triangles' vertices with a sub-pixel position\n",
+                    m->reader->frame().gif().stats().draw2dVertices, m->reader->frame().gif().stats().subpixVertices);
         std::printf("live2d: %" PRIu64 " cycles judged against the reference picture (%" PRIu64 " without one); %" PRIu64 " pixels, %" PRIu64
                     " of them K2's (drawn, judged), %" PRIu64 " compared: %" PRIu64 " equal; of them %" PRIu64 " not the clear colour: %" PRIu64
                     " equal; %" PRIu64 " VIF1 kicks, %" PRIu64 " clear / upload kicks; failing cycles %" PRIu64 "\n",

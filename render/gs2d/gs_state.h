@@ -188,6 +188,8 @@ namespace rc::rd
         {
             uint32_t cmd;   // the command's index in the list
             uint32_t first; // the index in `codes` of its first vertex's code
+            uint32_t centred = 0; // 1: the 2D's codes (gfx/draw2d_record.h): the fractions are about 0x4000, since its
+                                  // positions are rounded to the list's 1/16 pixels, not cut off as FTOI4 does
         };
         std::vector<Span> spans;     // in list order
         std::vector<uint32_t> codes; // one a vertex of those commands, in order
@@ -203,7 +205,7 @@ namespace rc::rd
         {
             const uint32_t base = static_cast<uint32_t>(codes.size());
             for (const Span &s : from.spans)
-                spans.push_back({s.cmd + cmdShift, s.first + base});
+                spans.push_back({s.cmd + cmdShift, s.first + base, s.centred});
             codes.insert(codes.end(), from.codes.begin(), from.codes.end());
         }
         // The codes of command `cmd`'s vertices, or null. `hint`: where the last search ended (a caller walking the

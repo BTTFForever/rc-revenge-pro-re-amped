@@ -368,7 +368,7 @@ namespace rc::live
         p.k2Ranges = m_frame.path1Ranges();
         p.subpix = m_frame.subpix();
         if (m_sink)
-            m_sink(p.cycle, p.list, static_cast<uint32_t>(p.k2Ranges.size() / 2u));
+            m_sink(p.cycle, p.list, static_cast<uint32_t>(p.k2Ranges.size() / 2u), p.subpix);
         m_cycleNs += static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
         p.readerMs = m_cycleNs / 1e6;
         m_box.push(std::move(p));

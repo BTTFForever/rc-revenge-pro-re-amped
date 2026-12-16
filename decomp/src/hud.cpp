@@ -11,6 +11,7 @@
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
 #include "../rc_ui_pace.h"
+#include "rc_draw2d.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
 #include "weapon.h"
@@ -109,6 +110,11 @@ public:
 
     void vertex(uint64_t st, uint64_t rgbaLow, uint64_t rgbaHigh, uint64_t xy, uint64_t z)
     {
+        if (draw2d::native())
+        {
+            draw2d::vertex(true, st, settings::markOverlay() ? kOverlayQ : kOne, rgbaLow, rgbaHigh, xy, z);
+            return;
+        }
         if (m_tag == -1)
         {
             uint64_t *tag = quadword(m_gfx.buffIdx);

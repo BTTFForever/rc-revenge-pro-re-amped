@@ -3,6 +3,7 @@
 // the primitive type and the blending, then each corner is a colour and a position under one GIF tag.
 
 #include "rc_settings.h" // enhanced recomp: widescreen
+#include "rc_draw2d.h"
 #include "rc_widescreen.h"
 #include "ee_math.h"
 
@@ -35,6 +36,15 @@ void rectState(uint64_t prim, uint64_t alpha)
 // One corner (RGBAQ, XYZ2) under the open GIF tag, or under a new tag if there is none or it is full.
 void corner(uint64_t colourLow, uint64_t colourHigh, int32_t x, int32_t y, ee_float otz, uint32_t scaleAddress)
 {
+    const auto screen = [](int32_t v) { return static_cast<uint64_t>(ee_ftoi(ee_itof(v) * ee_float(16.0f))) & 0xffffu; };
+    const uint64_t xy = screen(static_cast<int16_t>(x) + 0x6c0) | (screen(static_cast<int16_t>(y) + 0x780) << 32);
+    const ee_float scale = *static_cast<ee_float *>(guest_host(scaleAddress));
+    const uint64_t z = static_cast<uint64_t>(static_cast<int64_t>(ee_ftoi((ee_float(1.0f) - otz) * scale)));
+    if (draw2d::native())
+    {
+        draw2d::vertex(false, 0, 0, colourLow, colourHigh, xy, z);
+        return;
+    }
     sGfxP2 &gfx = G(gGfxP2);
     int32_t at = gfx.buffIdx;
     int32_t tag = gfx.gifTagIdx;
@@ -49,13 +59,11 @@ void corner(uint64_t colourLow, uint64_t colourHigh, int32_t x, int32_t y, ee_fl
     uint64_t *q = quadword(at);
     q[0] = colourLow;
     q[1] = colourHigh;
-    const ee_float scale = *static_cast<ee_float *>(guest_host(scaleAddress));
     uint64_t &header = *quadword(tag);
     header = (header & 0xffffffffffff0000ull) | ((header & 0x7fff) + 1);
     gfx.buffIdx = at + 2;
-    q[3] = static_cast<uint64_t>(static_cast<int64_t>(ee_ftoi((ee_float(1.0f) - otz) * scale)));
-    const auto screen = [](int32_t v) { return static_cast<uint64_t>(ee_ftoi(ee_itof(v) * ee_float(16.0f))) & 0xffffu; };
-    q[2] = screen(static_cast<int16_t>(x) + 0x6c0) | (screen(static_cast<int16_t>(y) + 0x780) << 32);
+    q[3] = z;
+    q[2] = xy;
 }
 
 } // namespace

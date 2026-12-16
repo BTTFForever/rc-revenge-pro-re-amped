@@ -3,6 +3,7 @@
 // position); every third vertex kicks a triangle.
 
 #include "rc_settings.h" // enhanced recomp: widescreen
+#include "rc_draw2d.h"
 #include "rc_widescreen.h"
 #include "ee_math.h"
 
@@ -28,6 +29,11 @@ public:
 
     void vertex(uint64_t st, uint64_t rgbaLow, uint64_t rgbaHigh, uint64_t xy, uint64_t z)
     {
+        if (draw2d::native())
+        {
+            draw2d::vertex(true, st, settings::markOverlay() ? kOverlayQ : kOne, rgbaLow, rgbaHigh, xy, z);
+            return;
+        }
         if (m_tag == -1)
         {
             uint64_t *tag = quadword(m_gfx.buffIdx);
