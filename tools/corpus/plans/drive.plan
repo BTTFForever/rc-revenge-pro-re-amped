@@ -1,0 +1,21 @@
+# A race driven by the pad, not the autopilot: the throttle held, weaving left and right, the look-back and fire buttons
+# tried on the way. Two players in the split-screen entries.
+epoch 1
+p1 drive 4000
+p2 drive 5000
+repeat 12
+p1 drive 1500 buttons=cross
+p1 drive 350 buttons=cross lx=40
+p1 drive 900 buttons=cross
+p1 drive 350 buttons=cross lx=216
+p1 drive 500 buttons=cross+l1
+p1 drive 300 buttons=cross+r1
+p1 drive 400 buttons=cross+circle
+p1 drive 400 buttons=square ly=255
+p2 drive 1200 buttons=cross
+p2 drive 500 buttons=cross+left
+p2 drive 900 buttons=cross
+p2 drive 500 buttons=cross+right
+p2 drive 600 buttons=cross+r1
+p2 drive 400 buttons=triangle
+end

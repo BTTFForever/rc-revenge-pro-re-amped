@@ -1297,6 +1297,7 @@ namespace ps2_host_input
         return input;
     }
 
+    void requestLiveQuit() { g_liveQuit.store(true); }
     bool liveQuit() { return g_liveQuit.load(); }
 
     void releaseMouse()

@@ -7,6 +7,8 @@
 // Positions here are the physics position divided by 256, in 16-bit vectors.
 
 #include "ai_fuzz.h"
+#include "runtime/ps2_test_clock.h"
+#include "runtime/ps2_check_log.h"
 #include "../rc_speaker.h"
 #include "ee_math.h"
 
@@ -568,7 +570,8 @@ void AINodeConstructDaemon(ptr32<memHandle> pHandle)
 void AINodeCreateLinkInfo()
 {
     sAINodeClass &ai = G(aiNodeVarG);
-    srand(G(sysTimerVarG).tickTime);
+    // PS2X_TEST_CLOCK: a fixed seed, so that a load that takes another number of fields leaves the race the same.
+    srand(ps2x::testclock::on() ? 1u : static_cast<uint32_t>(G(sysTimerVarG).tickTime));
     if (std::getenv("RC_HASH_PARTS") != nullptr) // pacing B1's checks: the seed of the AI's route choices
         std::fprintf(stderr, "[rand-seed] AINodeCreateLinkInfo srand(%u)\n", G(sysTimerVarG).tickTime);
     ai.iMinZ = 0x7fff;
@@ -2244,6 +2247,11 @@ void RcRaceResultLog(bool all)
         const uint32_t slot = (guest_addr(&obj) & 0xffffu);
         const uint32_t done = static_cast<uint32_t>(obj.carAI.iTimeFinishedRace);
         uint32_t &seen = finished[u];
+        if (all && ps2x::checklog::on())
+            ps2x::checklog::line("F order %u place %d distance %d time %u car %04x", u, static_cast<int>(obj.iRacePos),
+                                 static_cast<int>(obj.carAI.iTotalRacedDist), done, slot);
+        else if (done != 0u && seen == 0u && ps2x::checklog::on())
+            ps2x::checklog::line("F finished place %d time %u car %04x", static_cast<int>(obj.iRacePos), done, slot);
         if (all)
             std::fprintf(stderr, "[race-result] order %u: place %d, distance %d, finished %u ms (object %04x)\n", u, static_cast<int>(obj.iRacePos),
                          static_cast<int>(obj.carAI.iTotalRacedDist), done, slot);

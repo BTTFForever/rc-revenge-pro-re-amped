@@ -2289,6 +2289,9 @@ All are in `third_party/ps2recomp/` (against upstream d06a4ab; see "The runtime"
 - Experimental, off by default: God of War's render-target renderer (`gs_hw_backend.cpp`, `gs_texture_store.*`, `gs_gpu_helpers.h`,
   `gs_tri_groups.h`, `gs_upload24.h`, `gs_colour_runs.h`, additions to `gs_gl.h`, `gs_gl_api_load.inl` and `ps2_gs_memory.*`).
   Enable with `PS2X_GS_HW=1 PS2X_GS_HW_SCALE=<n>`.
+- `runtime/ps2_test_clock.h`, `runtime/ps2_check_log.h` (new), `EeScheduler.cpp` / `ee_scheduler.h` (`advanceCycles`,
+  `waitForEvent`, `processDueDeadlines`), `ps2_host_input.*` (`requestLiveQuit`) (2026-12-16, "The reference corpus"):
+  `PS2X_TEST_CLOCK=1` makes the latest vertical blank's EE time the only clock; `RC_CHECK_LOG=<file>` the check lines.
 
 ## Game overrides (`overrides/rc_revenge_pro_overrides.cpp`)
 Real disc positions for CD reads, reserved heap and stack layout, MPEG streaming and end detection, `sceGsSyncV` through
@@ -6992,3 +6995,60 @@ Checked on scratch cards, USA and Europe (runs `c2-f-*`, `st-*` in the session s
 Not covered: a real power cut (the kills above are the fault aid's); a card folder on a network share; a second overwrite
 tried in the same run after a failed one (handled in the code, not run). The Track Editor save crash did not show up, and
 nothing here points to its cause.
+
+## The reference corpus (0.5 stage 3)
+TRUE_NATIVE_PLAN section 3, step 3: recorded runs of the whole game and a script that checks a build against them
+(`tools/corpus/corpus.py`; how to use it: docs/TESTING.md, "The reference corpus").
+
+**Before: nothing after the start lights repeated.** Level 5, a race by the autopilot, the same build, `RC_PRAND_SEED=1`:
+the tick hashes of two runs agreed for 558 ticks (both at 60 fps), 534 (both at 120) and 540 (60 against 120), about 9 s,
+then never again. The game's time came from the host's clock: the EE clock is carried along with it (`hostCatchUp`), the
+idle machine waits for whichever deadline the host reaches first, `SysTimerGet` reads a timer in mid-field, the loops'
+pacing reads `steady_clock`, and the computer cars' links are seeded from the system timer at each level load
+(`AINodeCreateLinkInfo`).
+
+**`PS2X_TEST_CLOCK=1`** (`runtime/ps2_test_clock.h`, a test aid, off by default) takes the host out of it:
+- The time is the EE time of the latest vertical blank. `EeScheduler` ignores the host's deadlines and steps an idle
+  machine straight to its next event; the decomp's host clocks (`rc_frame_tick`, `rc_sound_pace`, `rc_ui_pace`, the movies,
+  the credits) and `SysTimerGet` read that time.
+- Charged cycles are divided by 16 (`PS2X_TEST_CLOCK_DIV`), so code never runs past a field and what it is charged does
+  not matter: phases 2 and 3 replace charged guest code by uncharged host code and must not move the results.
+- The seeds (`prand`, the computer cars' `srand`) are 1. The native sound is rendered on the EE thread up to the game's time,
+  with no device and no worker.
+
+**What then repeats exactly:** everything the check log holds (`RC_CHECK_LOG`): the race state at each tick, the draw list of
+each display cycle, each second of sound, results, scenes, and the card's files. Checked by runs of the same build:
+- a 14,000-tick race (level 18, 233 s) and split screen at 120 fps, twice each: the same;
+- `PS2X_TEST_CLOCK_DIV` 1, 5, 16 and 200 over a 3,000-tick race: the same;
+- the reader with no worker threads (that race), the emulated GS on beside the native renderer, the sound trace and the
+  sound dump (a front-end run with a card save): the same;
+- every entry was recorded twice, the second time with a frame record, a sound trace and a sound dump.
+
+**What it does not check:** how the game runs in real time (pacing, smoothness, sound latency, dropouts), since the clock is
+not the player's; the pixels (the lists are compared, not what the GPU makes of them); the real sound device; controllers
+(input is replayed above SDL); anything in the emulated-GS path or with `RC_AUDIO=emu`. Races at 60 and 120 fps are
+separate recordings. The picture lists stop applying when phase 4 changes how the game draws: `--only game,sound,card`.
+
+Two things found on the way: a frame record turned the menus' smoothing off and its object tags split draw batches, so a clip
+was not the run it came from; under the test clock smoothing stays, and the corpus records with `RC_FRAME_RECORD_TAGS=0`.
+The movies' player spins on the vertical blank, which is slow at a divisor of 16, so the `intro` entry uses 1 (same results).
+
+**The set:** 40 entries, each in both versions: all 24 levels (level 5 and level 18 as whole 3-lap races, the others their
+first 40 s), split screen both ways, races driven by recorded pad input (one and two players), a 120 fps race, a time
+trial, the demo, Reverse and Mirror chosen in the menus, the Bronze Cup from the menus through its first race
+(`RC_TEST_PODIUM=1` ends the cup there) to the results and the podium, the Track Editor (start grid, Complete Track, save,
+load), card save / load / overwrite, the menus ending with Quit Game, and a normal start with the movies.
+- `run quick --jobs 3`: 25 runs, 4 minutes (238 s measured). `run full --jobs 3`: 80 runs.
+- `record full --jobs 3`: about 65 minutes. Local data: 2.8 GB. In the repository: under 1 MB.
+- Recorded 2026-12-16 on the development builds (an RTX 2070 SUPER); all 80 repeated.
+
+**Proof that it fails when it should** (USA):
+- gravity 500 to 500.01 in `physics.cpp` (put back after): `level-03` FAIL at race tick 569 (9.50 s) and `drive` at tick 574
+  (9.58 s), as the cars start moving, with the pictures and the sound; `card-save`, which has no race, passes;
+- `RC_PRAND_SEED=2`: the pictures from display cycle 126 and the sound differ, the race state does not, as it should be;
+- `RC_CARD_FAULT=0:writefail`: `card-save` FAIL on the card's files, the pictures and the sound.
+
+**Normal play is as before** (clock off, level 5, the first comparison above): the new build agrees with the old one for 558
+ticks, as two runs of the old build do. One run of eleven differed from tick 0: `srand(tickTime)` at the load takes a
+count that steps about once a second, and that load fell in the next step (31500 for 15750; forcing that seed gives that
+run's hash). The PS2 code does the same.

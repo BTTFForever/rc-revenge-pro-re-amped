@@ -7,6 +7,7 @@
 #include "front_fuzz.h"
 #include "../rc_realtime.h"
 #include "../rc_ui_pace.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -82,7 +83,7 @@ void CreditsDisplay(ptr32<sAMenuHeader>)
     // fireworks' handlers (once a pass, a field pair) run the 59.94 Hz ticks the pass stands for. RC_REALTIME=0: the
     // counter, as before.
     const bool realTime = rc::realtime();
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = ps2x::testclock::Clock::now();
     uint32_t fireworkSlot = 0xffffffffu, endFields = 0, lastFields = 0xffffffffu;
     uipace::restart(uipace::Loop::Credits);
     for (;;)
@@ -92,7 +93,7 @@ void CreditsDisplay(ptr32<sAMenuHeader>)
         {
             // At least one a pass: the lines are drawn only on a pass whose count is new (as the original's, which
             // never repeated one), so host-clock jitter must not leave a pass blank.
-            const uint32_t clock = static_cast<uint32_t>(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() *
+            const uint32_t clock = static_cast<uint32_t>(std::chrono::duration<double>(ps2x::testclock::Clock::now() - started).count() *
                                                          kCreditFieldsPerTick * uipace::kTickHz);
             fields = lastFields == 0xffffffffu ? clock : std::max(lastFields + 1u, clock);
             lastFields = fields;

@@ -1,0 +1,32 @@
+# Front end, defaults all the way: the first cup. Cross through the races' starts and results (the autopilot drives).
+repeat 14
+cross 150 3850
+end
+epoch 1
+repeat 110
+cross 150 3850
+end
+epoch 2
+repeat 110
+cross 150 3850
+end
+epoch 3
+repeat 110
+cross 150 3850
+end
+epoch 4
+repeat 110
+cross 150 3850
+end
+epoch 5
+repeat 110
+cross 150 3850
+end
+epoch 6
+repeat 110
+cross 150 3850
+end
+epoch 7
+repeat 110
+cross 150 3850
+end

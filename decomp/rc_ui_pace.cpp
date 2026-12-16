@@ -2,6 +2,7 @@
 #include "rc_ui_pace.h"
 
 #include "rc_realtime.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -13,7 +14,7 @@ namespace rc::uipace {
 
 namespace {
 
-using HostClock = std::chrono::steady_clock;
+using HostClock = ps2x::testclock::Clock;
 
 constexpr double kGapSeconds = 0.5; // a longer gap between passes (a load, a stall) restarts the clock
 constexpr uint32_t kMaxTicks = 6;   // the 100 ms clamp's worth (rc::frametime::kMaxDt) at most in one pass

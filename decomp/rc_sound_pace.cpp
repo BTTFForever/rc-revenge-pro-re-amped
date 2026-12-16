@@ -3,6 +3,7 @@
 
 #include "rc_decomp.h"
 #include "rc_realtime.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,7 +15,7 @@ namespace rc::soundpace {
 
 namespace {
 
-using HostClock = std::chrono::steady_clock;
+using HostClock = ps2x::testclock::Clock;
 
 constexpr double kGapSeconds = 0.5; // a longer gap between calls (a load, a stall) restarts the clock
 constexpr uint32_t kMaxTicks = 30;  // half a second of ticks at most in one call

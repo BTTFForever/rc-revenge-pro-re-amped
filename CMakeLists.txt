@@ -41,9 +41,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_link_options(-fuse-ld=lld) # The runtime is built with LTO, which GNU ld cannot read from Clang.
 endif()
 
-# The IOP emulator (PADS_CARD_DESIGN decision 11): linked but dormant in 0.4 (RC_IOP=host is the default; RC_IOP=emu
-# and RC_AUDIO=emu, the reference, run it). OFF leaves it out of the build; those then fall back to host and native
-# sound, logged (rc_settings.cpp).
+# The IOP emulator (PADS_CARD_DESIGN decision 11): in the development builds as the reference (RC_IOP=emu and
+# RC_AUDIO=emu run it; RC_IOP=host is the default). OFF leaves it out, as in the release builds (tools/release/build.ps1);
+# those two then fall back to host and native sound, logged (rc_settings.cpp).
 option(RC_IOP_EMULATOR "Build the IOP emulator (RC_IOP=emu, RC_AUDIO=emu)" ON)
 set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
 # Save states (F5 / F9, PS2X_STATE_SAVE_AT / _LOAD_AT): a development aid, left out of the release builds
@@ -365,6 +365,7 @@ set_property(SOURCE tools/rc_replay/shape_lean.cpp APPEND PROPERTY INCLUDE_DIREC
 add_library(rc_live STATIC EXCLUDE_FROM_ALL render/live/live2d.cpp render/live/live_host.cpp render/live/kick_queue.cpp)
 target_compile_options(rc_live PRIVATE -O2)
 target_link_libraries(rc_live PRIVATE rc_frame rc_vif rc_blit rc_gs2d_vk rc_gs2d rc_tex rc_record rc_ico_rhi ZLIB::ZLIB)
+target_include_directories(rc_live PRIVATE third_party/ps2recomp/ps2xRuntime/include) # runtime/ps2_check_log.h (header only)
 target_link_libraries(rc_revenge_pro PRIVATE rc_live)
 target_sources(rc_replay PRIVATE tools/rc_replay/live2d.cpp tools/rc_replay/dlst.cpp)
 set_property(SOURCE tools/rc_replay/dlst.cpp APPEND PROPERTY COMPILE_OPTIONS "-O2")

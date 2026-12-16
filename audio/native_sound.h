@@ -79,6 +79,12 @@ namespace rc::audio
         // 0.5 * x * (3 - x * x) at x = 0.5), and so did 0.3; native plays at that same level (NOTES "Native sound
         // batch 8"). After the mixer and the dump, which stay the SPU2's own level and comparable with emu's.
         float outputGain = kEmulatedPathGain;
+        // PS2X_TEST_CLOCK (a test aid, the reference corpus): the game's own time in ns. With it there is no device and
+        // no worker: the EE thread renders up to that time before each RPC, so the sound is the same in every run.
+        std::function<int64_t()> testNs;
+        // Called with every whole second rendered that way: its number, a hash of its samples, the RPCs so far and a
+        // hash of them (functions and arguments).
+        std::function<void(uint64_t second, uint64_t samples, uint64_t rpcs, uint64_t calls)> testSecond;
     };
 
     class NativeSound
@@ -158,6 +164,7 @@ namespace rc::audio
         // rest is silence. Returns the frames the mixer rendered.
         size_t renderLocked(int16_t *out, size_t frames);
         void serviceMusicLocked();
+        void renderTestLocked(); // up to config.testNs
         void silence(int16_t *out, size_t frames);
         void openDump();
         void finishDump();
@@ -179,6 +186,8 @@ namespace rc::audio
         bool m_held = false;           // the last render ended in silence (bound or miss): fade the sound back in
         uint32_t m_fadeIn = 0u;
         std::array<int16_t, 2> m_last{};
+        uint64_t m_testHash = kTestSeed, m_testCalls = kTestSeed, m_testRpcs = 0u; // config.testSecond
+        static constexpr uint64_t kTestSeed = 14695981039346656037ull;
         std::FILE *m_dump = nullptr;
         uint64_t m_dumpBytes = 0u;
         std::vector<int16_t> m_pullBuffer; // the audio thread's

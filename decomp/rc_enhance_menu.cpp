@@ -46,6 +46,7 @@
 // already used by another control of that player moves to the old one's). Texts that change (bindings, gamepad names,
 // actions) are buffers rewritten in place.
 #include "rc_decomp.h"
+#include "runtime/ps2_check_log.h"
 #include "rc_padfx.h"
 #include "rc_speaker.h"
 #include "rc_settings.h"
@@ -1196,6 +1197,7 @@ void poll()
             {
                 g.quitting = true;
                 std::fprintf(stderr, "[enhance] Quit Game: Yes; the game ends as for the window's close button\n");
+                ps2x::checklog::line("E quit from the menu"); // the corpus: what the game does until the window closes is not checked
                 ps2_host_display::requestQuit();
             }
         }

@@ -5,6 +5,7 @@
 #include "rc_realtime.h"
 #include "rc_settings.h"
 #include "rc_vfx_pace.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +19,7 @@ namespace rc::frametick {
 
 namespace {
 
-using Clock = std::chrono::steady_clock;
+using Clock = ps2x::testclock::Clock;
 
 Owner g_owner = Owner::None;
 std::atomic<uint32_t> g_normalPeriod{0}; // the video mode's vblank period, while the vblank runs at another rate

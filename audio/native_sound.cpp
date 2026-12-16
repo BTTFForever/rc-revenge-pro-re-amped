@@ -21,6 +21,7 @@ namespace rc::audio
         constexpr uint32_t kMusicVoice = 23u;
         constexpr uint32_t kFadeFrames = 128u; // as the emulated path's ring fades back in after a gap
         constexpr uint32_t kMaxIterationsPerPoll = 4u;
+        constexpr uint64_t kTestPrime = 1099511628211ull;
         constexpr uint64_t kClockMaxFrames = 4800u; // the worker's clock renders at most 100 ms at once
 
         int64_t nowNs()
@@ -132,7 +133,7 @@ namespace rc::audio
 
     void NativeSound::start()
     {
-        if (m_started)
+        if (m_started || m_config.testNs)
             return;
         m_started = true;
         m_worker = std::thread([this] { worker(); });
@@ -166,6 +167,14 @@ namespace rc::audio
         }
         {
             std::lock_guard<std::mutex> lock(m_lock);
+            if (m_config.testNs)
+            {
+                renderTestLocked();
+                ++m_testRpcs;
+                m_testCalls = (m_testCalls ^ sid ^ (static_cast<uint64_t>(function) << 32)) * kTestPrime;
+                for (size_t i = 0u; i < sendBytes; ++i)
+                    m_testCalls = (m_testCalls ^ send[i]) * kTestPrime;
+            }
             // A render since the last RPC, which ended less than a burst gap before this one was made: the burst was
             // cut (its two parts take effect a render apart). `started` is from before the lock, so the wait for a
             // render in progress does not count as a gap.
@@ -231,6 +240,37 @@ namespace rc::audio
             RC_COUNT(iterationNs, took);
             raiseMax(m_now.iterationMaxNs, took);
             raiseMax(m_total.iterationMaxNs, took);
+        }
+    }
+
+    void NativeSound::renderTestLocked()
+    {
+        const uint64_t target = static_cast<uint64_t>(m_config.testNs()) / 1000u * kRate / 1000000u;
+        while (m_mixer.position() < target)
+        {
+            // Whole chunks between whole seconds, so that a second's samples never depend on when the RPCs came.
+            const uint64_t position = m_mixer.position();
+            const size_t n = static_cast<size_t>(std::min<uint64_t>({target - position, kChunkFrames, kRate - position % kRate}));
+            int16_t *const out = m_clockBuffer.data();
+            m_mixer.render(out, n);
+            serviceMusicLocked();
+            for (size_t f = 0u; f < n; ++f)
+            {
+                uint32_t both;
+                std::memcpy(&both, out + f * 2u, 4u);
+                m_testHash = (m_testHash ^ both) * kTestPrime;
+            }
+            if (m_dump)
+            {
+                std::fwrite(out, sizeof(int16_t) * 2u, n, m_dump);
+                m_dumpBytes += n * 4u;
+            }
+            if (m_mixer.position() % kRate == 0u)
+            {
+                if (m_config.testSecond)
+                    m_config.testSecond(m_mixer.position() / kRate, m_testHash, m_testRpcs, m_testCalls);
+                m_testHash = kTestSeed;
+            }
         }
     }
 

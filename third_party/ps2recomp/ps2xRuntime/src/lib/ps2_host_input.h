@@ -15,6 +15,7 @@ namespace ps2_host_input
     void setFieldCounter(const std::atomic<uint64_t> *counter);
     void sample();
     void releaseMouse();
+    void requestLiveQuit(); // the same from code (the reference corpus ends a run at a game frame)
     bool liveQuit(); // test aid: a PS2X_PAD_LIVE line "quit" ends the game as the window's close button does
     [[nodiscard]] ps2x::iop::PadInputState padState(uint32_t port); // sampled now (the IOP's pad; before snapshots)
     // RC (batch P3): one snapshot per logic frame. beginLogicFrame (the game's InputSnapshot, through

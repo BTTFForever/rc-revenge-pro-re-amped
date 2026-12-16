@@ -311,6 +311,7 @@ public:
     // waiting for time to pass) lets time pass again, with a warning.
     void freezeClock(bool freeze) noexcept;
     static constexpr uint64_t kFrozenCycleLimit = 10ull * 294912000ull; // 10 s of EE time
+    // What running code is charged (under PS2X_TEST_CLOCK divided, ps2_test_clock.h).
     void accountCycles(uint32_t cycles) noexcept;
     uint64_t skipIdleCycles() noexcept;
     [[nodiscard]] bool isExecutingGuest() const noexcept;
@@ -511,6 +512,7 @@ private:
     void loadSharedVu0Random(R5900Context &context);
     void saveSharedVu0Random(const R5900Context &context);
     void hostCatchUp() noexcept;
+    void advanceCycles(uint64_t elapsed) noexcept; // EE time passes: the clock, the EE timers and the IOP
 
     PS2Runtime &m_runtime;
     uint8_t *m_rdram = nullptr;
@@ -596,6 +598,7 @@ private:
     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
     std::atomic<uint64_t> m_nextDeadlineCycle{0};
     bool m_hostPacing = false;
+    uint32_t m_chargeRemainder = 0; // PS2X_TEST_CLOCK: charged cycles not yet a whole divided one
     uint64_t m_pacingCheckCycle = 0;
     uint64_t m_pacingRefCycle = 0;
     std::chrono::steady_clock::time_point m_pacingRefTime{};

@@ -1,4 +1,5 @@
 #include "live_host.h"
+#include "runtime/ps2_check_log.h"
 
 #include "kick_queue.h"
 #include "live2d.h"
@@ -154,6 +155,18 @@ namespace rc::live
         // (step 8 batch 4) RC_FRAME_RECORD_DRAWLISTS=1: each recorded cycle's list into the dump (DLST), for the live check.
         g_host->reader->setListSink([](uint64_t cycle, const rc::rd::DrawList &list, uint32_t k2Kicks)
                                     {
+                                        if (ps2x::checklog::on()) // the corpus: each display cycle's list
+                                        {
+                                            rc::rec::Hash64 hash;
+                                            if (!list.cmds.empty())
+                                                hash.update(list.cmds.data(), list.cmds.size() * sizeof(list.cmds[0]));
+                                            if (!list.payload.empty())
+                                                hash.update(list.payload.data(), list.payload.size());
+                                            ps2x::checklog::line("L %llu %u %llu %llu %016llx", static_cast<unsigned long long>(cycle), k2Kicks,
+                                                                 static_cast<unsigned long long>(list.cmds.size()),
+                                                                 static_cast<unsigned long long>(list.payload.size()),
+                                                                 static_cast<unsigned long long>(hash.finish()));
+                                        }
                                         if (!rc::rec::drawListWanted(cycle))
                                             return;
                                         std::vector<uint8_t> payload;
@@ -312,7 +325,7 @@ namespace rc::live
         // (P2 step 9 batch 6) With the reader on its own thread a list can reach a present that carries no emulated GS
         // picture; the pair is then taken at the next present that has one (at most 60 presents later; then the native
         // picture alone), so each pair is still of one present.
-        if (!(gsPixels && gsWidth && gsHeight) && ++g_host->shotWaits <= 60u)
+        if (!(gsPixels && gsWidth && gsHeight) && !ps2x::checklog::on() && ++g_host->shotWaits <= 60u) // (the corpus: no pairs)
             return;
         g_host->shotWaits = 0;
         g_host->shotDue = false;

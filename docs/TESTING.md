@@ -115,7 +115,7 @@ where the keys do nothing and the variables are ignored with a `[savestate]` lin
 (NOTES "Save states: development builds only"); saving works. In host mode a state made with `RC_IOP=emu` is refused,
 and the reverse.
 `RC_IOP_EMULATOR=OFF` (CMake, default ON) builds the game without the IOP emulator (`cmake -S . -B build-iopoff -G
-Ninja -DRC_IOP_EMULATOR=OFF`); the release builds keep it, dormant (PADS_CARD_DESIGN decision 11). In that build
+Ninja -DRC_IOP_EMULATOR=OFF`). The release builds keep it, dormant (PADS_CARD_DESIGN decision 11). In that build
 `RC_IOP=emu`, `iop=emu`, `RC_AUDIO=emu` and `audio_engine=emu` are reported as unavailable in session.log
 (`[settings] ... unavailable (built without the IOP emulator ...): using host` / `native`) and the run uses the host
 IOP and the native sound. `RC_GAME_BUILD=<folder>` makes `tools\play.ps1` run another build folder (for example
@@ -138,6 +138,40 @@ Measuring the sound's delay (NOTES "Native sound batch 7 (latency)"):
   recording and prints the median, 90th percentile and largest delay from the call to the device's mix, and per
   stage. Start the recording, then the game with `RC_AUDIO_MARK=31`, let it race, quit, stop the recording, analyze.
   Keep other programs silent meanwhile: a tick with another sound just before it is left out.
+
+## The reference corpus
+
+`tools/corpus/corpus.py` runs the game on recorded input and checks it against what an earlier build did: the race state
+of every tick, every picture's draw list, every second of sound, race results, scenes and the memory card's files.
+
+```
+python tools/corpus/corpus.py run quick --jobs 3          # the short set, both versions
+python tools/corpus/corpus.py run full --jobs 3           # everything
+python tools/corpus/corpus.py run cup level-05 --version usa --build build-mychange
+python tools/corpus/corpus.py list
+```
+
+One line per entry, pass or FAIL, then what differs first (the race tick, the display cycle, the second of sound) and the
+run's folder. `--build` takes a build folder or an exe (`{version}` in it becomes usa or eu), `--only game,sound` leaves
+kinds of check out, `--set NAME=VALUE` adds a variable. It needs a version set up (`game/<version>`) and changes nothing of
+yours: each run has its own cards, settings and shader cache, no controller is opened and the sound is muted.
+
+After a change that is meant to alter what is checked, look at the difference, then `record` the entries it touches and
+commit `tools/corpus/expected`. `record` runs each entry twice and refuses one that does not repeat. The repository holds the
+input, hashes and race results only. Recording also writes frame records, sound, cards and full logs to the data folder
+(`../corpus`, `--data` or `RC_CORPUS`). **That folder holds the game's content: never commit it.** Without it the checks still
+run, except the entries that start from another entry's card (`record card-save` makes it).
+
+How it can be exact (NOTES "The reference corpus"):
+
+- `PS2X_TEST_CLOCK=1`: the game's time is its own vertical blanks instead of the computer's clock, the random seeds are
+  fixed and the sound is rendered in step, so a run repeats exactly and goes as fast as the computer can. For tests only; the
+  game is not playable so. `PS2X_TEST_CLOCK_PACE=1` holds it to real time. `PS2X_TEST_CLOCK_DIV=<n>` (default 16) divides the
+  EE cycles charged for the code; results must not depend on it.
+- `RC_CHECK_LOG=<file>`: one line a check. `R` race tick, game time, state hash; `F` finishes and final order; `S` scene
+  changes; `L` display cycle, VIF1 kicks, commands, payload bytes, draw-list hash; `A` second, sound hash, sound calls, their
+  hash; `E` the end. `corpus.py compare A.log B.log` compares two.
+- `RC_TEST_END=<level loads>:<logic frame>` ends the run there, as closing the window does.
 
 ## Running from the source tree
 

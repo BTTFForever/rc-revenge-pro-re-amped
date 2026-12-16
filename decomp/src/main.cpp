@@ -8,6 +8,7 @@
 // overrides' MainFrontProcess (RC_BOOT_LEVEL) and MainGameLevelInit wrappers reach these through decompOr.
 
 #include "main.h"
+#include "runtime/ps2_check_log.h"
 #include "main_fuzz.h"
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
@@ -701,7 +702,9 @@ void MainGameProcess()
             vfxpace::projectilesRestore();
             call(kApplyDefaultState);
         }
-        if (logic && frametick::logLevel() > 0)
+        if (logic && ps2x::checklog::on())
+            ps2x::checklog::line("R %u %d %08x", raceTicks, static_cast<int>(gameTime()), RcRaceStateHash()); // the corpus
+        if (logic && (frametick::logLevel() > 0 || ps2x::checklog::on()))
         {
             // RC_TICK_LOG: the largest target tint byte this tick's draw stepped towards, and RC_TICK_LOG=2 the race state
             uint32_t most = 0;
@@ -781,7 +784,7 @@ void MainGameProcess()
         call(kRdrEndFrame);
         frames() = frames() + 1;
     } while (status() == 1 || status() == 0x20 || status() == 0x10);
-    if (frametick::logLevel() > 0)
+    if (frametick::logLevel() > 0 || ps2x::checklog::on())
         RcRaceResultLog(true);
     RcRefreshRace(false);
     call(kSfxDoSfx);

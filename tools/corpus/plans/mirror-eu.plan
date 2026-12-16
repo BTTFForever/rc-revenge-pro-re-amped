@@ -1,0 +1,19 @@
+# Mirror on from the menus, a single race (Europe)
+0 4000 0
+cross 100 9000             # the language page
+cross 150 3000
+down 150 800
+cross 150 3000
+cross 150 4000
+cross 150 3000
+right 150 1500
+cross 150 3000
+right 150 1000
+cross 150 4000
+cross 150 4000
+cross 150 5000
+cross 150 5000
+cross 150 5000
+cross 150 5000
+cross 150 5000
+cross 150 5000

@@ -1,0 +1,17 @@
+# The card loads at the start; Save Game over the save (Europe)
+0 4000 0
+cross 100 9000             # the language page
+cross 100 2500
+up 100 400
+up 100 400
+cross 100 2500
+down 100 400
+down 100 400
+down 100 400
+down 100 400
+down 100 400
+cross 100 3000
+cross 100 4000
+up 100 500
+cross 100 6000
+cross 100 2500

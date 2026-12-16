@@ -9,6 +9,7 @@ extern "C" {
 #include "ps2_log.h"
 #include "ps2_runtime_macros.h"
 #include "runtime/ps2_async_vif.h"
+#include "runtime/ps2_test_clock.h"
 #include "GuestKernelMemory.h"
 
 #include <algorithm>
@@ -180,6 +181,14 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
         const char *pacing = std::getenv("PS2X_EE_HOST_PACING");
         m_hostPacing = pacing && *pacing ? *pacing != '0' : s_hostPacingDefault.load(std::memory_order_relaxed);
     }
+    if (ps2x::testclock::on())
+    {
+        m_hostPacing = false;
+        std::fprintf(stderr, "[test-clock] PS2X_TEST_CLOCK: the game's time is its own vertical blanks' (%s, charged cycles / %u)\n",
+                     ps2x::testclock::paced() ? "held to real time" : "as fast as it runs", ps2x::testclock::cycleDivisor());
+    }
+    m_chargeRemainder = 0;
+    ps2x::testclock::g_fieldNs.store(0, std::memory_order_release);
     m_pacingCheckCycle = 0;
     m_pacingRefTime = {};
     m_rdram = rdram;
@@ -718,7 +727,20 @@ void EeScheduler::freezeClock(bool freeze) noexcept
 
 void EeScheduler::accountCycles(uint32_t cycles) noexcept
 {
-    const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+    uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+    if (ps2x::testclock::on())
+    {
+        const uint64_t charged = m_chargeRemainder + elapsed;
+        elapsed = charged / ps2x::testclock::cycleDivisor();
+        m_chargeRemainder = static_cast<uint32_t>(charged % ps2x::testclock::cycleDivisor());
+        if (elapsed == 0u)
+            return;
+    }
+    advanceCycles(elapsed);
+}
+
+void EeScheduler::advanceCycles(uint64_t elapsed) noexcept
+{
     if (m_clockFrozen > 0 && m_frozenCycles < kFrozenCycleLimit)
     {
         m_frozenCycles += elapsed;
@@ -758,7 +780,7 @@ uint64_t EeScheduler::consumeCycles(uint64_t cycles) noexcept
             m_checkpointPending.store(true, std::memory_order_release);
             break;
         }
-        accountCycles(static_cast<uint32_t>(step));
+        advanceCycles(step);
         consumed += step;
     }
     return consumed;
@@ -790,7 +812,7 @@ uint64_t EeScheduler::skipIdleCycles() noexcept
         {
             break;
         }
-        accountCycles(static_cast<uint32_t>(step));
+        advanceCycles(step);
         skipped += step;
     }
     return skipped;
@@ -2344,7 +2366,7 @@ void EeScheduler::processDueDeadlines()
                 return;
             }
 
-            if (now < pacingDeadline)
+            if (now < pacingDeadline && !ps2x::testclock::on())
             {
                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                      { return !m_events.empty() ||
@@ -2360,7 +2382,7 @@ void EeScheduler::processDueDeadlines()
             auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
                                               [this, pacedNow](const ScheduledEvent &item)
                                               { return item.deadlineCycle <= m_eeCycle &&
-                                                       item.hostDeadline <= pacedNow; });
+                                                       (item.hostDeadline <= pacedNow || ps2x::testclock::on()); });
             due.insert(due.end(),
                        std::make_move_iterator(m_deadlines.begin()),
                        std::make_move_iterator(firstFuture));
@@ -2393,6 +2415,16 @@ void EeScheduler::processDueDeadlines()
         {
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
+                if (ps2x::testclock::on())
+                {
+                    ps2x::testclock::g_fieldNs.store(eeCyclesToHostDuration(scheduled.deadlineCycle).count(), std::memory_order_release);
+                    if (ps2x::testclock::paced())
+                    {
+                        static const auto began = std::chrono::steady_clock::now();
+                        static const int64_t from = ps2x::testclock::fieldNanoseconds();
+                        std::this_thread::sleep_until(began + std::chrono::nanoseconds(ps2x::testclock::fieldNanoseconds() - from));
+                    }
+                }
                 const auto hostStart = std::max(scheduled.hostDeadline,
                                                 std::chrono::steady_clock::now() - kMaxVBlankCatchUpFields * std::chrono::duration_cast<std::chrono::microseconds>(kVBlankPeriod));
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
@@ -2554,6 +2586,23 @@ void EeScheduler::waitForEvent()
     {
         return;
     }
+    if (ps2x::testclock::on())
+    {
+        const uint64_t next = m_nextDeadlineCycle.load(std::memory_order_acquire);
+        const uint64_t timer = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+        uint64_t step = next == 0u ? timer : std::min(timer, next > m_eeCycle ? next - m_eeCycle : 0u);
+        if (step == std::numeric_limits<uint64_t>::max())
+            step = 0u;
+        lock.unlock();
+        while (step > 0u)
+        {
+            const uint64_t part = std::min<uint64_t>(step, std::numeric_limits<uint32_t>::max());
+            advanceCycles(part);
+            step -= part;
+        }
+        m_checkpointPending.store(true, std::memory_order_release);
+        return;
+    }
     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
     if (m_deadlines.empty() && !hasTimerDeadline)
@@ -2600,7 +2649,7 @@ void EeScheduler::waitForEvent()
         while (remaining > 0u)
         {
             const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, std::numeric_limits<uint32_t>::max()));
-            accountCycles(step);
+            advanceCycles(step);
             remaining -= step;
         }
         m_checkpointPending.store(true, std::memory_order_release);

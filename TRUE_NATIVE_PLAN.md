@@ -62,7 +62,8 @@ Grouped by name; counts approximate.
    `.pad` recordings of every mode (races on every level, both versions, split screen, championship, Track Editor,
    save and load), frame-record dumps (`.rcfr`) for the list checks, sound traces (`RC_AUDIO_TRACE`), and card images.
    The shadow checker and the recompiled test build keep working; the corpus makes the checks repeatable and
-   independent of them.
+   independent of them. **Done 2026-12-16** (NOTES "The reference corpus"; `tools/corpus/corpus.py`): runs repeat exactly
+   under a test clock, and the checks do not depend on how many cycles the code is charged.
 4. **The data model stays.** Guest RAM, `ptr32` and `ee_float` stay through phases 1-4, so every step can still be
    proved bit for bit against the recompiled reference.
 

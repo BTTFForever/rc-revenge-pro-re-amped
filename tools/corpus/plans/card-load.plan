@@ -1,0 +1,15 @@
+# The card loads at the start; Load Game
+0 4000 0
+cross 100 2500
+up 100 400
+up 100 400
+cross 100 2500
+down 100 400
+down 100 400
+down 100 400
+down 100 400
+cross 100 3000
+cross 100 4000
+down 100 400
+cross 100 6000
+cross 100 2500

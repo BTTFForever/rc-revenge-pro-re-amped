@@ -7,6 +7,7 @@
 // position on the disc and serve all reads from the ISO, as the hardware does.
 
 #include "../decomp/rc_widescreen.h"
+#include "runtime/ps2_check_log.h"
 #include "../decomp/rc_frame_tick.h"
 #include "../decomp/rc_front_interp.h"
 #include "../decomp/rc_settings.h"
@@ -44,6 +45,7 @@
 
 namespace ps2_host_input
 {
+    void requestLiveQuit();
     void setInputFrameCounter(const std::atomic<uint64_t> *counter);
 }
 
@@ -542,7 +544,7 @@ namespace
             const char *path = std::getenv("RC_SCENE_LOG");
             return path && *path ? std::fopen(path, "w") : nullptr;
         }();
-        if (!file)
+        if (!file && !ps2x::checklog::on())
             return;
         static uint32_t last = 0xffffffffu;
         static const auto start = std::chrono::steady_clock::now();
@@ -554,11 +556,34 @@ namespace
             return;
         last = scene;
         const uint64_t clock = g_inputClock.load(std::memory_order_relaxed);
+        ps2x::checklog::line("S frame %llu clock %llu:%llu field %llu scene %04x", static_cast<unsigned long long>(gameFrame),
+                             static_cast<unsigned long long>(clock >> 32), static_cast<unsigned long long>(clock & 0xffffffffull),
+                             static_cast<unsigned long long>(runtime->eeScheduler().currentVSyncTick()), scene);
+        if (!file)
+            return;
         std::fprintf(file, "frame %llu clock %llu:%llu field %llu t %.2f scene %04x\n", static_cast<unsigned long long>(gameFrame),
                      static_cast<unsigned long long>(clock >> 32), static_cast<unsigned long long>(clock & 0xffffffffull),
                      static_cast<unsigned long long>(runtime->eeScheduler().currentVSyncTick()),
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), scene);
         std::fflush(file);
+    }
+
+    // RC_TEST_END=<epoch>:<frame> (the reference corpus): ends the game, as the window's close button does, at that
+    // point of the input clock (the recordings': the epoch counts finished level loads).
+    void testEnd(PS2Runtime *runtime)
+    {
+        static const uint64_t end = []() -> uint64_t
+        {
+            unsigned long long epoch = 0, frame = 0;
+            const char *v = std::getenv("RC_TEST_END");
+            return v && std::sscanf(v, "%llu:%llu", &epoch, &frame) == 2 ? epoch << 32 | frame : 0ull;
+        }();
+        static bool done = false;
+        if (end == 0u || done || g_inputClock.load(std::memory_order_relaxed) < end)
+            return;
+        done = true;
+        ps2x::checklog::line("E end field %llu", static_cast<unsigned long long>(runtime->eeScheduler().currentVSyncTick()));
+        ps2_host_input::requestLiveQuit();
     }
 
     // Counts real game frames for RC_DEBUG_DUMP.
@@ -568,6 +593,7 @@ namespace
             gsSurveyFrame(rdram);
         const uint64_t gameFrame = g_gameFrames.fetch_add(1u, std::memory_order_relaxed) + 1u;
         sceneLogFrame(rdram, runtime, gameFrame);
+        testEnd(runtime);
         // RC_AUDIO_TRACE: a frame record (with the IOP and SPU2 time since the last) and a label at each scene change,
         // the scene id as RC_SCENE_LOG's.
         if (ps2x::iop::AudioTrace *const trace = ps2x::iop::g_audioTrace)

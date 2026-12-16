@@ -2,6 +2,7 @@
 #include "rc_realtime.h"
 
 #include "rc_decomp.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <chrono>
 #include <cstdio>
@@ -41,6 +42,8 @@ uint32_t seedValue()
 {
     if (const char *v = std::getenv("RC_PRAND_SEED"); v && *v)
         return static_cast<uint32_t>(std::strtoul(v, nullptr, 0));
+    if (ps2x::testclock::on())
+        return 1u;
     return static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
 }
 

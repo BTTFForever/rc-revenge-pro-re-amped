@@ -17,6 +17,7 @@
 #include "rc_settings.h"
 #include "rc_widescreen.h"
 #include "stream_fuzz.h"
+#include "runtime/ps2_test_clock.h"
 
 #include <chrono>
 #include <cstdio>
@@ -186,7 +187,7 @@ void mpegOnInterruptPLAY(int32 swatch, int32 looping)
     guest_call(kEnableIntc, 2);
     // Enhancement: a movie is a 4:3 picture (shown so at any aspect), and when it started (the loading screens' hold).
     widescreen::fourThree(widescreen::Picture::Movie, true);
-    g_movieStarted = std::chrono::steady_clock::now();
+    g_movieStarted = ps2x::testclock::Clock::now();
 }
 
 void mpegOnInterruptTERM(int32 swatch)
@@ -202,6 +203,7 @@ void mpegOnInterruptTERM(int32 swatch)
         if (swatch == 1 && !g_offline && settings::get().loadingHold && load<int32_t>(kVblankHandle) != 0)
         {
             using namespace std::chrono;
+            using steady_clock = ps2x::testclock::Clock;
             const auto played = steady_clock::now() - g_movieStarted;
             for (int guard = 0; guard < 300 && steady_clock::now() - g_movieStarted < seconds(2); ++guard)
                 guest_call(kGsSyncV, 0);

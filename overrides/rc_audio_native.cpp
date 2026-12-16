@@ -14,6 +14,8 @@
 // With emu nothing is installed: the hooks stay null.
 
 #include "../audio/music_disc.h"
+#include "runtime/ps2_check_log.h"
+#include "runtime/ps2_test_clock.h"
 #include "../audio/native_sound.h"
 #include "../decomp/rc_audio_mark.h"
 #include "../decomp/rc_sound_pace.h"
@@ -98,6 +100,17 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     config.disc = &disc;
     config.gameClock = [&runtime]() { return runtime.memory().gs().vsyncTick.load(std::memory_order_relaxed); };
     config.lowLatency = [] { return PS2AudioBackend::lowLatency(); };
+    if (ps2x::testclock::on())
+    {
+        config.testNs = [] { return ps2x::testclock::fieldNanoseconds(); };
+        if (ps2x::checklog::on())
+            config.testSecond = [](uint64_t second, uint64_t samples, uint64_t rpcs, uint64_t calls)
+            {
+                ps2x::checklog::line("A %llu %016llx %llu %016llx", static_cast<unsigned long long>(second),
+                                     static_cast<unsigned long long>(samples), static_cast<unsigned long long>(rpcs),
+                                     static_cast<unsigned long long>(calls));
+            };
+    }
     if (const char *dump = std::getenv("PS2X_AUDIO_DUMP"); dump && *dump)
         config.dumpPath = dump;
     config.stats = flag("PS2X_AUDIO_STATS");

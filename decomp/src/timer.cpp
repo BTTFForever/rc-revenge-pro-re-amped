@@ -11,6 +11,7 @@
 // TimerSet and TimerReset. SysTimerHandler is reached only as the timer 0 interrupt handler.
 
 #include "rc_decomp.h"
+#include "runtime/ps2_test_clock.h"
 
 // Europe variants (NOTES.md "Europe version"): timer 0's period is 0x3d09 ticks (bus clock / 256 at the 15,625 Hz PAL
 // line rate) instead of 0x3d86 (15,734 Hz NTSC), in SysTimerInit, SysTimerAdd, SysTimerGet and SysTimerHandler.
@@ -148,6 +149,10 @@ void SysTimerRemove(ptr32<_sSysTimer> pSysTimer)
 
 tTime SysTimerGet()
 {
+    // PS2X_TEST_CLOCK (a test aid): the latest vertical blank's time, so a run does not depend on how far into the
+    // field the code reads the counter.
+    if (ps2x::testclock::on())
+        return static_cast<tTime>(ps2x::testclock::fieldNanoseconds() / 1000000);
     const sysTimerClass &t = sys();
     const uint32_t carry = t.tickTimeCarry;
     const int32_t count = static_cast<int32_t>(hw_read32(kT0Count));

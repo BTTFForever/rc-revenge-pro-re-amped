@@ -1,5 +1,6 @@
 // Enhancement: the front end at the high frame rate (rc_front_interp.h, FRONTEND_INTERP_DESIGN.md option A).
 #include "rc_front_interp.h"
+#include "runtime/ps2_test_clock.h"
 
 #include "rc_decomp.h"
 #include "rc_frame_tick.h"
@@ -190,7 +191,8 @@ bool enabled()
 {
     static const bool diagnostics = [] {
         const char *rec = std::getenv("RC_FRAME_RECORD"), *survey = std::getenv("RC_GS_SURVEY"), *off = std::getenv("RC_FE_INTERP");
-        return (rec && *rec) || (survey && *survey && *survey != '0') || (off && *off == '0');
+        // A corpus recording keeps it: its clip must show the run that is checked (PS2X_TEST_CLOCK).
+        return (rec && *rec && !ps2x::testclock::on()) || (survey && *survey && *survey != '0') || (off && *off == '0');
     }();
     return !diagnostics && settings::smoothMotion() && frametick::raceHz() != 0u;
 }
