@@ -20,6 +20,9 @@ V-Sync; Graphics... for anti-aliasing, texture filters and the renderer), Game O
 light bar, adaptive triggers, menu haptics, Steam Controller speaker), Game Options > Audio Setup (volume,
 audio latency), Game Options > Cheats... (the game's own cheats as switches). F11 toggles fullscreen.
 
+Steam Controller: if it still moves the mouse or types while you play, exit Steam (tray icon) and start the game
+again. Steam's Desktop Layout does this while Steam is running, and the game can't turn it off.
+
 Requirements: Windows 10 or 11 (64-bit), a CPU with AVX2 (about 2013 or later), a graphics card with Vulkan 1.1 (NVIDIA GTX 600 series or later, AMD and Intel with current drivers); OpenGL 4.6 is the fallback.
 
 Files

@@ -65,6 +65,10 @@ For the 2026 Steam Controller (wired, Bluetooth or its puck) SDL's own reports l
 same reports Linux's hid-steam driver uses while it has the controller (`[gamepad] slot 1: Steam Controller lizard mode off`) and turns
 lizard mode back on when it closes or the game ends (`... lizard mode on again`); `PS2X_STEAM_LIZARD=1` leaves it alone.
 
+**If the controller still moves the mouse or types while you play, close Steam.** While Steam is running, its Desktop
+Layout can turn the controller into a mouse and keyboard in any program that Steam didn't start. Steam does this
+itself, so the game can't turn it off. Exit Steam from its tray icon, then start the game again.
+
 ## Keyboard defaults
 
 Keyboard defaults for player 1: arrows, F cross, E circle, R square, Space triangle, Q L1, Left Shift R1, Left Ctrl L2,
