@@ -90,7 +90,7 @@ struct Choice
     bool graphics = false; // on the Graphics... page (a link in the Display page's 4th row): fifteen rows do not fit one page
 };
 constexpr Choice kChoices[] = {
-    {"Aspect ratio: %s", "4:3*16:9*16:10*21:9", 4},
+    {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
     {"HUD and menus: %s", "Corrected*Stretched", 2},
     {"Screen mode: %s", "Window*Fullscreen", 2},
     {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4, true}, // the render resolution follows the window (settings key antialias)

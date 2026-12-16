@@ -4,7 +4,7 @@
 
 For one run, an environment variable overrides the settings file, and several switches exist for testing and comparing. `PERF_INVESTIGATION.md` records each performance change, how it was checked and what it gained.
 
-Overrides: `RC_ASPECT=16:9`, `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`, `RC_HUD_FILTER=original|sharp|nearest`, `RC_TEXTURE_FILTER=original|nearest|aniso2|aniso4|aniso8|aniso16`,
+Overrides: `RC_ASPECT=16:9` (`4:3`, `16:9`, `16:10`, `21:9` or `auto`: the window's shape; `PS2X_WINDOW_SIZE=1280x360` gives a 32:9 window), `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`, `RC_HUD_FILTER=original|sharp|nearest`, `RC_TEXTURE_FILTER=original|nearest|aniso2|aniso4|aniso8|aniso16`,
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
 `PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).

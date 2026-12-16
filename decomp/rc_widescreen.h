@@ -8,7 +8,7 @@
 // 2D drawing function scales the x of every vertex it wrote to the 2D packet by hscale about an anchor: the HUD corners
 // about the screen's corners (pinned to the edges), menus, text and sprites about the centre (pillarboxed). A UI scope
 // leaves full-screen backgrounds and fades (edge to edge, 200+ lines high) filling the screen. Only the outermost scope
-// applies. Off in split screen.
+// applies. In split screen each half's HUD is corrected toward the screen's sides the same way.
 //
 // HUD and menu scale (rc_settings.h hudScale, menuScale): the same scopes also shrink x and y, the HUD's elements toward
 // their anchor's edge or corner (in split screen, of their own half), the menus (and the race's other 2D: the HUD
@@ -72,8 +72,8 @@ void packetSent();
 bool menuScissor(int32_t &x1, int32_t &y1, int32_t &x2, int32_t &y2);
 
 // The race's full-screen menus (PauseMenuProcess: the pause menu and its pages, the results, the cup ranking, the
-// confirm boxes) are drawn inside this: pillarboxed in a split-screen race too, where the rest of the 2D (each half's
-// HUD) keeps the original layout.
+// confirm boxes) are drawn inside this: in a split-screen race they are placed on the whole screen, the rest of the 2D
+// (each half's HUD) in its half.
 struct RaceMenuScope
 {
     RaceMenuScope();

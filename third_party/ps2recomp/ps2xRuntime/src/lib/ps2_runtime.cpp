@@ -80,9 +80,15 @@ namespace ps2_host_display
     {
         if (keepFourThree.load(std::memory_order_relaxed))
             return 4.0f / 3.0f;
-        return fitWindow.load(std::memory_order_relaxed)
-                   ? windowAspect.load(std::memory_order_relaxed)
-                   : displayAspect.load(std::memory_order_relaxed);
+        if (fitWindow.load(std::memory_order_relaxed))
+            return windowAspect.load(std::memory_order_relaxed);
+        const float set = displayAspect.load(std::memory_order_relaxed);
+        return set > 0.0f ? set : autoAspect();
+    }
+
+    float autoAspect()
+    {
+        return std::clamp(windowAspect.load(std::memory_order_relaxed), kAutoAspectMin, kAutoAspectMax);
     }
 
     void setFitWindow(bool enabled)
@@ -253,7 +259,9 @@ namespace ps2_host_display
         float width = screenWidth, height = screenHeight;
         if (!fitWindow.load(std::memory_order_relaxed) || keepFourThree.load(std::memory_order_relaxed))
         {
-            const float displayAspect = aspect();
+            float displayAspect = aspect();
+            if (!keepFourThree.load(std::memory_order_relaxed) && ps2_host_display::displayAspect.load(std::memory_order_relaxed) <= 0.0f)
+                displayAspect = std::clamp(screenWidth / screenHeight, kAutoAspectMin, kAutoAspectMax); // this window's own size
             height = screenWidth / displayAspect;
             if (height > screenHeight)
             {

@@ -648,6 +648,7 @@ namespace
         // the recording clock counts ticks: recordings replay the same at any frame rate.
         if (rc::frametick::logicPass())
             g_inputClock.fetch_add(1u, std::memory_order_relaxed);
+        rc::settings::latchAspect(); // aspect auto: the next frame's shape
         static const auto swapBuffers = rc::decompOr(rc::fns::GfxP2_SwapBuffers);
         swapBuffers(rdram, ctx, runtime);
     }

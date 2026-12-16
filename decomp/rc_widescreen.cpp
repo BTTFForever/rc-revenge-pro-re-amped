@@ -229,17 +229,17 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
 {
     if (g_scopeDepth > 0)
         return;
-    // Split screen (mainVarG.splitScreen, +0x368): each half's HUD keeps the original widescreen layout, its sprites and
-    // text included (drawn through the Ui paths). The byte is already set in the front end once two players are chosen,
-    // where the menus (the two-player vehicle select) are pillarboxed like any other; so it counts for the HUD, and for
-    // the 2D drawn while a race runs except the race's full-screen menus (RaceMenuScope). The HUD and menu scales apply
-    // in split screen too, each half's HUD toward its own half's edges.
+    // Split screen (mainVarG.splitScreen, +0x368): each half's HUD is corrected toward the screen's sides as the single
+    // player's is (0.5 stage 4; before, a horizontal split's was left stretched). The byte is already set in the front
+    // end once two players are chosen, where the menus (the two-player vehicle select) are not a half's; so it counts
+    // for the HUD, and for the 2D drawn while a race runs except the race's full-screen menus (RaceMenuScope). The HUD
+    // and menu scales apply in split screen too, each half's HUD toward its own half's edges.
     const bool split = splitScreen();
     // Side by side (rc_split.h), the halves' HUD is moved, and the widescreen correction applies again.
     const bool sideBySide = split && split::raceSideBySide();
     if (kind == Hud)
     {
-        m_widescreen = settings::hudAnchor() && (!split || sideBySide);
+        m_widescreen = settings::hudAnchor();
         m_scale = settings::hudScale();
         m_split = split;
         m_sideBySide = sideBySide;
@@ -248,7 +248,7 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
     else
     {
         const bool race = raceNonMenu();
-        m_widescreen = settings::uiPillarbox() && (!(split && race) || sideBySide);
+        m_widescreen = settings::uiPillarbox();
         m_scale = race ? settings::hudScale() : settings::menuScale();
         m_split = split && race;
         m_sideBySide = sideBySide && race;
@@ -306,7 +306,13 @@ void AnchorScope::apply()
     }
     if (hs >= 1.0f && s >= 1.0f)
         return;
-    const int32_t wsAnchor = anchorX(m_anchor);
+    int32_t wsAnchor = anchorX(m_anchor);
+    if (m_split && m_anchor == kAuto)
+    {
+        // Split screen: the weapon is at each half's side (one-player's is in the middle), so it keeps to that side.
+        const int32_t third = (kRightX - kLeftX) / 3, midX = (w.minX + w.maxX) / 2;
+        wsAnchor = midX < kLeftX + third ? kLeftX : midX > kRightX - third ? kRightX : kCentreX;
+    }
     // The region the element scales within: the screen, or in split screen the half it is in (for one across the
     // line between them, as the map is, toward that line).
     int32_t top = kCentreY - kHalfLines, bottom = kCentreY + kHalfLines;

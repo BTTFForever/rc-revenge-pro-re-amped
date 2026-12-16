@@ -22,8 +22,8 @@ namespace rc::settings {
 
 namespace {
 
-constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f};
-constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9"};
+constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f, 0.0f}; // auto: 0, the window's
+constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9", "auto"};
 constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
 constexpr const char *kHudFilterNames[HudFilterCount] = {"original", "sharp", "nearest"};
 constexpr const char *kTextureFilterNames[TextureFilterCount] = {"original", "nearest", "aniso2", "aniso4", "aniso8", "aniso16"};
@@ -38,6 +38,7 @@ int rendererFromText(const std::string &text)
 std::mutex g_mutex;
 Settings g_settings;
 std::string g_path;
+std::atomic<float> g_autoAspect{16.0f / 9.0f}; // aspect auto: the frame's (latchAspect)
 
 bool envSet(const char *name, const char *&value)
 {
@@ -55,7 +56,7 @@ int aspectFromText(const std::string &text)
     {
         const float r = w / h;
         int best = 0;
-        for (int i = 1; i < AspectCount; ++i)
+        for (int i = 1; i < AspectAuto; ++i)
             if (std::abs(kAspects[i] - r) < std::abs(kAspects[best] - r))
                 best = i;
         return best;
@@ -580,7 +581,7 @@ __attribute__((constructor(101))) void load()
     if (kRaceFps[s.raceFps] > 60)
         setenv("PS2X_REFRESH_HZ", std::to_string(kRaceFps[s.raceFps]).c_str(), 1);
     if (s.aspect != Aspect4x3)
-        ps2_host_display::setInitialWindowSize(static_cast<int>(720 * kAspects[s.aspect] + 0.5f), 720);
+        ps2_host_display::setInitialWindowSize(static_cast<int>(720 * (s.aspect == AspectAuto ? 16.0f / 9.0f : kAspects[s.aspect]) + 0.5f), 720);
     // A test aid: PS2X_WINDOW_SIZE=<width>x<height>, the window's first size.
     if (int w = 0, h = 0; envSet("PS2X_WINDOW_SIZE", v) && std::sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
         ps2_host_display::setInitialWindowSize(w, h);
@@ -633,7 +634,19 @@ void set(const Settings &s)
     writeFile(s);
 }
 
-float aspectRatio() { return kAspects[get().aspect]; }
+float aspectRatio()
+{
+    const int aspect = get().aspect;
+    return aspect == AspectAuto ? g_autoAspect.load(std::memory_order_relaxed) : kAspects[aspect];
+}
+void latchAspect()
+{
+    if (get().aspect != AspectAuto)
+        return;
+    const float now = ps2_host_display::autoAspect();
+    if (const float before = g_autoAspect.exchange(now, std::memory_order_relaxed); before != now)
+        std::fprintf(stderr, "[settings] aspect auto: %.3f:1\n", now);
+}
 float hscale() { return (4.0f / 3.0f) / aspectRatio(); }
 int raceRefreshHz()
 {

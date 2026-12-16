@@ -4,8 +4,13 @@
 
 namespace ps2_host_display
 {
+    // The picture's shape. RC: 0 follows the window (the monitor in fullscreen) between 4:3 and 32:9; outside those the
+    // picture keeps the nearer one with black bars.
     void setAspect(float aspect);
     float aspect();
+    inline constexpr float kAutoAspectMin = 4.0f / 3.0f, kAutoAspectMax = 32.0f / 9.0f;
+    // RC: the shape setAspect(0) gives for the window as the window loop last saw it. From any thread.
+    float autoAspect();
     void setFitWindow(bool enabled);
     // RC: a 4:3 picture on screen (the startup screens, a movie): shown at 4:3 with black bars whatever the aspect
     // and the fit-to-window setting, until turned off. From any thread.

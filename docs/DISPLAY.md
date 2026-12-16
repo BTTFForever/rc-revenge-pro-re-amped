@@ -8,8 +8,8 @@ The screen settings are in **Game Options > Display** (the game's Screen Adjust 
 
 | Setting | Choices | What it does |
 |---|---|---|
-| Aspect ratio | 4:3, 16:9, 16:10, 21:9 | Hor+ widescreen: the 3D view widens, nothing is stretched |
-| HUD and menus | Corrected, Stretched | In widescreen: HUD pinned to the screen's corners and menus kept in shape (pillarboxed), or the original layout stretched |
+| Aspect ratio | 4:3, 16:9, 16:10, 21:9, Auto | Hor+ widescreen: the 3D view widens, nothing is stretched. Auto follows the window (in fullscreen the monitor), live while it is resized, from 4:3 up to 32:9; a narrower or wider one gets black bars. Saved as `aspect` (4:3, 16:9, 16:10, 21:9, auto) |
+| HUD and menus | Corrected, Stretched | In widescreen: HUD pinned to the screen's corners (in split screen each half's, to the screen's sides) and menus kept in shape (pillarboxed), or the original layout stretched |
 | Screen mode | Window, Fullscreen | Fullscreen on the current monitor (F11 toggles too); on Windows borderless (no display mode switch, so the monitor does not re-sync) |
 | Graphics... > Anti-aliasing | Off, FXAA, 2x, 4x | The game is drawn at the size of its picture in the window or on the monitor (inside the black bars, recomputed when the window, fullscreen, monitor or aspect ratio changes). FXAA smooths edges after drawing (cheap); 2x and 4x draw at 1.41 and 2 times that size per axis and filter down (sharper edges and textures, more GPU time: 4x is four times the pixels). Saved as `antialias` (off, fxaa, 2x, 4x) |
 | Graphics... > Text and HUD filter | Original, Sharp, Nearest | How text, the HUD and the menus are filtered: the game's (soft), sharp bilinear (crisp at any window size, edges one pixel soft) or nearest (blocky). Saved as `hud_filter` (original, sharp, nearest) |

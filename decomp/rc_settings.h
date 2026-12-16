@@ -2,7 +2,7 @@
 // Game Options > Display page (rc_enhance_menu.cpp) and read live by the code they affect.
 //
 // File: $XDG_CONFIG_HOME/rc-revenge-pro/settings.ini (else ~/.config/...), lines of key=value:
-//   aspect=4:3|16:9|16:10|21:9   hud=corrected|stretched   fullscreen=0|1
+//   aspect=4:3|16:9|16:10|21:9|auto (auto: the window's or monitor's shape, from 4:3 to 32:9)   hud=corrected|stretched   fullscreen=0|1
 //   antialias=off|fxaa|2x|4x (the GS renderer draws at the picture's size in the window or fullscreen, inside the
 //   aspect's black bars, recomputed when that changes; fxaa: a post filter at that size; 2x, 4x: supersampling, drawn
 //   at 1.41x or 2x that size per axis and filtered down; runtime/ps2_display_options.h. An older file's scale=1..6, a
@@ -54,7 +54,7 @@
 namespace rc::settings {
 
 enum Vsync : int { VsyncOff = 0, VsyncOn, VsyncAdaptive };
-enum Aspect : int { Aspect4x3 = 0, Aspect16x9, Aspect16x10, Aspect21x9, AspectCount };
+enum Aspect : int { Aspect4x3 = 0, Aspect16x9, Aspect16x10, Aspect21x9, AspectAuto, AspectCount };
 // Anti-aliasing (ps2_host_display::AntiAliasing): off, FXAA, supersampling 2x and 4x.
 enum AntiAlias : int { AntiAliasOff = 0, AntiAliasFxaa, AntiAlias2x, AntiAlias4x, AntiAliasCount };
 // Texture filters (ps2_host_display::OverlayFilter, WorldFilter): text, HUD and menus; the 3D world.
@@ -116,7 +116,10 @@ void set(const Settings &s); // applies what can change live, then saves the fil
 
 // What the code reads.
 float aspectRatio();                      // presented aspect: 4/3, 16/9, ...
-inline bool widescreen() { return get().aspect != Aspect4x3; }
+inline bool widescreen() { return aspectRatio() > 4.0f / 3.0f + 0.001f; }
+// Aspect auto: takes the window's shape for the frame the game starts now, so a frame's 3D and 2D agree. Game thread, once
+// a frame (the GfxP2_SwapBuffers override).
+void latchAspect();
 float hscale();                           // (4/3) / aspect: the projection's x scale
 inline bool hudAnchor() { return widescreen() && get().hudCorrected; }
 inline bool uiPillarbox() { return widescreen() && get().hudCorrected; }

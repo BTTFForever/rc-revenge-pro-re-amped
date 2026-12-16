@@ -96,6 +96,35 @@ at once overwrite each other's launcher.ini).
 Seen on the way, not explained: a hitch of 22-28 ms about every 6 s in races (PS2X_PRESENT_LOG longest gap). Not seen
 again in later runs; the cause was never found. 60-70 ms gaps on level loads remain (the game's own fields stop).
 
+## Aspect Auto and the split-screen HUD (2026-12-17, 0.5 stage 4a)
+
+**Audit** (4e981b2; every kind of 2D screen at 16:9 and 21:9 from `PS2X_TEST_CLOCK` runs, USA, Europe in English and
+German): the one thing out of shape was a horizontal split's HUD, which kept the original layout stretched to the
+picture's width. Race HUD, time trial, pause, results, ranking, podium, front end, Track Editor, vertical split and quit
+page were in shape, nothing overlapping or cut off.
+
+- **Horizontal split**: `AnchorScope` corrects each half's HUD about the screen's sides like the single player's. The
+  weapon and the signs (`kAuto`) keep to the side they are at, by thirds (one player's weapon is in the middle, a
+  half's at its left edge). `menuScissor` still leaves a half's own 2D alone.
+- **`aspect=auto`** (Display page: Auto, after 21:9; the default and the saved names are as they were):
+  `ps2_host_display::setAspect(0)`, `autoAspect()` = the window's shape held to 4:3 .. 32:9. The game takes it once a
+  frame (`settings::latchAspect`, in the `GfxP2_SwapBuffers` override), so one frame's 3D and 2D agree; the window's
+  layout uses its own size. `settings::widescreen()` is now "wider than 4:3", since Auto can be 4:3.
+
+**Checked.** Lists old against new over 3,127 pictures of the split race: identical at 4:3 and at 16:9 with
+`hud=stretched`, so only the corrected HUD changed; race, sound and card hashes as recorded. Auto at 4:3 and 32:9
+windows, both splits, the front end, the pause menu in a split, changed from the Display page mid-race, a live resize
+mid-race, and on OpenGL; a horizontal split in Europe; HUD scale 60%.
+
+**A wider view changes the race.** Not new, and not looked into: the same recorded race has the same state at 4:3 and
+16:9 but parts from them at 21:9 (level 3: tick 1739, on 4e981b2 too) and at 32:9 (tick 1373). Something in the
+simulation depends on what is on screen. Each aspect repeats exactly. A recording made at one aspect may therefore not
+replay at another, and the corpus stays at 16:9.
+
+**Not a defect**: the view cone looked as if it kept its old width after an aspect change mid-race (`Init3dFrame`
+rebuilds it only for another window). It does not: the window pointer is cleared in between; lists with and without a
+forced rebuild were identical over 2,430 pictures.
+
 ## Window icon from the memory card icon (2026-12-03)
 
 The PS2 memory card browser shows a game save as a 3D model: for RC Revenge Pro the black van with red flames (the
@@ -3266,8 +3295,8 @@ scale about a point in the region it belongs to.
 - Split screen: the region is the half the element's box is in; one across the line between them (the map) scales
   toward the line. The halves meet at line 0x70 from the frame's top in USA (0x80 in Europe; the 3D scissors in
   `MainScreenGameInit`), and the frame's top is the menus' 2D origin y 0x780 in both versions (the HUD's origin is 0x788
-  in USA, 8 lines lower), so the centre is GS y 0x7f8 in USA and 0x800 in Europe. Widescreen correction stays off for a
-  split-screen HUD, as before; the scale applies there too.
+  in USA, 8 lines lower), so the centre is GS y 0x7f8 in USA and 0x800 in Europe. Widescreen correction stayed off for a
+  split-screen HUD until 0.5 stage 4 ("Aspect Auto and the split-screen HUD"); the scale applies there too.
 - Menus (the `Ui` scopes: sprites, rectangles, lines, glyphs) toward the screen's centre; the key-hint line
   (`AMenuDisplayOptions`, `MenuRowScope`) toward the bottom; the race's other 2D outside the pause menu (`RaceMenuScope`)
   takes the HUD scale. A menu's clip rectangle (`AMenuRectClipStart`) is moved the same way (`menuScissor`), so scrolled
