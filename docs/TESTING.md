@@ -185,7 +185,8 @@ How it can be exact (NOTES "The reference corpus"):
 
 Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the internal resolution at a
 multiple of the PS2's instead of the window's size (a test aid);
-`RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; `RC_SKIP_INTRO=1` skips the intro movies;
+`RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; with `RC_BOOT_RACE=1` a race there instead, `RC_BOOT_SPLIT=1` the
+split-screen one, `RC_BOOT_SPLIT=2` a split race player 2 can pause (as the menus set it up); `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
 
 ## Vulkan validation layer
