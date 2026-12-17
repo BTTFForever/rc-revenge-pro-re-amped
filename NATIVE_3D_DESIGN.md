@@ -182,6 +182,13 @@ found as today), and the registers a run leaves for the next one. A block's tria
 | B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | - |
 | B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | - |
 
+After B8, once way B is complete and the user has approved switching to it, exactness with way A is no longer needed: a
+step of its own (with pictures for the user) can drop the PS2's 1/16-pixel grid and the double-precision maths
+(`vuDivide`, `windowPos`), which make most of the compute shader's cost (about 0.12 ms a frame on level 18 at 120 fps,
+where B's GPU time is 0.06 - 0.11 ms above A's), and give sharper geometry. A float-only exact divide was considered
+for B3 and left out (risk for little gain while A is the reference); multiplying by the powers of two instead of
+dividing changed nothing measurable.
+
 `RC_DRAW3D=gpu` turns B on; `RC_DRAW3D_GPU=trdr,terdr,skin,env,water` limits it to some programs, so that any path can be
 switched back and compared.
 

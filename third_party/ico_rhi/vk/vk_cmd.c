@@ -1864,7 +1864,7 @@ void rhi_cmd_draw(RhiCommandList cl, uint32_t vertexCount, uint32_t firstVertex,
 }
 
 /* RC: rhi.h */
-void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset)
+void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset, uint32_t count)
 {
     VkrCmdList *c = vkr_get_cmd(cl);
     VkrBuffer *buf = vkr_get_buffer(buffer);
@@ -1875,8 +1875,14 @@ void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset)
     vkr_dst_order(c);
     vkr_flush_bind_groups(c);
     vkr_flush_dynamic(c);
-    vkCmdDrawIndirect(c->cb, buf->buffer, offset, 1u, 16u);
-    g_vkr.stats.draws++;
+    if (g_vkr.multiDraw) {
+        vkCmdDrawIndirect(c->cb, buf->buffer, offset, count, 16u);
+    } else {
+        for (uint32_t i = 0; i < count; ++i) {
+            vkCmdDrawIndirect(c->cb, buf->buffer, offset + 16u * i, 1u, 16u);
+        }
+    }
+    g_vkr.stats.draws += count;
 }
 
 void rhi_cmd_draw_indexed(RhiCommandList cl, uint32_t indexCount, uint32_t firstIndex,

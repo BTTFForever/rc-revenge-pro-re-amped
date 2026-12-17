@@ -326,6 +326,7 @@ namespace rc::rd
         m_list.clear();
         m_subpix.clear();
         m_shapeConstsValid = false;
+        m_shapeBatchEnd = ~size_t(0);
         m_cycle = cycle;
         m_cycleRegWrites = 0;
         m_primsOpen = false;
@@ -652,13 +653,30 @@ namespace rc::rd
     {
         if (!shapeState())
             return;
-        const uint32_t head[4] = {program, count, 0u, 0u};
-        DrawCmd &c = m_list.add(kOpShapeBatch, head, 16u);
-        c.a = program;
-        c.b = count;
-        c.d = m_cyclePrims;
-        m_list.append(consts, 320u);
-        m_list.append(tris, count * 160u);
+        // (Way B3) Right after a batch of the same program and constants (nothing written between: the same state), the
+        // triangles join it: one batch and one draw for the many one-triangle blocks of the effects.
+        if (m_shapeBatchEnd == m_list.cmds.size() && m_list.cmds.back().op == kOpShapeBatch && m_list.cmds.back().b + count <= 64u &&
+            m_shapeBatchProgram == program && std::memcmp(m_shapeBatchConsts, consts, 320u) == 0)
+        {
+            DrawCmd &last = m_list.cmds.back();
+            last.b += count;
+            m_list.append(tris, count * 160u);
+            std::memcpy(m_list.payload.data() + last.payloadOffset + 4u, &last.b, 4u); // the head's count
+            ++m_stats.shapeBatchesJoined;
+        }
+        else
+        {
+            const uint32_t head[4] = {program, count, 0u, 0u};
+            DrawCmd &c = m_list.add(kOpShapeBatch, head, 16u);
+            c.a = program;
+            c.b = count;
+            c.d = m_cyclePrims;
+            m_list.append(consts, 320u);
+            m_list.append(tris, count * 160u);
+            m_shapeBatchEnd = m_list.cmds.size();
+            m_shapeBatchProgram = program;
+            std::memcpy(m_shapeBatchConsts, consts, 320u);
+        }
         m_cyclePrims += count;
         m_kickPrims += count;
         ++m_stats.shapeBatches;

@@ -1786,8 +1786,17 @@ namespace rc::rd
                         Draw d{plan.target, pipelineKey(plan.blend, part == kPartAlphaBlend, false, ztst, zw, mask), m_meshRecords, 2u * n, tex, scissor, false, false, false};
                         d.mesh = true;
                         d.indirect = batch;
-                        draws.push_back(d);
-                        ++m_stats.draws;
+                        // (Way B3) Right after the batch before, in the same state: one draw of the two commands.
+                        Draw *last = draws.empty() ? nullptr : &draws.back();
+                        if (last && last->mesh && last->indirect + last->indirectCount == batch && last->target == d.target && last->key == d.key &&
+                            last->texture.id == d.texture.id && last->scissor.x == d.scissor.x && last->scissor.y == d.scissor.y &&
+                            last->scissor.w == d.scissor.w && last->scissor.h == d.scissor.h)
+                            ++last->indirectCount;
+                        else
+                        {
+                            draws.push_back(d);
+                            ++m_stats.draws;
+                        }
                     }
                     m_meshRecords += 2u * n;
                 }
@@ -2138,7 +2147,7 @@ namespace rc::rd
             if (d.points)
                 rhi_cmd_draw(cl, d.count, d.first, 1u);
             else if (d.mesh)
-                rhi_cmd_draw_indirect(cl, m_meshCommands[rhi_frame_slot()], static_cast<uint64_t>(d.indirect) * 16u); // (way B2) its count from the shader
+                rhi_cmd_draw_indirect(cl, m_meshCommands[rhi_frame_slot()], static_cast<uint64_t>(d.indirect) * 16u, d.indirectCount); // (way B2) the counts from the shader
             else
                 rhi_cmd_draw(cl, d.count * 3u, d.first * 3u, 1u);
             drawnSinceBarrier = true;

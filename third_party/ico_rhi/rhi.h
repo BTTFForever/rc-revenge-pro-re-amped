@@ -1307,12 +1307,13 @@ void rhi_cmd_draw(RhiCommandList cl, uint32_t vertexCount, uint32_t firstVertex,
                   uint32_t instanceCount);
 void rhi_cmd_draw_indexed(RhiCommandList cl, uint32_t indexCount, uint32_t firstIndex,
                           int32_t vertexOffset, uint32_t instanceCount);
-/* RC: one draw whose vertex count, instance count, first vertex and first
- * instance (four 32-bit words) are read from `buffer` at `offset` when the
- * GPU runs it (a buffer made with RHI_BUF_INDIRECT, written by the GPU
- * before the pass; the writer makes it visible to the indirect read).
- * Vulkan only. */
-void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset);
+/* RC: `count` draws, one after another, whose vertex count, instance
+ * count, first vertex and first instance (four 32-bit words each, 16 bytes
+ * apart) are read from `buffer` at `offset` when the GPU runs them (a
+ * buffer made with RHI_BUF_INDIRECT, written by the GPU before the pass;
+ * the writer makes it visible to the indirect read).  One command where
+ * the device has multiDrawIndirect, else one each.  Vulkan only. */
+void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset, uint32_t count);
 
 /* Copies, outside render passes.  Texture<->texture copies replace the
  * game's VRAM-to-VRAM moves (gif_MoveImage, ZFog's Z copy, queen barrier's

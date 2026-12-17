@@ -451,6 +451,9 @@ typedef struct VkrState {
     /* fullDrawIndexUint32 offered (not enabled: the index values stay below
      * 2^28; ICO_VK_FAKE_LIMITS=mali reports it absent) */
     bool fullDrawIndex;
+    /* RC: multiDrawIndirect enabled (rhi_cmd_draw_indirect's runs of draws
+     * in one command) */
+    bool multiDraw;
     /* multisampling (RhiLimits.msaaCounts, sampleRateShading): the counts
      * every multisampled format takes, and the feature enabled */
     uint32_t msaaCounts;

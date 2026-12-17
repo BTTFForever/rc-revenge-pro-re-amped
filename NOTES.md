@@ -246,6 +246,28 @@ names the programs (only TRdr so far).
   0.001% of pixels more than 8 apart (the largest single differences: six pixels of one edge row on level 18); the
   store's growing and starting again forced every 7 pictures (a test build: 25 - 30 times a race) changed no picture;
   validation with synchronisation clean on levels 1 and 18, the forced store included.
+- B3 (the triangles made each picture): after B2, 18% of level 18's batches were still streamed, nearly all of one
+  triangle (the effects and the sorted transparent list, `Rdr_AddFrameCall`; the Draw records carry constants, not
+  triangles), and 90% of them right after a batch of the same program and constants. Their constants now go through the
+  pipe once while they stay the same (kConsts, as B2's), and the GIF reader joins such a batch to the SHAPE_BATCH before
+  it when nothing was written between (the same state), up to 64 triangles (one group of 32 lanes works a batch: longer
+  joined batches cost the GPU about 0.03 ms a frame). 467,000 of 521,000 streamed blocks joined on level 18.
+- Each run of mesh batches in one state is one multi-draw indirect command (`rhi_cmd_draw_indirect` takes a count;
+  multiDrawIndirect enabled where offered, else one command each): a list's draws on level 18 from about 3,070 to 1,790
+  (A: 1,710).
+- Times, A and B3 measured strictly in turn (A, B, A, B; averages of the two; reader ms a cycle, GPU ms a frame): 120 fps:
+  level 18 5.11 / 3.61 and 1.306 / 1.411; level 6 4.42 / 3.09 and 1.311 / 1.389; level 5 4.00 / 3.34 and 1.697 / 1.758;
+  8-car split 3.43 / 2.84 and 1.337 / 1.446. 240 fps: level 18 5.40 / 3.75 and 1.321 / 1.245; level 6 4.99 / 3.51 and
+  1.304 / 1.236; level 5 4.08 / 3.64 and 1.324 / 1.301; split 3.63 / 2.78 and 1.242 / 1.248. So at 120 fps B's GPU time
+  is 0.06 - 0.11 ms above A's (the compute shader, about 0.12 ms, most of it the doubles kept for exactness with A); at
+  240 it is level or below. B2's table above had A's GPU times from runs not alternated with B's; the GPU's times drift
+  by about 0.1 ms between sessions, so only alternated runs compare.
+- One gpu timing race ended with heap corruption (0xc0000374) 2.9 s after its start, during boot; not seen again in 146
+  gpu starts (and 51 records starts alternated with them), and a reading of the code that runs at start-up found nothing.
+- B3's checks: full corpus under `RC_DRAW3D=gpu` 82 of 82, quick corpus 27 of 27; A against B3 on levels 1, 5, 6, 12, 18,
+  20, reverse, the vertical split, the drive split and the cup at most 0.001% of pixels over 8 except one drive-split
+  picture (0.002%: one row of 39 pixels along a rail's top edge, the same in B2's picture, an edge's rounding);
+  validation with synchronisation clean on level 18.
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

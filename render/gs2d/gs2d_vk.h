@@ -250,6 +250,7 @@ namespace rc::rd
             int32_t blit = -1; // (batch 5) an IMAGE_BLIT, not a draw: index into m_blits
             bool mesh = false; // (way B) records of the compute dispatch's output (m_meshOut)
             uint32_t indirect = 0; // (way B2) mesh: the batch whose draw command (m_meshCommands) it is
+            uint32_t indirectCount = 1; // (way B3) mesh: the commands from there drawn by it (batches of one state)
         };
         struct Blit
         {

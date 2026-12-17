@@ -141,6 +141,7 @@ namespace rc::rd
             uint64_t path1Triangles = 0;       // triangle packets put into the list by path1Triangle
             uint64_t shapeBatches = 0, shapeTriangles = 0; // (way B) SHAPE_BATCH commands written, their triangles
             uint64_t shapeMeshBatches = 0, shapeConsts = 0; // (way B2) of them SHAPE_MESH commands; SHAPE_CONSTS commands
+            uint64_t shapeBatchesJoined = 0; // (way B3) of the streamed ones, joined to the SHAPE_BATCH before them
             uint64_t shapeDropped = 0;   // (way B) batches left out: the GS state could not take them (not a triangle list,
                                          // a vertex queued, a tag open, a state dropped): must stay 0
             uint64_t path1FastTriangles = 0;   // ... of them handed over by a fast path without a packet (feedPath1Triangle)
@@ -259,6 +260,11 @@ namespace rc::rd
         alignas(16) uint8_t m_shapeConsts[320] = {};
         bool m_shapeConstsValid = false;
         uint64_t m_keptSerial = 0, m_keptCycle = ~0ull;
+        // (Way B3) shapeBatch: the list's size after its last SHAPE_BATCH (~0: none to join), that batch's program and
+        // constants.
+        size_t m_shapeBatchEnd = ~size_t(0);
+        uint32_t m_shapeBatchProgram = 0;
+        alignas(16) uint8_t m_shapeBatchConsts[320] = {};
         bool shapeState(); // (way B) the state for a batch written to the list; false: the batch is dropped
         uint32_t m_cycleRegWrites = 0;
         bool m_seenClear = false;

@@ -437,9 +437,10 @@ namespace rc::live
         {
             // (Way B) The triangle blocks computed on the GPU; a dropped one (its state could not be made) is not drawn.
             const auto &g = g_host->reader->frame().gif().stats();
-            std::fprintf(stderr, "[vk-native] 3D on the GPU: %llu batches (%llu of them from kept meshes, %llu constant sets), %llu triangles, %llu batches dropped\n",
+            std::fprintf(stderr, "[vk-native] 3D on the GPU: %llu batches (%llu of them from kept meshes, %llu constant sets; %llu streamed ones joined to the one before), %llu triangles, %llu batches dropped\n",
                          static_cast<unsigned long long>(g.shapeBatches), static_cast<unsigned long long>(g.shapeMeshBatches),
-                         static_cast<unsigned long long>(g.shapeConsts), static_cast<unsigned long long>(g.shapeTriangles),
+                         static_cast<unsigned long long>(g.shapeConsts), static_cast<unsigned long long>(g.shapeBatchesJoined),
+                         static_cast<unsigned long long>(g.shapeTriangles),
                          static_cast<unsigned long long>(g.shapeDropped));
             if (g_host->presenter)
             {

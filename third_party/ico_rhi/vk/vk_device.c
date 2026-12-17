@@ -1818,6 +1818,7 @@ static bool vkr_create_device(void)
      * features are checked too, so bcTextures promises what it says */
     g_vkr.bc = avail.textureCompressionBC == VK_TRUE;
     g_vkr.fullDrawIndex = avail.fullDrawIndexUint32 == VK_TRUE && g_vkr.fakeLimits == NULL;
+    g_vkr.multiDraw = avail.multiDrawIndirect == VK_TRUE;
     for (int f = RHI_FMT_BC1_UNORM; g_vkr.bc && f <= RHI_FMT_BC7_UNORM; f++) {
         VkFormatProperties fp;
         vkGetPhysicalDeviceFormatProperties(g_vkr.phys, vkr_vk_format((RhiFormat)f), &fp);
@@ -2608,6 +2609,8 @@ static bool vkr_create_device(void)
                 .shaderFloat64 = g_vkr.shaderFloat64 ? VK_TRUE : VK_FALSE,
                 /* RC: depth clamp where offered (RhiLimits.depthClamp) */
                 .depthClamp = g_vkr.depthClamp ? VK_TRUE : VK_FALSE,
+                /* RC: runs of indirect draws in one command where offered */
+                .multiDrawIndirect = g_vkr.multiDraw ? VK_TRUE : VK_FALSE,
             },
     };
 #ifdef ICO_RHI_MOLTENVK
