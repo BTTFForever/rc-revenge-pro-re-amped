@@ -674,6 +674,11 @@ void rhi_cmd_draw_indexed(RhiCommandList cl, uint32_t indexCount, uint32_t first
     be()->cmd_draw_indexed(cl, indexCount, firstIndex, vertexOffset, instanceCount);
 }
 
+void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset)
+{
+    be()->cmd_draw_indirect(cl, buffer, offset);
+}
+
 void rhi_cmd_copy_buffer(RhiCommandList cl, RhiBuffer src, uint64_t srcOffset, RhiBuffer dst,
                          uint64_t dstOffset, uint64_t size)
 {

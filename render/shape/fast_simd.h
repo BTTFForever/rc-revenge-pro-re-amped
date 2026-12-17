@@ -140,6 +140,8 @@ namespace rc::shape::detail
             return s;
         }
         bool view() const { return mem == nullptr; }
+        // (Way B2) The kept mesh of the segment the last at() or in-place span() read, or null (VU memory).
+        const void *owner() const { return mem ? nullptr : seg[cur].owner; }
         // Quadword `quad` lies in the views (always, for VU memory).
         bool holds(int quad) const { return mem || static_cast<uint32_t>(quad - first) < extent; }
         const uint8_t *at(int quad) const
@@ -165,7 +167,14 @@ namespace rc::shape::detail
             else
             {
                 const uint8_t *p = at(quad);
-                if (static_cast<uint32_t>(quad + n) <= seg[cur].first + seg[cur].count)
+                // (Way B2) Also across views whose bytes follow one another in one mesh (its UNPACKs of 256 quadwords at
+                // most, whose data the mesh keeps in one piece): a texture block is often longer than one.
+                const uint32_t end = static_cast<uint32_t>(quad + n);
+                uint32_t c = cur;
+                while (end > seg[c].first + seg[c].count && c + 1u < segs && seg[c + 1u].first == seg[c].first + seg[c].count &&
+                       seg[c + 1u].data == seg[c].data + seg[c].count * 16u && seg[c + 1u].owner == seg[c].owner)
+                    ++c;
+                if (end <= seg[c].first + seg[c].count)
                     return p;
             }
             for (int i = 0; i < n; ++i)

@@ -1,33 +1,46 @@
 #version 450
 // render/gs2d (NATIVE_3D_DESIGN.md 6, way B): a VU1 program's work per triangle on the GPU. One invocation a triangle of
-// a SHAPE_BATCH: the fast path's arithmetic (render/shape/fast_track.h Classifier::classify, fast_simd.h quickTriangle) in
+// a SHAPE_BATCH or SHAPE_MESH: the fast path's arithmetic (render/shape/fast_track.h Classifier::classify, fast_simd.h quickTriangle) in
 // the same order, in 32-bit floats rounding toward zero (the lean build's MXCSR: the VU's rounding), no fused operations,
 // the division in doubles cut toward zero. It writes two Gs2dPrim records (gs2d_vk.h) a triangle, as Gs2dVk would have
 // made them from the triangle packet with the sub-pixel channel (float positions in pixels), so gs2d.vert and gs2d.frag
-// draw them unchanged: a quick triangle in the first and a degenerate one in the second; a triangle with one or two
-// corners behind the near plane clipped here against that plane (a quadrilateral at most: both records); one that faces
-// away, lies wholly behind the plane or beyond one edge of the guard band: two degenerate records.
+// draw them unchanged: one record for a quick triangle, two for a triangle with one or two corners behind the near plane
+// clipped here against that plane (a quadrilateral at most), none for one that faces away, lies wholly behind the plane
+// or beyond one edge of the guard band. (Way B2) One workgroup a batch: its triangles' records are written in order
+// without gaps from the batch's first record (a sum over the workgroup's 32 triangles at a time), and the batch's draw
+// command (vkCmdDrawIndirect: vertex count, instance count, first vertex, first instance) gets their number.
 //
 // Program TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers).
 //
-// Input (binding 0, words): [0] invocations, [1] the word of the slot table (a batch index per invocation), [2] the word
-// of the batch table, then the batches (kBatchWords each) and the triangle data (ten quadwords a triangle).
+// Input (binding 0, words): [0] batches, [1] the word of the batch table, [2] the word of the constants table (twenty
+// quadwords an entry), [3] zero; the batches (kBatchWords each), the constants, the streamed triangles (ten quadwords
+// a triangle). Binding 2: the kept meshes' bytes (Gs2dVk's mesh store). Binding 3: the draw commands, four words a batch.
 #extension GL_EXT_spirv_intrinsics : require
 // RoundingModeRTZ (4463) for 32-bit floats; capability RoundingModeRTZ (4468).
 spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [4468], 4463, 32);
 
-layout(local_size_x = 64) in;
+// (Way B2) Batches have 26 triangles on average: a group of 32 (one NVIDIA warp) wastes the least.
+const uint kGroup = 32u;
+layout(local_size_x = 32) in;
 layout(std430, set = 0, binding = 0) readonly buffer In { uint w[]; } inb;
-layout(std430, set = 0, binding = 1) writeonly buffer Out { uint w[]; } outb;
+layout(std430, set = 0, binding = 0) readonly buffer InQ { uvec4 q[]; } inq; // (the same, by quadwords)
+layout(std430, set = 0, binding = 1) writeonly buffer Out { uvec4 q[]; } outb;
+layout(std430, set = 0, binding = 2) readonly buffer Store { uvec4 q[]; } store;
+layout(std430, set = 0, binding = 3) writeonly buffer Commands { uint w[]; } commands;
 
-// A batch: [0] its first record in the output, [1] its first invocation, [2] the word of its triangles, [3] OFX, [4] OFY
-// (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's m_subpixMask), [6] [7] zero, [8, 88) the twenty quadwords of
-// FastConsts, [88, 132) the batch's record (state words 35 - 43 used).
-const uint kBatchWords = 132u;
+// A batch: [0] its first record in the output (room for two a triangle), [1] its triangles, [2] the word of its
+// triangles (in the store or the input), [3] OFX, [4] OFY (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's
+// m_subpixMask), [6] its constants' entry, [7] flags (bit 0: the triangles are in the store), [8, 52) the batch's
+// record (state words 35 - 43 used).
+const uint kBatchWords = 52u;
+const uint kRecordAt = 8u;
 
 uint I(uint i) { return inb.w[i]; }
-vec4 Q(uint word) { return vec4(uintBitsToFloat(inb.w[word]), uintBitsToFloat(inb.w[word + 1u]), uintBitsToFloat(inb.w[word + 2u]), uintBitsToFloat(inb.w[word + 3u])); }
-uvec4 QU(uint word) { return uvec4(inb.w[word], inb.w[word + 1u], inb.w[word + 2u], inb.w[word + 3u]); }
+// The triangle's ten quadwords, read once from the store (a kept mesh) or the input (streamed). Every place in the
+// input, the store, the batches and the records is a whole quadword.
+bool g_kept = false;
+uvec4 g_tri[10];
+vec4 TQ(uint k) { return uintBitsToFloat(g_tri[k]); }
 bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
 
 // FTOI0 as the fast path's (cvttps with 2^31 and above to 0x7FFFFFFF; NaN and below -2^31 0x80000000).
@@ -125,33 +138,32 @@ float windowPos(float gs, uint ofs, uint mask, uint shift)
     return float((x16 + fx) / 16.0lf);
 }
 
-void writeRecord(uint r, uint batch, Out3 v[3], bool drawn)
+// A record (Gs2dPrim, 44 words): x, y, rgba, s, t, q, z of the three corners, zeros to word 34, the flags (with
+// kPrimFloatPos), then the batch record's words 36 - 43. Written as eleven quadwords.
+void writeRecord(uint r, uint batch, Out3 v[3])
 {
-    const uint o = r * 44u;
+    const uint o = r * 11u;
     const uint ofx = I(batch + 3u), ofy = I(batch + 4u), mask = I(batch + 5u);
+    uint x[3], y[3], q[3], z[3];
     for (uint k = 0u; k < 3u; ++k)
     {
-        if (drawn)
-        {
-            outb.w[o + k] = floatBitsToUint(windowPos(v[k].xy.x, ofx, mask, 16u));
-            outb.w[o + 3u + k] = floatBitsToUint(windowPos(v[k].xy.y, ofy, mask, 0u));
-        }
-        else
-        {
-            outb.w[o + k] = 0u;
-            outb.w[o + 3u + k] = 0u;
-        }
-        outb.w[o + 6u + k] = v[k].rgba;
-        outb.w[o + 9u + k] = floatBitsToUint(v[k].s);
-        outb.w[o + 12u + k] = floatBitsToUint(v[k].t);
-        outb.w[o + 15u + k] = v[k].q == 0.0 ? 0x3F800000u : floatBitsToUint(v[k].q); // the GS reads Q 0.0 as 1.0
-        outb.w[o + 18u + k] = uint(ftoi(v[k].z));
+        x[k] = floatBitsToUint(windowPos(v[k].xy.x, ofx, mask, 16u));
+        y[k] = floatBitsToUint(windowPos(v[k].xy.y, ofy, mask, 0u));
+        q[k] = v[k].q == 0.0 ? 0x3F800000u : floatBitsToUint(v[k].q); // the GS reads Q 0.0 as 1.0
+        z[k] = uint(ftoi(v[k].z));
     }
-    for (uint k = 21u; k < 35u; ++k)
-        outb.w[o + k] = 0u;
-    outb.w[o + 35u] = I(batch + 88u + 35u) | 4096u; // kPrimFloatPos
-    for (uint k = 36u; k < 44u; ++k)
-        outb.w[o + k] = I(batch + 88u + k);
+    const uint tq = (batch + kRecordAt) / 4u;
+    outb.q[o] = uvec4(x[0], x[1], x[2], y[0]);
+    outb.q[o + 1u] = uvec4(y[1], y[2], v[0].rgba, v[1].rgba);
+    outb.q[o + 2u] = uvec4(v[2].rgba, floatBitsToUint(v[0].s), floatBitsToUint(v[1].s), floatBitsToUint(v[2].s));
+    outb.q[o + 3u] = uvec4(floatBitsToUint(v[0].t), floatBitsToUint(v[1].t), floatBitsToUint(v[2].t), q[0]);
+    outb.q[o + 4u] = uvec4(q[1], q[2], z[0], z[1]);
+    outb.q[o + 5u] = uvec4(z[2], 0u, 0u, 0u);
+    outb.q[o + 6u] = uvec4(0u);
+    outb.q[o + 7u] = uvec4(0u);
+    outb.q[o + 8u] = uvec4(0u, 0u, 0u, I(batch + kRecordAt + 35u) | 4096u); // kPrimFloatPos
+    outb.q[o + 9u] = inq.q[tq + 9u];
+    outb.q[o + 10u] = inq.q[tq + 10u];
 }
 
 uint packColour(ivec4 c) { return (uint(c.x) & 0xFFu) | (uint(c.y) & 0xFFu) << 8 | (uint(c.z) & 0xFFu) << 16 | (uint(c.w) & 0xFFu) << 24; }
@@ -197,53 +209,39 @@ void frontCorner(vec4 V, vec4 T, Consts c, out Out3 o)
     o.q = S.z;
 }
 
-void main()
+// One triangle (its ten quadwords at word `tri`): its records in `a` and `b`; returns how many (0, 1 or 2).
+uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
 {
-    const uint g = gl_GlobalInvocationID.x;
-    if (g >= I(0u))
-        return;
-    const uint b = I(I(1u) + g);
-    const uint batch = I(2u) + b * kBatchWords;
-    const uint i = g - I(batch + 1u);
-    const uint r = I(batch) + 2u * i;
-    const uint tri = I(batch + 2u) + i * 40u;
-    Consts c;
-    for (uint k = 0u; k < 4u; ++k)
-        c.M[k] = Q(batch + 8u + 4u * k);
-    c.r21 = Q(batch + 8u + 16u);
-    c.r23 = Q(batch + 8u + 20u);
-    c.r9 = Q(batch + 8u + 24u);
-    c.r10 = Q(batch + 8u + 28u);
-    c.tint = Q(batch + 8u + 32u);
-
-    Out3 none[3];
-    for (uint k = 0u; k < 3u; ++k)
-        none[k] = Out3(vec2(0.0), vec2(0.0), 0.0, 0.0, 0.0, 1.0, 0u);
-
     // setupTriangle: the facing test's products, the corners through the matrix, the depth bias on z.
-    const vec4 N = Q(tri);
-    precise vec3 rel = Q(tri + 4u).xyz - c.r21.xyz;
+    if (g_kept)
+        for (uint k = 0u; k < 10u; ++k)
+            g_tri[k] = store.q[tri / 4u + k];
+    else
+        for (uint k = 0u; k < 10u; ++k)
+            g_tri[k] = inq.q[tri / 4u + k];
+    const vec4 N = TQ(0u);
+    precise vec3 rel = TQ(1u).xyz - c.r21.xyz;
     precise vec3 d = rel * N.xyz;
     precise float f01 = d.x + d.y;
     precise float facing = f01 + d.z;
     const bool negative = neg(facing);
     const int winding = int(floatBitsToUint(N.w) << 16) >> 16;
-    const vec4 T0 = Q(tri + 16u);
+    const vec4 T0 = TQ(4u);
     vec4 V[3];
     vec4 T[3];
     ivec4 col[3];
     for (uint k = 0u; k < 3u; ++k)
     {
-        const vec4 P = Q(tri + 4u + 4u * k);
+        const vec4 P = TQ(1u + k);
         precise vec4 acc = c.M[0] * P.x;
         acc = acc + c.M[1] * P.y;
         acc = acc + c.M[2] * P.z;
         acc = acc + c.M[3] * P.w;
         acc.z = acc.z + T0.w;
         V[k] = acc;
-        T[k] = Q(tri + 16u + 4u * k);
+        T[k] = TQ(4u + k);
         // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read.
-        const ivec4 ints = ivec4(QU(tri + 28u + 4u * k));
+        const ivec4 ints = ivec4(g_tri[7u + k]);
         precise vec3 fc = vec3(ints.xyz);
         precise vec3 ta = fc * c.tint.w;
         precise vec3 tr = ta + c.tint.xyz;
@@ -258,11 +256,7 @@ void main()
             behind |= 1u << k;
     }
     if (winding == (negative ? 128 : 0) || behind == 7u)
-    {
-        writeRecord(r, batch, none, false);
-        writeRecord(r + 1u, batch, none, false);
-        return;
-    }
+        return 0u;
 
     if (behind == 0u)
     {
@@ -285,15 +279,10 @@ void main()
                 sameSide = sameSide && (neg(p) == neg(v[0].pre[axis]));
             }
             if (all && sameSide)
-            {
-                writeRecord(r, batch, none, false);
-                writeRecord(r + 1u, batch, none, false);
-                return;
-            }
+                return 0u;
         }
-        writeRecord(r, batch, v, true);
-        writeRecord(r + 1u, batch, none, false);
-        return;
+        a = v;
+        return 1u;
     }
 
     // One or two corners behind the near plane: the program's own cut (vu_shape.cpp clipOneInFront, clipTwoInFront),
@@ -325,9 +314,8 @@ void main()
         frontCorner(rv[0], rt[0], c, t[0]);
         for (uint k = 0u; k < 3u; ++k)
             t[k].rgba = rc[k];
-        writeRecord(r, batch, t, true);
-        writeRecord(r + 1u, batch, none, false);
-        return;
+        a = t;
+        return 1u;
     }
     precise float frontZero = rv[0].z - nearZ;
     precise float frontOne = rv[1].z - nearZ;
@@ -342,8 +330,62 @@ void main()
     p1.rgba = rc[1];
     cut02.rgba = rc[2];
     cut12.rgba = rc[2];
-    Out3 first[3] = Out3[3](p0, p1, cut02);
-    Out3 second[3] = Out3[3](p1, cut12, cut02);
-    writeRecord(r, batch, first, true);
-    writeRecord(r + 1u, batch, second, true);
+    a = Out3[3](p0, p1, cut02);
+    b = Out3[3](p1, cut12, cut02);
+    return 2u;
+}
+
+shared uint s_sum[kGroup];
+
+void main()
+{
+    const uint e = gl_WorkGroupID.y * 65535u + gl_WorkGroupID.x;
+    if (e >= I(0u))
+        return;
+    const uint batch = I(1u) + e * kBatchWords;
+    const uint n = I(batch + 1u);
+    const uint cw = I(2u) + I(batch + 6u) * 80u;
+    Consts c;
+    for (uint k = 0u; k < 4u; ++k)
+        c.M[k] = uintBitsToFloat(inq.q[cw / 4u + k]);
+    c.r21 = uintBitsToFloat(inq.q[cw / 4u + 4u]);
+    c.r23 = uintBitsToFloat(inq.q[cw / 4u + 5u]);
+    c.r9 = uintBitsToFloat(inq.q[cw / 4u + 6u]);
+    c.r10 = uintBitsToFloat(inq.q[cw / 4u + 7u]);
+    c.tint = uintBitsToFloat(inq.q[cw / 4u + 8u]);
+    g_kept = (I(batch + 7u) & 1u) != 0u;
+    const uint lid = gl_LocalInvocationID.x;
+    uint written = 0u;
+    for (uint at = 0u; at < n; at += kGroup)
+    {
+        const uint i = at + lid;
+        Out3 a[3], b[3];
+        uint k = 0u;
+        if (i < n)
+            k = shade(batch, c, I(batch + 2u) + i * 40u, a, b);
+        // The records before this triangle's in the batch: an inclusive sum over the group's, less its own.
+        s_sum[lid] = k;
+        barrier();
+        for (uint step = 1u; step < kGroup; step <<= 1u)
+        {
+            const uint add = lid >= step ? s_sum[lid - step] : 0u;
+            barrier();
+            s_sum[lid] += add;
+            barrier();
+        }
+        const uint r = I(batch) + written + s_sum[lid] - k;
+        if (k >= 1u)
+            writeRecord(r, batch, a);
+        if (k == 2u)
+            writeRecord(r + 1u, batch, b);
+        written += s_sum[kGroup - 1u];
+        barrier();
+    }
+    if (lid == 0u)
+    {
+        commands.w[e * 4u] = 3u * written;
+        commands.w[e * 4u + 1u] = 1u;
+        commands.w[e * 4u + 2u] = 3u * I(batch);
+        commands.w[e * 4u + 3u] = 0u;
+    }
 }

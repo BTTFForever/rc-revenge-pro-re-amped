@@ -66,7 +66,8 @@ namespace rc::rd
         virtual bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t * /*codes*/) { return triangleW(nine, tw); }
         // (Way B) A block's triangles for the GPU (rc::shape::FastSink::batch): the run's twenty constant quadwords and
         // `count` triangles of ten quadwords. False: not taken (the path computes them).
-        virtual bool shapeBatch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/) { return false; }
+        // (Way B2) `owner`: the kept mesh (rc::rd::draw3d::Mesh) `tris` lies in, or null (FastSink::batch).
+        virtual bool shapeBatch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/, const void * /*owner*/) { return false; }
         // The state after the run. A checker beside the emulated machine may replace it (a run the machine cut short).
         virtual void runEnd(const Vu1Run &, uint8_t * /*vuData*/, float (*/*vf*/)[4]) {}
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the reader keeps it whole
@@ -258,10 +259,11 @@ namespace rc::rd
         {
             uint32_t first, count; // quadwords of VU memory
             const uint8_t *data;   // their bytes in the RAM view
+            const void *owner = nullptr; // (way B2) the kept mesh they lie in (FastSegment::owner), or null
         };
         void materialise(uint32_t why);                                         // every pending view
         void materialiseOverlap(uint32_t first, uint32_t count);                // before a copy into [first, first + count)
-        void addView(uint32_t first, uint32_t count, const uint8_t *data);
+        void addView(uint32_t first, uint32_t count, const uint8_t *data, const void *owner = nullptr);
         static void onMaterialise(void *self, rc::shape::Materialise why);
         bool guard(uint32_t g, const rc::rec::KickView &k, uint32_t offset, uint32_t code, const char *what);
         bool runProgram(const rc::rec::KickView &k, uint32_t pc, uint32_t offset, uint32_t mxcsr, Path1Sink &sink);
@@ -279,10 +281,11 @@ namespace rc::rd
             uint32_t a, b, c, d, e;
             int32_t task;
             const uint8_t *p;
+            const void *owner = nullptr; // (way B2) ViewAdd: View::owner
         };
         void planData(uint32_t addr, uint32_t count, uint8_t flags);
         void planBytes(const uint8_t *p, uint32_t n, uint32_t destAt);
-        void planView(uint32_t first, uint32_t count, const uint8_t *data);
+        void planView(uint32_t first, uint32_t count, const uint8_t *data, const void *owner = nullptr);
         void planOverlap(uint32_t first, uint32_t count);
         bool planRun(const rc::rec::KickView &k, uint32_t pc, uint32_t offset);
         bool executePlan(const rc::rec::KickView &k, uint32_t mxcsr, Path1Sink &sink);

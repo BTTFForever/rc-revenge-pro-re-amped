@@ -13,6 +13,7 @@ extern "C"
 #include "spv_shape_comp.h"
 
 #include <cstring>
+#include <vector>
 
 namespace rc::rd
 {
@@ -35,11 +36,13 @@ namespace rc::rd
         PFN_vkCmdBindDescriptorSets bindSets;
         PFN_vkCmdDispatch dispatch;
         PFN_vkCmdPipelineBarrier barrier;
+        PFN_vkCmdCopyBuffer copyBuffer;
     };
 
     namespace
     {
         constexpr uint32_t kSetsPerPool = 256u;
+        constexpr uint32_t kBindings = 4u; // the input, the records, the store, the draw commands
     }
 
     ShapeGpu::~ShapeGpu() { destroy(); }
@@ -89,6 +92,7 @@ namespace rc::rd
         load(m_fn->bindSets, "vkCmdBindDescriptorSets");
         load(m_fn->dispatch, "vkCmdDispatch");
         load(m_fn->barrier, "vkCmdPipelineBarrier");
+        load(m_fn->copyBuffer, "vkCmdCopyBuffer");
         if (!all)
             return fail("a Vulkan entry point is missing");
 
@@ -100,8 +104,8 @@ namespace rc::rd
             return fail("vkCreateShaderModule");
         m_module = reinterpret_cast<uint64_t>(module);
 
-        VkDescriptorSetLayoutBinding b[2]{};
-        for (uint32_t i = 0; i < 2u; ++i)
+        VkDescriptorSetLayoutBinding b[kBindings]{};
+        for (uint32_t i = 0; i < kBindings; ++i)
         {
             b[i].binding = i;
             b[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -109,7 +113,7 @@ namespace rc::rd
             b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dl.bindingCount = 2u;
+        dl.bindingCount = kBindings;
         dl.pBindings = b;
         VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
         if (m_fn->createSetLayout(dev, &dl, nullptr, &setLayout) != VK_SUCCESS)
@@ -134,7 +138,7 @@ namespace rc::rd
         m_pipeline = reinterpret_cast<uint64_t>(pipeline);
         for (uint32_t s = 0; s < RHI_FRAMES_IN_FLIGHT; ++s)
         {
-            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u * kSetsPerPool};
+            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindings * kSetsPerPool};
             VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             dp.maxSets = kSetsPerPool;
             dp.poolSizeCount = 1u;
@@ -173,13 +177,44 @@ namespace rc::rd
         m_poolSlot = ~0u;
     }
 
-    bool ShapeGpu::dispatch(RhiCommandList cl, RhiBuffer in, RhiBuffer out, uint32_t invocations)
+    bool ShapeGpu::copy(RhiCommandList cl, RhiBuffer src, RhiBuffer dst, const Region *regions, uint32_t count)
     {
-        if (!m_ready || !invocations)
-            return false;
-        uint64_t inBuf = 0, inSize = 0, outBuf = 0, outSize = 0;
+        if (!m_ready || !count)
+            return count == 0u;
+        uint64_t srcBuf = 0, srcSize = 0, dstBuf = 0, dstSize = 0;
         void *cbp = nullptr;
-        if (!rhi_native_buffer(in, &inBuf, &inSize) || !rhi_native_buffer(out, &outBuf, &outSize))
+        if (!rhi_native_buffer(src, &srcBuf, &srcSize) || !rhi_native_buffer(dst, &dstBuf, &dstSize))
+            return false;
+        if (!rhi_cmd_external_begin(cl))
+            return false;
+        if (!rhi_native_command_list(cl, &cbp) || !cbp)
+        {
+            rhi_cmd_external_end(cl);
+            return false;
+        }
+        VkCommandBuffer cb = static_cast<VkCommandBuffer>(cbp);
+        // Earlier copies into the store (a source now) and the dispatches' reads of it before these writes.
+        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        before.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+        before.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        m_fn->barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      0u, 1u, &before, 0u, nullptr, 0u, nullptr);
+        std::vector<VkBufferCopy> r(count);
+        for (uint32_t i = 0; i < count; ++i)
+            r[i] = VkBufferCopy{regions[i].from, regions[i].to, regions[i].bytes};
+        m_fn->copyBuffer(cb, reinterpret_cast<VkBuffer>(srcBuf), reinterpret_cast<VkBuffer>(dstBuf), count, r.data());
+        rhi_cmd_external_end(cl);
+        return true;
+    }
+
+    bool ShapeGpu::dispatch(RhiCommandList cl, RhiBuffer in, RhiBuffer out, RhiBuffer store, RhiBuffer commands, uint32_t batches)
+    {
+        if (!m_ready || !batches)
+            return false;
+        uint64_t inBuf = 0, inSize = 0, outBuf = 0, outSize = 0, storeBuf = 0, storeSize = 0, cmdBuf = 0, cmdSize = 0;
+        void *cbp = nullptr;
+        if (!rhi_native_buffer(in, &inBuf, &inSize) || !rhi_native_buffer(out, &outBuf, &outSize) || !rhi_native_buffer(store, &storeBuf, &storeSize) ||
+            !rhi_native_buffer(commands, &cmdBuf, &cmdSize))
             return false;
         VkDevice dev = static_cast<VkDevice>(m_device);
         // A frame slot's pool is reset when the slot comes round again (its earlier frame's work is done by then).
@@ -202,13 +237,15 @@ namespace rc::rd
             if (m_fn->allocateSets(dev, &ai, &set) != VK_SUCCESS)
                 return false;
         }
-        VkDescriptorBufferInfo bi[2]{};
-        bi[0].buffer = reinterpret_cast<VkBuffer>(inBuf);
-        bi[0].range = VK_WHOLE_SIZE;
-        bi[1].buffer = reinterpret_cast<VkBuffer>(outBuf);
-        bi[1].range = VK_WHOLE_SIZE;
-        VkWriteDescriptorSet wr[2]{};
-        for (uint32_t i = 0; i < 2u; ++i)
+        VkDescriptorBufferInfo bi[kBindings]{};
+        const uint64_t bufs[kBindings] = {inBuf, outBuf, storeBuf, cmdBuf};
+        for (uint32_t i = 0; i < kBindings; ++i)
+        {
+            bi[i].buffer = reinterpret_cast<VkBuffer>(bufs[i]);
+            bi[i].range = VK_WHOLE_SIZE;
+        }
+        VkWriteDescriptorSet wr[kBindings]{};
+        for (uint32_t i = 0; i < kBindings; ++i)
         {
             wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             wr[i].dstSet = set;
@@ -217,7 +254,7 @@ namespace rc::rd
             wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             wr[i].pBufferInfo = &bi[i];
         }
-        m_fn->updateSets(dev, 2u, wr, 0u, nullptr);
+        m_fn->updateSets(dev, kBindings, wr, 0u, nullptr);
         if (!rhi_cmd_external_begin(cl))
             return false;
         if (!rhi_native_command_list(cl, &cbp) || !cbp)
@@ -228,17 +265,19 @@ namespace rc::rd
         VkCommandBuffer cb = static_cast<VkCommandBuffer>(cbp);
         m_fn->bindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, reinterpret_cast<VkPipeline>(m_pipeline));
         m_fn->bindSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, reinterpret_cast<VkPipelineLayout>(m_layout), 0u, 1u, &set, 0u, nullptr);
-        // The host's writes of the input before the shader reads it (an upload buffer written this frame); the shader's
-        // records before the vertex shaders read them.
+        // The host's writes of the input (an upload buffer written this frame) and the copies into the store before the
+        // shader reads them; the shader's records and draw commands before the draws read them.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        before.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        before.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         before.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        m_fn->barrier(cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &before, 0u, nullptr, 0u, nullptr);
-        m_fn->dispatch(cb, (invocations + 63u) / 64u, 1u, 1u);
+        m_fn->barrier(cb, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &before, 0u, nullptr, 0u,
+                      nullptr);
+        m_fn->dispatch(cb, batches < 65535u ? batches : 65535u, (batches + 65534u) / 65535u, 1u); // (rows of 65,535: the least limit)
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         after.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        after.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        m_fn->barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0u, 1u, &after, 0u,
+        after.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+        m_fn->barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                      VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0u, 1u, &after, 0u,
                       nullptr, 0u, nullptr);
         rhi_cmd_external_end(cl);
         return true;

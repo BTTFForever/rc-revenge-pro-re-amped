@@ -220,6 +220,32 @@ names the programs (only TRdr so far).
   (about 26 triangles each) carries its state and its 320 bytes of constants through the pipe, the list and the upload.
   Reading the blocks in place instead of gathering them changed nothing. The cure is B2: the meshes kept on the
   graphics card and named, not streamed; B1 stays off by default.
+- B2 (the meshes kept on the graphics card): a mesh kept from picture to picture gets a serial when it is taken apart
+  (`rc_draw3d.cpp`; never one a packet built each picture, a template, or a mesh rewritten while it is drawn: the
+  vertex-animated objects, found by `meshChanged` within two pictures of a draw, keep being streamed). The VIF1
+  reader's views remember the mesh their bytes lie in; a texture block whose triangles lie in one (also across its
+  UNPACKs of 256 quadwords, which the mesh keeps in one piece: before that only 14% of level 18's blocks were found) goes
+  through the pipe as the mesh's pointer and an offset, and into the list as `SHAPE_MESH` (serial, offset, count), with
+  `SHAPE_CONSTS` only when the run's twenty constant quadwords change. The reader thread keeps the named meshes alive
+  (`draw3d::keepMesh`, let go after 1,200 cycles unnamed); `Gs2dVk` uploads one the first time a list names it into a
+  device buffer (the mesh store, grown by copying, or started again when less than half of it was drawn in the last
+  600 pictures) and the batch reads its triangles there.
+- The compute shader works one batch per group of 32 and writes only the records drawn, in order and without gaps;
+  each batch's draw is a `vkCmdDrawIndirect` whose count the shader writes (`rhi_cmd_draw_indirect`, new in ico_rhi).
+  B1 drew two records for every triangle, culled ones included. Loads and stores by quadwords.
+- Level 18: 82% of the batches from kept meshes (the rest: effects, the transparent list, vertex-animated objects,
+  B3); the level's meshes are 25, 7.7 MB on the card.
+- Cost (B2, as B1's table: 1920x1080, real time, medians of two races; A then B2; reader thread ms a cycle, GPU ms a
+  frame): 120 fps: level 18 5.04 / 3.73 and 1.449 / 1.431; level 6 4.65 / 3.21 and 1.506 / 1.418; level 5 3.85 / 3.37
+  and 2.026 / 1.765; level 4 split, 8 cars 3.74 / 2.89 and 1.550 / 1.460. 240 fps: level 18 5.37 / 3.83 and 1.327 /
+  1.251; level 6 5.03 / 3.46 and 1.312 / 1.248; level 5 3.98 / 3.62 and 1.289 / 1.272; split 3.67 / 3.08 and 1.264 /
+  1.234. The process's cores (level 18): 2.28 / 1.61 at 120, 3.67 / 2.89 at 240. With 64-lane groups and loads by words
+  the GPU was 0.05 - 0.13 ms over A; dispatching twice showed the shader at about 0.12 ms a frame on level 18.
+- B2's checks: full corpus under `RC_DRAW3D=gpu` 82 of 82, quick corpus on the default path 27 of 27; A against B2 on
+  13 entries (levels 1, 5, 6, 12, 18, 20, mirror, reverse, editor race, both splits, the drive split, the cup) at most
+  0.001% of pixels more than 8 apart (the largest single differences: six pixels of one edge row on level 18); the
+  store's growing and starting again forced every 7 pictures (a test build: 25 - 30 times a race) changed no picture;
+  validation with synchronisation clean on levels 1 and 18, the forced store included.
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

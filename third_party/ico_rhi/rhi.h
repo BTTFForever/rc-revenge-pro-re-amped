@@ -161,7 +161,10 @@ typedef enum RhiBufferUsage {
      * record's stores, only where RhiLimits.vertexStores) as well as read
      * as RHI_BIND_STORAGE_BUFFER.  Vulkan: the same STORAGE_BUFFER usage
      * (counted as a buffer shaders read); D3D12: ALLOW_UNORDERED_ACCESS */
-    RHI_BUF_STORAGE_WRITE = 1 << 7
+    RHI_BUF_STORAGE_WRITE = 1 << 7,
+    /* RC: the draw commands of rhi_cmd_draw_indirect (Vulkan
+     * INDIRECT_BUFFER; written by a compute dispatch, NATIVE_3D_DESIGN.md 6) */
+    RHI_BUF_INDIRECT = 1 << 8
 } RhiBufferUsage;
 
 typedef enum RhiMemory {
@@ -1304,6 +1307,12 @@ void rhi_cmd_draw(RhiCommandList cl, uint32_t vertexCount, uint32_t firstVertex,
                   uint32_t instanceCount);
 void rhi_cmd_draw_indexed(RhiCommandList cl, uint32_t indexCount, uint32_t firstIndex,
                           int32_t vertexOffset, uint32_t instanceCount);
+/* RC: one draw whose vertex count, instance count, first vertex and first
+ * instance (four 32-bit words) are read from `buffer` at `offset` when the
+ * GPU runs it (a buffer made with RHI_BUF_INDIRECT, written by the GPU
+ * before the pass; the writer makes it visible to the indirect read).
+ * Vulkan only. */
+void rhi_cmd_draw_indirect(RhiCommandList cl, RhiBuffer buffer, uint64_t offset);
 
 /* Copies, outside render passes.  Texture<->texture copies replace the
  * game's VRAM-to-VRAM moves (gif_MoveImage, ZFog's Z copy, queen barrier's

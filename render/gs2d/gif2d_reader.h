@@ -38,6 +38,10 @@
 
 namespace rc::rd
 {
+    namespace draw3d
+    {
+        struct Mesh;
+    }
     // Register provenance.
     enum GsProvenance : uint8_t
     {
@@ -136,6 +140,7 @@ namespace rc::rd
             // (P2 step 9 batch 2) Options::path1Direct, clutMemo, stateMemo
             uint64_t path1Triangles = 0;       // triangle packets put into the list by path1Triangle
             uint64_t shapeBatches = 0, shapeTriangles = 0; // (way B) SHAPE_BATCH commands written, their triangles
+            uint64_t shapeMeshBatches = 0, shapeConsts = 0; // (way B2) of them SHAPE_MESH commands; SHAPE_CONSTS commands
             uint64_t shapeDropped = 0;   // (way B) batches left out: the GS state could not take them (not a triangle list,
                                          // a vertex queued, a tag open, a state dropped): must stay 0
             uint64_t path1FastTriangles = 0;   // ... of them handed over by a fast path without a packet (feedPath1Triangle)
@@ -207,6 +212,11 @@ namespace rc::rd
         // the GPU, with the run's twenty constant quadwords: the state, then a SHAPE_BATCH command (a: program, b: count;
         // payload 16 bytes (program, count), the constants, the triangles).
         void shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count);
+        // (Way B2) The same for triangles that lie in a kept mesh (`offset`: their first byte in mesh.bytes): a
+        // SHAPE_CONSTS command when the constants differ from the list's last, then SHAPE_MESH (a: program, b: count;
+        // payload six words: program, count, the serial's low and high words, offset, the mesh's bytes). The mesh is
+        // named to draw3d::keepMesh, where the renderer finds its bytes.
+        void shapeMesh(uint32_t program, const uint8_t *consts, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count);
         // A side tag's begin or end as a scope command (PATH1's spans: FrameReader places them between the runs).
         void scope(const rc::rec::Span &s);
         // The current cycle (for a caller's planted faults).
@@ -245,6 +255,11 @@ namespace rc::rd
         uint8_t m_prov[0x80] = {};
         bool m_started = false;
         uint64_t m_cycle = 0;
+        // (Way B2) shapeMesh: the list's last SHAPE_CONSTS, and the mesh last named to draw3d::keepMesh in this cycle.
+        alignas(16) uint8_t m_shapeConsts[320] = {};
+        bool m_shapeConstsValid = false;
+        uint64_t m_keptSerial = 0, m_keptCycle = ~0ull;
+        bool shapeState(); // (way B) the state for a batch written to the list; false: the batch is dropped
         uint32_t m_cycleRegWrites = 0;
         bool m_seenClear = false;
 

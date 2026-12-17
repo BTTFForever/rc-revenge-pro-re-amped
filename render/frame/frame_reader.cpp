@@ -1,5 +1,7 @@
 #include "frame_reader.h"
 
+#include "../gfx/draw3d_record.h"
+
 #include <pthread.h>
 #include <x86intrin.h>
 #include <xmmintrin.h>
@@ -109,6 +111,8 @@ namespace rc::rd
             // the event; kTriangleRef: at the pointer's word 36).
             kCodes,        // a: words; the codes of the next packet, one a quadword (Path1Sink::packetSub)
             kBatch,        // (way B) a: the program, pad: the count; the twenty constant quadwords, then the triangles
+            kConsts,       // (way B2) the twenty constant quadwords of the kBatchMesh events after it
+            kBatchMesh,    // (way B2) a: the program, pad: the count; the kept mesh (a pointer) and the triangles' byte offset in it
             kNextChunk,
             kEnd,          // a: the kick's result
         };
@@ -305,9 +309,31 @@ namespace rc::rd
                 pipe->done(24u);
                 return true;
             }
-            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count) override
+            // (Way B2) The constants of the last kConsts event this kick (a kick's events start without any).
+            alignas(16) uint8_t consts[320] = {};
+            bool constsSent = false;
+            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner) override
             {
-                if (!pipe->direct || count * 160u + 320u > kPartBytes)
+                if (!pipe->direct)
+                    return false;
+                if (owner)
+                {
+                    // A kept mesh's triangles: named (its pointer, which the kick's records keep alive, and the offset).
+                    if (!constsSent || std::memcmp(this->consts, consts, 320u) != 0)
+                    {
+                        std::memcpy(this->consts, consts, 320u);
+                        constsSent = true;
+                        std::memcpy(pipe->put(kConsts, 0u, 320u), consts, 320u);
+                        pipe->done(320u);
+                    }
+                    const uint64_t offset = static_cast<uint64_t>(tris - static_cast<const rc::rd::draw3d::Mesh *>(owner)->bytes.data());
+                    uint8_t *at = pipe->put(kBatchMesh, program, 16u, count);
+                    std::memcpy(at, &owner, sizeof(owner));
+                    std::memcpy(at + 8, &offset, 8);
+                    pipe->done(16u);
+                    return true;
+                }
+                if (count * 160u + 320u > kPartBytes)
                     return false;
                 uint8_t *at = pipe->put(kBatch, program, 320u + count * 160u, count);
                 std::memcpy(at, consts, 320u);
@@ -386,6 +412,7 @@ namespace rc::rd
         p.wPos = p.wPublished = 0;
         p.head->published.store(0, std::memory_order_relaxed);
         p.direct = m_opt.fast && !m_opt.collectPath1 && (!m_tap || m_tap->fastTriangles());
+        p.sink.constsSent = false;
         const uint64_t eventsBefore = p.events, bytesBefore = p.bytes;
         p.wakeAt = p.bytes + Pipe::kWakeEvery;
         // (R3b) A planned kick (the VIF1 reader's workers): this thread decodes the stream into the plan while the VIF
@@ -527,6 +554,18 @@ namespace rc::rd
                 case Pipe::kBatch:
                     m_gif.shapeBatch(h.a, payload, payload + 320, h.pad);
                     break;
+                case Pipe::kConsts:
+                    std::memcpy(m_pipeConsts, payload, 320u);
+                    break;
+                case Pipe::kBatchMesh:
+                {
+                    const rc::rd::draw3d::Mesh *mesh;
+                    uint64_t offset;
+                    std::memcpy(&mesh, payload, sizeof(mesh));
+                    std::memcpy(&offset, payload + 8, 8);
+                    m_gif.shapeMesh(h.a, m_pipeConsts, *mesh, static_cast<uint32_t>(offset), h.pad);
+                    break;
+                }
                 case Pipe::kNextChunk:
                     chunk = chunk->next.load(std::memory_order_acquire);
                     at = 0;
@@ -702,11 +741,17 @@ namespace rc::rd
         return f.m_gif.feedPath1Triangle(nine, codes);
     }
 
-    bool FrameReader::Bridge::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    bool FrameReader::Bridge::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner)
     {
         FrameReader &f = *self;
         if (!f.m_opt.fast || f.m_opt.collectPath1 || (f.m_tap && !f.m_tap->fastTriangles()))
             return false;
+        if (owner)
+        {
+            const rc::rd::draw3d::Mesh &mesh = *static_cast<const rc::rd::draw3d::Mesh *>(owner);
+            f.m_gif.shapeMesh(program, consts, mesh, static_cast<uint32_t>(tris - mesh.bytes.data()), count);
+            return true;
+        }
         f.m_gif.shapeBatch(program, consts, tris, count);
         return true;
     }

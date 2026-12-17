@@ -46,7 +46,9 @@ namespace rc::shape
         // (Way B, NATIVE_3D_DESIGN.md 6) A texture block's `count` triangles (ten quadwords each, contiguous) for the GPU
         // to compute, with the run's twenty constant quadwords (FastConsts) and program; the block's packet went before
         // it. False: not taken; the path computes them as before.
-        virtual bool batch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/) { return false; }
+        // (Way B2) `owner`: the kept mesh (rc::rd::draw3d::Mesh) whose bytes `tris` points into, or null (data of the
+        // picture: streamed).
+        virtual bool batch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/, const void * /*owner*/) { return false; }
 
     protected:
         ~FastSink() = default;
@@ -141,6 +143,8 @@ namespace rc::shape
     {
         uint32_t first, count;
         const uint8_t *data;
+        // (Way B2) The kept mesh (rc::rd::draw3d::Mesh with a serial) whose bytes `data` points into, or null.
+        const void *owner = nullptr;
     };
     struct FastInput
     {

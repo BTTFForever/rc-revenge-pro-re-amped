@@ -117,6 +117,8 @@ namespace rc::rd
         kOpShapeBatch = 8,
         kOpScopeBegin = 9,  // a: tag kind, b: tag sequence number, c: the tag's guest address; payload the tag's
         kOpScopeEnd = 10,
+        kOpShapeConsts = 11, // (way B2) payload: the twenty constant quadwords of the SHAPE_MESH commands after it
+        kOpShapeMesh = 12,   // (way B2) a: program, b: count; payload: program, count, serial (two words), byte offset, mesh bytes
     };
     // SCREEN_PRIMS a (as built: points and sprites other than the clear are kept as kinds 0 and 3, never seen on
     // PATH3, so check (b) re-encodes everything the reader saw).

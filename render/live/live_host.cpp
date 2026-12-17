@@ -437,8 +437,20 @@ namespace rc::live
         {
             // (Way B) The triangle blocks computed on the GPU; a dropped one (its state could not be made) is not drawn.
             const auto &g = g_host->reader->frame().gif().stats();
-            std::fprintf(stderr, "[vk-native] 3D on the GPU: %llu batches, %llu triangles, %llu batches dropped\n", static_cast<unsigned long long>(g.shapeBatches),
-                         static_cast<unsigned long long>(g.shapeTriangles), static_cast<unsigned long long>(g.shapeDropped));
+            std::fprintf(stderr, "[vk-native] 3D on the GPU: %llu batches (%llu of them from kept meshes, %llu constant sets), %llu triangles, %llu batches dropped\n",
+                         static_cast<unsigned long long>(g.shapeBatches), static_cast<unsigned long long>(g.shapeMeshBatches),
+                         static_cast<unsigned long long>(g.shapeConsts), static_cast<unsigned long long>(g.shapeTriangles),
+                         static_cast<unsigned long long>(g.shapeDropped));
+            if (g_host->presenter)
+            {
+                // (Way B2) The kept meshes on the graphics card.
+                const rc::rd::Gs2dVk::StoreStats &m = g_host->presenter->gs2d().storeStats();
+                std::fprintf(stderr, "[vk-native] mesh store: %llu meshes uploaded (%.1f MB), %llu not found, grown %llu times, started again %llu times; at exit %llu "
+                                     "meshes, %.1f of %.1f MB\n",
+                             static_cast<unsigned long long>(m.uploads), static_cast<double>(m.uploadBytes) / 1048576.0, static_cast<unsigned long long>(m.missing),
+                             static_cast<unsigned long long>(m.grown), static_cast<unsigned long long>(m.resets), static_cast<unsigned long long>(m.resident),
+                             static_cast<double>(m.storeUsed) / 1048576.0, static_cast<double>(m.storeBytes) / 1048576.0);
+            }
         }
         std::fprintf(stderr, "[vk-native] PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap): %llu\n",
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().path1VerticesBeyond16));

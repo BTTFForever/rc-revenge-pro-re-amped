@@ -1,4 +1,6 @@
 #include "gif2d_reader.h"
+
+#include "../gfx/draw3d_record.h"
 #include "../gfx/draw2d_record.h"
 
 #include "../gfx/tags.h"
@@ -323,6 +325,7 @@ namespace rc::rd
     {
         m_list.clear();
         m_subpix.clear();
+        m_shapeConstsValid = false;
         m_cycle = cycle;
         m_cycleRegWrites = 0;
         m_primsOpen = false;
@@ -619,12 +622,12 @@ namespace rc::rd
         return true;
     }
 
-    void Gif2dReader::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    bool Gif2dReader::shapeState()
     {
         if (!m_started || m_path1Walker.tagOpen() || m_queued != 0u || (m_regs[kGsPrim] & 7u) != kPrimTriangle)
         {
             ++m_stats.shapeDropped;
-            return;
+            return false;
         }
         if (!m_xfers.empty())
             flushUploads();
@@ -638,10 +641,17 @@ namespace rc::rd
         if (m_dropReason)
         {
             ++m_stats.shapeDropped;
-            return;
+            return false;
         }
         closePrims();
         emitState(m_state, m_plan);
+        return true;
+    }
+
+    void Gif2dReader::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    {
+        if (!shapeState())
+            return;
         const uint32_t head[4] = {program, count, 0u, 0u};
         DrawCmd &c = m_list.add(kOpShapeBatch, head, 16u);
         c.a = program;
@@ -652,6 +662,38 @@ namespace rc::rd
         m_cyclePrims += count;
         m_kickPrims += count;
         ++m_stats.shapeBatches;
+        m_stats.shapeTriangles += count;
+    }
+
+    void Gif2dReader::shapeMesh(uint32_t program, const uint8_t *consts, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count)
+    {
+        if (!shapeState())
+            return;
+        // The constants once while they stay the same (a SHAPE_CONSTS command; the list's SHAPE_MESH commands use the
+        // last one before them), the mesh kept for the renderer, then the command.
+        if (!m_shapeConstsValid || std::memcmp(m_shapeConsts, consts, 320u) != 0)
+        {
+            std::memcpy(m_shapeConsts, consts, 320u);
+            m_shapeConstsValid = true;
+            m_list.add(kOpShapeConsts, consts, 320u);
+            ++m_stats.shapeConsts;
+        }
+        if (mesh.serial != m_keptSerial || m_cycle != m_keptCycle)
+        {
+            rc::rd::draw3d::keepMesh(mesh, m_cycle);
+            m_keptSerial = mesh.serial;
+            m_keptCycle = m_cycle;
+        }
+        const uint32_t head[6] = {program, count, static_cast<uint32_t>(mesh.serial), static_cast<uint32_t>(mesh.serial >> 32), offset,
+                                  static_cast<uint32_t>(mesh.bytes.size())};
+        DrawCmd &c = m_list.add(kOpShapeMesh, head, sizeof(head));
+        c.a = program;
+        c.b = count;
+        c.d = m_cyclePrims;
+        m_cyclePrims += count;
+        m_kickPrims += count;
+        ++m_stats.shapeBatches;
+        ++m_stats.shapeMeshBatches;
         m_stats.shapeTriangles += count;
     }
 

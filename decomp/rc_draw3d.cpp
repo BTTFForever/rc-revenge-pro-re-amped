@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace rc::draw3d {
 namespace {
@@ -24,6 +25,7 @@ struct Known
 };
 std::unordered_map<uint32_t, Known> g_meshes; // by guest address
 uint32_t g_frameCount = 0;
+std::unordered_set<uint32_t> g_animated; // (way B2) meshes rewritten while drawn (meshChanged)
 
 // RC_DRAW3D=check: every use compares the copy with the packet.
 bool checking()
@@ -40,12 +42,13 @@ bool checking()
 // in its stream (each tag's upper half, then its data) the VIF codes the meshes, constants and programs are made of.
 // `whole`: a step's data in one place in guest memory (what a template needs, to find its copy's bytes).
 // `into`: a Mesh to fill (emptied first; its buffers keep their room), else a new one.
-std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet, bool whole, std::shared_ptr<rec::Mesh> into = nullptr)
+std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet, bool whole, std::shared_ptr<rec::Mesh> into = nullptr, bool kept = false)
 {
     std::shared_ptr<rec::Mesh> mesh = into ? std::move(into) : std::make_shared<rec::Mesh>();
     mesh->steps.clear();
     mesh->bytes.clear();
     mesh->streamBytes = 0;
+    mesh->serial = kept ? rec::nextMeshSerial() : 0u; // (way B2) a kept mesh: its own number
     uint32_t tag = packet, left = 0; // left: bytes of the last step's data still to come
     // One piece of the stream, from guest address `at` to `end`.
     const auto piece = [&](uint32_t at, uint32_t end) -> bool
@@ -132,13 +135,13 @@ std::shared_ptr<const rec::Mesh> meshAt(uint32_t packet, bool template_)
     auto found = g_meshes.find(packet);
     if (found == g_meshes.end())
     {
-        found = g_meshes.emplace(packet, Known{takeApart(packet, template_), 0u}).first;
+        found = g_meshes.emplace(packet, Known{takeApart(packet, template_, nullptr, !template_ && !g_animated.contains(packet)), 0u}).first;
         if (checking() && !found->second.mesh)
             std::fprintf(stderr, "[draw3d] the packet at %08x stays a packet\n", packet);
     }
     else if (checking() && found->second.mesh)
     {
-        std::shared_ptr<const rec::Mesh> now = takeApart(packet, template_);
+        std::shared_ptr<const rec::Mesh> now = takeApart(packet, template_, nullptr, !template_ && !g_animated.contains(packet));
         if (!now || !sameSteps(*now, *found->second.mesh) || (!template_ && now->bytes != found->second.mesh->bytes))
         {
             std::fprintf(stderr, "[draw3d] the %s at %08x changed without meshChanged\n", template_ ? "template" : "mesh", packet);
@@ -187,10 +190,14 @@ void startFrame(uint32_t half, uint32_t firstEntry)
     {
         epoch = rec::memoryEpoch();
         g_meshes.clear();
+        g_animated.clear();
     }
     // What nothing has drawn for a while goes (a level's meshes after its end).
     if ((++g_frameCount & 0xFFu) == 0)
+    {
         std::erase_if(g_meshes, [](const auto &m) { return g_frameCount - m.second.used > 1200u; });
+        std::erase_if(g_animated, [](uint32_t packet) { return !g_meshes.contains(packet); });
+    }
     g_frame = &rec::frame(half);
     g_frame->clear(firstEntry);
 }
@@ -265,7 +272,16 @@ bool frameMesh(uint32_t tag, uint32_t packet)
     return true;
 }
 
-void meshChanged(uint32_t packet) { g_meshes.erase(packet); }
+void meshChanged(uint32_t packet)
+{
+    // (Way B2) A mesh rewritten while it is being drawn (the vertex-animated objects, TSORender, every picture) is not
+    // kept on the graphics card: its next copies get no serial and are streamed with their draws.
+    const auto found = g_meshes.find(packet);
+    if (found != g_meshes.end() && found->second.mesh && g_frameCount - found->second.used <= 2u)
+        g_animated.insert(packet);
+    if (found != g_meshes.end())
+        g_meshes.erase(found);
+}
 
 } // namespace rc::draw3d
 #else

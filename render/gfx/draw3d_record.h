@@ -22,7 +22,7 @@ namespace rc::rd::draw3d
     };
 
     // A PS2 packet taken apart once: the codes that do something, and their data in one piece.
-    struct Mesh
+    struct Mesh : std::enable_shared_from_this<Mesh>
     {
         struct Step
         {
@@ -34,7 +34,19 @@ namespace rc::rd::draw3d
         std::vector<Step> steps;
         std::vector<uint8_t> bytes;
         uint32_t streamBytes = 0;
+        // (Way B2, NATIVE_3D_DESIGN.md 6) A mesh kept from picture to picture (rc_draw3d.cpp meshAt): a number no other
+        // mesh has had in this run, so the renderer can keep its bytes on the graphics card under it. 0: a packet built
+        // anew every picture, or a template (its bytes are not the draw's).
+        uint64_t serial = 0;
     };
+
+    // (Way B2) The kept meshes the renderer may still need, by serial. The reader thread names those its draws use
+    // (keepMesh, with the display cycle); the renderer takes the bytes of one it has not uploaded yet (keptMesh). One not
+    // named for 1,200 cycles is let go. Thread-safe.
+    void keepMesh(const Mesh &mesh, uint64_t cycle);
+    std::shared_ptr<const Mesh> keptMesh(uint64_t serial);
+    // A new serial (rc_draw3d.cpp).
+    uint64_t nextMeshSerial();
 
     struct Record
     {

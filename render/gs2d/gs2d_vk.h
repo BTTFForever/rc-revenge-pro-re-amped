@@ -249,6 +249,7 @@ namespace rc::rd
             bool barrier; // the first draw of a reading group: a barrier before it unless nothing was drawn since the last
             int32_t blit = -1; // (batch 5) an IMAGE_BLIT, not a draw: index into m_blits
             bool mesh = false; // (way B) records of the compute dispatch's output (m_meshOut)
+            uint32_t indirect = 0; // (way B2) mesh: the batch whose draw command (m_meshCommands) it is
         };
         struct Blit
         {
@@ -297,14 +298,48 @@ namespace rc::rd
         std::unordered_map<uint32_t, RhiTexture> m_textures; // TEXTURE id -> its latest upload
         std::vector<RhiTexture> m_retired;                    // replaced uploads, destroyed after the next submit
         std::vector<Gs2dPrim> m_scratch;
-        // (Way B) The list's SHAPE_BATCH commands: the compute shader's input, made by build() (shape.comp: slots, batches,
-        // triangles), and its output records, a buffer of each per frame slot.
+        // (Way B) The list's SHAPE_BATCH and SHAPE_MESH commands: the compute shader's input, made by build() (shape.comp:
+        // batches, constants, streamed triangles), its output records and its draw commands, a buffer of each per frame
+        // slot.
         ShapeGpu m_shape;
-        std::vector<uint32_t> m_meshSlots, m_meshBatches, m_meshData;
+        std::vector<uint32_t> m_meshBatches, m_meshConsts, m_meshData;
         uint32_t m_meshRecords = 0;
-        RhiBuffer m_meshIn[RHI_FRAMES_IN_FLIGHT]{}, m_meshOut[RHI_FRAMES_IN_FLIGHT]{};
-        uint64_t m_meshInBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshOutBytes[RHI_FRAMES_IN_FLIGHT] = {};
+        int32_t m_meshConstsAt = -1; // the list's last SHAPE_CONSTS: its entry in m_meshConsts
+        RhiBuffer m_meshIn[RHI_FRAMES_IN_FLIGHT]{}, m_meshOut[RHI_FRAMES_IN_FLIGHT]{}, m_meshCommands[RHI_FRAMES_IN_FLIGHT]{};
+        uint64_t m_meshInBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshOutBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshCommandBytes[RHI_FRAMES_IN_FLIGHT] = {};
+        uint32_t meshConsts(const uint8_t *consts); // the constants' entry (the last one again when they are the same)
         bool meshUpload(RhiCommandList cl);
+        // (Way B2) The kept meshes on the GPU (the store): their bytes uploaded at their first draw, at `word`, found by
+        // their serial (rc::rd::draw3d). The SHAPE_MESH batches of the list being built: their triangles' places are
+        // set by meshUpload once the meshes are in the store.
+        struct MeshRef
+        {
+            uint32_t batch;   // index in m_meshBatches
+            uint64_t serial;
+            uint32_t offset;  // the triangles' first byte in the mesh
+            uint32_t bytes;   // the triangles' bytes
+        };
+        std::vector<MeshRef> m_meshRefs;
+        struct Resident
+        {
+            uint64_t word;    // in m_store
+            uint64_t bytes;   // the mesh's, rounded up to 16
+            uint64_t used;    // m_frames when last drawn
+        };
+        std::unordered_map<uint64_t, Resident> m_resident;
+        RhiBuffer m_store{};
+        uint64_t m_storeBytes = 0, m_storeUsed = 0;
+        RhiBuffer m_storeStage[RHI_FRAMES_IN_FLIGHT]{};
+        uint64_t m_storeStageBytes[RHI_FRAMES_IN_FLIGHT] = {};
+        uint64_t m_frames = 0;
+    public:
+        struct StoreStats
+        {
+            uint64_t uploads = 0, uploadBytes = 0, grown = 0, resets = 0, missing = 0, storeBytes = 0, storeUsed = 0, resident = 0;
+        };
+        const StoreStats &storeStats() const { return m_storeStats; }
+    private:
+        StoreStats m_storeStats;
         GsCoverMap m_cover;          // the pixel rule (Options::grouping kGroupPixels)
         std::vector<GsSpan> m_spans; // the covered pixels of the batch being flushed
     };

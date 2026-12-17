@@ -449,6 +449,9 @@ static RhiBuffer createBuffer(const RhiBufferDesc *desc)
     if (desc->usage & RHI_BUF_COPY_SRC) {
         usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     }
+    if (desc->usage & RHI_BUF_INDIRECT) { /* RC: */
+        usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    }
     if (desc->usage & (RHI_BUF_COPY_DST | RHI_BUF_READBACK)) {
         usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     }

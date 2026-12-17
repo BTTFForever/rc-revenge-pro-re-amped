@@ -164,7 +164,9 @@ found as today), and the registers a run leaves for the next one. A block's tria
   skin, the Track Editor's lights) that triangle is still stepped on the CPU, as in A, and its packet dropped.
 - **Triangle data.** First streamed every picture into a ring (160 bytes a triangle); then kept on the GPU per mesh
   (uploaded when first drawn, dropped with the mesh), with only the data made each picture streamed (effects, the
-  transparent list, vertex-animated objects).
+  transparent list, vertex-animated objects). B2 (done): a kept mesh has a serial; a batch names it and an offset
+  (`SHAPE_MESH`), its constants go once while they stay the same (`SHAPE_CONSTS`), the renderer uploads the mesh into
+  its store at the first draw, and the shader writes only the drawn triangles' records, counted for an indirect draw.
 
 ### Order (one commit each, each measured and checked)
 

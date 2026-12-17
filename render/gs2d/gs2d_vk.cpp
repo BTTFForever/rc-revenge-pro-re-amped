@@ -1,6 +1,7 @@
 #include "gs2d_vk.h"
 
 #include "gs_model.h"
+#include "../gfx/draw3d_record.h"
 #include "../tex/tex_decode.h"
 
 #include "gs2d_frag.h"
@@ -29,6 +30,7 @@ namespace rc::rd
 {
     namespace
     {
+        constexpr uint32_t kShapeBatchWords = 52u; // (way B) shape.comp's kBatchWords
         constexpr uint32_t kConfigs = 3u, kMasks = 4u;
         const uint8_t kMaskValues[kMasks] = {0u, kMaskA, kMaskRgb, kMaskRgba};
 
@@ -452,11 +454,16 @@ namespace rc::rd
                 rhi_destroy_buffer(m_records[i]);
             m_records[i] = RhiBuffer{};
             m_recordBytes[i] = 0;
-            for (RhiBuffer *b : {&m_meshIn[i], &m_meshOut[i]})
+            for (RhiBuffer *b : {&m_meshIn[i], &m_meshOut[i], &m_meshCommands[i], &m_storeStage[i]})
                 if (b->id)
                     rhi_destroy_buffer(*b), *b = RhiBuffer{};
-            m_meshInBytes[i] = m_meshOutBytes[i] = 0;
+            m_meshInBytes[i] = m_meshOutBytes[i] = m_meshCommandBytes[i] = m_storeStageBytes[i] = 0;
         }
+        if (m_store.id)
+            rhi_destroy_buffer(m_store);
+        m_store = RhiBuffer{};
+        m_storeBytes = m_storeUsed = 0;
+        m_resident.clear();
         m_shape.destroy();
         if (m_sampler.id)
             rhi_destroy_sampler(m_sampler);
@@ -659,49 +666,178 @@ namespace rc::rd
         return true;
     }
 
-    // (Way B) The compute shader's input for the list's SHAPE_BATCH commands (shape.comp: invocations, the slot table's
-    // and the batch table's words, then the slots, the batches and the triangles) into this frame slot's upload buffer,
-    // the output buffer made large enough, and the dispatch recorded. False: the batches cannot be drawn (their draws
-    // are dropped by the caller).
+    uint32_t Gs2dVk::meshConsts(const uint8_t *consts)
+    {
+        const size_t n = m_meshConsts.size();
+        if (n >= 80u && std::memcmp(m_meshConsts.data() + n - 80u, consts, 320u) == 0)
+            return static_cast<uint32_t>(n / 80u - 1u);
+        m_meshConsts.resize(n + 80u);
+        std::memcpy(m_meshConsts.data() + n, consts, 320u);
+        return static_cast<uint32_t>(n / 80u);
+    }
+
+    // (Way B) The compute shader's input for the list's SHAPE_BATCH and SHAPE_MESH commands (shape.comp: the batches,
+    // the constants, the streamed triangles) into this frame slot's upload buffer, the kept meshes the list names that
+    // are not on the GPU yet copied into the store (way B2), the output and draw command buffers made large enough, and
+    // the dispatch recorded. False: the batches cannot be drawn (their draws are dropped by the caller).
     bool Gs2dVk::meshUpload(RhiCommandList cl)
     {
         const uint32_t slot = rhi_frame_slot();
-        const uint32_t invocations = static_cast<uint32_t>(m_meshSlots.size());
-        const uint32_t slotsWord = 4u, batchesWord = slotsWord + invocations;
-        const uint32_t dataWord = batchesWord + static_cast<uint32_t>(m_meshBatches.size());
-        for (size_t b = 0; b < m_meshBatches.size(); b += 132u)
-            m_meshBatches[b + 2u] += dataWord;
-        const uint64_t inBytes = (static_cast<uint64_t>(dataWord) + m_meshData.size()) * 4u;
-        const uint64_t outBytes = static_cast<uint64_t>(m_meshRecords) * sizeof(Gs2dPrim);
-        const auto grow = [](RhiBuffer &buf, uint64_t &cap, uint64_t need, uint32_t usage, RhiMemory mem, const char *name)
+        ++m_frames;
+        const auto pow2 = [](uint64_t need)
+        {
+            uint64_t size = 1u << 20;
+            while (size < need)
+                size <<= 1;
+            return size;
+        };
+        const auto grow = [&](RhiBuffer &buf, uint64_t &cap, uint64_t need, uint32_t usage, RhiMemory mem, const char *name)
         {
             if (need <= cap && buf.id)
                 return true;
             if (buf.id)
-                rhi_destroy_buffer(buf);
-            uint64_t size = 1u << 20;
-            while (size < need)
-                size <<= 1;
+                rhi_destroy_buffer(buf); // (deferred by the RHI until the frames that use it are done)
+            const uint64_t size = pow2(need);
             const RhiBufferDesc bd{size, usage, mem, name};
             buf = rhi_create_buffer(&bd);
             cap = buf.id ? size : 0u;
             return buf.id != 0;
         };
+        const auto align16 = [](uint64_t v) { return (v + 15u) & ~uint64_t(15); };
+        constexpr uint32_t kStoreUsage = RHI_BUF_STORAGE_READ | RHI_BUF_COPY_DST | RHI_BUF_COPY_SRC;
+        constexpr uint64_t kStoreMin = 16u << 20;
+
+        // (Way B2) The kept meshes not in the store yet.
+        struct Missing
+        {
+            uint64_t serial;
+            std::shared_ptr<const draw3d::Mesh> mesh;
+        };
+        std::vector<Missing> missing;
+        std::unordered_set<uint64_t> wanted;
+        uint64_t need = 0;
+        const auto gather = [&]
+        {
+            missing.clear();
+            wanted.clear();
+            need = 0;
+            for (const MeshRef &r : m_meshRefs)
+            {
+                if (m_resident.count(r.serial) || !wanted.insert(r.serial).second)
+                    continue;
+                std::shared_ptr<const draw3d::Mesh> mesh = draw3d::keptMesh(r.serial);
+                if (!mesh)
+                {
+                    ++m_storeStats.missing;
+                    continue;
+                }
+                need += align16(mesh->bytes.size());
+                missing.push_back({r.serial, std::move(mesh)});
+            }
+        };
+        gather();
+        if (!m_store.id || m_storeUsed + need > m_storeBytes)
+        {
+            // Full. When less than half of what it holds was drawn in the last 600 pictures (an earlier level's meshes),
+            // a fresh store, into which the meshes are uploaded again as they are drawn; else a larger one, the old
+            // one's bytes copied in.
+            uint64_t live = 0;
+            for (const auto &r : m_resident)
+                if (m_frames - r.second.used < 600u)
+                    live += r.second.bytes;
+            const bool fresh = !m_store.id || live * 2u < m_storeUsed;
+            if (fresh && m_store.id)
+            {
+                m_resident.clear();
+                m_storeUsed = 0;
+                ++m_storeStats.resets;
+                gather();
+            }
+            const uint64_t size = std::max(kStoreMin, pow2(fresh ? need + need / 2u : std::max(m_storeBytes * 2u, m_storeUsed + need)));
+            const RhiBufferDesc bd{size, kStoreUsage, RHI_MEM_DEVICE, "mesh store"};
+            RhiBuffer store = rhi_create_buffer(&bd);
+            if (!store.id)
+                return false;
+            if (!fresh && m_storeUsed)
+            {
+                const ShapeGpu::Region all{0u, 0u, m_storeUsed};
+                if (!m_shape.copy(cl, m_store, store, &all, 1u))
+                {
+                    rhi_destroy_buffer(store);
+                    return false;
+                }
+                ++m_storeStats.grown;
+            }
+            if (m_store.id)
+                rhi_destroy_buffer(m_store); // (deferred by the RHI until the frames that use it are done)
+            m_store = store;
+            m_storeBytes = size;
+        }
+        if (!missing.empty())
+        {
+            if (!grow(m_storeStage[slot], m_storeStageBytes[slot], need, RHI_BUF_COPY_SRC, RHI_MEM_UPLOAD, "mesh store uploads"))
+                return false;
+            uint8_t *stage = static_cast<uint8_t *>(rhi_map_buffer(m_storeStage[slot]));
+            if (!stage)
+                return false;
+            std::vector<ShapeGpu::Region> regions;
+            regions.reserve(missing.size());
+            uint64_t at = 0;
+            for (const Missing &m : missing)
+            {
+                const uint64_t bytes = align16(m.mesh->bytes.size());
+                std::memcpy(stage + at, m.mesh->bytes.data(), m.mesh->bytes.size());
+                regions.push_back({at, m_storeUsed, bytes});
+                m_resident[m.serial] = Resident{m_storeUsed / 4u, bytes, m_frames};
+                m_storeUsed += bytes;
+                at += bytes;
+                ++m_storeStats.uploads;
+                m_storeStats.uploadBytes += bytes;
+            }
+            rhi_unmap_buffer(m_storeStage[slot]);
+            if (!m_shape.copy(cl, m_storeStage[slot], m_store, regions.data(), static_cast<uint32_t>(regions.size())))
+                return false;
+        }
+        for (const MeshRef &r : m_meshRefs)
+        {
+            uint32_t *h = m_meshBatches.data() + r.batch * kShapeBatchWords;
+            const auto it = m_resident.find(r.serial);
+            if (it == m_resident.end() || r.offset + static_cast<uint64_t>(r.bytes) > it->second.bytes)
+            {
+                h[1] = 0u; // (its mesh is gone: nothing drawn)
+                continue;
+            }
+            h[2] = static_cast<uint32_t>(it->second.word + r.offset / 4u);
+            it->second.used = m_frames;
+        }
+        m_storeStats.storeBytes = m_storeBytes;
+        m_storeStats.storeUsed = m_storeUsed;
+        m_storeStats.resident = m_resident.size();
+
+        const uint32_t batches = static_cast<uint32_t>(m_meshBatches.size() / kShapeBatchWords);
+        const uint32_t batchesWord = 4u, constsWord = batchesWord + static_cast<uint32_t>(m_meshBatches.size());
+        const uint32_t dataWord = constsWord + static_cast<uint32_t>(m_meshConsts.size());
+        for (size_t b = 0; b < m_meshBatches.size(); b += kShapeBatchWords)
+            if (!(m_meshBatches[b + 7u] & 1u))
+                m_meshBatches[b + 2u] += dataWord;
+        const uint64_t inBytes = (static_cast<uint64_t>(dataWord) + m_meshData.size()) * 4u;
+        const uint64_t outBytes = static_cast<uint64_t>(m_meshRecords) * sizeof(Gs2dPrim);
         if (!grow(m_meshIn[slot], m_meshInBytes[slot], inBytes, RHI_BUF_STORAGE_READ, RHI_MEM_UPLOAD, "shape batches") ||
-            !grow(m_meshOut[slot], m_meshOutBytes[slot], outBytes, RHI_BUF_STORAGE_READ, RHI_MEM_DEVICE, "shape records"))
+            !grow(m_meshOut[slot], m_meshOutBytes[slot], outBytes, RHI_BUF_STORAGE_READ, RHI_MEM_DEVICE, "shape records") ||
+            !grow(m_meshCommands[slot], m_meshCommandBytes[slot], batches * 16ull, RHI_BUF_STORAGE_READ | RHI_BUF_INDIRECT, RHI_MEM_DEVICE, "shape draws"))
             return false;
         uint32_t *p = static_cast<uint32_t *>(rhi_map_buffer(m_meshIn[slot]));
         if (!p)
             return false;
-        p[0] = invocations;
-        p[1] = slotsWord;
-        p[2] = batchesWord;
+        p[0] = batches;
+        p[1] = batchesWord;
+        p[2] = constsWord;
         p[3] = 0u;
-        std::memcpy(p + slotsWord, m_meshSlots.data(), m_meshSlots.size() * 4u);
         std::memcpy(p + batchesWord, m_meshBatches.data(), m_meshBatches.size() * 4u);
+        std::memcpy(p + constsWord, m_meshConsts.data(), m_meshConsts.size() * 4u);
         std::memcpy(p + dataWord, m_meshData.data(), m_meshData.size() * 4u);
         rhi_unmap_buffer(m_meshIn[slot]);
-        return m_shape.dispatch(cl, m_meshIn[slot], m_meshOut[slot], invocations);
+        return m_shape.dispatch(cl, m_meshIn[slot], m_meshOut[slot], m_store, m_meshCommands[slot], batches);
     }
 
     bool Gs2dVk::seed(uint32_t target, const uint32_t *rgba, const uint32_t *z)
@@ -809,10 +945,12 @@ namespace rc::rd
         int passTarget = -1;
         bool passDrawn = false, passReadSeen = false;
         bool meshDirty = false; // (way B) a SHAPE_BATCH was drawn since the last barrier: pixels the cover map does not know
-        m_meshSlots.clear();
         m_meshBatches.clear();
+        m_meshConsts.clear();
         m_meshData.clear();
+        m_meshRefs.clear();
         m_meshRecords = 0;
+        m_meshConstsAt = -1;
         uint64_t culledSeen = 0;
         // 10.2's lever: no primitive after the list's last reading primitive needs stamping (nothing reads later).
         size_t cmdIndex = 0, lastReadCmd = 0;
@@ -1567,13 +1705,23 @@ namespace rc::rd
                 flush(false);
                 break;
             }
+            case kOpShapeConsts:
+                if (cmd.payloadBytes >= 320u)
+                    m_meshConstsAt = static_cast<int32_t>(meshConsts(list.data(cmd)));
+                break;
             case kOpShapeBatch:
+            case kOpShapeMesh:
             {
-                // (Way B, NATIVE_3D_DESIGN.md 6) A block of triangles the compute shader turns into records (two a
-                // triangle): the batch's record (the state's words) and its draws, one a part. Never the read path: the
-                // fixed-function blend (D-2D-1); the split's parts each over the whole batch.
+                // (Way B, NATIVE_3D_DESIGN.md 6) A block of triangles the compute shader turns into records (at most two a
+                // triangle, without gaps; the draw's count is written by the shader): the batch's record (the state's
+                // words) and its draws, one a part. Never the read path: the fixed-function blend (D-2D-1); the split's
+                // parts each over the whole batch. SHAPE_BATCH carries its constants and triangles; SHAPE_MESH (way B2)
+                // names them: the list's last SHAPE_CONSTS, and a kept mesh's bytes in the store.
+                const bool kept = cmd.op == kOpShapeMesh;
                 const uint32_t n = cmd.b;
-                if (!haveState || !m_shape.ready() || cmd.a != 0u || !n || cmd.payloadBytes < 16u + 320u + n * 160u)
+                if (!haveState || !m_shape.ready() || cmd.a != 0u || !n)
+                    break;
+                if (kept ? cmd.payloadBytes < 24u || m_meshConstsAt < 0 : cmd.payloadBytes < 16u + 320u + n * 160u)
                     break;
                 const uint8_t *pl = list.data(cmd);
                 if (static_cast<int>(plan.target) != passTarget)
@@ -1582,9 +1730,22 @@ namespace rc::rd
                     passTarget = static_cast<int>(plan.target);
                     passDrawn = passReadSeen = false;
                 }
-                const uint32_t dataWord = static_cast<uint32_t>(m_meshData.size());
-                m_meshData.resize(m_meshData.size() + n * 40u);
-                std::memcpy(m_meshData.data() + dataWord, pl + 16u + 320u, n * 160u);
+                uint32_t consts = 0, dataWord = 0;
+                uint32_t head[6] = {};
+                if (kept)
+                {
+                    std::memcpy(head, pl, sizeof(head));
+                    consts = static_cast<uint32_t>(m_meshConstsAt);
+                    if (static_cast<uint64_t>(head[4]) + n * 160ull > head[5])
+                        break;
+                }
+                else
+                {
+                    consts = meshConsts(pl + 16u);
+                    dataWord = static_cast<uint32_t>(m_meshData.size());
+                    m_meshData.resize(m_meshData.size() + n * 40u);
+                    std::memcpy(m_meshData.data() + dataWord, pl + 16u + 320u, n * 160u);
+                }
                 Gs2dPrim tpl;
                 baseRecord(tpl);
                 tpl.flags = (tpl.flags & ~kPrimBias) | (m_opt.sourceBias ? kPrimBias : 0u);
@@ -1602,27 +1763,29 @@ namespace rc::rd
                     const bool fail = part == kPartFail;
                     if (fail && (f & kFaultDropFail))
                         continue;
-                    const uint32_t batch = static_cast<uint32_t>(m_meshBatches.size() / 132u);
-                    const uint32_t firstInv = static_cast<uint32_t>(m_meshSlots.size());
-                    m_meshBatches.resize(m_meshBatches.size() + 132u, 0u);
-                    uint32_t *h = m_meshBatches.data() + batch * 132u;
+                    const uint32_t batch = static_cast<uint32_t>(m_meshBatches.size() / kShapeBatchWords);
+                    m_meshBatches.resize(m_meshBatches.size() + kShapeBatchWords, 0u);
+                    uint32_t *h = m_meshBatches.data() + batch * kShapeBatchWords;
                     h[0] = m_meshRecords;
-                    h[1] = firstInv;
-                    h[2] = dataWord; // relative: meshUpload adds the data's place
+                    h[1] = n;
+                    h[2] = dataWord; // streamed: relative (meshUpload adds the data's place); kept: set by meshUpload
                     h[3] = static_cast<uint32_t>(state.xyoffset & 0xFFFFu);
                     h[4] = static_cast<uint32_t>((state.xyoffset >> 32) & 0xFFFFu);
                     h[5] = m_subpixMask ? m_subpixMask : 0xFFFFFFFFu;
-                    std::memcpy(h + 8, pl + 16u, 320u);
+                    h[6] = consts;
+                    h[7] = kept ? 1u : 0u;
                     Gs2dPrim r = tpl;
                     r.flags |= part << kPrimPartShift;
-                    std::memcpy(h + 88, &r, sizeof(r));
-                    m_meshSlots.insert(m_meshSlots.end(), n, batch);
+                    std::memcpy(h + 8, &r, sizeof(r));
+                    if (kept)
+                        m_meshRefs.push_back({batch, static_cast<uint64_t>(head[2]) | static_cast<uint64_t>(head[3]) << 32, head[4], n * 160u});
                     const bool zw = fail ? plan.failDepthWrite : plan.passDepthWrite;
                     const uint32_t mask = fail ? plan.failColorMask : plan.passColorMask;
                     if (scissor.w != 0u && scissor.h != 0u)
                     {
                         Draw d{plan.target, pipelineKey(plan.blend, part == kPartAlphaBlend, false, ztst, zw, mask), m_meshRecords, 2u * n, tex, scissor, false, false, false};
                         d.mesh = true;
+                        d.indirect = batch;
                         draws.push_back(d);
                         ++m_stats.draws;
                     }
@@ -1974,6 +2137,8 @@ namespace rc::rd
             }
             if (d.points)
                 rhi_cmd_draw(cl, d.count, d.first, 1u);
+            else if (d.mesh)
+                rhi_cmd_draw_indirect(cl, m_meshCommands[rhi_frame_slot()], static_cast<uint64_t>(d.indirect) * 16u); // (way B2) its count from the shader
             else
                 rhi_cmd_draw(cl, d.count * 3u, d.first * 3u, 1u);
             drawnSinceBarrier = true;

@@ -663,7 +663,9 @@ namespace rc::shape::detail
                     thread_local std::vector<uint8_t> gathered;
                     gathered.resize(static_cast<size_t>(n) * 160u);
                     const uint8_t *tris = src.span(reader, 10 * n, gathered.data());
-                    if (sink.batch(prog, consts.q[0], tris, static_cast<uint32_t>(n)))
+                    // (Way B2) In place in a kept mesh: named, not copied.
+                    const void *owner = tris != gathered.data() ? src.owner() : nullptr;
+                    if (sink.batch(prog, consts.q[0], tris, static_cast<uint32_t>(n), owner))
                     {
                         st.in += static_cast<uint32_t>(n);
                         st.gpu += static_cast<uint32_t>(n);

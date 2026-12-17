@@ -143,7 +143,7 @@ namespace rc::rd
         }
     }
 
-    void Vif1Reader::addView(uint32_t first, uint32_t count, const uint8_t *data)
+    void Vif1Reader::addView(uint32_t first, uint32_t count, const uint8_t *data, const void *owner)
     {
         // A later UNPACK over a pending view: the part it covers is never read again. Wholly: drop it; a prefix or a
         // suffix: trim it; its middle (never seen): copy it in, then the new view stands over it.
@@ -185,7 +185,7 @@ namespace rc::rd
             }
             ++i;
         }
-        m_views.push_back({first, count, data});
+        m_views.push_back({first, count, data, owner});
         ++m_stats.views;
         m_stats.viewQuads += count;
     }
@@ -365,9 +365,9 @@ namespace rc::rd
                 }
                 return taken;
             }
-            bool batch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count) override
+            bool batch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner) override
             {
-                if (!u->sink->shapeBatch(program, consts, tris, count))
+                if (!u->sink->shapeBatch(program, consts, tris, count, owner))
                     return false;
                 ++u->packets;
                 ++u->stats->packets;
@@ -445,7 +445,7 @@ namespace rc::rd
             if (at - views[i].first < views[i].count)
             {
                 const View &v = views[i];
-                out[segs++] = {at, v.first + v.count - at, v.data + (at - v.first) * 16u};
+                out[segs++] = {at, v.first + v.count - at, v.data + (at - v.first) * 16u, v.owner};
                 total = v.first + v.count - at;
                 size_t hint = i + 1;
                 while (total < rc::shape::kMaxRunInput && segs < kMaxSegments)
@@ -464,7 +464,7 @@ namespace rc::rd
                             }
                     if (!found)
                         break;
-                    out[segs++] = {found->first, found->count, found->data};
+                    out[segs++] = {found->first, found->count, found->data, found->owner};
                     total += found->count;
                 }
                 break;
@@ -700,9 +700,9 @@ namespace rc::rd
         }
     }
 
-    void Vif1Reader::planView(uint32_t first, uint32_t count, const uint8_t *data)
+    void Vif1Reader::planView(uint32_t first, uint32_t count, const uint8_t *data, const void *owner)
     {
-        pushOp({Op::ViewAdd, 0, 0, first, count, 0, 0, 0, -1, data});
+        pushOp({Op::ViewAdd, 0, 0, first, count, 0, 0, 0, -1, data, owner});
         // addView's effect on the pending views.
         const uint32_t end = first + count;
         for (size_t i = 0; i < m_planViews.size();)
@@ -734,7 +734,7 @@ namespace rc::rd
             }
             ++i;
         }
-        m_planViews.push_back({first, count, data});
+        m_planViews.push_back({first, count, data, owner});
     }
 
     bool Vif1Reader::planRun(const KickView &k, uint32_t pc, uint32_t offset)
@@ -822,7 +822,7 @@ namespace rc::rd
                 break;
             }
             case Op::ViewAdd:
-                addView(op.a, op.b, op.p);
+                addView(op.a, op.b, op.p, op.owner);
                 break;
             case Op::Run:
                 if (!executeRun(k, op.program, op.a, op.b, op.c, op.d, op.e, mxcsr, sink, op.task))
@@ -997,6 +997,7 @@ namespace rc::rd
             uint32_t destAt = 0;   // byte offset in the destination (VU memory wraps at 16 KB)
             uint32_t viewFirst = 0, viewCount = 0; // dest View: the UNPACK's quadwords
             uint32_t offset = 0;   // stream offset of the next byte
+            const void *owner = nullptr; // (way B2) the kept mesh whose bytes bytes() is given (record()), or null
 
             void bytes(const uint8_t *p, uint32_t n)
             {
@@ -1011,9 +1012,9 @@ namespace rc::rd
                             if (n - at >= left)
                             {
                                 if (plan)
-                                    self->planView(viewFirst, viewCount, p + at);
+                                    self->planView(viewFirst, viewCount, p + at, owner);
                                 else
-                                    self->addView(viewFirst, viewCount, p + at);
+                                    self->addView(viewFirst, viewCount, p + at, owner);
                                 at += left;
                                 offset += left;
                                 left = 0;
@@ -1235,6 +1236,7 @@ namespace rc::rd
                 case rc::rd::draw3d::Kind::Draw:
                 {
                     const uint8_t *data = r.kind == rc::rd::draw3d::Kind::Draw ? f.bytes.data() + r.data : r.mesh->bytes.data();
+                    owner = r.kind == rc::rd::draw3d::Kind::Mesh && r.mesh->serial ? r.mesh.get() : nullptr;
                     for (const rc::rd::draw3d::Mesh::Step &s : r.mesh->steps)
                     {
                         step(s.code, s.at);
@@ -1250,6 +1252,7 @@ namespace rc::rd
                     break;
                 }
                 offset = at + r.streamBytes;
+                owner = nullptr;
             }
 
             bool present(const WalkRange &w) const

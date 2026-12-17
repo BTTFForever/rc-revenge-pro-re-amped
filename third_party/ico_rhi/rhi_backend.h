@@ -84,6 +84,7 @@
     X(cmd_local_read_barrier)                                                                      \
     X(cmd_draw)                                                                                    \
     X(cmd_draw_indexed)                                                                            \
+    X(cmd_draw_indirect)                                                                           \
     X(cmd_copy_buffer)                                                                             \
     X(cmd_copy_buffer_to_texture)                                                                  \
     X(cmd_copy_texture)                                                                            \

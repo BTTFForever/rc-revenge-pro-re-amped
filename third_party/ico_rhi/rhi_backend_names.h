@@ -77,6 +77,7 @@
 #define rhi_cmd_local_read_barrier RHI__NAME(cmd_local_read_barrier)
 #define rhi_cmd_draw             RHI__NAME(cmd_draw)
 #define rhi_cmd_draw_indexed      RHI__NAME(cmd_draw_indexed)
+#define rhi_cmd_draw_indirect     RHI__NAME(cmd_draw_indirect)
 #define rhi_cmd_copy_buffer       RHI__NAME(cmd_copy_buffer)
 #define rhi_cmd_copy_buffer_to_texture RHI__NAME(cmd_copy_buffer_to_texture)
 #define rhi_cmd_copy_texture      RHI__NAME(cmd_copy_texture)
