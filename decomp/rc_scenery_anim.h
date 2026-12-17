@@ -8,8 +8,8 @@ namespace rc::sceneryanim {
 
 // Off (the original's code runs, exactly): RC_SHADOW / RC_SHADOW_FUZZ, or RC_SCENERY_ANIM=original (a test aid).
 bool enhanced();
-// Poses drawn between the animations' 30 frames a second: Smooth motion and RC_REALTIME on, and for now only with
-// RC_SCENERY_ANIM=smooth.
+// Poses drawn between the animations' 30 frames a second: Smooth motion and RC_REALTIME on. RC_SCENERY_ANIM=steps (a test
+// aid) draws the whole key frames.
 bool smooth();
 
 // A boned object whose time TSORender has moved on to ref+0x30, posed for the picture and drawn. `inView`: the view cone

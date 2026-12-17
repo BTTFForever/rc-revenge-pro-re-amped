@@ -298,7 +298,7 @@ bool smooth()
 {
     static const bool between = [] {
         const char *v = std::getenv("RC_SCENERY_ANIM");
-        return v && std::strcmp(v, "smooth") == 0;
+        return !v || std::strcmp(v, "steps") != 0;
     }();
     return between && enhanced() && realtime() && settings::smoothMotion();
 }
@@ -386,11 +386,16 @@ void poseForGame()
 float vertexFrame(uint32_t shape, uint32_t frameLength, uint32_t now, float frame)
 {
     const uint32_t bits = mem<uint32_t>(shape + 0x7cu);
-    if (!smooth() || (bits & 0x40u) == 0 || frame < 0.0f)
-        return frame;
-    const float ahead = aheadMs(now) / static_cast<float>(std::max(frameLength, 1u));
-    const float last = static_cast<float>(mem<uint32_t>(shape + 0x74u)) - 2.0f;
-    return std::clamp(frame + ((bits & 0x10u) != 0 ? -ahead : ahead), 0.0f, std::max(last - 0.001f, 0.0f));
+    float at = frame;
+    if (smooth() && (bits & 0x40u) != 0 && frame >= 0.0f)
+    {
+        const float ahead = aheadMs(now) / static_cast<float>(std::max(frameLength, 1u));
+        const float last = static_cast<float>(mem<uint32_t>(shape + 0x74u)) - 2.0f;
+        at = std::clamp(frame + ((bits & 0x10u) != 0 ? -ahead : ahead), 0.0f, std::max(last - 0.001f, 0.0f));
+    }
+    if (vfxpace::tracing("vertexanim")) // RC_VFX_TRACE=vertexanim (a test aid): each object's time, as drawn and the game's
+        vfxpace::trace("vertexanim", shape, at, frame, static_cast<float>(frameLength), 0.0f);
+    return at;
 }
 
 namespace {

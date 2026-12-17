@@ -182,6 +182,59 @@ as an earlier run of the same build). What differs in them: the race's order or 
 others the cars' places by small amounts or only what the pictures show of them.
 
 
+## The levels' animated objects move every picture (2026-12-17, 0.5)
+
+User request: "a lot of animated objects in the levels still arent smoothed, some of them seem to run at 30fps". Four kinds
+of scenery move by themselves:
+
+| Kind | Objects | Before |
+|---|---|---|
+| boned (TSO flag 0x80): creatures, plants, trees, machines | 693 on the 24 USA levels, 1 to 103 a level | **stepped**: key frames 25 to 54 a second, most 30, at any frame rate |
+| movers (`anim.cpp`: along a path, spinning, swinging) | 261 | every picture |
+| vertex-animated (flag 0x40; levels 2, 7, 8, 14, 19, 20) | 155 | blended between key frames every picture, at the pass's game time |
+| flip-book textures (`GfxTex_Update`, a new frame every 3 of 59.94 Hz) | below | 20 a second; **left as they are** |
+
+`rc_scenery_anim.cpp`: with **Smooth motion** on (and `RC_REALTIME`) a boned object is drawn at the blend of the two key
+frames around its time. A bone's turn goes along the shortest arc, so nothing shrinks; its place follows the curve through
+the neighbouring frames. A looping animation blends from its last frame to its first. Where one step is far longer than the
+animation's others (an object put back to its start: `findCuts`), nothing is drawn between. The time is the cars'
+presentation time. Vertex-animated objects take that time too.
+
+Drawing only: the pose the collision reads stays the whole key frame, on the logic ticks (the section above), and the
+sounds are timed by the whole frame as before. With Smooth motion off whole key frames are drawn
+(`RC_SCENERY_ANIM=steps` forces that; `original` runs the original's code).
+
+**Flip-book textures**, which still change 20 times a second: the water (levels 1, 5, 6, 9, 11, 12 and their sequels) and
+waterfalls (8, 9), the lava cracks of level 3, the wavy floor, arrows and TV screens of level 4 (TV screens on 10 too), the
+wall waves of level 10, the lab and ship screens of levels 2, 8 and 11, the arrow sign of level 5, the flock of birds of level 7, and
+the weapon effects on every level. The frames are whole pictures: blending two would blur them, not move them.
+
+**Measured** (`RC_VFX_TRACE=boned,vertexanim`, 600 ticks of a race, share of pictures in which an object's pose changed;
+median over the level's objects, stepped -> smooth):
+
+| | 60 fps | 120 fps | 240 fps |
+|---|---|---|---|
+| level 1, 16 boned objects | 73% -> 100% | 55% -> 100% | 41% -> 100% |
+| level 8, 1 boned object | 79% -> 100% | 54% -> 100% | 37% -> 100% |
+| level 16, 87 boned objects | | 25% -> 100% (85 at 100%) | |
+| level 8, 10 vertex-animated | 100% -> 100% | 100% -> 100% | 100% -> 100% |
+
+Vertex-animated objects were already blended every picture (the game advances them by the milliseconds since their last
+draw, and bit 0x400 stops a second advance in a picture); they now take the cars' presentation time as well. In both splits
+level 8's vertex objects and level 4's boned ones change every picture (level 4 horizontal: 26 of 28 at 100%); the rest are
+parts that hardly move. Smooth motion off on level 4 at 120: 25%, as before. Level 20's eight vertex objects play once and
+stop; Europe's level 8 has no running vertex animation at a race's start (the same 49 idle objects as the USA level, which
+adds 10 that run). Europe levels 1, 4, 7, 8, 16, 19, 20 measure as the USA's. The front end's and the podium's scenery go
+through the same code: at 120 fps the menus' 21 moving boned objects 24% -> 100% median (18 at 100%), the cup with its
+podium 24% -> 100% median; the objects below 100% hold still in their own data for a while or stand while the game's clock
+does.
+
+Corpus: with `RC_SCENERY_ANIM=steps` all 82 entries match the earlier recordings; with smooth motion all 82 differ only in
+their 3D lists and in the 2D lines of the same pictures (the 2D hash holds each command's number in the frame); race state,
+cars, results, scenes, sound and card files are unchanged everywhere. Recorded again, each run twice.
+Cost (`cost.py`, 2,400 ticks under the test clock, 4 runs each, median wall time, stepped -> smooth): level 16 (103 boned
+objects) 11.08 -> 11.00 s, level 4 (89) 11.96 -> 12.02 s: within the runs' spread.
+
 ## Back in the pause menu (2026-12-17, 0.5)
 
 User decision: the pause menu shows **Back** in its hint bar on every page, as the front end does, and on its first page Back

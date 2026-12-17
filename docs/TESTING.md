@@ -178,7 +178,8 @@ How it can be exact (NOTES "The reference corpus"):
   hash; `E` the end. `corpus.py compare A.log B.log` compares two.
 - `RC_TEST_END=<level loads>:<logic frame>` ends the run there, as closing the window does.
 - `RC_GROUND_UPDATES=original` lets a race depend on what the cameras see again, as before 0.5 (NOTES "A race no longer
-  depends on the view"); `RC_SCENERY_ANIM=original` draws the levels' animated objects with the original's code.
+  depends on the view"); `RC_SCENERY_ANIM=original` draws the levels' animated objects with the original's
+  code, `steps` at whole key frames as with Smooth motion off.
 
 ## Running from the source tree
 
