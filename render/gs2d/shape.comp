@@ -30,7 +30,7 @@ layout(std430, set = 0, binding = 3) writeonly buffer Commands { uint w[]; } com
 
 // A batch: [0] its first record in the output (room for two a triangle), [1] its triangles, [2] the word of its
 // triangles (in the store or the input), [3] OFX, [4] OFY (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's
-// m_subpixMask), [6] its constants' entry, [7] flags (bit 0: the triangles are in the store), [8, 52) the batch's
+// m_subpixMask), [6] its constants' entry, [7] flags (bit 0: the triangles are in the store; bit 1: TERdr's, way B4), [8, 52) the batch's
 // record (state words 35 - 43 used).
 const uint kBatchWords = 52u;
 const uint kRecordAt = 8u;
@@ -39,6 +39,7 @@ uint I(uint i) { return inb.w[i]; }
 // The triangle's ten quadwords, read once from the store (a kept mesh) or the input (streamed). Every place in the
 // input, the store, the batches and the records is a whole quadword.
 bool g_kept = false;
+bool g_terdr = false; // (way B4) TERdr_VUShapeProg: lit corners, the depth bias only on the quick path
 uvec4 g_tri[10];
 vec4 TQ(uint k) { return uintBitsToFloat(g_tri[k]); }
 bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
@@ -72,6 +73,7 @@ float vuReciprocal(float z) { return vuDivide(1.0, z); }
 struct Consts
 {
     vec4 M[4], r21, r23, r9, r10, tint;
+    vec4 L[7]; // (way B4) TERdr: VU memory 18 - 24, the lights and the colour matrix
 };
 
 // A corner projected (quickTriangle's A for the first corner: q first, then the scale; B and C: the scale, then q).
@@ -237,15 +239,35 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         acc = acc + c.M[1] * P.y;
         acc = acc + c.M[2] * P.z;
         acc = acc + c.M[3] * P.w;
-        acc.z = acc.z + T0.w;
+        if (!g_terdr)
+            acc.z = acc.z + T0.w;
         V[k] = acc;
         T[k] = TQ(4u + k);
-        // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read.
-        const ivec4 ints = ivec4(g_tri[7u + k]);
-        precise vec3 fc = vec3(ints.xyz);
-        precise vec3 ta = fc * c.tint.w;
-        precise vec3 tr = ta + c.tint.xyz;
-        col[k] = ivec4(ftoi(tr.x), ftoi(tr.y), ftoi(tr.z), ints.w);
+        if (g_terdr)
+        {
+            // lightCorners: the colour slot's normal through the four lights (x, y, z of VF24 - VF26 lane by lane, the
+            // negative ones 0), then the colour matrix (VF27 - VF30); w 127.
+            const vec4 n = TQ(7u + k);
+            precise vec4 la = c.L[0] * n.x;
+            la = la + c.L[1] * n.y;
+            precise vec4 value = la + c.L[2] * n.z;
+            const vec4 light = vec4(value.x > 0.0 ? value.x : 0.0, value.y > 0.0 ? value.y : 0.0, value.z > 0.0 ? value.z : 0.0,
+                                    value.w > 0.0 ? value.w : 0.0);
+            precise vec3 ca = c.L[3].xyz * light.x;
+            ca = ca + c.L[4].xyz * light.y;
+            ca = ca + c.L[5].xyz * light.z;
+            ca = ca + c.L[6].xyz * light.w;
+            col[k] = ivec4(ftoi(ca.x), ftoi(ca.y), ftoi(ca.z), 127);
+        }
+        else
+        {
+            // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read.
+            const ivec4 ints = ivec4(g_tri[7u + k]);
+            precise vec3 fc = vec3(ints.xyz);
+            precise vec3 ta = fc * c.tint.w;
+            precise vec3 tr = ta + c.tint.xyz;
+            col[k] = ivec4(ftoi(tr.x), ftoi(tr.y), ftoi(tr.z), ints.w);
+        }
     }
     precise float nearNeg = 0.0 - c.r23.z;
     uint behind = 0u;
@@ -266,6 +288,13 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         projectOther(V[2], T[2], vuReciprocal(V[2].z), c, v[2]);
         for (uint k = 0u; k < 3u; ++k)
             v[k].rgba = packColour(col[k]);
+        if (g_terdr)
+            for (uint k = 0u; k < 3u; ++k)
+            {
+                // TERdr's depth bias: on the quick path only, after the clip flags
+                precise float zb = v[k].z + T0.w;
+                v[k].z = zb;
+            }
         // Beyond one edge of the guard band (the limit on the positions before the offset): nothing drawn.
         const uint wBits = floatBitsToUint(c.r9.w);
         const uint limit = (wBits & 0x7F800000u) != 0u ? (wBits & 0x7FFFFFFFu) : 0x007FFFFFu;
@@ -353,7 +382,10 @@ void main()
     c.r9 = uintBitsToFloat(inq.q[cw / 4u + 6u]);
     c.r10 = uintBitsToFloat(inq.q[cw / 4u + 7u]);
     c.tint = uintBitsToFloat(inq.q[cw / 4u + 8u]);
+    for (uint k = 0u; k < 7u; ++k)
+        c.L[k] = uintBitsToFloat(inq.q[cw / 4u + 13u + k]);
     g_kept = (I(batch + 7u) & 1u) != 0u;
+    g_terdr = (I(batch + 7u) & 2u) != 0u;
     const uint lid = gl_LocalInvocationID.x;
     uint written = 0u;
     for (uint at = 0u; at < n; at += kGroup)

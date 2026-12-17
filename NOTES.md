@@ -268,6 +268,16 @@ names the programs (only TRdr so far).
   20, reverse, the vertical split, the drive split and the cup at most 0.001% of pixels over 8 except one drive-split
   picture (0.002%: one row of 39 pixels along a rail's top edge, the same in B2's picture, an edge's rounding);
   validation with synchronisation clean on level 18.
+- B4 (the Track Editor's pieces, TERdr_VUShapeProg): the same batches as TRdr's (its texture blocks, kept or streamed),
+  flag bit 1 in the shader's batch: the corners lit (lightCorners: the colour slot's normal through the four lights of
+  VU memory 18 - 20, negatives 0, then the colour matrix of 21 - 24; w 127) instead of tinted, and the depth bias added
+  to z on the quick path only (after the clip flags; a triangle cut at the near plane has none, as the program).
+  lightCorners leaves VF24 - VF30 for later packets: a GPU block counts as lit (the run's end reloads them, as before)
+  when one of its triangles faces the viewer, found from its last. `RC_DRAW3D_GPU=trdr,terdr`.
+- Exact pictures of the editor need real time (`PS2X_TEST_CLOCK=0`): under the test clock the presenter shows one
+  cycle in ten or so and the two runs rarely show the same one. In real time A and B4 match exactly (0 pixels apart) at
+  cycles 900 - 2,300 of the editor and the editor race (pieces on screen); the front end's butterflies differ between
+  two real-time runs whatever the path (B3 the same), so the menus' pictures are not compared that way.
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

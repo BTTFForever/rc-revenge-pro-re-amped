@@ -656,7 +656,7 @@ namespace rc::shape::detail
                 kickPacket(p, sink, 0, fKickCut);
                 p.vi11 = layout.firstVertex;
                 ++st.blocks;
-                if (K == Family::Trdr && ((opt.gpuPrograms >> prog) & 1u) && n > 0)
+                if ((K == Family::Trdr || K == Family::Terdr) && ((opt.gpuPrograms >> prog) & 1u) && n > 0)
                 {
                     // (Way B) The block's triangles to the GPU in one piece: in place when they lie in one piece
                     // (nearly always), else gathered (the input wraps at the end of VU memory or lies in two views).
@@ -667,6 +667,17 @@ namespace rc::shape::detail
                     const void *owner = tris != gathered.data() ? src.owner() : nullptr;
                     if (sink.batch(prog, consts.q[0], tris, static_cast<uint32_t>(n), owner))
                     {
+                        if constexpr (K == Family::Terdr)
+                        {
+                            // (Way B4) lightCorners loads VF24-VF30 for every triangle that faces the viewer: lit when
+                            // one of the block's does (from the last, which nearly always does).
+                            for (int t = n - 1; t >= 0 && !lit; --t)
+                            {
+                                alignas(16) uint32_t scratch[kNineStride];
+                                const FastOutcome o = cls.classify(tris + static_cast<size_t>(t) * 160u, scratch, tw);
+                                lit = o != kOutCulled;
+                            }
+                        }
                         st.in += static_cast<uint32_t>(n);
                         st.gpu += static_cast<uint32_t>(n);
                         reader += 10 * n;
