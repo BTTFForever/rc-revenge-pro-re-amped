@@ -120,3 +120,72 @@ levels 18, 5 and 6 with 8 cars.
 - The level files: meshes and textures stay in the PS2 format on the disc and are converted when used.
 - With A: the draw list's format. Positions are still on the PS2's 1/16-pixel grid and states are still GS register values.
 - The debug lines.
+
+## 6. Way B: the triangles on the graphics card (the user's go-ahead, 2026-12-17)
+
+Way A ended with batch 5; textures stay uploads until B8. `RC_DRAW3D=records` (A) stays selectable beside B and stays the
+default until the user approves B; OpenGL keeps the packets.
+
+### What moves
+
+The VU1 programs' work per triangle: the corners through the matrix, the depth bias, the facing and near tests, the
+colours (tint, lights, the environment map), the projection, the guard-band and near-plane clipping. It becomes a vertex
+shader. What a program does per run and per texture block stays on the CPU, as in A: the records, the constants a run
+loads, the texture and register blocks through the GIF reader (so the GS state, the textures and the list's order are
+found as today), and the registers a run leaves for the next one. A block's triangles become one command,
+`SHAPE_BATCH` (the run's constants, where its triangles are, how many), in place of three vertices each.
+
+- **Where.** `runFamily`'s triangle loop (render/shape/fast_track.h) gives the block to a new `FastSink::batch`; the GIF
+  reader writes the state and the batch into the list; `Gs2dVk` draws it with mesh pipelines: `shape.vert` (per program)
+  and `gs2d.frag` built with `GS2D_SCALED` and `GS2D_MESH` (the state from the batch's one record, the vertex values from
+  the vertex shader instead of a record per triangle).
+- **Exactness.** A quick triangle (98% of those drawn) is computed by the fast path's operations in the same order, in
+  32-bit floats rounding toward zero (SPIR-V float controls), no fused operations, the division in doubles; its corners
+  go out at w = 1 as the sub-pixel float positions. So it has the positions, Z, colours and S T Q of A's picture, and the
+  two pictures should be equal there. A hard triangle (a corner behind the near plane or beyond the guard band) is clipped
+  by the GPU (homogeneous corners, a clip distance at the near plane) instead of the program's clipper: the same shape,
+  not the same rounding. A triangle with a value the VU treats specially (the fast path's "odd", rare) gets the GPU's
+  IEEE result.
+- **Not everywhere.** B needs the scaled picture (the default; the exact 640 x 256 picture keeps A), a device with
+  round-toward-zero 32-bit floats and clip distances; otherwise A.
+- **Blending.** A batch never takes the read path (the fixed-function blend, D-2D-1: within one level of the exact one);
+  the alpha test that writes failing pixels is drawn as two passes over the batch (all passing parts, then all failing
+  parts), which differs from the GS's order only where triangles of one batch overlap. For the cover map a batch covers
+  the whole target.
+- **Registers left behind.** Where a run's last triangle leaves registers that later packets read (the environment map,
+  skin, the Track Editor's lights) that triangle is still stepped on the CPU, as in A, and its packet dropped.
+- **Triangle data.** First streamed every picture into a ring (160 bytes a triangle); then kept on the GPU per mesh
+  (uploaded when first drawn, dropped with the mesh), with only the data made each picture streamed (effects, the
+  transparent list, vertex-animated objects).
+
+### Order (one commit each, each measured and checked)
+
+| Step | Path | Program |
+|---|---|---|
+| B1 | track, objects, car bodies (from the mesh records), streamed | TRdr |
+| B2 | meshes kept on the GPU | - |
+| B3 | effects, the transparent list, vertex-animated objects | TRdr (data of the picture) |
+| B4 | the Track Editor's pieces | TERdr (four lights, colour matrix) |
+| B5 | boned models | skin (a matrix per bone in the batch's constants) |
+| B6 | reflections | Env (the same corner code as TRdr, so the depths are the base pass's) |
+| B7 | water | water |
+| B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | - |
+| B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | - |
+
+`RC_DRAW3D=gpu` turns B on; `RC_DRAW3D_GPU=trdr,terdr,skin,env,water` limits it to some programs, so that any path can be
+switched back and compared.
+
+### Checks for every step
+
+- The game must not change: the corpus's race, cars, results, scenes, sound and card lines identical with B. The draw
+  list lines change by design (batches instead of triangles) and are compared by picture instead.
+- Pictures: the same tick drawn with A and with B (test clock, screenshots), compared per pixel: a threshold per channel
+  and the share of pixels beyond it, and the worst pictures looked at by eye, particularly surfaces on top of each other
+  (decals, shadows, road markings), reflections, clipping at the camera, fog and the sky. The worst cases are kept as
+  before/after sets for the user.
+- Coplanar surfaces that flicker are fixed in the renderer (depth bias, order or the PS2's depth precision), never in
+  the game.
+- Times: the reader thread, the game thread and the GPU per frame, at 120 and 240 fps, levels 18, 6 and 5 and an 8-car
+  split. Validation clean. OpenGL untouched.
+- Anything that looks worse or different in art (lighting, fog colour, effects) goes to the user with pictures first.
+  Sharper geometry without the 1/16-pixel grid is expected.
