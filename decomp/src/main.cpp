@@ -47,6 +47,7 @@ void RcRaceResultLog(bool all); // ai.cpp: RC_TICK_LOG
 
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
+void RcCarStateHash(uint32_t &place, uint32_t &all);   // gametask.cpp: the corpus
 void RcInterpBeginCamera(int32_t time);
 void RcCameraFrame(int32_t time);  // gametask.cpp (pacing B1)
 void RcCameraTrace(int32_t time);  // gametask.cpp (pacing B1, RC_CAM_TRACE)
@@ -723,6 +724,12 @@ void MainGameProcess()
         else
             releaseTints();
         RcInterpEndDraw();
+        if (logic && ps2x::checklog::on())
+        {
+            uint32_t place = 0, all = 0;
+            RcCarStateHash(place, all);
+            ps2x::checklog::line("P %u %08x %08x", raceTicks - 1u, place, all); // the corpus: each car exactly
+        }
         if (!logic)
             randState() = randHeld;
         SetFrameWindow(2, static_cast<tTime>(gameTime()));

@@ -1,0 +1,27 @@
+# The Track Editor: start grid, Complete Track, Play Track, a single race with the first car (the autopilot drives)
+0 4000 0
+cross 100 2500
+down 100 400
+down 100 400
+down 100 400
+cross 100 2500
+cross 100 9000
+cross 150 2500
+cross 150 2500
+start 150 2000
+down 150 500
+down 150 500
+down 150 500
+down 150 500
+down 150 500
+cross 150 2500
+cross 150 6000
+cross 150 2000
+start 150 2000
+down 150 500
+down 150 500
+down 150 500
+cross 150 2500
+cross 150 3000
+cross 150 3000
+cross 150 3000

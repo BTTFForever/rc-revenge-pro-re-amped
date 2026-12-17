@@ -9,6 +9,7 @@
 #include "physics_fuzz.h"
 #include "weapon.h"
 #include "rc_settings.h"
+#include "../rc_scenery_anim.h"
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
@@ -465,6 +466,28 @@ void logDrawn(int32_t time, float t)
 }
 } // namespace interp
 
+// The corpus's P line: every car's physics block after the logic tick's draw has been undone (positions, rotation,
+// speeds, wheels, the surface under them), and apart from it the positions and rotation. RcRaceStateHash holds the race order
+// and distances only.
+void RcCarStateHash(uint32_t &place, uint32_t &all)
+{
+    const auto mix = [](uint32_t h, uint32_t from, uint32_t bytes)
+    {
+        const uint8_t *p = static_cast<const uint8_t *>(guest_host(from));
+        for (uint32_t i = 0; i < bytes; ++i)
+            h = (h ^ p[i]) * 16777619u;
+        return h;
+    };
+    place = all = 2166136261u;
+    for (int32_t i = 0; i < at<int32_t>(kNoObjects); ++i)
+        if (const uint32_t obj = objectAt(i))
+            if (const uint32_t phys = at<uint32_t>(obj + 0x20u))
+            {
+                place = mix(place, phys + 0x8u, 0xacu - 0x8u);
+                all = mix(all, phys, interp::kPhysBytes);
+            }
+}
+
 // FPhysLibUpdateCarSpheres (physics.cpp) calls this: a wheel placement during a blended draw is redone afterwards.
 void RcInterpNoteWheelPlacement(uint32_t phys)
 {
@@ -823,8 +846,37 @@ void RcCameraTrace(int32_t time)
                  heading, bearing);
 }
 
+// Enhancement (raceIgnoresView): the wheels of every car placed from its state, as ObjectRender does for a car it
+// draws near the camera: the next step starts from those places, so a car not drawn drove a little differently.
+static void placeEveryCarsWheels()
+{
+    if (!raceIgnoresView() || at<int32_t>(kMainVars + 8u) == 1) // DO_FRONT_END
+        return;
+    for (int32_t i = at<int32_t>(kNoObjects) - 1; i >= 0; --i)
+    {
+        const uint32_t obj = objectAt(i);
+        if (!obj)
+            continue;
+        const _sObject &object = *ptr32<_sObject>(obj);
+        if (!object.pDef || !object.pPhysics)
+            continue;
+        const uint32_t type = static_cast<uint32_t>(object.pDef->type);
+        if (type != 0xfu && type < 0x14u && object.pWheels && (object.pPhysics->flags & 0xe0u) != 0)
+            FPhysLibUpdateCarSpheres(object.pPhysics, 0);
+    }
+}
+
+static void endDraw();
+
 // Called after drawing: the current state goes back exactly as the physics left it.
 void RcInterpEndDraw()
+{
+    endDraw();
+    sceneryanim::poseForGame();
+    placeEveryCarsWheels();
+}
+
+static void endDraw()
 {
     using namespace interp;
     sceneryRestore(); // pacing B3: first, so the re-runs below and the step see the real scenery
@@ -981,8 +1033,13 @@ void GameTaskShadowCalc(ptr32<_sObject> pObject)
     }
 }
 
+// Enhancement (raceIgnoresView, rc_realtime.h): every car's ground height and the surface under its wheels are updated each
+// time, as they are for a car near the camera. The original stopped for a car out of sight or far away (below), so how a
+// computer car drove depended on what the camera saw.
 void GameTaskGetShadowMaterialInfo(bool_ fastMethod)
 {
+    if (raceIgnoresView())
+        fastMethod = 0;
     for (int32_t i = at<int32_t>(kNoObjects) - 1; i >= 0; --i)
     {
         const uint32_t obj = objectAt(i);

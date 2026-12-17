@@ -280,6 +280,19 @@ void VfxHandler_OilDump(ptr32<_sVfx_Object> mem)
     {
         const uint32_t matrix = carState(car) + 0x28;
         const int32_t drops = startLife == 200 ? 12 : 1;
+        // Enhancement: where the first blob lands is where the weapon's slick lies (ObjectWeaponAffect), so its scatter is part
+        // of the race. The effects' shared random numbers are also drawn by effects near the camera only, and by every
+        // picture: the slick lay elsewhere at another aspect ratio or frame rate. Its own, from the car's state.
+        uint32_t own = (static_cast<uint32_t>(at<int32_t>(carState(car) + 4)) * 31u + static_cast<uint32_t>(at<int32_t>(carState(car) + 0xc))) * 31u + startLife;
+        const bool shared = !raceIgnoresView() || !realtime();
+        const auto random = [&]
+        {
+            if (shared)
+                return vfx::random15();
+            own = own * 1103515245u + 12345u;
+            return static_cast<int32_t>((own >> 16) & 0x7fffu);
+        };
+        const auto rnd = [&](int32_t mask) { return random() & mask; };
         for (int32_t i = 0; i < drops; ++i)
         {
             if (!(ringCount(m) < ringMask(m)))
@@ -288,7 +301,7 @@ void VfxHandler_OilDump(ptr32<_sVfx_Object> mem)
             at<uint16_t>(p) = static_cast<uint16_t>(-sh16(matrix + 4) >> 2);
             at<uint16_t>(p + 2) = static_cast<uint16_t>(-(sh16(matrix + 0xa) >> 2) + 0x15e);
             at<uint16_t>(p + 4) = static_cast<uint16_t>(-sh16(matrix + 0x10) >> 2);
-            at<uint16_t>(p + 0x10) = static_cast<uint16_t>(vfx::random15());
+            at<uint16_t>(p + 0x10) = static_cast<uint16_t>(random());
             at<uint16_t>(p + 0x12) = static_cast<uint16_t>(rnd(0x1ff) - 0x100);
             at<uint16_t>(p + 8) = static_cast<uint16_t>(rnd(0xff) - ((sh16(matrix + 4) >> 4) + 0x7f));
             at<uint16_t>(p + 0xa) = static_cast<uint16_t>(rnd(0x40) - ((sh16(matrix + 0xa) >> 4) - 0x15e));

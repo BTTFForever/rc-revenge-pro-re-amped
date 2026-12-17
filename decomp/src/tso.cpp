@@ -6,6 +6,8 @@
 
 #include "anim_fuzz.h"
 
+#include "../rc_scenery_anim.h"
+
 namespace rc {
 
 void AngleAxisToMatrix(ptr32<_matPsx> pMat, ptr32<vec16_> pAxis, angle ang); // maths.cpp
@@ -26,11 +28,16 @@ ee_float fixed8(uint32_t address) { return ee_itof(mem<int32_t>(address)) * ee_f
 
 } // namespace
 
-void TSOTerm() { guest_call(kTobTerm); }
+void TSOTerm()
+{
+    sceneryanim::forget(); // enhancement
+    guest_call(kTobTerm);
+}
 
 void TSOInit()
 {
     GuestFrame frame(0x10);
+    sceneryanim::forget(); // enhancement
     guest_call(kTobInit);
     mem<uint32_t>(kTsoVars) = 0;
 }
@@ -382,6 +389,7 @@ void TSORender(tTime time)
     const uint32_t header = mem<uint32_t>(kTsoVars);
     if (header == 0)
         return;
+    sceneryanim::list(header); // a test aid
     const uint32_t now = static_cast<uint32_t>(time);
     const ee_float zero = 0.0f, hundred = 100.0f, two = 2.0f;
     uint32_t tso = header + 4u;
@@ -494,7 +502,7 @@ void TSORender(tTime time)
                 mem<ee_float>(ref + 8u) = at;
                 // The vertices: key frame `key` blended towards the next by the fraction (scaled by the frames since
                 // the vertex's own key).
-                const ee_float frameNow = mem<ee_float>(shape + 0x78u);
+                const ee_float frameNow = sceneryanim::vertexFrame(shape, mem<uint32_t>(ref + 0xcu), now, mem<float>(shape + 0x78u));
                 const uint32_t key = guest_call<uint32_t>(sym::fptoui, frameNow);
                 const ee_float frac = frameNow - utof(key);
                 for (uint32_t k = 0; k < mem<uint8>(shape + 0x5du) * 3u; ++k)
@@ -600,7 +608,10 @@ void TSORender(tTime time)
             TSOPlaySfxBoned(ptr32<_sRSRef>(ref), ptr32<vec32_>(tso + 0x10u));
             const uint32_t place = ref + 0x24u;
             const ee_float radius = mem<ee_float>(mem<uint32_t>(mem<uint32_t>(ref + 0x34u) + 8u) + 0x40u);
-            if (IsInViewCone(ptr32<_sVec3>(place), radius) == ee_float(-1.0f))
+            const bool inView = !(IsInViewCone(ptr32<_sVec3>(place), radius) == ee_float(-1.0f));
+            if (sceneryanim::enhanced())
+                sceneryanim::boned(tso, ref, now, inView); // enhancement: posed and drawn between the key frames
+            else if (!inView)
             {
                 mem<uint32_t>(mem<uint32_t>(ref + 0x38u) + 4u) = now;
             }

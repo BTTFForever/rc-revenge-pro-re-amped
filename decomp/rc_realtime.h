@@ -20,6 +20,14 @@ namespace rc {
 // RC_REALTIME=1 (their comparisons against the recompiled originals expect the original random draws).
 bool realtime();
 
+// RC_SHADOW or RC_SHADOW_FUZZ: the native functions are compared with the originals, so behaviour changed on purpose is off.
+bool comparedWithOriginal();
+
+// What the cameras see does not change the race (user, 2026-12-17; NOTES.md "A race no longer depends on the view"): the
+// original left out part of a car's updates while it was out of sight or far away, so the same race went differently at
+// another aspect ratio. RC_GROUND_UPDATES=original (a test aid) puts that back; so do the comparisons with the originals.
+bool raceIgnoresView();
+
 // The presentation random source, with the interfaces of the generators it stands in for. A 31-bit LCG like newlib's
 // rand(), seeded from the host clock, or from RC_PRAND_SEED=<n> for test runs. With RC_REALTIME=0 each one calls the
 // original instead (rand(), RandomGetND(), RandomGetNDRange(), RandomGetRange()), as before B0b.

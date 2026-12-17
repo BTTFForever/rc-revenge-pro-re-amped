@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -23,6 +24,23 @@ uint16 RandomGetRange(uint16 lower, uint16 upper); // math_core.cpp
 uint32 RandomGetND();
 uint16 RandomGetNDRange(uint16 lower, uint16 upper);
 
+bool comparedWithOriginal()
+{
+    const char *shadow = std::getenv("RC_SHADOW"), *fuzz = std::getenv("RC_SHADOW_FUZZ");
+    return (shadow && *shadow && *shadow != '0') || (fuzz && *fuzz && *fuzz != '0');
+}
+
+bool raceIgnoresView()
+{
+    static const bool on = []
+    {
+        if (const char *v = std::getenv("RC_GROUND_UPDATES"); v && *v)
+            return std::string_view(v) != "original";
+        return !comparedWithOriginal();
+    }();
+    return on;
+}
+
 // Off by default under RC_SHADOW / RC_SHADOW_FUZZ (and the oracle): their comparisons expect the original draws.
 bool realtime()
 {
@@ -30,8 +48,7 @@ bool realtime()
     {
         if (const char *v = std::getenv("RC_REALTIME"); v && *v)
             return *v != '0';
-        const char *shadow = std::getenv("RC_SHADOW"), *fuzz = std::getenv("RC_SHADOW_FUZZ");
-        return !((shadow && *shadow && *shadow != '0') || (fuzz && *fuzz && *fuzz != '0'));
+        return !comparedWithOriginal();
     }();
     return on;
 }

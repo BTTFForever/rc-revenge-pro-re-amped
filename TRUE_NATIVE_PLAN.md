@@ -192,6 +192,10 @@ removed by phases 4 and 5; they are what the native path is checked against.
 4 goes first (its first part, the HUD, fonts, sprites and menu boxes, is done: HUD_NATIVE_DESIGN.md), then 3 and 2, then 5.
 The loading-screen warm-up follows phase 4, since it prepares the pipelines that phase settles.
 
+**After it all (user, 2026-12-17): the heaviest levels again.** Once the game is fully native, go through the levels that
+are hardest to draw and still slow down (18, 5, 6, 9, 24; split screen on 18 first) and do another optimization pass, with
+the whole-frame times measured before and after.
+
 ## 7. Decisions for the user (before each phase starts)
 
 - Phase 0: which screens must pass before Vulkan becomes the default; whether GL stays shipped as a fallback.

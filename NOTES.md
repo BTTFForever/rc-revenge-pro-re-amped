@@ -116,19 +116,71 @@ page were in shape, nothing overlapping or cut off.
 windows, both splits, the front end, the pause menu in a split, changed from the Display page mid-race, a live resize
 mid-race, and on OpenGL; a horizontal split in Europe; HUD scale 60%.
 
-**A wider view changes the race: the cause** (not changed). The same recorded race has the same state at 4:3 and 16:9 but
-parts from them at 21:9 (level 3: tick 1739, on 4e981b2 too) and at 32:9 (tick 1373); each aspect repeats exactly. It is
-a shortcut of the game's: `RendObjRender` reports a car outside the camera's side planes as 0x7fff away
-(`zShortestDrawnDist`), and `GameTaskGetShadowMaterialInfo` stops updating the ground height and the surface under the
-wheels of a car that has been out of sight, or past 0x2000, for three ticks. A wider view keeps more cars updated.
-Found by holding one widescreen input at a time at 16:9: only the side planes matter. With every car always updated
-(ignoring `fastMethod`) levels 3, 8 and 14 have one race state at 4:3, 16:9 and 21:9, but level 3's is not the recorded
-16:9 one from tick 1361, so the change would mean new race recordings. A recording made at one aspect may not replay at
-another; the corpus stays at 16:9.
+**A wider view changed the race**: found here, fixed in "A race no longer depends on the view" below.
 
 **Not a defect**: the view cone looked as if it kept its old width after an aspect change mid-race (`Init3dFrame`
 rebuilds it only for another window). It does not: the window pointer is cleared in between; lists with and without a
 forced rebuild were identical over 2,430 pictures.
+
+## A race no longer depends on the view (2026-12-17, 0.5)
+
+**For the release notes: computer cars drive slightly differently from 0.4 and the PS2 game** (they always get the updates
+a car near the camera gets), and a race goes the same way at every aspect ratio and in every split screen layout.
+
+The same recorded race went differently at 21:9 and 32:9 than at 4:3 (level 3 from tick 1373), and on some levels between
+4:3 and 16:9. The user decided (2026-12-17): always give cars you can't see full updates. Four places read what the cameras
+saw; all four are off with `RC_GROUND_UPDATES=original` (a test aid) and under `RC_SHADOW`, `RC_SHADOW_FUZZ` and the oracle
+(`raceIgnoresView`, decomp/rc_realtime.h):
+
+1. **The ground under a car.** `GameTaskGetShadowMaterialInfo` stopped updating the ground height and the surface under the
+   wheels of a car that had been out of sight (`RendObjRender`: 0x7fff away outside the side planes), or past 0x2000, for
+   three ticks. Now every car, every time.
+2. **The wheels.** `ObjectRender` places the wheels of a car it draws near the camera (`FPhysLibUpdateCarSpheres`), and the
+   next physics step starts from those places. Now every car's wheels are placed after the draw (`placeEveryCarsWheels`,
+   gametask.cpp).
+3. **Where an oil slick lies.** The weapon's slick is put where its first blob of the effect lands (`VfxHandler_OilDump`),
+   and the blob flew with the effects' shared random numbers, which effects near the camera and every picture also draw
+   from. It has its own now, from the car's place (visfx10.cpp). USA level 1 parted at tick 1879 by this alone.
+4. **Objects that move with an animation's bone.** A moving object's collision can sit on a posed bone
+   (`AnimSetOcolPosition`: the dolphins of levels 6, 12, 18 and 24, and five objects of `move` type 4 on levels 5 and
+   17), and the object was only posed in view. Now the pose is made
+   for every boned object after the draw of each logic tick (rc_scenery_anim.cpp, `poseForGame`).
+
+**How it was seen.** The corpus's `R` line holds the race order and distances only, which missed most of this: level 1
+looked the same for 1,879 ticks while wheels differed from the first seconds. The check log has a `P` line now: a hash of every
+car's place and turn, and one of its whole physics block, each tick. `corpus.py` compares it like `R`.
+
+**Checked**: 40 s of a race with 8 cars on all 24 USA levels at 4:3, 16:9 and 32:9, on Europe levels 1, 6, 11, 18 and 24, and
+both split screens and a driven split race in both versions, at 4:3, 16:9, 21:9 and 32:9: every car's whole physics state
+the same at every tick.
+
+**The races, before and after.** Whole three-lap races with 8 cars, the test clock, the same start; before is both changes off
+(`RC_GROUND_UPDATES=original`, `RC_SCENERY_ANIM=original`). Seconds of race time; the last column is the new finishing order,
+with the cars lettered by the old one:
+
+| Race | Winner before | after | Mean of 8 before | after | Last before | after | Order after |
+|---|---|---|---|---|---|---|---|
+| USA level 3 | 102.4 | 103.9 | 113.1 | 114.8 | 122.2 | 120.0 | ACBGFEDH |
+| USA level 5 | 164.5 | 157.0 | 172.3 | 169.3 | 185.1 | 185.8 | BCEAFHGD |
+| USA level 8 | 209.0 | 214.7 | 223.9 | 233.0 | 237.9 | 249.2 | BAEFDGCH |
+| USA level 14 | 282.4 | 286.8 | 296.8 | 298.0 | 309.5 | 313.4 | DABCFGEH |
+| USA level 18 | 394.0 | 394.0 | 411.9 | 411.9 | 427.9 | 427.9 | ABCDEFGH |
+| USA level 24 | 382.7 | 380.1 | 398.2 | 393.9 | 415.7 | 409.4 | ACHBFEGD |
+| Europe level 5 | 150.4 | 153.6 | 172.9 | 166.2 | 227.0 | 177.9 | ADCBGFHE |
+| Europe level 20 | 273.6 | 273.4 | 299.3 | 293.5 | 320.1 | 308.9 | AEDBFHCG |
+
+Every car finishes in all of them. The mean time moves by 0 to 4%, in both directions. One race a row: a small difference early on
+changes who meets whom, so a row shows that the races stay normal, not that a level became faster or slower.
+
+**What it costs**: 2,400 race ticks as fast as the PC goes, 8 cars, one game at a time, four runs each. The ground updates:
+level 18 20.83 s before, 20.75 s after; level 5 14.78 s and 14.78 s; level 6 19.75 s and 19.68 s: nothing to measure. The pose of
+the boned objects for the game (point 4), on level 16 with the most of them (103): 10.83 s and 11.06 s, 0.1 ms a tick.
+
+**The corpus.** With both changes off, all 80 old recordings still match. With them on, the 12 entries without a race still match,
+and the 68 with one were recorded again (35 entries in each version with the new `editor-race`; each run twice, and the same
+as an earlier run of the same build). What differs in them: the race's order or distances in 26 and its results in 5; in the
+others the cars' places by small amounts or only what the pictures show of them.
+
 
 ## The 2D as native draws (2026-12-17, 0.5 stage 4a)
 

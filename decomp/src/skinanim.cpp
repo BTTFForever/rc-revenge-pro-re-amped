@@ -7,6 +7,8 @@
 
 #include "display_fuzz.h"
 
+#include "../rc_scenery_anim.h"
+
 #include <cstring>
 
 #include "rc_decomp.h"
@@ -181,6 +183,7 @@ void RSNConstructDaemon(ptr32<memHandle> pHandle)
 // each node), taken from the resource area, then the animation started at the instance's rate.
 void RSRConstructDaemon(ptr32<memHandle> pHandle)
 {
+    sceneryanim::forget(); // enhancement
     const uint32_t ref = mem<uint32_t>(pHandle.address);
     _sRSRef &r = *ptr32<_sRSRef>(ref);
     const int32_t nodes = static_cast<int32_t>(r.anim->pSkinAnim->numNodes);

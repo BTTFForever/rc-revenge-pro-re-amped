@@ -171,11 +171,14 @@ How it can be exact (NOTES "The reference corpus"):
   fixed and the sound is rendered in step, so a run repeats exactly and goes as fast as the computer can. For tests only; the
   game is not playable so. `PS2X_TEST_CLOCK_PACE=1` holds it to real time. `PS2X_TEST_CLOCK_DIV=<n>` (default 16) divides the
   EE cycles charged for the code; results must not depend on it.
-- `RC_CHECK_LOG=<file>`: one line a check. `R` race tick, game time, state hash; `F` finishes and final order; `S` scene
+- `RC_CHECK_LOG=<file>`: one line a check. `R` race tick, game time, state hash; `P` race tick, hash of every car's
+  place and turn, hash of its whole physics state (a recording made before this line is compared without it); `F` finishes and final order; `S` scene
   changes; `L` display cycle, VIF1 kicks, commands, payload bytes, draw-list hash;
   `N` display cycle, native 2D vertices, hash of their positions past the list's 1/16 pixel; `A` second, sound hash, sound calls, their
   hash; `E` the end. `corpus.py compare A.log B.log` compares two.
 - `RC_TEST_END=<level loads>:<logic frame>` ends the run there, as closing the window does.
+- `RC_GROUND_UPDATES=original` lets a race depend on what the cameras see again, as before 0.5 (NOTES "A race no longer
+  depends on the view"); `RC_SCENERY_ANIM=original` draws the levels' animated objects with the original's code.
 
 ## Running from the source tree
 
