@@ -94,6 +94,8 @@ Check: the corpus, frame timing logs, movie and loading-screen screenshots.
 the renderer: HUD and fonts, cars and track, effects, the rest. Sub-pixel positions fit here (float positions straight
 from the game's maths). As paths move, VIF1/GIF reading, `sceGs*`/`sceDma*`/`sceVif*` and the VU1 references go
 dead. Check: the picture against the GL reference and against the native list path while both exist.
+The 2D moved in stage 4a; the 3D's design, the audit of who writes 3D draw data and the choice between keeping the draw
+lists (A) and meshes on the graphics card (B) are in `NATIVE_3D_DESIGN.md` (stage 4b).
 
 **Phase 5: the data model.** Native pointers and structs in place of guest RAM and `ptr32`; data files converted at load
 time; card saves kept compatible through a converter. Plain floats instead of `ee_float` (in line with the thesis:
