@@ -192,6 +192,9 @@ resumes the race as Resume Race does, for the player who paused. In the confirm 
 - `main2.cpp`: Back on the first page resumes. `InputHoldMenuBack` (input.cpp) keeps that press from the race until the
   button is let go, so it neither drives the car nor opens the menu again.
 - `amenu_process.cpp`: the back sound.
+- **The debug pages in French**: most of their French texts on the Europe disc are just "D" (German and Spanish are the English
+  words). `fillMissingTexts` uses the English text wherever a language has a single letter, on the Debug Menus row and every
+  page below it.
 
 Checked by picture, USA: single race, time trial, championship race, Track Editor race, both split layouts with either player
 pausing, keyboard prompts for both players, prompts off, menu scale 0.5x, 4:3. Europe: 4:3 in all four languages, a

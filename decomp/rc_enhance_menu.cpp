@@ -1000,6 +1000,35 @@ void showBackHints(ptr32<sAMenuHeader> h, std::vector<uint32_t> &seen)
             showBackHints(p->pLinkMenu, seen);
 }
 
+// A language whose text is a single letter where the English is a word: the English text.
+void fillMissingText(ptr32<sTextGroup> group)
+{
+    const auto length = [](ptr32<char> text) { return text ? std::strlen(static_cast<const char *>(guest_host(text.address))) : 0u; };
+    if (!group || length(group->pText[0]) < 2u)
+        return;
+    for (uint32_t i = 1; i < 4; ++i)
+        if (length(group->pText[i]) < 2u)
+            group->pText[i] = group->pText[0];
+}
+
+// A menu's texts, and those of the pages below it.
+void fillMissingTexts(ptr32<sAMenuHeader> h, std::vector<uint32_t> &seen)
+{
+    if (!h || h.address >= 0x2000000u || std::find(seen.begin(), seen.end(), h.address) != seen.end())
+        return;
+    seen.push_back(h.address);
+    fillMissingText(h->pTitleText);
+    fillMissingText(h->pDialogTxt);
+    for (ptr32<sMenuItemStd> p = h->pMenuStart; p; p = p->pNext)
+    {
+        fillMissingText(p->pTextGroup);
+        if (p->pMenuVar)
+            fillMissingText(p->pMenuVar->pTextGroup);
+        if (p->linkType == 0)
+            fillMissingTexts(p->pLinkMenu, seen);
+    }
+}
+
 } // namespace
 
 // After MenuInitScan has hidden the debug item (and, in the pause menu, the two-player items outside a two-player
@@ -1020,6 +1049,14 @@ void install(ptr32<sUIgroup> pUIGroup)
     if (!menu)
         return; // neither the main front end nor a race (the Track Editor's menus, say)
     debugItem->flags = static_cast<uint16>(debugItem->flags & ~0x60u); // the developers' Debug Menus, shown
+    // Most of their French texts on the disc are just "D" (the pages were never meant to be seen). Where a language has no
+    // text, the English one, as the German and the Spanish are.
+    fillMissingText(debugItem->pTextGroup);
+    if (debugItem->linkType == 0)
+    {
+        std::vector<uint32_t> seen;
+        fillMissingTexts(debugItem->pLinkMenu, seen);
+    }
     if (g.capturePlayer >= 0)
     {
         B::cancelCapture();
