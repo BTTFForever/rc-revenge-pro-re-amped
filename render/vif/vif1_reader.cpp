@@ -365,6 +365,15 @@ namespace rc::rd
                 }
                 return taken;
             }
+            bool batch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count) override
+            {
+                if (!u->sink->shapeBatch(program, consts, tris, count))
+                    return false;
+                ++u->packets;
+                ++u->stats->packets;
+                u->stats->packetBytes += 160u * count;
+                return true;
+            }
         };
 
         // The entries that send the packet at TOP unchanged (RENDERER_3D_DESIGN.md 5.3; trdr_shape.cpp, env_shape.cpp,
@@ -559,6 +568,7 @@ namespace rc::rd
                          FastAdapter adapter(&user);
                          rc::shape::FastOptions fo;
                          fo.subpix = m_subpix.empty() ? nullptr : m_subpix.data();
+                         fo.gpuPrograms = m_options.gpuPrograms;
                          if (static_cast<int64_t>(k.cycle) >= m_options.fastFaultCycle)
                          {
                              fo.fault = m_options.fastFault;
@@ -754,7 +764,7 @@ namespace rc::rd
                 uint32_t blocks = 0, triangles = 0;
                 bool registerBlocks = false;
                 const bool whole = rc::shape::planFast(info.program, m_vif.top, in, m_planBlocks, kMaxPlanBlocks, blocks, triangles, registerBlocks);
-                if (whole && triangles >= kMinTaskTriangles)
+                if (whole && triangles >= kMinTaskTriangles && !((m_options.gpuPrograms >> info.program) & 1u))
                 {
                     op.task = m_pool->add(info.program, consts, m_planSegs, segs, m_planBlocks, blocks, triangles);
                     if (op.task >= 0)

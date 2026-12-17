@@ -296,8 +296,14 @@ foreach(_entry "gs2d.vert|gs2d_vert" "gs2d.vert|gs2d_points_vert|-DGS2D_POINTS" 
         DEPENDS "${_src}" COMMENT "glslangValidator ${_name}" VERBATIM)
     list(APPEND RC_GS2D_SHADER_HEADERS "${_out}")
 endforeach()
-add_library(rc_gs2d_vk STATIC EXCLUDE_FROM_ALL "${RC_GS2D_DIR}/gs2d_vk.cpp" ${RC_GS2D_SHADER_HEADERS})
-target_include_directories(rc_gs2d_vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+# (Way B, NATIVE_3D_DESIGN.md 6) The triangles' compute shader: Vulkan 1.1 SPIR-V with float controls (round toward zero).
+set(_out "${CMAKE_CURRENT_BINARY_DIR}/generated/spv_shape_comp.h")
+add_custom_command(OUTPUT "${_out}"
+    COMMAND ${RC_GLSLANG} -V --target-env vulkan1.1 --vn spv_shape_comp -o "${_out}" "${RC_GS2D_DIR}/shape.comp"
+    DEPENDS "${RC_GS2D_DIR}/shape.comp" COMMENT "glslangValidator shape.comp" VERBATIM)
+list(APPEND RC_GS2D_SHADER_HEADERS "${_out}")
+add_library(rc_gs2d_vk STATIC EXCLUDE_FROM_ALL "${RC_GS2D_DIR}/gs2d_vk.cpp" "${RC_GS2D_DIR}/shape_gpu.cpp" ${RC_GS2D_SHADER_HEADERS})
+target_include_directories(rc_gs2d_vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" "$<TARGET_PROPERTY:rc_ico_rhi_vulkan,INCLUDE_DIRECTORIES>")
 target_compile_options(rc_gs2d_vk PRIVATE -O2 -ffp-contract=off -fno-fast-math)
 target_link_libraries(rc_gs2d_vk PUBLIC rc_ico_rhi PRIVATE rc_gs2d rc_tex)
 # rc_gs2d_test (tools/rc_replay/gs2d_test.cpp, RENDERER_2D_DESIGN.md 9): the model's self-check and tests T1-T7 through

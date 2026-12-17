@@ -1,0 +1,349 @@
+#version 450
+// render/gs2d (NATIVE_3D_DESIGN.md 6, way B): a VU1 program's work per triangle on the GPU. One invocation a triangle of
+// a SHAPE_BATCH: the fast path's arithmetic (render/shape/fast_track.h Classifier::classify, fast_simd.h quickTriangle) in
+// the same order, in 32-bit floats rounding toward zero (the lean build's MXCSR: the VU's rounding), no fused operations,
+// the division in doubles cut toward zero. It writes two Gs2dPrim records (gs2d_vk.h) a triangle, as Gs2dVk would have
+// made them from the triangle packet with the sub-pixel channel (float positions in pixels), so gs2d.vert and gs2d.frag
+// draw them unchanged: a quick triangle in the first and a degenerate one in the second; a triangle with one or two
+// corners behind the near plane clipped here against that plane (a quadrilateral at most: both records); one that faces
+// away, lies wholly behind the plane or beyond one edge of the guard band: two degenerate records.
+//
+// Program TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers).
+//
+// Input (binding 0, words): [0] invocations, [1] the word of the slot table (a batch index per invocation), [2] the word
+// of the batch table, then the batches (kBatchWords each) and the triangle data (ten quadwords a triangle).
+#extension GL_EXT_spirv_intrinsics : require
+// RoundingModeRTZ (4463) for 32-bit floats; capability RoundingModeRTZ (4468).
+spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [4468], 4463, 32);
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer In { uint w[]; } inb;
+layout(std430, set = 0, binding = 1) writeonly buffer Out { uint w[]; } outb;
+
+// A batch: [0] its first record in the output, [1] its first invocation, [2] the word of its triangles, [3] OFX, [4] OFY
+// (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's m_subpixMask), [6] [7] zero, [8, 88) the twenty quadwords of
+// FastConsts, [88, 132) the batch's record (state words 35 - 43 used).
+const uint kBatchWords = 132u;
+
+uint I(uint i) { return inb.w[i]; }
+vec4 Q(uint word) { return vec4(uintBitsToFloat(inb.w[word]), uintBitsToFloat(inb.w[word + 1u]), uintBitsToFloat(inb.w[word + 2u]), uintBitsToFloat(inb.w[word + 3u])); }
+uvec4 QU(uint word) { return uvec4(inb.w[word], inb.w[word + 1u], inb.w[word + 2u], inb.w[word + 3u]); }
+bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
+
+// FTOI0 as the fast path's (cvttps with 2^31 and above to 0x7FFFFFFF; NaN and below -2^31 0x80000000).
+int ftoi(float x)
+{
+    if (x >= 2147483648.0)
+        return 0x7FFFFFFF;
+    if (!(x >= -2147483648.0))
+        return int(0x80000000u);
+    return int(x);
+}
+
+// a / b as the VU divides under round toward zero (vu_shape.h vuDivide): the double quotient (enough bits that cutting
+// it toward zero gives the float quotient cut toward zero) cut toward zero. A zero denominator: the largest float, its
+// sign the signs' difference.
+float vuDivide(float a, float b)
+{
+    if (b == 0.0)
+        return neg(a) != neg(b) ? -3.4028234663852886e38 : 3.4028234663852886e38;
+    const double d = double(a) / double(b);
+    float f = float(d);
+    if (abs(double(f)) > abs(d))
+        f = uintBitsToFloat(floatBitsToUint(f) - 1u);
+    return f;
+}
+
+float vuReciprocal(float z) { return vuDivide(1.0, z); }
+
+struct Consts
+{
+    vec4 M[4], r21, r23, r9, r10, tint;
+};
+
+// A corner projected (quickTriangle's A for the first corner: q first, then the scale; B and C: the scale, then q).
+struct Out3
+{
+    vec2 xy;  // window position in GS units (before XYOFFSET), with the offset r9 added
+    vec2 pre; // before the offset (what clip() compares)
+    float z, s, t, q;
+    uint rgba;
+};
+
+// The first corner's order: xyw by q, then (x, y, w, w) by r10.
+void projectFirst(vec4 V, vec4 T, float q, Consts c, out Out3 o)
+{
+    precise vec4 A = V;
+    A.x = V.x * q;
+    A.y = V.y * q;
+    A.w = V.w * q;
+    precise vec4 zw = vec4(A.x, A.y, A.w, A.w) * c.r10;
+    precise vec2 xy = zw.xy + c.r9.xy;
+    o.xy = xy;
+    o.pre = zw.xy;
+    o.z = zw.z;
+    precise vec3 S = T.xyz * q;
+    o.s = S.x;
+    o.t = S.y;
+    o.q = S.z;
+}
+
+// The second and third corners' order: (x, y, w, w) by r10, then xyz by q.
+void projectOther(vec4 V, vec4 T, float q, Consts c, out Out3 o)
+{
+    precise vec4 zw = vec4(V.x, V.y, V.w, V.w) * c.r10;
+    precise vec3 b = zw.xyz * q;
+    precise vec2 xy = b.xy + c.r9.xy;
+    o.xy = xy;
+    o.pre = b.xy;
+    o.z = b.z;
+    precise vec3 S = T.xyz * q;
+    o.s = S.x;
+    o.t = S.y;
+    o.q = S.z;
+}
+
+// clip(): |x| or |y| (before the offset) beyond the limit, on the bits.
+bool beyond(float v, uint limit) { return int(floatBitsToUint(v) & 0x7FFFFFFFu) > int(limit); }
+
+// The record's window position in pixels, as Gs2dVk makes it from the packet's X word and the sub-pixel code. Not
+// wrapped to the packet's 16 bits: inside the guard band (all the CPU path draws itself) the word fits them, so the
+// position is the same; beyond it (the VU program's own clipper's triangles on the CPU path, and corners of triangles
+// clipped at the near plane here) the whole value, which the GPU clips.
+float windowPos(float gs, uint ofs, uint mask, uint shift)
+{
+    precise float scaled = gs * 16.0;
+    const int word = ftoi(scaled);
+    const double x16 = double(word) - double(ofs);
+    precise float frac = scaled - float(word);
+    double fx = 0.0lf;
+    if (frac >= 0.0 && frac < 1.0)
+    {
+        const uint code = ((uint(frac * 32768.0)) << shift) & mask;
+        fx = double((code >> shift) & 0x7FFFu) / 32768.0lf;
+    }
+    return float((x16 + fx) / 16.0lf);
+}
+
+void writeRecord(uint r, uint batch, Out3 v[3], bool drawn)
+{
+    const uint o = r * 44u;
+    const uint ofx = I(batch + 3u), ofy = I(batch + 4u), mask = I(batch + 5u);
+    for (uint k = 0u; k < 3u; ++k)
+    {
+        if (drawn)
+        {
+            outb.w[o + k] = floatBitsToUint(windowPos(v[k].xy.x, ofx, mask, 16u));
+            outb.w[o + 3u + k] = floatBitsToUint(windowPos(v[k].xy.y, ofy, mask, 0u));
+        }
+        else
+        {
+            outb.w[o + k] = 0u;
+            outb.w[o + 3u + k] = 0u;
+        }
+        outb.w[o + 6u + k] = v[k].rgba;
+        outb.w[o + 9u + k] = floatBitsToUint(v[k].s);
+        outb.w[o + 12u + k] = floatBitsToUint(v[k].t);
+        outb.w[o + 15u + k] = v[k].q == 0.0 ? 0x3F800000u : floatBitsToUint(v[k].q); // the GS reads Q 0.0 as 1.0
+        outb.w[o + 18u + k] = uint(ftoi(v[k].z));
+    }
+    for (uint k = 21u; k < 35u; ++k)
+        outb.w[o + k] = 0u;
+    outb.w[o + 35u] = I(batch + 88u + 35u) | 4096u; // kPrimFloatPos
+    for (uint k = 36u; k < 44u; ++k)
+        outb.w[o + k] = I(batch + 88u + k);
+}
+
+uint packColour(ivec4 c) { return (uint(c.x) & 0xFFu) | (uint(c.y) & 0xFFu) << 8 | (uint(c.z) & 0xFFu) << 16 | (uint(c.w) & 0xFFu) << 24; }
+
+// A corner the near plane cut (clipOneInFront's slide; clipTwoInFront's cut corners): x and y from the front corner
+// toward the behind one by t, the rest the behind corner's; xyz of the texture and x, y, w of the position by 1 / near,
+// then z from w and the scale.
+void cutCorner(vec4 behindV, vec4 behindT, vec4 frontV, vec4 frontT, float t, float q, Consts c, out Out3 o)
+{
+    precise vec2 tdx = behindT.xy - frontT.xy;
+    precise vec2 tsc = tdx * t;
+    precise vec2 txy = tsc + frontT.xy;
+    precise vec3 S = vec3(txy, behindT.z) * q;
+    precise vec2 pdx = behindV.xy - frontV.xy;
+    precise vec2 psc = pdx * t;
+    precise vec2 pxy = psc + frontV.xy;
+    precise vec2 a = pxy * q;
+    precise float aw = behindV.w * q;
+    precise vec4 zw = vec4(a, aw, aw) * c.r10;
+    precise vec2 xy = zw.xy + c.r9.xy;
+    o.xy = xy;
+    o.pre = zw.xy;
+    o.z = zw.z;
+    o.s = S.x;
+    o.t = S.y;
+    o.q = S.z;
+}
+
+// A front corner of a cut triangle (perspective(..., false), transform): x, y, w by 1 / z, the texture's xyz by that w.
+void frontCorner(vec4 V, vec4 T, Consts c, out Out3 o)
+{
+    const float q = vuDivide(1.0, V.z);
+    precise vec2 a = V.xy * q;
+    precise float aw = V.w * q;
+    precise vec3 S = T.xyz * aw;
+    precise vec4 zw = vec4(a, aw, aw) * c.r10;
+    precise vec2 xy = zw.xy + c.r9.xy;
+    o.xy = xy;
+    o.pre = zw.xy;
+    o.z = zw.z;
+    o.s = S.x;
+    o.t = S.y;
+    o.q = S.z;
+}
+
+void main()
+{
+    const uint g = gl_GlobalInvocationID.x;
+    if (g >= I(0u))
+        return;
+    const uint b = I(I(1u) + g);
+    const uint batch = I(2u) + b * kBatchWords;
+    const uint i = g - I(batch + 1u);
+    const uint r = I(batch) + 2u * i;
+    const uint tri = I(batch + 2u) + i * 40u;
+    Consts c;
+    for (uint k = 0u; k < 4u; ++k)
+        c.M[k] = Q(batch + 8u + 4u * k);
+    c.r21 = Q(batch + 8u + 16u);
+    c.r23 = Q(batch + 8u + 20u);
+    c.r9 = Q(batch + 8u + 24u);
+    c.r10 = Q(batch + 8u + 28u);
+    c.tint = Q(batch + 8u + 32u);
+
+    Out3 none[3];
+    for (uint k = 0u; k < 3u; ++k)
+        none[k] = Out3(vec2(0.0), vec2(0.0), 0.0, 0.0, 0.0, 1.0, 0u);
+
+    // setupTriangle: the facing test's products, the corners through the matrix, the depth bias on z.
+    const vec4 N = Q(tri);
+    precise vec3 rel = Q(tri + 4u).xyz - c.r21.xyz;
+    precise vec3 d = rel * N.xyz;
+    precise float f01 = d.x + d.y;
+    precise float facing = f01 + d.z;
+    const bool negative = neg(facing);
+    const int winding = int(floatBitsToUint(N.w) << 16) >> 16;
+    const vec4 T0 = Q(tri + 16u);
+    vec4 V[3];
+    vec4 T[3];
+    ivec4 col[3];
+    for (uint k = 0u; k < 3u; ++k)
+    {
+        const vec4 P = Q(tri + 4u + 4u * k);
+        precise vec4 acc = c.M[0] * P.x;
+        acc = acc + c.M[1] * P.y;
+        acc = acc + c.M[2] * P.z;
+        acc = acc + c.M[3] * P.w;
+        acc.z = acc.z + T0.w;
+        V[k] = acc;
+        T[k] = Q(tri + 16u + 4u * k);
+        // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read.
+        const ivec4 ints = ivec4(QU(tri + 28u + 4u * k));
+        precise vec3 fc = vec3(ints.xyz);
+        precise vec3 ta = fc * c.tint.w;
+        precise vec3 tr = ta + c.tint.xyz;
+        col[k] = ivec4(ftoi(tr.x), ftoi(tr.y), ftoi(tr.z), ints.w);
+    }
+    precise float nearNeg = 0.0 - c.r23.z;
+    uint behind = 0u;
+    for (uint k = 0u; k < 3u; ++k)
+    {
+        precise float n = nearNeg + V[k].z;
+        if (neg(n))
+            behind |= 1u << k;
+    }
+    if (winding == (negative ? 128 : 0) || behind == 7u)
+    {
+        writeRecord(r, batch, none, false);
+        writeRecord(r + 1u, batch, none, false);
+        return;
+    }
+
+    if (behind == 0u)
+    {
+        Out3 v[3];
+        projectFirst(V[0], T[0], vuReciprocal(V[0].z), c, v[0]);
+        projectOther(V[1], T[1], vuReciprocal(V[1].z), c, v[1]);
+        projectOther(V[2], T[2], vuReciprocal(V[2].z), c, v[2]);
+        for (uint k = 0u; k < 3u; ++k)
+            v[k].rgba = packColour(col[k]);
+        // Beyond one edge of the guard band (the limit on the positions before the offset): nothing drawn.
+        const uint wBits = floatBitsToUint(c.r9.w);
+        const uint limit = (wBits & 0x7F800000u) != 0u ? (wBits & 0x7FFFFFFFu) : 0x007FFFFFu;
+        for (uint axis = 0u; axis < 2u; ++axis)
+        {
+            bool all = true, sameSide = true;
+            for (uint k = 0u; k < 3u; ++k)
+            {
+                const float p = v[k].pre[axis];
+                all = all && beyond(p, limit);
+                sameSide = sameSide && (neg(p) == neg(v[0].pre[axis]));
+            }
+            if (all && sameSide)
+            {
+                writeRecord(r, batch, none, false);
+                writeRecord(r + 1u, batch, none, false);
+                return;
+            }
+        }
+        writeRecord(r, batch, v, true);
+        writeRecord(r + 1u, batch, none, false);
+        return;
+    }
+
+    // One or two corners behind the near plane: the program's own cut (vu_shape.cpp clipOneInFront, clipTwoInFront),
+    // after its rotation of the corners (the front one first, or the behind one last). A cut corner slides along its edge
+    // from the front corner to the plane in x and y only (its z, w, texture q and colour stay the behind corner's) and
+    // is projected with 1 / near; the front corners as the quick path's first, their S T Q by w * q. The guard-band
+    // clipper the program runs next is the GPU's.
+    const bool oneInFront = bitCount(behind) == 2u;
+    const uint s = oneInFront ? uint(findLSB(~behind & 7u)) : (uint(findLSB(behind)) + 1u) % 3u;
+    vec4 rv[3], rt[3];
+    uint rc[3];
+    for (uint k = 0u; k < 3u; ++k)
+    {
+        const uint from = (s + k) % 3u;
+        rv[k] = V[from];
+        rt[k] = T[from];
+        rc[k] = packColour(col[from]);
+    }
+    const float nearZ = c.r23.z;
+    const float qNear = vuDivide(1.0, nearZ);
+    if (oneInFront)
+    {
+        precise float front = rv[0].z - nearZ;
+        precise float dOne = rv[0].z - rv[1].z;
+        precise float dTwo = rv[0].z - rv[2].z;
+        Out3 t[3];
+        cutCorner(rv[1], rt[1], rv[0], rt[0], vuDivide(front, dOne), qNear, c, t[1]);
+        cutCorner(rv[2], rt[2], rv[0], rt[0], vuDivide(front, dTwo), qNear, c, t[2]);
+        frontCorner(rv[0], rt[0], c, t[0]);
+        for (uint k = 0u; k < 3u; ++k)
+            t[k].rgba = rc[k];
+        writeRecord(r, batch, t, true);
+        writeRecord(r + 1u, batch, none, false);
+        return;
+    }
+    precise float frontZero = rv[0].z - nearZ;
+    precise float frontOne = rv[1].z - nearZ;
+    precise float dZero = rv[0].z - rv[2].z;
+    precise float dOne = rv[1].z - rv[2].z;
+    Out3 cut02, cut12, p0, p1;
+    cutCorner(rv[2], rt[2], rv[0], rt[0], vuDivide(frontZero, dZero), qNear, c, cut02);
+    cutCorner(rv[2], rt[2], rv[1], rt[1], vuDivide(frontOne, dOne), qNear, c, cut12);
+    frontCorner(rv[1], rt[1], c, p1);
+    frontCorner(rv[0], rt[0], c, p0);
+    p0.rgba = rc[0];
+    p1.rgba = rc[1];
+    cut02.rgba = rc[2];
+    cut12.rgba = rc[2];
+    Out3 first[3] = Out3[3](p0, p1, cut02);
+    Out3 second[3] = Out3[3](p1, cut12, cut02);
+    writeRecord(r, batch, first, true);
+    writeRecord(r + 1u, batch, second, true);
+}

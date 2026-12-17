@@ -257,6 +257,25 @@ namespace rc::live
         }
         g_host->gpu = true;
         rc::rd::Gs2dVk &vk = g_host->presenter->gs2d();
+        // (Way B, NATIVE_3D_DESIGN.md 6) RC_DRAW3D=gpu: the VU1 programs' triangles computed on the GPU, where the renderer
+        // can draw them (the enhanced picture, a device with round-toward-zero floats); RC_DRAW3D_GPU=trdr,... limits it
+        // to some programs (default every one that has the path). Otherwise way A (the records) or the packets.
+        {
+            const char *mode = std::getenv("RC_DRAW3D");
+            uint8_t programs = 0;
+            if (mode && std::strcmp(mode, "gpu") == 0 && vk.gpuShape() && g_host->reader)
+            {
+                const char *only = std::getenv("RC_DRAW3D_GPU");
+                programs = 1u; // TRdr
+                if (only && *only)
+                    programs = std::strstr(only, "trdr") ? 1u : 0u;
+                g_host->reader->frame().setGpuPrograms(programs);
+            }
+            std::fprintf(stderr, "[vk-native] 3D triangles: %s\n",
+                         programs ? "on the GPU (way B, RC_DRAW3D=gpu)"
+                         : mode && std::strcmp(mode, "gpu") == 0 ? "on the CPU: RC_DRAW3D=gpu asked, the renderer cannot (the exact picture, the exact blend, or no round-toward-zero floats)"
+                                                                  : "on the CPU");
+        }
         std::fprintf(stderr, "[vk-native] Gs2dVk ready: blend %s (local read %s); %s\n",
                      vk.readMode() ? "by local read (exact)" : "fixed function with the source bias (D-2D-1)", vk.readAvailable() ? "yes" : "no",
                      g_host->enhanced ? "the enhanced picture: targets at the picture's size in the window (RC_VK_RESOLUTION=native: the exact picture)"
@@ -266,6 +285,8 @@ namespace rc::live
 
     void destroyGpu()
     {
+        if (g_host && g_host->reader)
+            g_host->reader->frame().setGpuPrograms(0u); // (way B) batches only for a renderer that draws them
         if (g_host && g_host->presenter)
         {
             g_host->presenter->destroy();
@@ -413,6 +434,12 @@ namespace rc::live
                      static_cast<unsigned long long>(r.path3Kicks), static_cast<unsigned long long>(r.guarded),
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().frameUploadsOther),
                      static_cast<unsigned long long>(g_host->box.pushed()), static_cast<unsigned long long>(g_host->box.stripped()));
+        {
+            // (Way B) The triangle blocks computed on the GPU; a dropped one (its state could not be made) is not drawn.
+            const auto &g = g_host->reader->frame().gif().stats();
+            std::fprintf(stderr, "[vk-native] 3D on the GPU: %llu batches, %llu triangles, %llu batches dropped\n", static_cast<unsigned long long>(g.shapeBatches),
+                         static_cast<unsigned long long>(g.shapeTriangles), static_cast<unsigned long long>(g.shapeDropped));
+        }
         std::fprintf(stderr, "[vk-native] PATH1 triangle vertices with X or Y outside the GS's 16 bits (they wrap): %llu\n",
                      static_cast<unsigned long long>(g_host->reader->frame().gif().stats().path1VerticesBeyond16));
         std::fprintf(stderr, "[vk-native] native 2D vertices (RC_DRAW2D): %llu; triangles' vertices with a sub-pixel position: %llu\n",

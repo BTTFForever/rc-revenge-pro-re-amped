@@ -43,6 +43,10 @@ namespace rc::shape
         virtual void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t * /*codes*/) { packet(data, bytes); }
         virtual bool triangleSub(const uint32_t *nine, const uint32_t * /*codes*/) { return triangle(nine); }
         virtual bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t * /*codes*/) { return triangleW(nine, tw); }
+        // (Way B, NATIVE_3D_DESIGN.md 6) A texture block's `count` triangles (ten quadwords each, contiguous) for the GPU
+        // to compute, with the run's twenty constant quadwords (FastConsts) and program; the block's packet went before
+        // it. False: not taken; the path computes them as before.
+        virtual bool batch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/) { return false; }
 
     protected:
         ~FastSink() = default;
@@ -93,12 +97,14 @@ namespace rc::shape
         uint64_t staged = 0;        // (batch 5) triangles handed to the step whose ten quadwords were copied in from a view
         uint64_t preRuns = 0;       // (R3) runs that took their triangles' outcomes from a worker (FastPre)
         uint64_t preRejected = 0;   // (R3) runs handed a FastPre computed with other constants than the run's: computed again
+        uint64_t gpu = 0;           // (way B) triangles handed to FastSink::batch
 
         void add(const FastCounts &o)
         {
             runs += o.runs, declined += o.declined, declinedParse += o.declinedParse, in += o.in, culled += o.culled, allBehind += o.allBehind;
             edge += o.edge, quick += o.quick, hard += o.hard, odd += o.odd, lastSteps += o.lastSteps, direct += o.direct, rebuilt += o.rebuilt;
             blocks += o.blocks, envRuns += o.envRuns, staged += o.staged, preRuns += o.preRuns, preRejected += o.preRejected;
+            gpu += o.gpu;
         }
     };
 
@@ -154,6 +160,8 @@ namespace rc::shape
         // (Sub-pixel channel) The VIF1 reader's shadow of VU data memory (vu_shape.h subpixPacketCodes), or null: the
         // run notes its positions there and hands codes to the sink's *Sub entries.
         uint32_t *subpix = nullptr;
+        // (Way B) Bit per program: its blocks' triangles go to FastSink::batch.
+        uint8_t gpuPrograms = 0;
     };
     // Words a drawn triangle takes in a nine-quadword buffer (FastPre::nine, the paths' own): the nine quadwords, then the
     // three corners' sub-pixel codes (words 36 - 38) and a zero.

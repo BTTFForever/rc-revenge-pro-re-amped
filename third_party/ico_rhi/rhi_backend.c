@@ -962,6 +962,17 @@ bool rhi_native_texture(RhiTexture t, RhiNativeTexture *out)
     return out && s_up && be()->native_texture(t, out);
 }
 
+bool rhi_native_buffer(RhiBuffer b, uint64_t *buffer, uint64_t *size)
+{
+    if (buffer) {
+        *buffer = 0;
+    }
+    if (size) {
+        *size = 0;
+    }
+    return buffer && size && s_up && be()->native_buffer(b, buffer, size);
+}
+
 bool rhi_native_command_list(RhiCommandList cl, void **out)
 {
     if (out) {

@@ -84,6 +84,12 @@ typedef struct RhiNativeTexture {
 
 bool rhi_native_texture(RhiTexture t, RhiNativeTexture *out);
 
+/* RC: one buffer's native resource (Vulkan: the VkBuffer as an integer) and
+ * its size; false (zeroed) for an invalid handle.  The 3D's triangles on the
+ * GPU (NATIVE_3D_DESIGN.md 6) write a buffer by a compute dispatch between
+ * rhi_cmd_external_begin and _end. */
+bool rhi_native_buffer(RhiBuffer b, uint64_t *buffer, uint64_t *size);
+
 /* The native command list behind an RHI list: a VkCommandBuffer or an
  * ID3D12GraphicsCommandList*, written to *out.  Valid until the list is
  * submitted.  False for an invalid list or a backend with none. */

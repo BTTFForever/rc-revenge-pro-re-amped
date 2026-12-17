@@ -97,7 +97,8 @@ dead. Check: the picture against the GL reference and against the native list pa
 The 2D moved in stage 4a; the 3D's design, the audit of who writes 3D draw data and the choice between keeping the draw
 lists (A) and meshes on the graphics card (B) are in `NATIVE_3D_DESIGN.md` (stage 4b).
 Stage 4b so far: states, track, objects, cars, boned models, reflections, water, effects and the transparent list as
-records (NOTES); textures still GIF uploads.
+records (NOTES); textures still GIF uploads. Way B (the user's go-ahead 2026-12-17; `NATIVE_3D_DESIGN.md` 6): B1, the
+TRdr program's triangles computed by a compute shader (`RC_DRAW3D=gpu`, beside the records until approved).
 
 **Phase 5: the data model.** Native pointers and structs in place of guest RAM and `ptr32`; data files converted at load
 time; card saves kept compatible through a converter. Plain floats instead of `ee_float` (in line with the thesis:

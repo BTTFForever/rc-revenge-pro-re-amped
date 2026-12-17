@@ -19,6 +19,7 @@
 #include "../gs2d/gif2d_reader.h"
 #include "../vif/vif1_reader.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -83,6 +84,9 @@ namespace rc::rd
             // (Sub-pixel channel, NOTES "Vulkan: sub-pixel positions") Vif1Reader::Options::subpix, and the codes into the
             // GIF reader beside its list (subpix()). The list is the same. (The game turns it on with the fast reader.)
             bool subpix = false;
+            // (Way B, NATIVE_3D_DESIGN.md 6) Vif1Reader::Options::gpuPrograms: those programs' blocks of triangles go into
+            // the list as SHAPE_BATCH commands (with fast only). Only for a renderer that draws them (Gs2dVk::gpuShape()).
+            uint8_t gpuPrograms = 0;
         };
         struct Stats
         {
@@ -136,6 +140,9 @@ namespace rc::rd
         const Stats &stats() const { return m_stats; }
         const SubpixSide &subpix() const { return m_gif.subpix(); }
         bool started() const { return m_started; }
+        // (Way B) Options::gpuPrograms from another thread (the renderer knows whether it can draw batches once its device
+        // is up): taken at the next display cycle's start, between kicks. Only with fast.
+        void setGpuPrograms(uint8_t programs) { m_gpuWanted.store(m_opt.fast ? programs : 0u); }
 
     private:
         struct Bridge final : Path1Sink
@@ -147,6 +154,7 @@ namespace rc::rd
             void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes) override;
             bool triangleSub(const uint32_t *nine, const uint32_t *codes) override;
             bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes) override;
+            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count) override;
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override;
             bool readsVuMemory() const override;
         } m_bridge;
@@ -158,6 +166,7 @@ namespace rc::rd
 
         static Options resolve(Options o); // fast: the GIF reader's options it implies
         Options m_opt;
+        std::atomic<uint8_t> m_gpuWanted{0};
         Gif2dReader m_gif;
         Vif1Reader m_vif;
         Path1Tap *m_tap = nullptr;

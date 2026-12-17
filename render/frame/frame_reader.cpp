@@ -69,6 +69,12 @@ namespace rc::rd
             v.workers = m_opt.fastPaths && m_opt.views ? m_opt.workers : 0u;
             m_vif.setOptions(v);
         }
+        if (m_opt.fast && m_opt.gpuPrograms)
+        {
+            Vif1Reader::Options v = m_vif.options();
+            v.gpuPrograms = m_opt.gpuPrograms;
+            m_vif.setOptions(v);
+        }
         if (m_opt.subpix)
         {
             // (Sub-pixel channel) The strict reader carries it too (rc_replay compares the two readers' codes).
@@ -102,6 +108,7 @@ namespace rc::rd
             // (Sub-pixel channel) The triangles' pad 1: the three corners' codes follow the nine quadwords (kTriangle: in
             // the event; kTriangleRef: at the pointer's word 36).
             kCodes,        // a: words; the codes of the next packet, one a quadword (Path1Sink::packetSub)
+            kBatch,        // (way B) a: the program, pad: the count; the twenty constant quadwords, then the triangles
             kNextChunk,
             kEnd,          // a: the kick's result
         };
@@ -296,6 +303,16 @@ namespace rc::rd
                 std::memcpy(at, &nine, sizeof(nine));
                 std::memcpy(at + 8, tw, 12);
                 pipe->done(24u);
+                return true;
+            }
+            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count) override
+            {
+                if (!pipe->direct || count * 160u + 320u > kPartBytes)
+                    return false;
+                uint8_t *at = pipe->put(kBatch, program, 320u + count * 160u, count);
+                std::memcpy(at, consts, 320u);
+                std::memcpy(at + 320, tris, count * 160u);
+                pipe->done(320u + count * 160u);
                 return true;
             }
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override
@@ -507,6 +524,9 @@ namespace rc::rd
                     }
                     break;
                 }
+                case Pipe::kBatch:
+                    m_gif.shapeBatch(h.a, payload, payload + 320, h.pad);
+                    break;
                 case Pipe::kNextChunk:
                     chunk = chunk->next.load(std::memory_order_acquire);
                     at = 0;
@@ -588,6 +608,13 @@ namespace rc::rd
 
     void FrameReader::cycleBegin(uint64_t cycle)
     {
+        if (const uint8_t want = m_gpuWanted.load(std::memory_order_relaxed); want != m_vif.options().gpuPrograms)
+        {
+            Vif1Reader::Options v = m_vif.options();
+            v.gpuPrograms = want;
+            m_vif.setOptions(v);
+            m_opt.gpuPrograms = want;
+        }
         m_cycle = cycle;
         m_faultSeen = 0;
         m_path1Ranges.clear();
@@ -673,6 +700,15 @@ namespace rc::rd
         if (!f.m_opt.fast || f.m_opt.collectPath1 || (f.m_tap && !f.m_tap->fastTriangles()))
             return false;
         return f.m_gif.feedPath1Triangle(nine, codes);
+    }
+
+    bool FrameReader::Bridge::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    {
+        FrameReader &f = *self;
+        if (!f.m_opt.fast || f.m_opt.collectPath1 || (f.m_tap && !f.m_tap->fastTriangles()))
+            return false;
+        f.m_gif.shapeBatch(program, consts, tris, count);
+        return true;
     }
 
     void FrameReader::Bridge::runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4])

@@ -129,6 +129,7 @@
     X(overlay_name)                                                                                \
     X(native_device)                                                                               \
     X(native_texture)                                                                              \
+    X(native_buffer)                                                                               \
     X(native_command_list)                                                                         \
     X(cmd_external_begin)                                                                          \
     X(cmd_external_end)                                                                            \

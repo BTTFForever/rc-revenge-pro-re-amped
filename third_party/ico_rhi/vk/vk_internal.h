@@ -463,6 +463,7 @@ typedef struct VkrState {
     bool vertexStores;
     bool shaderFloat64; /* RC: the feature enabled (RhiLimits.shaderFloat64) */
     bool depthClamp;    /* RC: the feature enabled (RhiLimits.depthClamp) */
+    bool roundRtz32;    /* RC: RhiLimits.roundRtz32 */
     /* the attachment read the device has but is not offered on (Qualcomm's
      * own driver, rhi_driver_is_qualcomm_proprietary; ICO_VK_FAKE_ADRENO=1
      * takes that branch, ICO_VK_ATTACHMENT_READ=1 offers it anyway): why,

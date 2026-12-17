@@ -44,6 +44,7 @@
 #include "gs_cover.h"
 #include "gs_plan.h"
 #include "gs_state.h"
+#include "shape_gpu.h"
 
 #include "rhi.h"
 
@@ -175,6 +176,7 @@ namespace rc::rd
             double buildMs = 0.0, coverMs = 0.0; // CPU: building the records and draws; of it, the cover map's spans and stamps
             uint32_t rangeStamps = 0, rangesUnstamped = 0; // (step 8 batch 4) record()'s ranges timed, and those past the cap
             uint64_t floatPrims = 0, floatVertices = 0; // (sub-pixel positions) triangles drawn at float positions; their vertices with a code
+            uint64_t shapeBatches = 0, shapeTriangles = 0; // (way B) SHAPE_BATCH commands drawn, their triangles
         };
 
         Gs2dVk() = default;
@@ -231,6 +233,10 @@ namespace rc::rd
         // The device has local read (known after create()), and whether the options in force draw by the read.
         bool readAvailable() const { return m_haveRead; }
         bool readMode() const { return m_haveRead && m_opt.blend != kBlendFixed; }
+        // (Way B, NATIVE_3D_DESIGN.md 6) SHAPE_BATCH commands are drawn (scaled, a device with round-toward-zero floats,
+        // the fixed-function blend: a batch has no read path); otherwise they are skipped, so a reader must not make them
+        // (FrameReader::Options::gpuPrograms).
+        bool gpuShape() const { return m_shape.ready() && !readMode(); }
 
     private:
         struct Draw
@@ -242,6 +248,7 @@ namespace rc::rd
             bool read;    // a READ pipeline (key: readKey)
             bool barrier; // the first draw of a reading group: a barrier before it unless nothing was drawn since the last
             int32_t blit = -1; // (batch 5) an IMAGE_BLIT, not a draw: index into m_blits
+            bool mesh = false; // (way B) records of the compute dispatch's output (m_meshOut)
         };
         struct Blit
         {
@@ -290,6 +297,14 @@ namespace rc::rd
         std::unordered_map<uint32_t, RhiTexture> m_textures; // TEXTURE id -> its latest upload
         std::vector<RhiTexture> m_retired;                    // replaced uploads, destroyed after the next submit
         std::vector<Gs2dPrim> m_scratch;
+        // (Way B) The list's SHAPE_BATCH commands: the compute shader's input, made by build() (shape.comp: slots, batches,
+        // triangles), and its output records, a buffer of each per frame slot.
+        ShapeGpu m_shape;
+        std::vector<uint32_t> m_meshSlots, m_meshBatches, m_meshData;
+        uint32_t m_meshRecords = 0;
+        RhiBuffer m_meshIn[RHI_FRAMES_IN_FLIGHT]{}, m_meshOut[RHI_FRAMES_IN_FLIGHT]{};
+        uint64_t m_meshInBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshOutBytes[RHI_FRAMES_IN_FLIGHT] = {};
+        bool meshUpload(RhiCommandList cl);
         GsCoverMap m_cover;          // the pixel rule (Options::grouping kGroupPixels)
         std::vector<GsSpan> m_spans; // the covered pixels of the batch being flushed
     };

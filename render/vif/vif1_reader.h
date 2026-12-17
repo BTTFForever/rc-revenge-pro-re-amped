@@ -64,6 +64,9 @@ namespace rc::rd
         virtual void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t * /*codes*/) { packet(data, bytes); }
         virtual bool triangleSub(const uint32_t *nine, const uint32_t * /*codes*/) { return triangle(nine); }
         virtual bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t * /*codes*/) { return triangleW(nine, tw); }
+        // (Way B) A block's triangles for the GPU (rc::shape::FastSink::batch): the run's twenty constant quadwords and
+        // `count` triangles of ten quadwords. False: not taken (the path computes them).
+        virtual bool shapeBatch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/) { return false; }
         // The state after the run. A checker beside the emulated machine may replace it (a run the machine cut short).
         virtual void runEnd(const Vu1Run &, uint8_t * /*vuData*/, float (*/*vf*/)[4]) {}
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the reader keeps it whole
@@ -129,6 +132,9 @@ namespace rc::rd
             // positions they write with FTOI4 in a shadow of VU data memory, and packets and triangles go to the sink's
             // *Sub entries with the codes of what the conversion dropped. Nothing else changes (the packets are the same).
             bool subpix = false;
+            // (Way B, NATIVE_3D_DESIGN.md 6) Bit per program (rc::vu1::Program): the fast path hands its blocks' triangles to
+            // Path1Sink::shapeBatch (no worker classifies them ahead).
+            uint8_t gpuPrograms = 0;
             // (P2 step 9 batches 3 and 4, RENDERER_P2_DESIGN.md 4.2) With the lean library: an MSCAL to a program with a
             // fast path (render/shape: TRdr entry 0, Env entries 0 and 0x78, the skin program, TERdr entry 0) runs the path
             // instead of the reference, unless the path declines the run (4.3); every other run is the lean reference's,

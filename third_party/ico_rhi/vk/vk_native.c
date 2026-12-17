@@ -50,6 +50,17 @@ bool rhi_native_texture(RhiTexture t, RhiNativeTexture *out)
     return true;
 }
 
+bool rhi_native_buffer(RhiBuffer b, uint64_t *buffer, uint64_t *size)
+{
+    VkrBuffer *buf = vkr_get_buffer(b);
+    if (!buffer || !size || !buf || !buf->buffer) {
+        return false;
+    }
+    *buffer = VKR_H(buf->buffer);
+    *size = buf->size;
+    return true;
+}
+
 bool rhi_native_command_list(RhiCommandList cl, void **out)
 {
     VkrCmdList *c = vkr_get_cmd(cl);

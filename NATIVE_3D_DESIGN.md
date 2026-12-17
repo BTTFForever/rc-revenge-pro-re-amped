@@ -129,25 +129,33 @@ default until the user approves B; OpenGL keeps the packets.
 ### What moves
 
 The VU1 programs' work per triangle: the corners through the matrix, the depth bias, the facing and near tests, the
-colours (tint, lights, the environment map), the projection, the guard-band and near-plane clipping. It becomes a vertex
-shader. What a program does per run and per texture block stays on the CPU, as in A: the records, the constants a run
+colours (tint, lights, the environment map), the projection, the guard-band and near-plane clipping. It moves to a
+compute shader. What a program does per run and per texture block stays on the CPU, as in A: the records, the constants a run
 loads, the texture and register blocks through the GIF reader (so the GS state, the textures and the list's order are
 found as today), and the registers a run leaves for the next one. A block's triangles become one command,
 `SHAPE_BATCH` (the run's constants, where its triangles are, how many), in place of three vertices each.
 
-- **Where.** `runFamily`'s triangle loop (render/shape/fast_track.h) gives the block to a new `FastSink::batch`; the GIF
-  reader writes the state and the batch into the list; `Gs2dVk` draws it with mesh pipelines: `shape.vert` (per program)
-  and `gs2d.frag` built with `GS2D_SCALED` and `GS2D_MESH` (the state from the batch's one record, the vertex values from
-  the vertex shader instead of a record per triangle).
+- **Where.** `runFamily`'s triangle loop (render/shape/fast_track.h) gives the block to a new `FastSink::batch`; the
+  VIF1 reader passes it on (`Path1Sink::shapeBatch`, through the reader pipe as one event); the GIF reader writes the
+  state and the batch into the list (`SHAPE_BATCH`: the run's twenty constant quadwords and the triangles' ten each).
+  `Gs2dVk` gathers a list's batches into one input buffer and, before the list's passes, runs `shape.comp`
+  (render/gs2d/shape_gpu.cpp: raw Vulkan between `rhi_cmd_external_begin` and `_end`, as the FidelityFX passes) with one
+  invocation a triangle. It writes two `Gs2dPrim` records a triangle into a device buffer (the triangle, and the second
+  half of a quadrilateral left by the near plane, or nothing), and the batch's draws read that buffer with the ordinary
+  `gs2d.vert` and `gs2d.frag`: one pipeline set, no second fragment path. The batch's state words (blend, test, clamp,
+  filter, scale) come from one template record made on the CPU.
 - **Exactness.** A quick triangle (98% of those drawn) is computed by the fast path's operations in the same order, in
   32-bit floats rounding toward zero (SPIR-V float controls), no fused operations, the division in doubles; its corners
   go out at w = 1 as the sub-pixel float positions. So it has the positions, Z, colours and S T Q of A's picture, and the
-  two pictures should be equal there. A hard triangle (a corner behind the near plane or beyond the guard band) is clipped
-  by the GPU (homogeneous corners, a clip distance at the near plane) instead of the program's clipper: the same shape,
-  not the same rounding. A triangle with a value the VU treats specially (the fast path's "odd", rare) gets the GPU's
-  IEEE result.
-- **Not everywhere.** B needs the scaled picture (the default; the exact 640 x 256 picture keeps A), a device with
-  round-toward-zero 32-bit floats and clip distances; otherwise A.
+  two pictures should be equal there. A triangle with a corner behind the near plane is cut by the program's own steps
+  (clipOneInFront, clipTwoInFront: the cut corners keep the behind corner's colour, z, w and Q, and two in front give
+  two triangles in the program's order); a corner beyond the guard band is drawn whole, its position not wrapped to the
+  packet's 16 bits, and the GPU clips it to the target in place of the program's guard-band clipper: the same shape,
+  not the same rounding. A triangle with a value the VU
+  treats specially (the fast path's "odd", rare) gets the GPU's IEEE result.
+- **Not everywhere.** B needs the scaled picture (the default; the exact 640 x 256 picture keeps A), the fixed-function
+  blend (the exact blend keeps A) and a device with round-toward-zero 32-bit floats and doubles in shaders; otherwise A
+  (the session log says which).
 - **Blending.** A batch never takes the read path (the fixed-function blend, D-2D-1: within one level of the exact one);
   the alpha test that writes failing pixels is drawn as two passes over the batch (all passing parts, then all failing
   parts), which differs from the GS's order only where triangles of one batch overlap. For the cover map a batch covers

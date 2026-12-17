@@ -25,6 +25,8 @@
 
 #include "fast_simd.h"
 
+#include <vector>
+
 namespace rc::shape::detail
 {
     enum class Family
@@ -654,6 +656,22 @@ namespace rc::shape::detail
                 kickPacket(p, sink, 0, fKickCut);
                 p.vi11 = layout.firstVertex;
                 ++st.blocks;
+                if (K == Family::Trdr && ((opt.gpuPrograms >> prog) & 1u) && n > 0)
+                {
+                    // (Way B) The block's triangles to the GPU in one piece: in place when they lie in one piece
+                    // (nearly always), else gathered (the input wraps at the end of VU memory or lies in two views).
+                    thread_local std::vector<uint8_t> gathered;
+                    gathered.resize(static_cast<size_t>(n) * 160u);
+                    const uint8_t *tris = src.span(reader, 10 * n, gathered.data());
+                    if (sink.batch(prog, consts.q[0], tris, static_cast<uint32_t>(n)))
+                    {
+                        st.in += static_cast<uint32_t>(n);
+                        st.gpu += static_cast<uint32_t>(n);
+                        reader += 10 * n;
+                        ordinal += static_cast<uint32_t>(n);
+                        n = 0;
+                    }
+                }
                 for (; n != 0; --n, reader += 10, ++ordinal)
                     if (!fast(reader))
                     {

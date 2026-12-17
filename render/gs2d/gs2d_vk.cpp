@@ -402,6 +402,9 @@ namespace rc::rd
         rhi_submit(cl);
         rhi_wait_idle();
         rhi_destroy_buffer(ub);
+        // (Way B) The triangles' compute shader, for the enhanced picture only (its records have float positions).
+        if (m_scaled && !m_shape.create())
+            m_shape.destroy();
         m_created = true;
         return true;
     }
@@ -449,7 +452,12 @@ namespace rc::rd
                 rhi_destroy_buffer(m_records[i]);
             m_records[i] = RhiBuffer{};
             m_recordBytes[i] = 0;
+            for (RhiBuffer *b : {&m_meshIn[i], &m_meshOut[i]})
+                if (b->id)
+                    rhi_destroy_buffer(*b), *b = RhiBuffer{};
+            m_meshInBytes[i] = m_meshOutBytes[i] = 0;
         }
+        m_shape.destroy();
         if (m_sampler.id)
             rhi_destroy_sampler(m_sampler);
         m_sampler = RhiSampler{};
@@ -651,6 +659,51 @@ namespace rc::rd
         return true;
     }
 
+    // (Way B) The compute shader's input for the list's SHAPE_BATCH commands (shape.comp: invocations, the slot table's
+    // and the batch table's words, then the slots, the batches and the triangles) into this frame slot's upload buffer,
+    // the output buffer made large enough, and the dispatch recorded. False: the batches cannot be drawn (their draws
+    // are dropped by the caller).
+    bool Gs2dVk::meshUpload(RhiCommandList cl)
+    {
+        const uint32_t slot = rhi_frame_slot();
+        const uint32_t invocations = static_cast<uint32_t>(m_meshSlots.size());
+        const uint32_t slotsWord = 4u, batchesWord = slotsWord + invocations;
+        const uint32_t dataWord = batchesWord + static_cast<uint32_t>(m_meshBatches.size());
+        for (size_t b = 0; b < m_meshBatches.size(); b += 132u)
+            m_meshBatches[b + 2u] += dataWord;
+        const uint64_t inBytes = (static_cast<uint64_t>(dataWord) + m_meshData.size()) * 4u;
+        const uint64_t outBytes = static_cast<uint64_t>(m_meshRecords) * sizeof(Gs2dPrim);
+        const auto grow = [](RhiBuffer &buf, uint64_t &cap, uint64_t need, uint32_t usage, RhiMemory mem, const char *name)
+        {
+            if (need <= cap && buf.id)
+                return true;
+            if (buf.id)
+                rhi_destroy_buffer(buf);
+            uint64_t size = 1u << 20;
+            while (size < need)
+                size <<= 1;
+            const RhiBufferDesc bd{size, usage, mem, name};
+            buf = rhi_create_buffer(&bd);
+            cap = buf.id ? size : 0u;
+            return buf.id != 0;
+        };
+        if (!grow(m_meshIn[slot], m_meshInBytes[slot], inBytes, RHI_BUF_STORAGE_READ, RHI_MEM_UPLOAD, "shape batches") ||
+            !grow(m_meshOut[slot], m_meshOutBytes[slot], outBytes, RHI_BUF_STORAGE_READ, RHI_MEM_DEVICE, "shape records"))
+            return false;
+        uint32_t *p = static_cast<uint32_t *>(rhi_map_buffer(m_meshIn[slot]));
+        if (!p)
+            return false;
+        p[0] = invocations;
+        p[1] = slotsWord;
+        p[2] = batchesWord;
+        p[3] = 0u;
+        std::memcpy(p + slotsWord, m_meshSlots.data(), m_meshSlots.size() * 4u);
+        std::memcpy(p + batchesWord, m_meshBatches.data(), m_meshBatches.size() * 4u);
+        std::memcpy(p + dataWord, m_meshData.data(), m_meshData.size() * 4u);
+        rhi_unmap_buffer(m_meshIn[slot]);
+        return m_shape.dispatch(cl, m_meshIn[slot], m_meshOut[slot], invocations);
+    }
+
     bool Gs2dVk::seed(uint32_t target, const uint32_t *rgba, const uint32_t *z)
     {
         if (!m_created || target > 1u || !rgba || !z || m_tw != kWidth || m_th != kHeight)
@@ -755,6 +808,11 @@ namespace rc::rd
         const bool pixelRule = m_opt.grouping == kGroupPixels;
         int passTarget = -1;
         bool passDrawn = false, passReadSeen = false;
+        bool meshDirty = false; // (way B) a SHAPE_BATCH was drawn since the last barrier: pixels the cover map does not know
+        m_meshSlots.clear();
+        m_meshBatches.clear();
+        m_meshData.clear();
+        m_meshRecords = 0;
         uint64_t culledSeen = 0;
         // 10.2's lever: no primitive after the list's last reading primitive needs stamping (nothing reads later).
         size_t cmdIndex = 0, lastReadCmd = 0;
@@ -1032,6 +1090,8 @@ namespace rc::rd
                         passReadSeen = true;
                         barrier = passDrawn && !(f & kFaultNoFirstBarrier);
                     }
+                    else if (meshDirty)
+                        barrier = true;
                     else if (!((f & kFaultOneGroup) && k > 0) && m_cover.any(sp, n, GsCoverMap::kRead))
                     {
                         if (f & kFaultEpochNoBarrier)
@@ -1053,6 +1113,7 @@ namespace rc::rd
                 if (barrier)
                 {
                     groupBarrier = true;
+                    meshDirty = false;
                     m_cover.advance(GsCoverMap::kRead);
                 }
                 if (passReadSeen && (reads || !(f & kFaultNoStampOther)))
@@ -1506,6 +1567,73 @@ namespace rc::rd
                 flush(false);
                 break;
             }
+            case kOpShapeBatch:
+            {
+                // (Way B, NATIVE_3D_DESIGN.md 6) A block of triangles the compute shader turns into records (two a
+                // triangle): the batch's record (the state's words) and its draws, one a part. Never the read path: the
+                // fixed-function blend (D-2D-1); the split's parts each over the whole batch.
+                const uint32_t n = cmd.b;
+                if (!haveState || !m_shape.ready() || cmd.a != 0u || !n || cmd.payloadBytes < 16u + 320u + n * 160u)
+                    break;
+                const uint8_t *pl = list.data(cmd);
+                if (static_cast<int>(plan.target) != passTarget)
+                {
+                    m_cover.beginPass();
+                    passTarget = static_cast<int>(plan.target);
+                    passDrawn = passReadSeen = false;
+                }
+                const uint32_t dataWord = static_cast<uint32_t>(m_meshData.size());
+                m_meshData.resize(m_meshData.size() + n * 40u);
+                std::memcpy(m_meshData.data() + dataWord, pl + 16u + 320u, n * 160u);
+                Gs2dPrim tpl;
+                baseRecord(tpl);
+                tpl.flags = (tpl.flags & ~kPrimBias) | (m_opt.sourceBias ? kPrimBias : 0u);
+                {
+                    GsVertex tv[3]{};
+                    tv[0].q = tv[1].q = tv[2].q = 1.0f;
+                    applyFilter(tpl, tv);
+                }
+                uint32_t ztst = plan.depthCompare;
+                const uint32_t parts[2] = {plan.split ? static_cast<uint32_t>(kPartPass) : plan.alphaByBlend ? static_cast<uint32_t>(kPartAlphaBlend) : static_cast<uint32_t>(kPartPass),
+                                           static_cast<uint32_t>(kPartFail)};
+                for (uint32_t pi = 0; pi < (plan.split ? 2u : 1u); ++pi)
+                {
+                    const uint32_t part = parts[pi];
+                    const bool fail = part == kPartFail;
+                    if (fail && (f & kFaultDropFail))
+                        continue;
+                    const uint32_t batch = static_cast<uint32_t>(m_meshBatches.size() / 132u);
+                    const uint32_t firstInv = static_cast<uint32_t>(m_meshSlots.size());
+                    m_meshBatches.resize(m_meshBatches.size() + 132u, 0u);
+                    uint32_t *h = m_meshBatches.data() + batch * 132u;
+                    h[0] = m_meshRecords;
+                    h[1] = firstInv;
+                    h[2] = dataWord; // relative: meshUpload adds the data's place
+                    h[3] = static_cast<uint32_t>(state.xyoffset & 0xFFFFu);
+                    h[4] = static_cast<uint32_t>((state.xyoffset >> 32) & 0xFFFFu);
+                    h[5] = m_subpixMask ? m_subpixMask : 0xFFFFFFFFu;
+                    std::memcpy(h + 8, pl + 16u, 320u);
+                    Gs2dPrim r = tpl;
+                    r.flags |= part << kPrimPartShift;
+                    std::memcpy(h + 88, &r, sizeof(r));
+                    m_meshSlots.insert(m_meshSlots.end(), n, batch);
+                    const bool zw = fail ? plan.failDepthWrite : plan.passDepthWrite;
+                    const uint32_t mask = fail ? plan.failColorMask : plan.passColorMask;
+                    if (scissor.w != 0u && scissor.h != 0u)
+                    {
+                        Draw d{plan.target, pipelineKey(plan.blend, part == kPartAlphaBlend, false, ztst, zw, mask), m_meshRecords, 2u * n, tex, scissor, false, false, false};
+                        d.mesh = true;
+                        draws.push_back(d);
+                        ++m_stats.draws;
+                    }
+                    m_meshRecords += 2u * n;
+                }
+                passDrawn = true;
+                meshDirty = true;
+                ++m_last.shapeBatches;
+                m_last.shapeTriangles += n;
+                break;
+            }
             default:
                 break;
             }
@@ -1613,7 +1741,7 @@ namespace rc::rd
         std::vector<Draw> draws;
         std::vector<RhiTexture> fresh;
         m_subpix = m_scaled ? subpix : nullptr;
-        if (m_subpix && !m_subpixMask)
+        if (m_scaled && !m_subpixMask) // (way B: also for the batches, whose lists may carry no side)
         {
             // The fraction's bits kept (RC_VK_SUBPIXEL_BITS, 1 - 15; default 4: 1/256 of a GS pixel, 0.035 of a window
             // pixel at 2160 lines). A corner the programs compute twice by other arithmetic (another path, another pass)
@@ -1632,6 +1760,10 @@ namespace rc::rd
         stamps = stamps && rhi_timestamps_supported();
         if (stamps)
             rhi_cmd_write_timestamp(cl, 0u);
+        // (Way B) The batches' records, computed before any pass (inside the list's GPU time); without them their draws
+        // are left out.
+        if (m_meshRecords && !meshUpload(cl))
+            draws.erase(std::remove_if(draws.begin(), draws.end(), [](const Draw &d) { return d.mesh; }), draws.end());
         // (step 8 batch 4) The ranges' draws: stamp 2 + 2k before the first, 3 + 2k after the last (the held-back image
         // barriers stay held back, so the list's barriers are as without the stamps).
         std::vector<std::pair<uint32_t, uint32_t>> stampAt; // draw index, stamp index; in draw order
@@ -1663,6 +1795,18 @@ namespace rc::rd
         rb.buffer = m_records[rhi_frame_slot()];
         const RhiBindGroupDesc g0{m_layouts[0], nullptr, 0u}, g1{m_layouts[1], &rb, 1u};
         const RhiBindGroup group0 = rhi_create_bind_group(&g0), group1 = rhi_create_bind_group(&g1);
+        // (Way B) Group 1 for the batches' draws: the compute shader's records.
+        RhiBindGroup group1Mesh{};
+        if (m_meshRecords)
+        {
+            RhiBinding mb{};
+            mb.slot = 0u;
+            mb.type = RHI_BIND_STORAGE_BUFFER;
+            mb.buffer = m_meshOut[rhi_frame_slot()];
+            const RhiBindGroupDesc gm{m_layouts[1], &mb, 1u};
+            group1Mesh = rhi_create_bind_group(&gm);
+        }
+        uint64_t boundGroup1 = 0;
         // The exact blend: group 0 of the READ pipelines, the target as an input attachment.
         RhiBindGroup group0Read[2]{};
         if (readNow)
@@ -1751,6 +1895,7 @@ namespace rc::rd
                 rhi_cmd_set_viewport(cl, &vp);
                 rhi_cmd_set_bind_group(cl, 0u, group0);
                 rhi_cmd_set_bind_group(cl, 1u, group1);
+                boundGroup1 = group1.id;
                 open = static_cast<int>(d.target);
                 drawnSinceBarrier = false;
                 boundPipeline = 0;
@@ -1794,13 +1939,21 @@ namespace rc::rd
                 boundGroup0 = boundGroup2 = 0;
                 ++m_last.binds;
             }
+            const RhiBindGroup g1 = d.mesh ? group1Mesh : group1;
             if (g0.id != boundGroup0)
             {
                 rhi_cmd_set_bind_group(cl, 0u, g0);
-                rhi_cmd_set_bind_group(cl, 1u, group1);
+                rhi_cmd_set_bind_group(cl, 1u, g1);
                 boundGroup0 = g0.id;
+                boundGroup1 = g1.id;
                 boundGroup2 = 0;
                 m_last.binds += 2;
+            }
+            else if (g1.id != boundGroup1)
+            {
+                rhi_cmd_set_bind_group(cl, 1u, g1);
+                boundGroup1 = g1.id;
+                ++m_last.binds;
             }
             if (it->second.id != boundGroup2)
             {

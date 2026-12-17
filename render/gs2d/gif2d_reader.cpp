@@ -619,6 +619,42 @@ namespace rc::rd
         return true;
     }
 
+    void Gif2dReader::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    {
+        if (!m_started || m_path1Walker.tagOpen() || m_queued != 0u || (m_regs[kGsPrim] & 7u) != kPrimTriangle)
+        {
+            ++m_stats.shapeDropped;
+            return;
+        }
+        if (!m_xfers.empty())
+            flushUploads();
+        if (m_stateDirty || m_shadow.memory().serial() != m_stateSerial)
+        {
+            buildState(m_state, m_needSeeded, m_needDefault, m_dropReason);
+            m_plan = planState(m_state);
+            m_stateSerial = m_shadow.memory().serial();
+            m_stateDirty = false;
+        }
+        if (m_dropReason)
+        {
+            ++m_stats.shapeDropped;
+            return;
+        }
+        closePrims();
+        emitState(m_state, m_plan);
+        const uint32_t head[4] = {program, count, 0u, 0u};
+        DrawCmd &c = m_list.add(kOpShapeBatch, head, 16u);
+        c.a = program;
+        c.b = count;
+        c.d = m_cyclePrims;
+        m_list.append(consts, 320u);
+        m_list.append(tris, count * 160u);
+        m_cyclePrims += count;
+        m_kickPrims += count;
+        ++m_stats.shapeBatches;
+        m_stats.shapeTriangles += count;
+    }
+
     bool Gif2dReader::path1Triangle(const uint32_t *w, const uint32_t *codes)
     {
         // What the walker does with the packet (gif_walk.cpp packed(): per corner ST, then RGBAQ with the ST's Q, then XYZ2,

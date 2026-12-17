@@ -135,6 +135,9 @@ namespace rc::rd
             uint64_t frameUploads = 0, frameUploadBlits = 0, frameUploadsOther = 0; // Options::frameUploads
             // (P2 step 9 batch 2) Options::path1Direct, clutMemo, stateMemo
             uint64_t path1Triangles = 0;       // triangle packets put into the list by path1Triangle
+            uint64_t shapeBatches = 0, shapeTriangles = 0; // (way B) SHAPE_BATCH commands written, their triangles
+            uint64_t shapeDropped = 0;   // (way B) batches left out: the GS state could not take them (not a triangle list,
+                                         // a vertex queued, a tag open, a state dropped): must stay 0
             uint64_t path1FastTriangles = 0;   // ... of them handed over by a fast path without a packet (feedPath1Triangle)
             uint64_t path1TrianglesWalked = 0; // ... recognised but sent through the walker (queue not empty, PRIM not a
                                                // triangle list, ADC on the third corner, a planted register fault)
@@ -200,6 +203,10 @@ namespace rc::rd
         // path found to be the triangle tag with EOP (160 bytes), taken as feedPath1 would take that packet with
         // path1Direct. False, with nothing changed: the caller sends the 160-byte packet through feedPath1.
         bool feedPath1Triangle(const uint32_t *nine, const uint32_t *codes = nullptr);
+        // (Way B, NATIVE_3D_DESIGN.md 6) A fast path's block of `count` triangles (ten quadwords each, as in VU memory) for
+        // the GPU, with the run's twenty constant quadwords: the state, then a SHAPE_BATCH command (a: program, b: count;
+        // payload 16 bytes (program, count), the constants, the triangles).
+        void shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count);
         // A side tag's begin or end as a scope command (PATH1's spans: FrameReader places them between the runs).
         void scope(const rc::rec::Span &s);
         // The current cycle (for a caller's planted faults).

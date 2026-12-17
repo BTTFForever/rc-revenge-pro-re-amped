@@ -182,6 +182,45 @@ as an earlier run of the same build). What differs in them: the race's order or 
 others the cars' places by small amounts or only what the pictures show of them.
 
 
+## The 3D on the graphics card, way B (2026-12-17, 0.5 stage 4b)
+
+`NATIVE_3D_DESIGN.md` section 6. `RC_DRAW3D=gpu` (Vulkan, the enhanced picture, a device with round-toward-zero floats and
+doubles in shaders; the session log's `3D triangles:` line says which) hands the TRdr program's texture blocks (track,
+objects, car bodies, effects and the transparent list: everything TRdr draws) to a compute shader, `render/gs2d/shape.comp`,
+instead of the fast path's triangle loop. The records (way A) stay the default until B is approved; `RC_DRAW3D_GPU=trdr`
+names the programs (only TRdr so far).
+
+- B1: the triangles streamed every picture (160 bytes each, about 2 MB a picture on level 18), the run's constants with
+  each batch. The shader repeats `Classifier::classify` and `quickTriangle` in the same order under round toward zero and
+  writes the two records Gs2dVk would have made (float positions with the 4-bit sub-pixel code); the ordinary `gs2d`
+  shaders draw them.
+- The GS's 16-bit window coordinates are not copied: a corner beyond the guard band (which the CPU path hands to the
+  program's own clipper) would wrap into a triangle across the picture. The first build had that (screen-wide shards and
+  the deck hidden behind huge near triangles on level 18).
+- The near plane: a triangle with corners behind it is cut as the program cuts it (`vu_shape.cpp` clipOneInFront and
+  clipTwoInFront after drawTriangle's rotation), not as a generic polygon clip: a cut corner moves in x and y and in its
+  texture's S and T only, keeps the behind corner's colour, z, w and Q, and the two-in-front case gives (P0, P1, cut 0-2)
+  and (P1, cut 1-2, cut 0-2). A generic clip (colours interpolated) lightened the ground near the camera on level 1
+  (3.9% of pixels more than 24 apart); the program's cut matches (0.000% over 8). The guard-band clipper after it is the
+  GPU's own.
+- Only with the fixed-function blend: the exact blend (`RC_VK_BLEND=read`) keeps the fast path (a batch has no read path).
+- Session log: `[vk-native] 3D on the GPU: N batches, N triangles, N batches dropped` (dropped: the GS state could not
+  take a batch; it is then not drawn; 0 everywhere so far).
+- Checks (B1): the full corpus under `RC_DRAW3D=gpu`, 82 of 82 with race, cars, results, scenes, movies, sound and card
+  identical (picture lines differ by design); A against B on the same cycle at 1920x1080 on 12 entries (levels 18, 6, 5,
+  1, 12, 20, mirror, reverse, editor race, both splits, the driven split): at most 0.001% of pixels more than 8 apart
+  (scattered single pixels: a sum rounded once more or less); validation with synchronisation 0 errors on level 18.
+- Cost (B1, 1920x1080, real time, medians of two races; A then B; reader thread ms a cycle, GPU ms a frame):
+  120 fps: level 18 6.0 / 10.1 and 1.33 / 2.07 (second race; the first had a 6.4 ms GPU outlier); level 6 4.9 / 8.9 and
+  1.46 / 2.08; level 5 3.9 / 4.9 and 1.95 / 2.03; level 4 split, 8 cars 3.7 / 6.9 and 1.66 / 2.07.
+  240 fps: level 18 6.0 / 9.6 and 1.44 / 3.73; level 6 5.3 / 8.7 and 1.35 / 2.63; level 5 4.4 / 5.4 and 1.25 / 1.50;
+  split 4.1 / 7.3 and 1.24 / 1.72. The game thread's renderer work and the GPU's K2 time per kick hardly change.
+  B1 costs the reader thread more than A (on level 18 more than one picture's time at 120): the TRdr runs no longer go
+  to the workers (their classification was the part the workers took), and each of about 1,900 texture blocks a cycle
+  (about 26 triangles each) carries its state and its 320 bytes of constants through the pipe, the list and the upload.
+  Reading the blocks in place instead of gathering them changed nothing. The cure is B2: the meshes kept on the
+  graphics card and named, not streamed; B1 stays off by default.
+
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 
 `NATIVE_3D_DESIGN.md`, way A. On Vulkan (the emulated GS off) the 3D's states, meshes, VU1 programs and constants reach the

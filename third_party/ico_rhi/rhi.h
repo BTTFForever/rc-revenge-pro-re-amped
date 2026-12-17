@@ -900,6 +900,10 @@ typedef struct RhiLimits {
     /* RC: RhiPipelineDesc.depthClamp is honoured (Vulkan depthClamp,
      * enabled where the device offers it).  false elsewhere. */
     bool depthClamp;
+    /* RC: 32-bit float operations may be made to round toward zero
+     * (shaderRoundingModeRTZFloat32): the 3D's triangles on the GPU
+     * (NATIVE_3D_DESIGN.md 6).  false elsewhere. */
+    bool roundRtz32;
 } RhiLimits;
 
 /* The window's part in a driver call that may take long (rhi_set_wait_hooks):

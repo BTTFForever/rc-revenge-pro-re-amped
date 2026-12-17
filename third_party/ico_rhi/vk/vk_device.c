@@ -1786,6 +1786,17 @@ static bool vkr_create_device(void)
         g_vkr.shaderFloat64 = avail.shaderFloat64 == VK_TRUE;
         /* RC: depthClamp enabled where offered (RhiLimits.depthClamp) */
         g_vkr.depthClamp = avail.depthClamp == VK_TRUE;
+        /* RC: whether 32-bit floats may round toward zero (RhiLimits.
+         * roundRtz32: the 3D's triangles on the GPU, NATIVE_3D_DESIGN.md 6) */
+        g_vkr.roundRtz32 = false;
+        if (g_vkr.apiVersion >= VK_API_VERSION_1_2 && vkr_has_props2(g_vkr.phys)) {
+            VkPhysicalDeviceVulkan12Properties p12 = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+            VkPhysicalDeviceProperties2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                             .pNext = &p12};
+            vkr_props2(g_vkr.phys, &q);
+            g_vkr.roundRtz32 = p12.shaderRoundingModeRTZFloat32 == VK_TRUE;
+        }
         if (!g_vkr.vertexStores) {
             VKR_LOG("no vertexPipelineStoresAndAtomics%s: the VU record is drawn into render "
                     "targets and copied",
@@ -2957,6 +2968,7 @@ static void vkr_fill_limits(void)
     o->vertexStores = g_vkr.vertexStores;
     o->shaderFloat64 = g_vkr.shaderFloat64; /* RC: */
     o->depthClamp = g_vkr.depthClamp;       /* RC: */
+    o->roundRtz32 = g_vkr.roundRtz32;       /* RC: */
     o->validationLayer = g_vkr.validationOn;
     o->moltenvk = g_vkr.moltenvk;
     /* v0.7.10: the device profile's facts (rhi.h) */
