@@ -36,20 +36,21 @@ bool checking()
     return on;
 }
 
-// Takes a callable packet apart: its DMA tags (cnt and ret, one after the other in memory), and in its stream (each tag's
-// upper half, then its data) the VIF codes the meshes, constants and programs are made of.
-std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet)
+// Takes a callable packet apart: its DMA tags (cnt, ref and ret; a ref's data is elsewhere, the others' follow the tag), and
+// in its stream (each tag's upper half, then its data) the VIF codes the meshes, constants and programs are made of.
+// `whole`: a step's data in one place in guest memory (what a template needs, to find its copy's bytes).
+// `into`: a Mesh to fill (emptied first; its buffers keep their room), else a new one.
+std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet, bool whole, std::shared_ptr<rec::Mesh> into = nullptr)
 {
-    auto mesh = std::make_shared<rec::Mesh>();
+    std::shared_ptr<rec::Mesh> mesh = into ? std::move(into) : std::make_shared<rec::Mesh>();
+    mesh->steps.clear();
+    mesh->bytes.clear();
+    mesh->streamBytes = 0;
     uint32_t tag = packet, left = 0; // left: bytes of the last step's data still to come
-    for (uint32_t tags = 0; tags < 0x10000u; ++tags)
+    // One piece of the stream, from guest address `at` to `end`.
+    const auto piece = [&](uint32_t at, uint32_t end) -> bool
     {
-        uint32_t words[4];
-        std::memcpy(words, guest_host(tag), sizeof words);
-        const uint32_t id = (words[0] >> 28) & 7u, data = (words[0] & 0xFFFFu) * 16u;
-        if (id != 1u && id != 6u)
-            return nullptr;
-        for (uint32_t at = tag + 8u, end = tag + 16u + data; at < end;)
+        while (at < end)
         {
             if (left != 0)
             {
@@ -58,7 +59,11 @@ std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet)
                 if (left == s.bytes)
                     s.source = at;
                 else if (at != s.source + (s.bytes - left))
-                    return nullptr; // (its data in two places)
+                {
+                    if (whole)
+                        return false; // (its data in two places)
+                    s.source = 0;
+                }
                 const uint8_t *p = static_cast<const uint8_t *>(guest_host(at));
                 mesh->bytes.insert(mesh->bytes.end(), p, p + n);
                 at += n;
@@ -73,7 +78,11 @@ std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet)
             if (op != 0x00u && op != 0x13u)
             {
                 if (op != 0x01u && op != 0x02u && op != 0x03u && op != 0x14u && op != 0x6Cu && op != 0x4Au)
-                    return nullptr;
+                {
+                    if (checking())
+                        std::fprintf(stderr, "[draw3d] VIF code %08x in the packet at %08x: not taken\n", code, packet);
+                    return false;
+                }
                 mesh->bytes.resize((mesh->bytes.size() + 15u) & ~size_t(15));
                 mesh->steps.push_back({code, mesh->streamBytes, static_cast<uint32_t>(mesh->bytes.size()), bytes, 0u});
                 left = bytes;
@@ -81,7 +90,24 @@ std::shared_ptr<const rec::Mesh> takeApart(uint32_t packet)
             at += 4u;
             mesh->streamBytes += 4u;
         }
-        tag += 16u + data;
+        return true;
+    };
+    for (uint32_t tags = 0; tags < 0x10000u; ++tags)
+    {
+        uint32_t words[4];
+        std::memcpy(words, guest_host(tag), sizeof words);
+        const uint32_t id = (words[0] >> 28) & 7u, data = (words[0] & 0xFFFFu) * 16u, address = words[1] & 0x7FFFFFFFu;
+        if (id != 1u && id != 3u && id != 6u)
+        {
+            if (checking())
+                std::fprintf(stderr, "[draw3d] DMA tag id %u in the packet at %08x: not taken\n", id, packet);
+            return nullptr;
+        }
+        if (id == 3u && (words[1] & 0x80000000u) != 0)
+            return nullptr; // (scratchpad memory)
+        if (!piece(tag + 8u, tag + 16u) || !piece(id == 3u ? address : tag + 16u, (id == 3u ? address : tag + 16u) + data))
+            return nullptr;
+        tag += id == 3u ? 16u : 16u + data;
         if (id == 6u)
             return left == 0 ? mesh : nullptr;
     }
@@ -106,13 +132,13 @@ std::shared_ptr<const rec::Mesh> meshAt(uint32_t packet, bool template_)
     auto found = g_meshes.find(packet);
     if (found == g_meshes.end())
     {
-        found = g_meshes.emplace(packet, Known{takeApart(packet), 0u}).first;
+        found = g_meshes.emplace(packet, Known{takeApart(packet, template_), 0u}).first;
         if (checking() && !found->second.mesh)
             std::fprintf(stderr, "[draw3d] the packet at %08x stays a packet\n", packet);
     }
     else if (checking() && found->second.mesh)
     {
-        std::shared_ptr<const rec::Mesh> now = takeApart(packet);
+        std::shared_ptr<const rec::Mesh> now = takeApart(packet, template_);
         if (!now || !sameSteps(*now, *found->second.mesh) || (!template_ && now->bytes != found->second.mesh->bytes))
         {
             std::fprintf(stderr, "[draw3d] the %s at %08x changed without meshChanged\n", template_ ? "template" : "mesh", packet);
@@ -212,6 +238,33 @@ bool constants(uint32_t tag, uint32_t packet, uint32_t packetTemplate)
     return true;
 }
 
+namespace {
+// The packets built anew every picture are taken apart into these, reused once nothing else holds them (the frames in
+// flight to the reader keep theirs).
+std::vector<std::shared_ptr<rec::Mesh>> g_spare;
+
+std::shared_ptr<rec::Mesh> spareMesh()
+{
+    for (std::shared_ptr<rec::Mesh> &m : g_spare)
+        if (m.use_count() == 1)
+            return m;
+    g_spare.push_back(std::make_shared<rec::Mesh>());
+    return g_spare.back();
+}
+} // namespace
+
+bool frameMesh(uint32_t tag, uint32_t packet)
+{
+    std::shared_ptr<const rec::Mesh> m = takeApart(packet, false, spareMesh());
+    if (!m)
+        return false;
+    rec::Record &r = recordFor(tag);
+    r.kind = rec::Kind::Mesh;
+    r.streamBytes = m->streamBytes;
+    r.mesh = std::move(m);
+    return true;
+}
+
 void meshChanged(uint32_t packet) { g_meshes.erase(packet); }
 
 } // namespace rc::draw3d
@@ -221,6 +274,7 @@ void startFrame(uint32_t, uint32_t) {}
 void state(uint32_t, uint32_t, const uint64_t *) {}
 bool mesh(uint32_t, uint32_t) { return false; }
 bool constants(uint32_t, uint32_t, uint32_t) { return false; }
+bool frameMesh(uint32_t, uint32_t) { return false; }
 void meshChanged(uint32_t) {}
 } // namespace rc::draw3d
 #endif

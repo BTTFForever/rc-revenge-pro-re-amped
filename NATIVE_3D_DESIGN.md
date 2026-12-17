@@ -106,7 +106,7 @@ thrown away by B: B replaces what reads a mesh draw, not how the game records it
 ## 4. Batches
 
 1. The records beside the list of calls, and the state blocks. 2. Track, objects and cars. 3. Boned models.
-4. Reflections and water (1-4 done, NOTES). 5. Effects and the transparent list. 6. Textures. 7. What is left of the page
+4. Reflections and water. 5. Effects and the transparent list (1-5 done, NOTES). 6. Textures. 7. What is left of the page
 comparison.
 
 Textures come late because the 2D and every 3D path find theirs by GS address until then.

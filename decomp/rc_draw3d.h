@@ -21,6 +21,8 @@ void state(uint32_t tag, uint32_t entry, const uint64_t gif[14]);
 // The mesh or VU1 program at a guest address, which stays as it is from picture to picture: taken apart at its first use.
 // False: not a packet this can take (the caller adds the call to it).
 bool mesh(uint32_t tag, uint32_t packet);
+// A packet built anew every picture (the effects' triangles, the sorted transparent ones): taken apart now, not kept.
+bool frameMesh(uint32_t tag, uint32_t packet);
 // Constants written into a copy of a template packet: the template's steps with the copy's bytes.
 bool constants(uint32_t tag, uint32_t packet, uint32_t packetTemplate);
 // The mesh at this address was loaded or written to: its next use takes it apart again.

@@ -87,6 +87,14 @@ void Rdr_AddConstantsCall(ptr32<void> pPacket, uint32_t packetTemplate)
     Rdr_AddDmaCall(draw3d::native() && draw3d::constants(entry, pPacket.address, packetTemplate) ? ptr32<void>(nullptr) : pPacket);
 }
 
+// A packet built anew every picture (the effects' triangles, the sorted transparent ones).
+void Rdr_AddFrameCall(ptr32<void> pPacket)
+{
+    const sRdr &rdr = G(gRdr);
+    const uint32_t entry = rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u;
+    Rdr_AddDmaCall(draw3d::native() && draw3d::frameMesh(entry, pPacket.address) ? ptr32<void>(nullptr) : pPacket);
+}
+
 // Loads a microprogram into VU1 unless it is already there.
 void Rdr_UploadProg(ptr32<u32> pProg)
 {
@@ -1145,7 +1153,7 @@ void RdrPolyFlush(int32_t channel)
     sceVif1PkAddCode(packet, 0x13000000); // FLUSHA
     sceVif1PkTerminate(packet);
     RdrPolyInitCamera(channel);
-    Rdr_AddDmaCall(c.pDmaBuffer[c.buffToUse].cast<void>());
+    Rdr_AddFrameCall(c.pDmaBuffer[c.buffToUse].cast<void>());
     c.vifPktInUse = 0;
     c.buffToUse = (c.buffToUse + 1) & 1;
     RdrState_SetStateBlockToDefaults(stateOf(c));

@@ -22,6 +22,7 @@ void MemBlockFree(ptr32<memHandle> pHandle);
 void Rdr_AddDmaCall(ptr32<void> pPacket);
 void Rdr_AddMeshCall(ptr32<void> pPacket); // rdr.cpp
 void Rdr_AddConstantsCall(ptr32<void> pPacket, uint32_t packetTemplate);
+void Rdr_AddFrameCall(ptr32<void> pPacket);
 void Rdr_UploadProg(ptr32<u32> pProg);
 void RdrState_SetStateBlockToDefaults(ptr32<sRdrStateBlock> block);
 void RdrState_SetZTestEnable(ptr32<sRdrStateBlock> block, u32 enable, u32 func);
@@ -315,8 +316,8 @@ void Rdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 tint
         return;
     writeVUShapePacket(*pShape, *pCamera);
     Rdr_UploadProg(ptr32<u32>(kVUShapeProgram));
-    Rdr_AddDmaCall(ptr32<void>(kVUShapePacket));
-    Rdr_AddDmaCall(pShape->pTri.cast<void>());
+    Rdr_AddConstantsCall(ptr32<void>(kVUShapePacket), kVUShapePacket); // (its own template: written before each draw)
+    Rdr_AddMeshCall(pShape->pTri.cast<void>());
 }
 
 // As Rdr_VUShape, without drawing a shape.
@@ -326,7 +327,7 @@ void Rdr_VUShapeSetup(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera)
         return;
     writeVUShapePacket(*pShape, *pCamera);
     Rdr_UploadProg(ptr32<u32>(kVUShapeProgram));
-    Rdr_AddDmaCall(ptr32<void>(kVUShapePacket));
+    Rdr_AddConstantsCall(ptr32<void>(kVUShapePacket), kVUShapePacket);
 }
 
 namespace {
@@ -970,7 +971,7 @@ void RdrAlphaAddToDmaChain()
     u32at(tag + 0x24) = 0;
     u32at(tag + 0x28) = 0;
     if (-1 < G(maxAlphaPolys) && 0 < drawn)
-        Rdr_AddDmaCall(alpha.pDmaTags[buffer].cast<void>());
+        Rdr_AddFrameCall(alpha.pDmaTags[buffer].cast<void>());
     RdrState_ApplyDefaultStateBlock();
     alpha.nextTempTri = 0;
     alpha.numTriangles = 0;

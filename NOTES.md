@@ -182,7 +182,7 @@ as an earlier run of the same build). What differs in them: the race's order or 
 others the cars' places by small amounts or only what the pictures show of them.
 
 
-## The 3D as records: track, objects, cars, boned models, reflections and water (2026-12-17, 0.5 stage 4b)
+## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 
 `NATIVE_3D_DESIGN.md`, way A. On Vulkan (the emulated GS off) the 3D's states, meshes, VU1 programs and constants reach the
 renderer as records (`decomp/rc_draw3d.h`, `render/gfx/draw3d_record.h`) instead of DMA packets; OpenGL, the emulated GS,
@@ -199,8 +199,12 @@ frame records and the comparisons with the recompiled originals keep the packets
   there, then into its copy), so a template is checked by its codes only.
 - State blocks (`RdrState_ForceApplyStateBlock`): the six registers as the record, sent through the loaded program's direct
   entry as the packet did.
-- Still packets: the effects' triangles (`RdrPoly*`), the sorted transparent triangles, textures; the page comparison covers
-  those.
+- Batch 5: the packets built anew every picture, the effects' triangles (`RdrPolyFlush`) and the sorted transparent
+  triangles (`RdrAlphaAddToDmaChain`, whose `ref` tags point at each triangle), are taken apart at once into reused buffers
+  (`Rdr_AddFrameCall`; a new buffer every picture cost 1% of a race tick on level 18). `Rdr_VUShape` (version 2 shapes, no
+  level uses them) is its own template.
+- Still packets: textures (GIF uploads by GS address, `GfxP2_LoadTex*`, 30 a picture on level 18 from the animated ones);
+  the page comparison covers what is left (0.2 MB a picture on level 18).
 
 `RC_DRAW3D=packets` turns it off; `RC_DRAW3D=check` compares every use of a mesh with its packet and logs a packet it cannot
 take. Checks: the whole corpus in check mode (82 entries, both versions): every draw list identical to the recordings,
@@ -217,6 +221,11 @@ after):
 | 18 | 1.72 -> 0.16 | 9.7 -> 0.4 MB | 5.91 -> 5.39 | 1.33 -> 1.30 | 3.00 -> 2.29 |
 | 5 | 0.56 -> 0.11 | 4.5 -> 0.4 MB | 3.81 -> 3.91 | 1.75 -> 1.68 | 1.74 -> 1.62 |
 | 6 | 1.40 -> 0.13 | 8.8 -> 0.3 MB | 5.26 -> 4.65 | 1.30 -> 1.32 | 2.70 -> 2.17 |
+
+Under the test clock (`cost2.py`: the same 2,400 ticks of level 18 or 6 as fast as they go, 3 runs each, medians; wall and
+CPU seconds of the whole process): before the records 20.85 s and 86.1 s (level 18), 19.58 s and 78.6 s (level 6); batches
+1-4 18.97 s and 61.1 s, 17.94 s and 58.3 s; with batch 5 18.94 s and 61.5 s, 17.91 s and 57.6 s. The real-time table above
+is batches 1-4; batch 5 lowers the game thread's share to 0.12, 0.09 and 0.10 ms and the pages compared to 0.2 MB.
 
 The game thread's saving is the page comparison and the runtime's copy of the whole stream (11 MB a picture on level 18)
 for the emulated VIF1, which Vulkan never used. Level 5's reader: six runs each, alternating builds, 3.67-4.10 before and
