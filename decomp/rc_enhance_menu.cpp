@@ -61,6 +61,7 @@
 #include <string>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <vector>
 
 namespace rc {
@@ -276,6 +277,7 @@ struct Built
     uint32_t frontGraphicsLink = 0;             // Graphics, below Display in the front end's Game Options
     uint32_t copied[CopiedCount]{};
     uint32_t pauseLink = 0;                     // the pause menu's Game Options item
+    std::map<std::string, uint32_t> backHints;  // the pause menu's key hints with Back, by their text
     uint32_t frontFallbackLink = 0;
     uint32_t frontCheatsLink = 0;               // Cheats... at the end of the front end's Game Options
     int choicePage[kEnhanceCount]{}, choiceRow[kEnhanceCount]{}; // where each Display setting is (Display or Graphics)
@@ -956,6 +958,48 @@ void shortenPauseMenu(ptr32<sAMenuHeader> h, bool keep)
         h->selection = 0;
 }
 
+// A line of key hints with the front end's Back before it, in each language; kept, as each level load asks again.
+uint32_t withBack(ptr32<sTextGroup> hints)
+{
+    static const char *const back[4] = {"}7Back ", "}7Retour ", "}7Zur\xbd" "ck ", "}7Atr\xa1s "};
+    std::string lines[4], key;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        const ptr32<char> text = hints->pText[i] ? hints->pText[i] : hints->pText[0];
+        lines[i] = std::string(back[i]) + static_cast<const char *>(guest_host(text.address));
+        key += lines[i] + '\n';
+    }
+    uint32_t &group = g.backHints[key];
+    if (group == 0u)
+    {
+        const char *const text[4] = {lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str()};
+        group = textGroup4(text, static_cast<uint32_t>(std::max({lines[0].size(), lines[1].size(), lines[2].size(), lines[3].size()})) + 1u);
+    }
+    return group;
+}
+
+// The key hints under the pause menu and its pages name Back too, as the front end's do (Back works on every page, and on
+// the first one resumes the race, main2.cpp). The results and the cup ranking are not reached from the pause menu's items
+// and keep theirs.
+void showBackHints(ptr32<sAMenuHeader> h, std::vector<uint32_t> &seen)
+{
+    if (!h || std::find(seen.begin(), seen.end(), h.address) != seen.end())
+        return;
+    seen.push_back(h.address);
+    for (ptr32<sTextGroup> *list : {&h->pOptionsList, &h->pOptionsList2, &h->pOptionsList3})
+    {
+        if (!*list || !(*list)->pText[0])
+            continue;
+        const char *text = static_cast<const char *>(guest_host((*list)->pText[0].address));
+        if (text[0] == '}' && !std::strstr(text, "}7"))
+            if (const uint32_t group = withBack(*list))
+                *list = ptr32<sTextGroup>(group);
+    }
+    for (ptr32<sMenuItemStd> p = h->pMenuStart; p; p = p->pNext)
+        if (p->linkType == 0 && p->pLinkMenu && p->pLinkMenu.address < 0x2000000u)
+            showBackHints(p->pLinkMenu, seen);
+}
+
 } // namespace
 
 // After MenuInitScan has hidden the debug item (and, in the pause menu, the two-player items outside a two-player
@@ -1177,6 +1221,10 @@ void install(ptr32<sUIgroup> pUIGroup)
         fill(set, PageSticks1 + player, model, choiceItem, linkItem, back);
     }
     g.optionsMenu = set[PageOptions].header;
+    std::vector<uint32_t> seen;
+    showBackHints(menu, seen);
+    if (const uint32_t cupMenu = pUIGroup->viewPosTag; cupMenu != 0u && cupMenu < 0x2000000u)
+        showBackHints(ptr32<sAMenuHeader>(cupMenu), seen);
 }
 
 // The active menu is one of the players' PC Controls pages. Their rows name the DualShock 2's controls ("L2 - Look

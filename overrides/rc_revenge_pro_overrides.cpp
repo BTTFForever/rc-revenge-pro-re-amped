@@ -306,6 +306,8 @@ namespace
             const uint8_t humans = rdram[kMain + 0x368u] != 0 ? 2u : 1u;
             word(kMain + 0x4u, 3u); // toDo: a race
             rdram[kMain + 0x369u] = humans;
+            if (const char *split = std::getenv("RC_BOOT_SPLIT"); split && *split == '2')
+                word(kMain + 0x34Cu, 0x10000200u); // the menus' two-player race: player 2 can pause it
             rdram[kMain + 0x36Au] = static_cast<uint8_t>(std::max(1, static_cast<int>(rdram[kMain + 0x36Au]) - humans));
             // RC_BOOT_TIMETRIAL=1 (a test aid): a time trial instead (raceType 0x100001fe, no other cars, no pickups),
             // as the menus' TimeTrial sets it up (against target times; the game has no ghost). RC_BOOT_LAPS=<n>

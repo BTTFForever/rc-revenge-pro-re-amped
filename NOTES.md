@@ -182,6 +182,21 @@ as an earlier run of the same build). What differs in them: the race's order or 
 others the cars' places by small amounts or only what the pictures show of them.
 
 
+## Back in the pause menu (2026-12-17, 0.5)
+
+User decision: the pause menu shows **Back** in its hint bar on every page, as the front end does, and on its first page Back
+resumes the race as Resume Race does, for the player who paused. In the confirm boxes Back is No.
+
+- `rc_enhance_menu.cpp`, `showBackHints`: the hint texts of the pause menu and every page below it get the front end's Back
+  before them, in each language. The results and the cup ranking are not below it and keep theirs.
+- `main2.cpp`: Back on the first page resumes. `InputHoldMenuBack` (input.cpp) keeps that press from the race until the
+  button is let go, so it neither drives the car nor opens the menu again.
+- `amenu_process.cpp`: the back sound.
+
+Checked by picture, USA: single race, time trial, championship race, Track Editor race, both split layouts with either player
+pausing, keyboard prompts for both players, prompts off, menu scale 0.5x, 4:3. Europe: 4:3 in all four languages, a
+vertical split at 32:9. `RC_BOOT_SPLIT=2` (a test aid) boots a split race that player 2 can pause.
+
 ## The 2D as native draws (2026-12-17, 0.5 stage 4a)
 
 Design and reasons: HUD_NATIVE_DESIGN.md. Under the default renderer the triangles of the HUD, fonts, sprites and menu

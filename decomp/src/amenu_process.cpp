@@ -54,6 +54,8 @@ int32_t firstSelectable(const Locals &f, ptr32<sAMenuHeader> pHeader)
 
 } // namespace
 
+void menuSfxBack() { sfxBack(); } // enhancement: the pause menu's Back (main2.cpp)
+
 // The code of the first menu key hit (style 2) or held (style 3) on a pad, or failing that of its left stick pushed
 // past 80: when hit, only as the direction changes.
 int32_t AMenuNewProcessInputSub(int32_t pad, eMenuInputStyle style)

@@ -15,6 +15,9 @@ RC_VERSION_VARIANT(CheckPads)
 
 namespace rc {
 
+void menuSfxBack();       // amenu_process.cpp
+void InputHoldMenuBack(); // input.cpp
+
 using namespace mainunit;
 
 namespace {
@@ -404,9 +407,14 @@ uint32_t pauseMenuStep(uint32_t pm)
                 guest_call(kRCMusicStop);
                 guest_call(kRevSfxStopAll, 0);
             }
-            else if (chosen == 0x10000217u)
+            else if (chosen == 0x10000217u || (chosen == 0x11000000u && at<uint32_t>(at<uint32_t>(kPauseMenu) + 0x14u) == menu0))
             {
-                // Continue.
+                // Continue. Enhancement (user, 2026-12-17): so does Back on the pause menu's first page, which did nothing.
+                if (chosen == 0x11000000u)
+                {
+                    menuSfxBack();
+                    InputHoldMenuBack();
+                }
                 guest_call(kRCMusicResume, 0x19);
                 if (pmWord(0x10) & 1u)
                     guest_call(kTimerResume, pm + 0x10u);

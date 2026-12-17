@@ -403,6 +403,26 @@ void InputResetHit(uint8 key)
     v.inactiveBuffer[key] = static_cast<uint8>(v.inactiveBuffer[key] & 0xdf);
 }
 
+namespace {
+uint32_t g_waitForRelease = 0; // keys the game sees as up until they are let go
+}
+
+// Enhancement: the menus' Back button, held now on either pad, is not seen by the game until it is let go (the pause menu
+// resumes the race with it, and in the race the same button does something else).
+void InputHoldMenuBack()
+{
+    inputClass &v = in();
+    for (uint32_t i = 0; *static_cast<const uint8_t *>(guest_host(sym::menuInputs_580 + i * 2u + 1u)) != 0; ++i)
+        if (*static_cast<const uint8_t *>(guest_host(sym::menuInputs_580 + i * 2u + 1u)) == 5u)
+            for (const uint32_t pad : {0u, 16u})
+            {
+                const uint32_t key = *static_cast<const uint8_t *>(guest_host(sym::menuInputs_580 + i * 2u)) + pad;
+                g_waitForRelease |= 1u << key;
+                v.activeBuffer[key] = v.inactiveBuffer[key] = 0;
+                v.pressureBuffer[key] = 0;
+            }
+}
+
 void InputSnapshot()
 {
     GuestFrame frame(0x20);
@@ -410,6 +430,14 @@ void InputSnapshot()
     ps2_input_bindings::beginLogicFrame(); // both pads and the analog throttle sampled once for the frame (PADS_CARD batch P3)
     InputHandler();
     inputClass &v = in();
+    for (uint32_t key = 0; g_waitForRelease != 0 && key < 32; ++key)
+        if ((g_waitForRelease & (1u << key)) != 0)
+        {
+            if ((v.activeBuffer[key] & 1u) == 0)
+                g_waitForRelease &= ~(1u << key);
+            v.activeBuffer[key] = 0;
+            v.pressureBuffer[key] = 0;
+        }
     std::memcpy(v.inactiveBuffer, v.activeBuffer, 32);
     for (uint8 &key : v.activeBuffer)
         key = static_cast<uint8>(key & 0xfd);
