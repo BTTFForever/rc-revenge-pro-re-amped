@@ -278,6 +278,34 @@ names the programs (only TRdr so far).
   cycle in ten or so and the two runs rarely show the same one. In real time A and B4 match exactly (0 pixels apart) at
   cycles 900 - 2,300 of the editor and the editor race (pieces on screen); the front end's butterflies differ between
   two real-time runs whatever the path (B3 the same), so the menus' pictures are not compared that way.
+- B5 (boned models, Rdr_VUSkinProg; `RC_DRAW3D_GPU=...,skin`): a texture block's triangles (sixteen quadwords each: the
+  usual ten, then per corner a second position and two bone addresses with their weights) go to the shader with flag bit
+  2: each corner's second position through one bone and its first through the other (all four lanes), each by its
+  weight, summed, less VU memory 12, then through VF05 - VF08 (VF08.xyz the near test), as the fast path; colours as
+  read, no facing test, no depth bias; the near cut and the quick path as TRdr's. The run's last triangle stays the
+  CPU's step (it leaves every register the program writes). The constants grow a variable part: the bones the run's
+  triangles name (VU memory from 256, where Rdr_VUSkin's packet puts them; q19 gives the first quadword and the count),
+  rounded up to eight bones; a model's next runs reuse the entry when their bones are inside it with the same bytes, so
+  a model's bones go through the pipe, the list and the upload once (level 18: 832-byte entries). The constants are
+  now `constBytes` long everywhere (the pipe's kConsts, SHAPE_CONSTS, SHAPE_BATCH's head, Gs2dVk's table by word);
+  the skin program's triangles are 256 bytes (`shapeTriangleBytes`).
+- The skin program's input is an UNPACK to VU memory 512 without TOPS, which made no view, so its blocks were streamed
+  (2.5 M triangles in 600 cycles of level 18). With the skin program on the GPU such UNPACKs (512 and up) are views too
+  and the run names its blocks in the kept mesh before it copies the views in (it reads its bones from VU memory):
+  level 18's kept meshes 25 -> 40 (9.0 MB).
+- B5's checks: full corpus under `RC_DRAW3D=gpu` 82 of 82, quick corpus on the default path 27 of 27; A against B5 at
+  1920x1080 on levels 18, 24, 6, 5, 14, the cup and the horizontal split (17 pairs) at most 0.001% of pixels over 8
+  (edge pixels of thin ropes); synchronisation validation clean on levels 18 and 24. Level 18, test clock, one run each:
+  the skin program's reader time 0.92 -> 0.34 ms a cycle (the CPU still does each run's last triangle, the bone scan
+  and the copy of the views), the cycle's median 5.68 -> 4.99 ms.
+  Times alternated strictly with A (two rounds each, medians of the two; reader ms a cycle / GPU ms a frame):
+  at 120 fps level 18 A 5.22 / 1.26, B 3.46 / 1.66; level 6 A 4.89 / 1.44, B 3.17 / 1.86; level 5 A 3.93 / 1.84,
+  B 3.27 / 2.03; the 8-car split A 3.83 / 1.58, B 2.92 / 1.20 (one B run); at 240 fps level 18 A 5.61 / 1.34, B 3.56 /
+  1.08; level 6 A 5.07 / 1.33, B 3.46 / 1.02; level 5 A 4.23 / 1.10, B 3.39 / 1.12; the split A 3.92 / 1.18, B 2.80 /
+  1.18. The GPU at 120 fps sat 0.2 - 0.4 ms above A on this day's runs, but not from the skin program: level 18 run
+  A, B without skin (RC_DRAW3D_GPU=trdr,terdr), B with it, twice, gave GPU 1.30 / 1.76 / 1.67 and 1.61 / 1.99 / 1.66
+  (B with the skin program at or below B without it). A second pipeline for skin batches (a specialisation constant,
+  so the track programs' variant keeps its registers) was tried and measured no better (1.82, 1.86): not kept.
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

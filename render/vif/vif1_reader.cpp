@@ -365,9 +365,9 @@ namespace rc::rd
                 }
                 return taken;
             }
-            bool batch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner) override
+            bool batch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count, const void *owner) override
             {
-                if (!u->sink->shapeBatch(program, consts, tris, count, owner))
+                if (!u->sink->shapeBatch(program, consts, constBytes, tris, count, owner))
                     return false;
                 ++u->packets;
                 ++u->stats->packets;
@@ -513,7 +513,9 @@ namespace rc::rd
         rc::shape::FastInput input;
         if (!m_views.empty())
         {
-            if (tryFast && info.program != rc::vu1::kSkin)
+            // (Way B5) A skin run whose triangles go to the GPU reads its input through the views too: its blocks lying in
+            // a kept mesh are named; it materialises the views itself before reading its bones.
+            if (tryFast && (info.program != rc::vu1::kSkin || ((m_options.gpuPrograms >> rc::vu1::kSkin) & 1u)))
             {
                 const uint32_t at = rc::shape::fastInputStart(info.program, top);
                 const uint32_t segs = gatherSegments(m_views, at, m_segs);
@@ -1184,7 +1186,10 @@ namespace rc::rd
                         ++addr;
                     addr &= 0x3FFu;
                     left = n * 16u;
-                    if (r.m_viewsOn && (imm & 0x8000u) && addr >= 0x100u && addr + n <= 0x400u)
+                    // (Way B5) Also the skin program's input (VU memory 512 on, without TOPS) when its triangles go to the
+                    // GPU, so that its blocks in a kept mesh are named.
+                    if (r.m_viewsOn && addr + n <= 0x400u &&
+                        ((imm & 0x8000u) ? addr >= 0x100u : addr >= 0x200u && ((r.m_options.gpuPrograms >> rc::vu1::kSkin) & 1u)))
                     {
                         dest = View;
                         viewFirst = addr;

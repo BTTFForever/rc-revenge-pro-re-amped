@@ -666,14 +666,16 @@ namespace rc::rd
         return true;
     }
 
-    uint32_t Gs2dVk::meshConsts(const uint8_t *consts)
+    uint32_t Gs2dVk::meshConsts(const uint8_t *consts, uint32_t bytes)
     {
         const size_t n = m_meshConsts.size();
-        if (n >= 80u && std::memcmp(m_meshConsts.data() + n - 80u, consts, 320u) == 0)
-            return static_cast<uint32_t>(n / 80u - 1u);
-        m_meshConsts.resize(n + 80u);
-        std::memcpy(m_meshConsts.data() + n, consts, 320u);
-        return static_cast<uint32_t>(n / 80u);
+        if (n && m_meshConstsLastBytes == bytes && std::memcmp(m_meshConsts.data() + m_meshConstsLast, consts, bytes) == 0)
+            return m_meshConstsLast;
+        m_meshConsts.resize(n + bytes / 4u);
+        std::memcpy(m_meshConsts.data() + n, consts, bytes);
+        m_meshConstsLast = static_cast<uint32_t>(n);
+        m_meshConstsLastBytes = bytes;
+        return static_cast<uint32_t>(n);
     }
 
     // (Way B) The compute shader's input for the list's SHAPE_BATCH and SHAPE_MESH commands (shape.comp: the batches,
@@ -947,6 +949,7 @@ namespace rc::rd
         bool meshDirty = false; // (way B) a SHAPE_BATCH was drawn since the last barrier: pixels the cover map does not know
         m_meshBatches.clear();
         m_meshConsts.clear();
+        m_meshConstsLast = m_meshConstsLastBytes = 0;
         m_meshData.clear();
         m_meshRefs.clear();
         m_meshRecords = 0;
@@ -1706,8 +1709,8 @@ namespace rc::rd
                 break;
             }
             case kOpShapeConsts:
-                if (cmd.payloadBytes >= 320u)
-                    m_meshConstsAt = static_cast<int32_t>(meshConsts(list.data(cmd)));
+                if (cmd.payloadBytes >= kShapeConstBytes && cmd.payloadBytes <= kShapeConstMaxBytes && !(cmd.payloadBytes & 15u))
+                    m_meshConstsAt = static_cast<int32_t>(meshConsts(list.data(cmd), cmd.payloadBytes));
                 break;
             case kOpShapeBatch:
             case kOpShapeMesh:
@@ -1719,11 +1722,17 @@ namespace rc::rd
                 // names them: the list's last SHAPE_CONSTS, and a kept mesh's bytes in the store.
                 const bool kept = cmd.op == kOpShapeMesh;
                 const uint32_t n = cmd.b;
-                if (!haveState || !m_shape.ready() || (cmd.a != 0u && cmd.a != 4u) || !n) // TRdr; TERdr (way B4)
-                    break;
-                if (kept ? cmd.payloadBytes < 24u || m_meshConstsAt < 0 : cmd.payloadBytes < 16u + 320u + n * 160u)
+                if (!haveState || !m_shape.ready() || (cmd.a != 0u && cmd.a != 3u && cmd.a != 4u) || !n) // TRdr; skin (way B5); TERdr (way B4)
                     break;
                 const uint8_t *pl = list.data(cmd);
+                const uint32_t triBytes = shapeTriangleBytes(cmd.a);
+                uint32_t constBytes = kShapeConstBytes;
+                if (!kept && cmd.payloadBytes >= 16u)
+                    std::memcpy(&constBytes, pl + 8, 4);
+                if (constBytes < kShapeConstBytes || constBytes > kShapeConstMaxBytes || (constBytes & 15u))
+                    break;
+                if (kept ? cmd.payloadBytes < 24u || m_meshConstsAt < 0 : cmd.payloadBytes < 16u + constBytes + n * triBytes)
+                    break;
                 if (static_cast<int>(plan.target) != passTarget)
                 {
                     m_cover.beginPass();
@@ -1736,15 +1745,15 @@ namespace rc::rd
                 {
                     std::memcpy(head, pl, sizeof(head));
                     consts = static_cast<uint32_t>(m_meshConstsAt);
-                    if (static_cast<uint64_t>(head[4]) + n * 160ull > head[5])
+                    if (static_cast<uint64_t>(head[4]) + static_cast<uint64_t>(n) * triBytes > head[5])
                         break;
                 }
                 else
                 {
-                    consts = meshConsts(pl + 16u);
+                    consts = meshConsts(pl + 16u, constBytes);
                     dataWord = static_cast<uint32_t>(m_meshData.size());
-                    m_meshData.resize(m_meshData.size() + n * 40u);
-                    std::memcpy(m_meshData.data() + dataWord, pl + 16u + 320u, n * 160u);
+                    m_meshData.resize(m_meshData.size() + n * triBytes / 4u);
+                    std::memcpy(m_meshData.data() + dataWord, pl + 16u + constBytes, n * triBytes);
                 }
                 Gs2dPrim tpl;
                 baseRecord(tpl);
@@ -1773,12 +1782,12 @@ namespace rc::rd
                     h[4] = static_cast<uint32_t>((state.xyoffset >> 32) & 0xFFFFu);
                     h[5] = m_subpixMask ? m_subpixMask : 0xFFFFFFFFu;
                     h[6] = consts;
-                    h[7] = (kept ? 1u : 0u) | (cmd.a == 4u ? 2u : 0u);
+                    h[7] = (kept ? 1u : 0u) | (cmd.a == 4u ? 2u : 0u) | (cmd.a == 3u ? 4u : 0u);
                     Gs2dPrim r = tpl;
                     r.flags |= part << kPrimPartShift;
                     std::memcpy(h + 8, &r, sizeof(r));
                     if (kept)
-                        m_meshRefs.push_back({batch, static_cast<uint64_t>(head[2]) | static_cast<uint64_t>(head[3]) << 32, head[4], n * 160u});
+                        m_meshRefs.push_back({batch, static_cast<uint64_t>(head[2]) | static_cast<uint64_t>(head[3]) << 32, head[4], n * triBytes});
                     const bool zw = fail ? plan.failDepthWrite : plan.passDepthWrite;
                     const uint32_t mask = fail ? plan.failColorMask : plan.passColorMask;
                     if (scissor.w != 0u && scissor.h != 0u)

@@ -305,10 +305,13 @@ namespace rc::rd
         ShapeGpu m_shape;
         std::vector<uint32_t> m_meshBatches, m_meshConsts, m_meshData;
         uint32_t m_meshRecords = 0;
-        int32_t m_meshConstsAt = -1; // the list's last SHAPE_CONSTS: its entry in m_meshConsts
+        int32_t m_meshConstsAt = -1; // the list's last SHAPE_CONSTS: its first word in m_meshConsts
+        uint32_t m_meshConstsLast = 0, m_meshConstsLastBytes = 0; // (way B5) the last entry's word and size
         RhiBuffer m_meshIn[RHI_FRAMES_IN_FLIGHT]{}, m_meshOut[RHI_FRAMES_IN_FLIGHT]{}, m_meshCommands[RHI_FRAMES_IN_FLIGHT]{};
         uint64_t m_meshInBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshOutBytes[RHI_FRAMES_IN_FLIGHT] = {}, m_meshCommandBytes[RHI_FRAMES_IN_FLIGHT] = {};
-        uint32_t meshConsts(const uint8_t *consts); // the constants' entry (the last one again when they are the same)
+        // The constants' entry: its first word in m_meshConsts (the last one again when they are the same). (Way B5)
+        // An entry is `bytes` long: the twenty quadwords, and the skin program's bones after them.
+        uint32_t meshConsts(const uint8_t *consts, uint32_t bytes);
         bool meshUpload(RhiCommandList cl);
         // (Way B2) The kept meshes on the GPU (the store): their bytes uploaded at their first draw, at `word`, found by
         // their serial (rc::rd::draw3d). The SHAPE_MESH batches of the list being built: their triangles' places are

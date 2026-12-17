@@ -48,7 +48,13 @@ namespace rc::shape
         // it. False: not taken; the path computes them as before.
         // (Way B2) `owner`: the kept mesh (rc::rd::draw3d::Mesh) whose bytes `tris` points into, or null (data of the
         // picture: streamed).
-        virtual bool batch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/, const void * /*owner*/) { return false; }
+        // (Way B5) `constBytes`: the constants' size (320; the skin program's: its bones after the twenty quadwords), and
+        // the skin program's triangles are its sixteen quadwords.
+        virtual bool batch(uint32_t /*program*/, const uint8_t * /*consts*/, uint32_t /*constBytes*/, const uint8_t * /*tris*/, uint32_t /*count*/,
+                           const void * /*owner*/)
+        {
+            return false;
+        }
 
     protected:
         ~FastSink() = default;

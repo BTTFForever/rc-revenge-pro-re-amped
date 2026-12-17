@@ -212,12 +212,14 @@ namespace rc::rd
         // (Way B, NATIVE_3D_DESIGN.md 6) A fast path's block of `count` triangles (ten quadwords each, as in VU memory) for
         // the GPU, with the run's twenty constant quadwords: the state, then a SHAPE_BATCH command (a: program, b: count;
         // payload 16 bytes (program, count), the constants, the triangles).
-        void shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count);
+        // (Way B5) `constBytes`: the constants' size (the skin program's bones after the twenty quadwords; the head's
+        // third word); the skin program's triangles are sixteen quadwords (shapeTriangleBytes).
+        void shapeBatch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count);
         // (Way B2) The same for triangles that lie in a kept mesh (`offset`: their first byte in mesh.bytes): a
         // SHAPE_CONSTS command when the constants differ from the list's last, then SHAPE_MESH (a: program, b: count;
         // payload six words: program, count, the serial's low and high words, offset, the mesh's bytes). The mesh is
         // named to draw3d::keepMesh, where the renderer finds its bytes.
-        void shapeMesh(uint32_t program, const uint8_t *consts, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count);
+        void shapeMesh(uint32_t program, const uint8_t *consts, uint32_t constBytes, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count);
         // A side tag's begin or end as a scope command (PATH1's spans: FrameReader places them between the runs).
         void scope(const rc::rec::Span &s);
         // The current cycle (for a caller's planted faults).
@@ -257,14 +259,16 @@ namespace rc::rd
         bool m_started = false;
         uint64_t m_cycle = 0;
         // (Way B2) shapeMesh: the list's last SHAPE_CONSTS, and the mesh last named to draw3d::keepMesh in this cycle.
-        alignas(16) uint8_t m_shapeConsts[320] = {};
+        alignas(16) uint8_t m_shapeConsts[kShapeConstMaxBytes] = {};
+        uint32_t m_shapeConstBytes = 0;
         bool m_shapeConstsValid = false;
         uint64_t m_keptSerial = 0, m_keptCycle = ~0ull;
         // (Way B3) shapeBatch: the list's size after its last SHAPE_BATCH (~0: none to join), that batch's program and
         // constants.
         size_t m_shapeBatchEnd = ~size_t(0);
         uint32_t m_shapeBatchProgram = 0;
-        alignas(16) uint8_t m_shapeBatchConsts[320] = {};
+        alignas(16) uint8_t m_shapeBatchConsts[kShapeConstMaxBytes] = {};
+        uint32_t m_shapeBatchConstBytes = 0;
         bool shapeState(); // (way B) the state for a batch written to the list; false: the batch is dropped
         uint32_t m_cycleRegWrites = 0;
         bool m_seenClear = false;

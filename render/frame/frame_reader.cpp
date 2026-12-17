@@ -111,7 +111,7 @@ namespace rc::rd
             // the event; kTriangleRef: at the pointer's word 36).
             kCodes,        // a: words; the codes of the next packet, one a quadword (Path1Sink::packetSub)
             kBatch,        // (way B) a: the program, pad: the count; the triangles (the constants: the last kConsts)
-            kConsts,       // (way B2) the twenty constant quadwords of the kBatch and kBatchMesh events after it
+            kConsts,       // (way B2) a: bytes; the constants of the kBatch and kBatchMesh events after it
             kBatchMesh,    // (way B2) a: the program, pad: the count; the kept mesh (a pointer) and the triangles' byte offset in it
             kNextChunk,
             kEnd,          // a: the kick's result
@@ -310,19 +310,22 @@ namespace rc::rd
                 return true;
             }
             // (Way B2) The constants of the last kConsts event this kick (a kick's events start without any).
-            alignas(16) uint8_t consts[320] = {};
+            alignas(16) uint8_t consts[kShapeConstMaxBytes] = {};
+            uint32_t constBytes = 0;
             bool constsSent = false;
-            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner) override
+            bool shapeBatch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count, const void *owner) override
             {
-                if (!pipe->direct || (!owner && count * 160u > kPartBytes))
+                const uint32_t triBytes = shapeTriangleBytes(program);
+                if (!pipe->direct || (!owner && count * triBytes > kPartBytes) || constBytes > kShapeConstMaxBytes)
                     return false;
                 // (Way B3) The constants once while they stay the same, for kept and streamed triangles alike.
-                if (!constsSent || std::memcmp(this->consts, consts, 320u) != 0)
+                if (!constsSent || constBytes != this->constBytes || std::memcmp(this->consts, consts, constBytes) != 0)
                 {
-                    std::memcpy(this->consts, consts, 320u);
+                    std::memcpy(this->consts, consts, constBytes);
+                    this->constBytes = constBytes;
                     constsSent = true;
-                    std::memcpy(pipe->put(kConsts, 0u, 320u), consts, 320u);
-                    pipe->done(320u);
+                    std::memcpy(pipe->put(kConsts, constBytes, constBytes), consts, constBytes);
+                    pipe->done(constBytes);
                 }
                 if (owner)
                 {
@@ -334,8 +337,8 @@ namespace rc::rd
                     pipe->done(16u);
                     return true;
                 }
-                std::memcpy(pipe->put(kBatch, program, count * 160u, count), tris, count * 160u);
-                pipe->done(count * 160u);
+                std::memcpy(pipe->put(kBatch, program, count * triBytes, count), tris, count * triBytes);
+                pipe->done(count * triBytes);
                 return true;
             }
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override
@@ -549,10 +552,11 @@ namespace rc::rd
                     break;
                 }
                 case Pipe::kBatch:
-                    m_gif.shapeBatch(h.a, m_pipeConsts, payload, h.pad);
+                    m_gif.shapeBatch(h.a, m_pipeConsts, m_pipeConstBytes, payload, h.pad);
                     break;
                 case Pipe::kConsts:
-                    std::memcpy(m_pipeConsts, payload, 320u);
+                    m_pipeConstBytes = h.a;
+                    std::memcpy(m_pipeConsts, payload, h.a);
                     break;
                 case Pipe::kBatchMesh:
                 {
@@ -560,7 +564,7 @@ namespace rc::rd
                     uint64_t offset;
                     std::memcpy(&mesh, payload, sizeof(mesh));
                     std::memcpy(&offset, payload + 8, 8);
-                    m_gif.shapeMesh(h.a, m_pipeConsts, *mesh, static_cast<uint32_t>(offset), h.pad);
+                    m_gif.shapeMesh(h.a, m_pipeConsts, m_pipeConstBytes, *mesh, static_cast<uint32_t>(offset), h.pad);
                     break;
                 }
                 case Pipe::kNextChunk:
@@ -738,7 +742,7 @@ namespace rc::rd
         return f.m_gif.feedPath1Triangle(nine, codes);
     }
 
-    bool FrameReader::Bridge::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner)
+    bool FrameReader::Bridge::shapeBatch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count, const void *owner)
     {
         FrameReader &f = *self;
         if (!f.m_opt.fast || f.m_opt.collectPath1 || (f.m_tap && !f.m_tap->fastTriangles()))
@@ -746,10 +750,10 @@ namespace rc::rd
         if (owner)
         {
             const rc::rd::draw3d::Mesh &mesh = *static_cast<const rc::rd::draw3d::Mesh *>(owner);
-            f.m_gif.shapeMesh(program, consts, mesh, static_cast<uint32_t>(tris - mesh.bytes.data()), count);
+            f.m_gif.shapeMesh(program, consts, constBytes, mesh, static_cast<uint32_t>(tris - mesh.bytes.data()), count);
             return true;
         }
-        f.m_gif.shapeBatch(program, consts, tris, count);
+        f.m_gif.shapeBatch(program, consts, constBytes, tris, count);
         return true;
     }
 

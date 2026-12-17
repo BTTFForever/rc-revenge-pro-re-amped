@@ -10,11 +10,12 @@
 // without gaps from the batch's first record (a sum over the workgroup's 32 triangles at a time), and the batch's draw
 // command (vkCmdDrawIndirect: vertex count, instance count, first vertex, first instance) gets their number.
 //
-// Program TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers).
+// Programs TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers), TERdr (way B4) and the skin
+// program (way B5: boned models).
 //
 // Input (binding 0, words): [0] batches, [1] the word of the batch table, [2] the word of the constants table (twenty
-// quadwords an entry), [3] zero; the batches (kBatchWords each), the constants, the streamed triangles (ten quadwords
-// a triangle). Binding 2: the kept meshes' bytes (Gs2dVk's mesh store). Binding 3: the draw commands, four words a batch.
+// quadwords an entry; the skin program's with its bones after them), [3] zero; the batches (kBatchWords each), the
+// constants, the streamed triangles (ten quadwords a triangle, the skin program's sixteen). Binding 2: the kept meshes' bytes (Gs2dVk's mesh store). Binding 3: the draw commands, four words a batch.
 #extension GL_EXT_spirv_intrinsics : require
 // RoundingModeRTZ (4463) for 32-bit floats; capability RoundingModeRTZ (4468).
 spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [4468], 4463, 32);
@@ -30,8 +31,8 @@ layout(std430, set = 0, binding = 3) writeonly buffer Commands { uint w[]; } com
 
 // A batch: [0] its first record in the output (room for two a triangle), [1] its triangles, [2] the word of its
 // triangles (in the store or the input), [3] OFX, [4] OFY (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's
-// m_subpixMask), [6] its constants' entry, [7] flags (bit 0: the triangles are in the store; bit 1: TERdr's, way B4), [8, 52) the batch's
-// record (state words 35 - 43 used).
+// m_subpixMask), [6] its constants' first word in the table, [7] flags (bit 0: the triangles are in the store; bit 1:
+// TERdr's, way B4; bit 2: the skin program's, way B5), [8, 52) the batch's record (state words 35 - 43 used).
 const uint kBatchWords = 52u;
 const uint kRecordAt = 8u;
 
@@ -40,7 +41,8 @@ uint I(uint i) { return inb.w[i]; }
 // input, the store, the batches and the records is a whole quadword.
 bool g_kept = false;
 bool g_terdr = false; // (way B4) TERdr_VUShapeProg: lit corners, the depth bias only on the quick path
-uvec4 g_tri[10];
+bool g_skin = false;  // (way B5) Rdr_VUSkinProg: sixteen quadwords a triangle, two bones a corner, no facing test
+uvec4 g_tri[16];
 vec4 TQ(uint k) { return uintBitsToFloat(g_tri[k]); }
 bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
 
@@ -74,7 +76,28 @@ struct Consts
 {
     vec4 M[4], r21, r23, r9, r10, tint;
     vec4 L[7]; // (way B4) TERdr: VU memory 18 - 24, the lights and the colour matrix
+    // (way B5) The skin program: M is VF05 - VF08 with VF08.xyz the near test (loadAndTransform), tint VU memory 12 (the
+    // blend's offset), r21 unused; the bones are VU memory [boneBase, boneBase + bones) at constants quadword 20.
+    uint boneAt, boneBase, bones;
 };
+
+// (Way B5) A bone's row: VU memory quadword (address + i) & 0x3FF, which the CPU found inside the copied ones.
+vec4 boneRow(Consts c, uint address, uint i)
+{
+    const uint idx = ((address + i) & 0x3FFu) - c.boneBase;
+    return uintBitsToFloat(inq.q[c.boneAt + min(idx, c.bones - 1u)]);
+}
+
+// (Way B5) transform4 by a bone matrix (skin_shape.cpp transformBy): every lane m0 * x, then + m1 * y, + m2 * z, + m3 * w,
+// each rounded.
+vec4 boneTransform(Consts c, uint address, vec4 P)
+{
+    precise vec4 acc = boneRow(c, address, 0u) * P.x;
+    acc = acc + boneRow(c, address, 1u) * P.y;
+    acc = acc + boneRow(c, address, 2u) * P.z;
+    acc = acc + boneRow(c, address, 3u) * P.w;
+    return acc;
+}
 
 // A corner projected (quickTriangle's A for the first corner: q first, then the scale; B and C: the scale, then q).
 struct Out3
@@ -215,11 +238,12 @@ void frontCorner(vec4 V, vec4 T, Consts c, out Out3 o)
 uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
 {
     // setupTriangle: the facing test's products, the corners through the matrix, the depth bias on z.
+    const uint words = g_skin ? 16u : 10u;
     if (g_kept)
-        for (uint k = 0u; k < 10u; ++k)
+        for (uint k = 0u; k < words; ++k)
             g_tri[k] = store.q[tri / 4u + k];
     else
-        for (uint k = 0u; k < 10u; ++k)
+        for (uint k = 0u; k < words; ++k)
             g_tri[k] = inq.q[tri / 4u + k];
     const vec4 N = TQ(0u);
     precise vec3 rel = TQ(1u).xyz - c.r21.xyz;
@@ -232,7 +256,28 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
     vec4 V[3];
     vec4 T[3];
     ivec4 col[3];
-    for (uint k = 0u; k < 3u; ++k)
+    for (uint k = 0u; k < 3u && g_skin; ++k)
+    {
+        // (Way B5) fast_skin.cpp: the corner's second position through the bone of its weights' w (xyz kept), the first
+        // through the bone of their z (all four lanes); each xyz by its weight, summed; less VU memory 12 (all four
+        // lanes); then through VF05 - VF08. Colours as read, no depth bias.
+        const uvec4 Wb = g_tri[10u + 2u * k];
+        const vec4 W = uintBitsToFloat(Wb);
+        precise vec4 r28 = boneTransform(c, Wb.w & 0xFFFFu, TQ(11u + 2u * k));
+        precise vec4 r11 = boneTransform(c, Wb.z & 0xFFFFu, TQ(1u + k));
+        precise vec3 wa = r11.xyz * W.x;
+        precise vec3 wb = r28.xyz * W.y;
+        precise vec3 sum = wa + wb;
+        precise vec4 u = vec4(sum, r11.w) - c.tint;
+        precise vec4 acc = c.M[0] * u.x;
+        acc = acc + c.M[1] * u.y;
+        acc = acc + c.M[2] * u.z;
+        acc = acc + c.M[3] * u.w;
+        V[k] = acc;
+        T[k] = TQ(4u + k);
+        col[k] = ivec4(g_tri[7u + k]);
+    }
+    for (uint k = 0u; k < 3u && !g_skin; ++k)
     {
         const vec4 P = TQ(1u + k);
         precise vec4 acc = c.M[0] * P.x;
@@ -277,7 +322,7 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         if (neg(n))
             behind |= 1u << k;
     }
-    if (winding == (negative ? 128 : 0) || behind == 7u)
+    if ((!g_skin && winding == (negative ? 128 : 0)) || behind == 7u)
         return 0u;
 
     if (behind == 0u)
@@ -373,7 +418,7 @@ void main()
         return;
     const uint batch = I(1u) + e * kBatchWords;
     const uint n = I(batch + 1u);
-    const uint cw = I(2u) + I(batch + 6u) * 80u;
+    const uint cw = I(2u) + I(batch + 6u);
     Consts c;
     for (uint k = 0u; k < 4u; ++k)
         c.M[k] = uintBitsToFloat(inq.q[cw / 4u + k]);
@@ -386,6 +431,10 @@ void main()
         c.L[k] = uintBitsToFloat(inq.q[cw / 4u + 13u + k]);
     g_kept = (I(batch + 7u) & 1u) != 0u;
     g_terdr = (I(batch + 7u) & 2u) != 0u;
+    g_skin = (I(batch + 7u) & 4u) != 0u;
+    c.boneAt = cw / 4u + 20u;
+    c.boneBase = I(cw + 76u);
+    c.bones = max(I(cw + 77u), 1u);
     const uint lid = gl_LocalInvocationID.x;
     uint written = 0u;
     for (uint at = 0u; at < n; at += kGroup)
@@ -394,7 +443,7 @@ void main()
         Out3 a[3], b[3];
         uint k = 0u;
         if (i < n)
-            k = shade(batch, c, I(batch + 2u) + i * 40u, a, b);
+            k = shade(batch, c, I(batch + 2u) + i * (g_skin ? 64u : 40u), a, b);
         // The records before this triangle's in the batch: an inclusive sum over the group's, less its own.
         s_sum[lid] = k;
         barrier();

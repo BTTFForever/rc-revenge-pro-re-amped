@@ -7,15 +7,129 @@
 // The program writes every register it writes for every triangle it reads (VF01-VF04, VF11-VF20, VF24-VF30: VF25.w,
 // VF26 and VF29 among them), so the run's last triangle is handed to the reference's step (rc::vu1l::skinStep), which
 // leaves all of them as the program does; hard and odd triangles go to the same step.
+//
+// (Way B5, NATIVE_3D_DESIGN.md 6) With the GPU bit for the program, a block's triangles (but the run's last, still the
+// step's) go to FastSink::batch instead, with constants of their own: VF05 - VF08 (VF08.xyz the near test), VF23, VF09,
+// VF10, VU memory 12 in the tint's place, and the bones the run's triangles name (VU memory from 256, where Rdr_VUSkin's
+// packet puts them) after the twenty quadwords.
 #define RC_VU1_LEAN 1
 #include "fast_simd.h"
+
+#include <vector>
 
 namespace rc::shape
 {
     using namespace detail;
 
+    namespace
+    {
+        constexpr uint32_t kSkinConstBase = 320u, kSkinMaxBones = 256u; // gs_state.h kShapeConstBytes, kShapeConstMaxBytes
+
+        // (Way B5) The run's constants for the GPU: the twenty quadwords, then VU memory [base, base + bones) (q19: base,
+        // bones). The last run's are given again when the twenty are the same and its bones hold the ones this run names
+        // with the same bytes (the runs of one model), so that they are sent once. False: not possible (a bone outside
+        // VU memory's end or more than 256 quadwords of them).
+        struct SkinConsts
+        {
+            alignas(16) uint8_t bytes[kSkinConstBase + kSkinMaxBones * 16u] = {};
+            uint32_t size = 0;
+
+            bool make(const v::ShapeProgram &p, const uint8_t *mem, int start)
+            {
+                alignas(16) uint8_t base[kSkinConstBase] = {};
+                std::memcpy(base, p.r[5].f, 16);
+                std::memcpy(base + 16, p.r[6].f, 16);
+                std::memcpy(base + 32, p.r[7].f, 16);
+                const float nearNeg = v::fsub(0.0f, p.r[23].f[2]).value;
+                const float row3[4] = {nearNeg, nearNeg, nearNeg, p.r[8].f[3]};
+                std::memcpy(base + 48, row3, 16);
+                std::memcpy(base + 5 * 16, p.r[23].f, 16);
+                std::memcpy(base + 6 * 16, p.r[9].f, 16);
+                std::memcpy(base + 7 * 16, p.r[10].f, 16);
+                std::memcpy(base + 8 * 16, mem + 12 * 16, 16);
+                // The bones the run's triangles name (two a corner, four quadwords each).
+                uint32_t lo = 0x3FFu, hi = 0u;
+                for (int r = start;;)
+                {
+                    const int c = count(mem, r);
+                    r += 1;
+                    for (int t = 0; t < c; ++t, r += 16)
+                        for (int k = 0; k < 3; ++k)
+                            for (int lane = 2; lane < 4; ++lane)
+                            {
+                                const uint32_t a = u16(mem, r + 10 + 2 * k, lane);
+                                lo = a < lo ? a : lo;
+                                hi = a > hi ? a : hi;
+                            }
+                    if (count(mem, r) == 0)
+                        break;
+                }
+                const uint32_t first = lo < 256u ? lo : 256u, end = hi + 4u;
+                if (end > 0x400u || end - first > kSkinMaxBones)
+                    return false;
+                const uint32_t needed = end - first;
+                if (size && std::memcmp(bytes, base, 19 * 16) == 0)
+                {
+                    uint32_t had[2];
+                    std::memcpy(had, bytes + 19 * 16, 8);
+                    if (had[0] == first && had[1] >= needed && std::memcmp(bytes + kSkinConstBase, mem + first * 16u, needed * 16u) == 0)
+                        return true;
+                }
+                // A new entry, rounded up to eight bones (within the bone area when the named ones are) so that the
+                // model's next runs find theirs in it.
+                uint32_t bones = (needed + 31u) & ~31u;
+                if (first + bones > 512u && end <= 512u)
+                    bones = 512u - first;
+                if (first + bones > 0x400u || bones > kSkinMaxBones)
+                    bones = needed;
+                const uint32_t q19[4] = {first, bones, 0u, 0u};
+                std::memcpy(base + 19 * 16, q19, 16);
+                std::memcpy(bytes, base, kSkinConstBase);
+                std::memcpy(bytes + kSkinConstBase, mem + first * 16u, bones * 16u);
+                size = kSkinConstBase + bones * 16u;
+                return true;
+            }
+        };
+    }
+
     bool runSkin(uint8_t *mem, float (*vf)[4], FastSink &sink, FastStats &stats, const FastOptions &opt, const FastInput &input)
     {
+        // (Way B5) Before the views are copied in: where each block's triangles lie, named when in place in a kept mesh.
+        const bool gpu = ((opt.gpuPrograms >> v::kSkin) & 1u) != 0u;
+        struct Place
+        {
+            const uint8_t *tris;
+            const void *owner;
+        };
+        constexpr int kMaxPlaces = 64;
+        Place places[kMaxPlaces];
+        int placeCount = 0;
+        if (gpu && input.count)
+        {
+            const Src s = Src::of(input);
+            thread_local std::vector<uint8_t> gathered(kMaxSkinInput * 16u);
+            for (int r = static_cast<int>(kSkinInput);;)
+            {
+                if (!s.holds(r) || placeCount == kMaxPlaces)
+                {
+                    placeCount = 0;
+                    break;
+                }
+                const int c = count(s, r);
+                r += 1;
+                if (c <= 0 || r + 16 * c - static_cast<int>(kSkinInput) >= static_cast<int>(kMaxSkinInput) || !s.holds(r + 16 * c - 1))
+                {
+                    placeCount = 0;
+                    break;
+                }
+                const uint8_t *t = s.span(r, 16 * c, gathered.data());
+                const void *owner = t != gathered.data() && !(reinterpret_cast<uintptr_t>(t) & 15u) ? s.owner() : nullptr;
+                places[placeCount++] = {owner ? t : nullptr, owner};
+                r += 16 * c;
+                if (!s.holds(r) || count(s, r) == 0)
+                    break;
+            }
+        }
         // (Batch 5) No view: every skin run's last triangle is the reference's step, which reads the input from VU memory,
         // and the bones are read by addresses from anywhere in it, so the reader materialises the views before a skin run.
         if (input.count)
@@ -155,9 +269,13 @@ namespace rc::shape
             return true;
         };
 
+        // (Way B5) The constants for the GPU.
+        thread_local SkinConsts skinConsts;
+        const bool toGpu = gpu && skinConsts.make(p, mem, start);
+
         // The program's loop (skin_shape.cpp body).
         int reader = start;
-        for (;;)
+        for (int block = 0;; ++block)
         {
             p.r[31] = p.load(reader);
             p.store(4, p.r[31]);
@@ -166,6 +284,20 @@ namespace rc::shape
             ++reader;
             p.vi11 = p.layout.firstVertex;
             ++st.blocks;
+            if (toGpu)
+            {
+                // (Way B5) The block's triangles to the GPU, but the run's last (its step leaves the registers).
+                const int m = lastTri >= reader && lastTri < reader + 16 * n ? n - 1 : n;
+                const bool named = block < placeCount && places[block].owner;
+                const uint8_t *tris = named ? places[block].tris : mem + reader * 16;
+                if (m > 0 && sink.batch(v::kSkin, skinConsts.bytes, skinConsts.size, tris, static_cast<uint32_t>(m), named ? places[block].owner : nullptr))
+                {
+                    st.in += static_cast<uint32_t>(m);
+                    st.gpu += static_cast<uint32_t>(m);
+                    reader += 16 * m;
+                    n -= m;
+                }
+            }
             for (; n != 0; --n, reader += 16)
             {
                 if (reader == lastTri && !fLast)

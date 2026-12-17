@@ -117,9 +117,13 @@ namespace rc::rd
         kOpShapeBatch = 8,
         kOpScopeBegin = 9,  // a: tag kind, b: tag sequence number, c: the tag's guest address; payload the tag's
         kOpScopeEnd = 10,
-        kOpShapeConsts = 11, // (way B2) payload: the twenty constant quadwords of the SHAPE_MESH commands after it
+        kOpShapeConsts = 11, // (way B2) payload: the constants of the SHAPE_MESH commands after it (shapeConstBytes)
         kOpShapeMesh = 12,   // (way B2) a: program, b: count; payload: program, count, serial (two words), byte offset, mesh bytes
     };
+    // (Way B) A batch's constants: the run's twenty quadwords (rc::shape::FastConsts), and (way B5, the skin program)
+    // the bones after them, at most 256 quadwords. A triangle: ten quadwords, the skin program's sixteen.
+    constexpr uint32_t kShapeConstBytes = 320u, kShapeConstMaxBytes = 320u + 4096u;
+    inline uint32_t shapeTriangleBytes(uint32_t program) { return program == 3u ? 256u : 160u; }
     // SCREEN_PRIMS a (as built: points and sprites other than the clear are kept as kinds 0 and 3, never seen on
     // PATH3, so check (b) re-encodes everything the reader saw).
     enum PrimKind : uint32_t

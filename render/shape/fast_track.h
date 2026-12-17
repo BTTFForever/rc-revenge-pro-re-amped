@@ -665,7 +665,7 @@ namespace rc::shape::detail
                     const uint8_t *tris = src.span(reader, 10 * n, gathered.data());
                     // (Way B2) In place in a kept mesh: named, not copied.
                     const void *owner = tris != gathered.data() ? src.owner() : nullptr;
-                    if (sink.batch(prog, consts.q[0], tris, static_cast<uint32_t>(n), owner))
+                    if (sink.batch(prog, consts.q[0], 320u, tris, static_cast<uint32_t>(n), owner))
                     {
                         if constexpr (K == Family::Terdr)
                         {

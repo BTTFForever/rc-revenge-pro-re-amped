@@ -67,7 +67,12 @@ namespace rc::rd
         // (Way B) A block's triangles for the GPU (rc::shape::FastSink::batch): the run's twenty constant quadwords and
         // `count` triangles of ten quadwords. False: not taken (the path computes them).
         // (Way B2) `owner`: the kept mesh (rc::rd::draw3d::Mesh) `tris` lies in, or null (FastSink::batch).
-        virtual bool shapeBatch(uint32_t /*program*/, const uint8_t * /*consts*/, const uint8_t * /*tris*/, uint32_t /*count*/, const void * /*owner*/) { return false; }
+        // (Way B5) `constBytes`: the constants' size; the skin program's triangles are sixteen quadwords.
+        virtual bool shapeBatch(uint32_t /*program*/, const uint8_t * /*consts*/, uint32_t /*constBytes*/, const uint8_t * /*tris*/, uint32_t /*count*/,
+                                const void * /*owner*/)
+        {
+            return false;
+        }
         // The state after the run. A checker beside the emulated machine may replace it (a run the machine cut short).
         virtual void runEnd(const Vu1Run &, uint8_t * /*vuData*/, float (*/*vf*/)[4]) {}
         // (P2 step 9 batch 5) True (the default): runBegin and runEnd read VU data memory, so the reader keeps it whole

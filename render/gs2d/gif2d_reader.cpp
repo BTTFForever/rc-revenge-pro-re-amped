@@ -649,33 +649,35 @@ namespace rc::rd
         return true;
     }
 
-    void Gif2dReader::shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count)
+    void Gif2dReader::shapeBatch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count)
     {
-        if (!shapeState())
+        if (constBytes > kShapeConstMaxBytes || !shapeState())
             return;
+        const uint32_t triBytes = shapeTriangleBytes(program);
         // (Way B3) Right after a batch of the same program and constants (nothing written between: the same state), the
         // triangles join it: one batch and one draw for the many one-triangle blocks of the effects.
         if (m_shapeBatchEnd == m_list.cmds.size() && m_list.cmds.back().op == kOpShapeBatch && m_list.cmds.back().b + count <= 64u &&
-            m_shapeBatchProgram == program && std::memcmp(m_shapeBatchConsts, consts, 320u) == 0)
+            m_shapeBatchProgram == program && m_shapeBatchConstBytes == constBytes && std::memcmp(m_shapeBatchConsts, consts, constBytes) == 0)
         {
             DrawCmd &last = m_list.cmds.back();
             last.b += count;
-            m_list.append(tris, count * 160u);
+            m_list.append(tris, count * triBytes);
             std::memcpy(m_list.payload.data() + last.payloadOffset + 4u, &last.b, 4u); // the head's count
             ++m_stats.shapeBatchesJoined;
         }
         else
         {
-            const uint32_t head[4] = {program, count, 0u, 0u};
+            const uint32_t head[4] = {program, count, constBytes, 0u};
             DrawCmd &c = m_list.add(kOpShapeBatch, head, 16u);
             c.a = program;
             c.b = count;
             c.d = m_cyclePrims;
-            m_list.append(consts, 320u);
-            m_list.append(tris, count * 160u);
+            m_list.append(consts, constBytes);
+            m_list.append(tris, count * triBytes);
             m_shapeBatchEnd = m_list.cmds.size();
             m_shapeBatchProgram = program;
-            std::memcpy(m_shapeBatchConsts, consts, 320u);
+            m_shapeBatchConstBytes = constBytes;
+            std::memcpy(m_shapeBatchConsts, consts, constBytes);
         }
         m_cyclePrims += count;
         m_kickPrims += count;
@@ -683,17 +685,18 @@ namespace rc::rd
         m_stats.shapeTriangles += count;
     }
 
-    void Gif2dReader::shapeMesh(uint32_t program, const uint8_t *consts, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count)
+    void Gif2dReader::shapeMesh(uint32_t program, const uint8_t *consts, uint32_t constBytes, const rc::rd::draw3d::Mesh &mesh, uint32_t offset, uint32_t count)
     {
-        if (!shapeState())
+        if (constBytes > kShapeConstMaxBytes || !shapeState())
             return;
         // The constants once while they stay the same (a SHAPE_CONSTS command; the list's SHAPE_MESH commands use the
         // last one before them), the mesh kept for the renderer, then the command.
-        if (!m_shapeConstsValid || std::memcmp(m_shapeConsts, consts, 320u) != 0)
+        if (!m_shapeConstsValid || m_shapeConstBytes != constBytes || std::memcmp(m_shapeConsts, consts, constBytes) != 0)
         {
-            std::memcpy(m_shapeConsts, consts, 320u);
+            std::memcpy(m_shapeConsts, consts, constBytes);
+            m_shapeConstBytes = constBytes;
             m_shapeConstsValid = true;
-            m_list.add(kOpShapeConsts, consts, 320u);
+            m_list.add(kOpShapeConsts, consts, constBytes);
             ++m_stats.shapeConsts;
         }
         if (mesh.serial != m_keptSerial || m_cycle != m_keptCycle)

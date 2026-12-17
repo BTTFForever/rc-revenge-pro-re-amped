@@ -154,7 +154,7 @@ namespace rc::rd
             void packetSub(const uint8_t *data, uint32_t bytes, const uint32_t *codes) override;
             bool triangleSub(const uint32_t *nine, const uint32_t *codes) override;
             bool triangleWSub(uint32_t *nine, const uint32_t tw[3], const uint32_t *codes) override;
-            bool shapeBatch(uint32_t program, const uint8_t *consts, const uint8_t *tris, uint32_t count, const void *owner) override;
+            bool shapeBatch(uint32_t program, const uint8_t *consts, uint32_t constBytes, const uint8_t *tris, uint32_t count, const void *owner) override;
             void runEnd(const Vu1Run &run, uint8_t *vuData, float (*vf)[4]) override;
             bool readsVuMemory() const override;
         } m_bridge;
@@ -178,7 +178,8 @@ namespace rc::rd
         std::vector<uint32_t> m_path1Packets;
         std::vector<uint32_t> m_path1Ranges;
         std::vector<uint8_t> m_path1Big; // (R3) a packet that came through the pipeline in pieces
-        alignas(16) uint8_t m_pipeConsts[320] = {}; // (way B2) the constants of the pipeline's last kConsts event
+        alignas(16) uint8_t m_pipeConsts[kShapeConstMaxBytes] = {}; // (way B2) the constants of the pipeline's last kConsts event
+        uint32_t m_pipeConstBytes = kShapeConstBytes;                // (way B5) their size
         std::vector<uint32_t> m_path1Codes; // (sub-pixel channel) the codes of the next packet through the pipeline
         // The kick's side tags in stream order, placed as scope commands before the run at or after their offset.
         const rc::rec::KickView *m_kick = nullptr;
