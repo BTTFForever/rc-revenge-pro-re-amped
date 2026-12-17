@@ -144,7 +144,7 @@ PAL (`fieldRate` in `EeScheduler.cpp`, `CD.cpp`, `MPEG.cpp`) is already generic.
 |---|---|---|---|
 | GS frontend, CPU backend, survey | `ps2xRuntime/src/lib/gs/*` (`gs_frontend.cpp` GIF tag across DMA, latch fixes; `gs_survey.cpp` `RC_GS_SURVEY`) | generic | no |
 | GL render-target backend + scaling, AA, filters | `gs/gpu/gs_hw_backend.cpp` (+4,565 lines; God of War's, then RC's window-based resolution, FXAA/SSAA, `setTextureFilters`), `gs_texture_store.*`, `ps2_display_options.h` | adaptable | overlay marker: the game writes Q = `0x3f800001` (`decomp/src/hud.cpp`, `sprite.cpp`) |
-| Track batch / texture bank GS escapes | `include/runtime/gs/gs_track_batch.h` (reg 0x7E), `gs_texture_bank.h` (reg 0x7D) | game-specific in the runtime | yes (track shader, car textures) |
+| Track batch GS escape | `include/runtime/gs/gs_track_batch.h` (reg 0x7E) | game-specific in the runtime | yes (track shader, car textures) |
 | gs_off (GS backend that drops draws, VU1 off) | `platform/gs_off.{h,cpp}`, `ps2_host_platform::g_vu1ProgramsOff` | generic | no |
 | Vulkan host (SDL3 window, swapchain, present, input in raylib codes, fallback to GL) | `platform/vk_host.cpp`, `present*.frag/vert` | generic (some RC_ switches) | no |
 | RHI | `third_party/ico_rhi` (MIT, ico-pc, 2 `RC:` edits: `shaderFloat64`, `rhi_prefer_fifo_relaxed`) | generic | no |
@@ -189,7 +189,7 @@ PAL (`fieldRate` in `EeScheduler.cpp`, `CD.cpp`, `MPEG.cpp`) is already generic.
 2. **VU1 plug-in interface**: `struct Vu1Program { hash, length, entries, run(Io&), runLean(Io&), fast? }` registered by
    the game; `vif1_reader` takes a registry instead of `rc::vu1`. Size M.
 3. **Per-game enhancement hooks**: overlay marker value (Q bits), HUD/world filter classes. Size S.
-4. Move `gs_track_batch.h`/`gs_texture_bank.h` escapes out of the runtime into a "GS escape register" registry. Size S.
+4. Move the `gs_track_batch.h` escape out of the runtime into a "GS escape register" registry. Size S.
 
 Enhanced picture (Vulkan R4): `Gs2dVk::Options::scaled` (GS2D_SCALED shader builds), render request from
 `ps2_host_display::layoutPicture`, `present_native.frag` (FXAA, SS resolve), `RC_VK_RESOLUTION`; guard steps

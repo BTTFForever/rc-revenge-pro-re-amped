@@ -428,7 +428,7 @@ void writeFile(const Settings &s)
         << "# Renderer: vulkan (the native renderer, the default) or opengl (the emulated PS2 graphics chip on OpenGL, the\n"
         << "# fallback). Applies at the next start; when Vulkan cannot start, that run uses OpenGL and this line is kept\n"
         << "renderer=" << kRendererNames[s.renderer] << "\n"
-        << "# Cars in a race (Game Setup > Number of Cars, up to 12): single player, two players; 0 = the memory card's\n"
+        << "# Cars in a race (Game Setup > Number of Cars, 2 to 8): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
         << "# Controller effects (also in Controls): menu haptics and the Steam Controller speaker 0-100 in steps\n"

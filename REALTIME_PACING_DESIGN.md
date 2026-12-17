@@ -105,7 +105,7 @@ physics, or a random generator the simulation draws from.
 
 | # | Call | main.cpp | How often | Changes | Sim? | Class | Reason |
 |---|---|---|---|---|---|---|---|
-| 1 | `Rdr_StartFrame` (`rdr.cpp:411`) | 552 | pass | resets DMA tag, frustum, texture bank | no | — | stateless per picture |
+| 1 | `Rdr_StartFrame` (`rdr.cpp:411`) | 552 | pass | resets DMA tag, frustum | no | — | stateless per picture |
 | 2 | `InputSnapshot` (`input.cpp:395`) | 555 | tick | the input latch the player task reads; vibration counters -1 per tick | **yes** (input) | M | snapshot S; motor decay P (2.6) |
 | 3 | `VertAnimFrameUpdate` (`skinanim.cpp:78`) | 557 | pass | nothing (empty) | no | — | empty |
 | 4 | `TaskProcess` (`task.cpp:94`) | 559 | pass | runs due tasks, by game time | yes | S | already on game time (2.2) |

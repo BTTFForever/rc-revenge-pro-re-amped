@@ -326,7 +326,7 @@ int32_t ParseSelectionTags()
         break;
     case Code::Arcade:
         m.noHuman = 1;
-        m.noAI = static_cast<uint8>(cars::cupCount() - 1); // enhancement: more than 8 with a bigger single race count (rc_cars.h)
+        m.noAI = 7;
         m.iNumberOfLaps = 3;
         m.pickupsOnOff = f.gameStateData.gameConfig.pickupsOnOff;
         f.gameStateData.gameConfig.trackDirHints = 0;

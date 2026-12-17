@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include "../rc_cars.h"
 
 RC_VERSION_VARIANT(printf) // Europe also stores $f12-$f18
 // Europe's MainGameProcess is 8 bytes longer only from code generation: the end-of-frame "timer resumed" block stores
@@ -298,7 +297,6 @@ void MainInit()
 
 void MainFrontInit()
 {
-    cars::forgetCount();
     int32_t tune = -1; // the tune to start once the loading movie is stopped (none: -1)
     {
         GuestFrame frame(0x30);
@@ -348,7 +346,6 @@ void MainFrontTerm()
 
 void MainTrackEdInit()
 {
-    cars::forgetCount();
     {
         GuestFrame frame(0x20);
         at<uint32_t>(kCarList + 0x1e8u) = 0;
@@ -433,7 +430,6 @@ void MainTrackEdTerm()
 
 void MainGameInit()
 {
-    cars::restoreCount(); // enhancement: a race that dropped cars for GS memory (rc_cars.h) gives the next level its count back
     {
         GuestFrame frame(0x20);
         for (const uint32_t f : {kMtlInit, kAColInit, kOColInit, kTColInit, kCarColInit, kGameTaskInit, kCameraInit, kAnimInit, kRCMusicStop})
@@ -527,7 +523,6 @@ void MainGameLevelInit()
         call(kVfx2TSFXLvlInit);
         PauseMenuScan();
         guest_call(kMenuInitScan, at<uint32_t>(at<uint32_t>(kLevel) + 0x44u), 1);
-        cars::extendResultMenus(); // enhancement: lines for 9th and on (rc_cars.h)
         BuildResults(0);
         const uint32_t cupNo = cup();
         at<uint32_t>(kMain + 0x174u) = 0;

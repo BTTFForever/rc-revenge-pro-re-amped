@@ -510,7 +510,7 @@ void AMenuEntrySettingsMVAR(ptr32<sAMenuHeader> pHeader)
             break;
         case 0x10000289u: set(at<int32_t>((sym::sfxVarG + 0x8u))); break; // sfxVarG + 8
         case 0x1000028du:
-        case 0x1000028eu: cars::entrySettings(p.address); break; // enhancement: up to 12 cars, the settings' counts (rc_cars.h)
+        case 0x1000028eu: cars::entrySettings(p.address); break; // enhancement: two players with up to 8 cars, the settings' counts (rc_cars.h)
         default: break;
         }
     }

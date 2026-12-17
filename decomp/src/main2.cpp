@@ -115,7 +115,7 @@ int32_t BuildResults(int32_t flag)
                     {
                         k = 0;
                         const uint32_t n = glen(sp);
-                        at<uint8_t>(sp + n - 1u) = static_cast<uint8_t>(cars::racePoints(i) + 0x30); // enhancement: 0 from 9th
+                        at<uint8_t>(sp + n - 1u) = static_cast<uint8_t>(at<uint8_t>(sym::racePointsG + static_cast<uint32_t>(i)) + 0x30);
                     }
                 }
             }
@@ -206,22 +206,18 @@ int32_t BuildRanking(int32_t flag)
     uint32_t item = firstLine(kRankingMenu);
     at<int32_t>(sp + 0x30) = flag;
     at<uint32_t>(sp + 0x38) = 0; // change
-    const int32_t n = std::min(carCount(), cars::kMaxCars);
-    // Enhancement: the lines in a host array; the original's frame has room for 8 (pMenuItems[8] at +0, then the points
-    // text at +0x20), so a 9th car's line overwrote the points text, the flag and the change word.
-    uint32_t lines[cars::kMaxCars] = {};
+    const int32_t n = std::min(carCount(), cars::kMaxCars); // the frame's pMenuItems has room for 8
     for (int32_t k = 0; k < n; ++k)
     {
-        lines[k] = item;
-        if (k < 8)
-            at<uint32_t>(sp + 4u * static_cast<uint32_t>(k)) = item;
+        at<uint32_t>(sp + 4u * static_cast<uint32_t>(k)) = item;
         item = at<uint32_t>(item + 8u);
     }
     SortRanking();
     for (int32_t i = n - 1; i >= 0 && at<uint32_t>(sp + 0x38) != 1; --i)
     {
-        markPlayer(lines[i], orderCar(i));
-        const uint32_t text = menuText(lines[i]);
+        const uint32_t line = at<uint32_t>(sp + 4u * static_cast<uint32_t>(i));
+        markPlayer(line, orderCar(i));
+        const uint32_t text = menuText(line);
         const uint32_t name = guest_call<uint32_t>(kGetCarText, at<uint32_t>(at<uint32_t>(orderCar(i) + 0xcu) + 4u));
         at<uint32_t>(sp + 0x34) = name;
         const uint32_t points = orderAt(i) + 6u;
@@ -470,7 +466,7 @@ uint32_t pauseMenuStep(uint32_t pm)
     case 4:
         for (int32_t i = 0; i < total; ++i)
             at<uint8_t>(orderAt(i) + 7u) =
-                static_cast<uint8_t>(at<uint8_t>(orderAt(i) + 6u) + cars::racePoints(i)); // enhancement: 0 from 9th
+                static_cast<uint8_t>(at<uint8_t>(orderAt(i) + 6u) + at<uint8_t>(sym::racePointsG + static_cast<uint32_t>(i)));
         pmWord(0x174) = pmWord(0x174) + 1;
         break;
     case 5:
@@ -575,7 +571,6 @@ void MainSetCars(eCarSet carSet)
                         }
                 }
             }
-            cars::fillCupList(carCount()); // enhancement: more than 8 cars (rc_cars.h)
         }
         else if (set == 0)
         {
@@ -696,8 +691,7 @@ void MainRaceOver(int32_t flag)
 // Keeps each car's cup points (by car type) and player 1's place.
 void SaveChampionshipPoints()
 {
-    // Enhancement (rc_cars.h): the table moved and kept by car type, so a car left out of one race (GS memory full)
-    // keeps its points for the next; the original rewrote it in race order.
+    // Enhancement (rc_cars.h): the table moved and kept by car type; the original rewrote it in race order.
     const int32_t n = carCount();
     for (int32_t i = 0; i < n; ++i)
     {
@@ -809,8 +803,8 @@ void SetChampionshipPoints()
                 at<uint8_t>(orderAt(i) + 6u) = at<uint8_t>(cars::kChampPoints + static_cast<uint32_t>(j));
                 kept = true;
             }
-        // Enhancement: a cup car with no points kept yet (left out of the races so far) starts from 0, not from what
-        // its race-order slot held (with every car in every race, as on the PS2, each one is found above).
+        // Enhancement: a cup car with no points kept yet starts from 0, not from what its race-order slot held (with the
+        // same cars in every race each one is found above).
         if (!kept && cup() != 0 && at<uint32_t>(cars::kChampCars) != 0)
         {
             at<uint8_t>(orderAt(i) + 7u) = 0;

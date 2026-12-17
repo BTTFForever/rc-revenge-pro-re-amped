@@ -144,7 +144,7 @@ namespace {
 
 const uint32_t kFarAway = 0x10000000; // Starting best distance squared for the nearest-node searches.
 
-// Enhancement: the race order lives in rc_cars.h's block (up to kMaxCars cars), not aiVarG.raceOrder[8].
+// Enhancement: the race order lives in rc_cars.h's block, not aiVarG.raceOrder[8].
 template <typename I>
 _sRaceOrder &raceOrderAt(I i) { return *static_cast<_sRaceOrder *>(guest_host(cars::kRaceOrderEntry(static_cast<int>(i)))); }
 
