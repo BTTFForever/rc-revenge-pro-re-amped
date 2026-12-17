@@ -68,6 +68,9 @@ namespace ps2x::capture
         void (*gameFrame)(uint64_t frame, uint64_t levelFrame, uint32_t scene);
         // (batch 4) See stateLoaded. Last in the table so the earlier positional initialisers keep their order.
         void (*stateLoading)();
+        // RC (NATIVE_3D_DESIGN.md): the walk met a tag that calls address 0. True: its draw was handed to the renderer
+        // another way, and the walk goes on with the next tag.
+        bool (*chainRecord)(uint32_t tagAddress);
     };
 
     inline const Hooks *g_hooks = nullptr;

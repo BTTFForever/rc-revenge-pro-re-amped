@@ -140,6 +140,18 @@ namespace rc::rec
                 if (visitor)
                     visitor->range({w.offset, physTag, 16u, tagScratch, true, tp});
 
+                if (id == 5u && addr == 0u && kick.draws)
+                    if (const rc::rd::draw3d::Record *r = kick.draws->at(tagAddr))
+                    {
+                        // (A live kick only, whose stream nobody hashes: the record's bytes are not the packet's.)
+                        if (transferTagData)
+                            w.offset += 8u;
+                        if (visitor)
+                            visitor->record(*r, *kick.draws, w.offset);
+                        w.offset += r->streamBytes;
+                        tagAddr += 16u;
+                        continue;
+                    }
                 uint32_t dataAddr = 0;
                 bool endChain = false;
                 switch (id)

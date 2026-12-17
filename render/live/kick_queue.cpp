@@ -128,6 +128,8 @@ namespace rc::live
     void KickQueue::copyKick(KickData &d, const KickView &k, const RamView &ram)
     {
         d.view = k;
+        if (k.draws)
+            d.draws = *k.draws;
         d.spans.clear();
         d.tags.clear();
         d.tagBytes.clear();
@@ -390,6 +392,7 @@ namespace rc::live
                     l = i == kNone ? nullptr : &d.tags[i];
                 }
                 KickView k = d.view;
+                k.draws = d.view.draws ? &d.draws : nullptr;
                 k.spans = d.spans.data();
                 k.spanCount = static_cast<uint32_t>(d.spans.size());
                 k.labels = d.labels.data();

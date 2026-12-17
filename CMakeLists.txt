@@ -194,7 +194,8 @@ target_link_libraries(rc_revenge_pro PRIVATE rc_ico_rhi)
 find_package(ZLIB REQUIRED)
 set(RC_RECORD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/render/record")
 add_library(rc_record STATIC "${RC_RECORD_DIR}/page_tracker.cpp" "${RC_RECORD_DIR}/chain_walk.cpp" "${RC_RECORD_DIR}/writer.cpp"
-    "${RC_RECORD_DIR}/reader.cpp" "${RC_RECORD_DIR}/ram_image.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/render/gfx/tags.cpp")
+    "${RC_RECORD_DIR}/reader.cpp" "${RC_RECORD_DIR}/ram_image.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/render/gfx/tags.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/render/gfx/draw3d_record.cpp")
 target_link_libraries(rc_record PRIVATE ZLIB::ZLIB)
 target_compile_definitions(rc_record PRIVATE RC_GFX_TAGS=1)
 target_compile_options(rc_record PRIVATE -O2)

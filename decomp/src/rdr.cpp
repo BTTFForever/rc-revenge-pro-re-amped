@@ -18,6 +18,7 @@ RC_VERSION_VARIANT(RdrState_SetStateBlockToDefaults)
 RC_VERSION_VARIANT(RdrState_Init)
 RC_VERSION_VARIANT(RdrPolyInitCamera)
 #include "../rc_frame_tick.h"
+#include "../rc_draw3d.h"
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "display_fuzz.h"
@@ -65,9 +66,25 @@ void Rdr_AddDmaCall(ptr32<void> pPacket)
     sDmaTag &tag = rdr.pDmaTag[rdr.currDmaTag];
     rdr.currDmaTag = rdr.currDmaTag + 1;
     tag.id = 'P'; // call
-    tag.next = pPacket;
+    tag.next = pPacket; // 0: the renderer has a record for this entry (rc_draw3d.h)
     tag.qwc = 0;
     tag.mark = 0;
+}
+
+// Enhancement (NATIVE_3D_DESIGN.md): the same for a mesh or a program, and for constants written into a copy of a template
+// packet. To the Vulkan renderer they go as records in the call's place.
+void Rdr_AddMeshCall(ptr32<void> pPacket)
+{
+    const sRdr &rdr = G(gRdr);
+    const uint32_t entry = rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u;
+    Rdr_AddDmaCall(draw3d::native() && draw3d::mesh(entry, pPacket.address) ? ptr32<void>(nullptr) : pPacket);
+}
+
+void Rdr_AddConstantsCall(ptr32<void> pPacket, uint32_t packetTemplate)
+{
+    const sRdr &rdr = G(gRdr);
+    const uint32_t entry = rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u;
+    Rdr_AddDmaCall(draw3d::native() && draw3d::constants(entry, pPacket.address, packetTemplate) ? ptr32<void>(nullptr) : pPacket);
 }
 
 // Loads a microprogram into VU1 unless it is already there.
@@ -75,7 +92,7 @@ void Rdr_UploadProg(ptr32<u32> pProg)
 {
     if (pProg.address != G(rdrShapeCurrProg))
     {
-        Rdr_AddDmaCall(pProg.cast<void>());
+        Rdr_AddMeshCall(pProg.cast<void>());
         G(rdrShapeCurrProg) = pProg.address;
     }
 }
@@ -417,6 +434,7 @@ void Rdr_StartFrame()
     sRdr &rdr = G(gRdr);
     _sRdrCamera &camera = *rdr.pCamera;
     rdr.currDmaTag = (rdr.frameNumber & 1) == 0 ? 0 : 1000;
+    draw3d::startFrame(static_cast<uint32_t>(rdr.frameNumber) & 1u, rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u);
     const auto rotate = [&camera](const sVec3 &n, sVec3 &out)
     {
         const sMat33 &m = camera.mat;
@@ -644,6 +662,18 @@ void RdrState_SetStateBlockToDefaults(ptr32<sRdrStateBlock> block)
 void RdrState_ForceApplyStateBlock(ptr32<sRdrStateBlock> block)
 {
     const uint64_t scissor = G(gRdrStateScissorOverride);
+    if (draw3d::native())
+    {
+        // Enhancement (NATIVE_3D_DESIGN.md): the registers go to the Vulkan renderer as they are.
+        if (Rdr_WhichProg() != kShapeProgram && Rdr_WhichProg() != kTrackProgramEnd)
+            Rdr_UploadProg(ptr32<u32>(kShapeProgram));
+        const uint64_t gif[14] = {0x1000000000008006ull, 0xe, block->alpha, kGsAlpha1, block->clamp, kGsClamp1, scissor, kGsScissor1,
+                                  block->test, kGsTest1, block->zbuf, kGsZbuf1, block->pabe, kGsPabe};
+        const sRdr &rdr = G(gRdr);
+        draw3d::state(rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u, Rdr_WhichProg() == kShapeProgram ? 0x2050u : 0x2370u, gif);
+        Rdr_AddDmaCall(nullptr);
+        return;
+    }
     int32_t next = G(g_RdrStateCurrBlock) + 1;
     if (static_cast<int32_t>(kStateBlocks - 1) < next)
         next = 0;
@@ -1070,7 +1100,7 @@ void RdrPolyInitCamera(int32_t channel)
     if (rc::split::sideBySide())
         put(0x114, 0x45000000u);
     Rdr_UploadProg(ptr32<u32>(kShapeProgram));
-    Rdr_AddDmaCall(packet.cast<void>());
+    Rdr_AddConstantsCall(packet.cast<void>(), sym::gTRdr_ShapeData__1);
 }
 
 // A quad, as two triangles (0 1 2 and 1 2 3).

@@ -78,9 +78,11 @@ thrown away by B: B replaces what reads a mesh draw, not how the game records it
 
 ## 3. How A works
 
-- **The draws.** `render/gfx/draw3d.h` defines the records: State (the six registers), Mesh (program, constants, mesh
-  address), Skin (the same with bone matrices), Triangles (effects, sorted transparent ones) and Texture. They go in order
-  into a buffer of our own, kept with the frame.
+- **The draws.** `render/gfx/draw3d_record.h` defines the records (as built in batches 1-4): State (the six registers),
+  Mesh (a packet that stays from picture to picture: a mesh or a VU1 program, taken apart once) and Draw (constants written
+  into a copy of a template packet: camera, tint, lights, a skin's bone matrices, the water's light; the template's codes
+  with the copy's bytes). Effects' triangles and textures get theirs in later batches. They go in order into a buffer of
+  our own, kept with the frame (`decomp/rc_draw3d.h` writes them).
 - **Their place.** The frame's list of calls (`gRdr.pDmaTag`, one entry per `Rdr_AddDmaCall`) stays as the order of the
   draws; a moved path leaves a record for its entry instead of a packet. The walk takes the record where there is one and
   follows the call where there is none, so moved and unmoved paths mix, and the side tags, which name entries of that list,
@@ -104,7 +106,8 @@ thrown away by B: B replaces what reads a mesh draw, not how the game records it
 ## 4. Batches
 
 1. The records beside the list of calls, and the state blocks. 2. Track, objects and cars. 3. Boned models.
-4. Reflections and water. 5. Effects and the transparent list. 6. Textures. 7. What is left of the page comparison.
+4. Reflections and water (1-4 done, NOTES). 5. Effects and the transparent list. 6. Textures. 7. What is left of the page
+comparison.
 
 Textures come late because the 2D and every 3D path find theirs by GS address until then.
 

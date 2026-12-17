@@ -27,6 +27,8 @@ namespace rc::rec
     struct WalkVisitor
     {
         virtual void range(const WalkRange &) = 0;
+        // An entry of the chain that holds a record instead of calling a packet (KickView::draws; after its tag's range).
+        virtual void record(const rc::rd::draw3d::Record &, const rc::rd::draw3d::Frame &, uint32_t /*streamOffset*/) {}
         virtual ~WalkVisitor() = default;
     };
 

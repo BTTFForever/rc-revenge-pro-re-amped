@@ -5,6 +5,7 @@
 // thread off-line. A live consumer must not block on the GPU or another thread's work (but for rc::live::KickQueue's
 // bounded wait of RENDERER_P2_DESIGN.md 8.3, and drain()).
 
+#include "../gfx/draw3d_record.h"
 #include "format.h"
 
 #include <cstdint>
@@ -87,6 +88,7 @@ namespace rc::rec
         uint32_t spanCount = 0;
         const TagView *const *labels = nullptr;
         uint32_t labelCount = 0;
+        const rc::rd::draw3d::Frame *draws = nullptr; // the records among the chain's calls (live only: never in a dump)
         const uint64_t *regs = nullptr; // GS register file before the kick (kGsRegCount) or null
     };
 

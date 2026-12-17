@@ -103,6 +103,7 @@ namespace rc::live
             bool hasRegs = false;
             std::vector<PageRun> runs;
             std::vector<uint8_t> pages;
+            rc::rd::draw3d::Frame draws; // KickView::draws
         };
         struct KeyData
         {

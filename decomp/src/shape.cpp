@@ -12,6 +12,7 @@
 RC_VERSION_VARIANT(RdrAlphaCameraToRdrCamera)
 #include "rc_widescreen.h"
 #include "rc_split.h"
+#include "../rc_draw3d.h"
 #include "ee_math.h"
 
 namespace rc {
@@ -19,6 +20,8 @@ namespace rc {
 bool_ MemBlockAllocLo(ptr32<memHandle> pHandle, uint32 size);
 void MemBlockFree(ptr32<memHandle> pHandle);
 void Rdr_AddDmaCall(ptr32<void> pPacket);
+void Rdr_AddMeshCall(ptr32<void> pPacket); // rdr.cpp
+void Rdr_AddConstantsCall(ptr32<void> pPacket, uint32_t packetTemplate);
 void Rdr_UploadProg(ptr32<u32> pProg);
 void RdrState_SetStateBlockToDefaults(ptr32<sRdrStateBlock> block);
 void RdrState_SetZTestEnable(ptr32<sRdrStateBlock> block, u32 enable, u32 func);
@@ -209,6 +212,7 @@ namespace {
 // last VIF code a FLUSHA.
 void endListWithReturn(uint32_t tag)
 {
+    draw3d::meshChanged(tag); // enhancement: every mesh comes here after it is loaded
     while (static_cast<uint8_t *>(guest_host(tag))[3] != 0x70)
         tag += (static_cast<uint32_t>(*static_cast<uint16_t *>(guest_host(tag))) + 1u) * 16u;
     const uint32_t qwc = *static_cast<uint16_t *>(guest_host(tag));
@@ -382,8 +386,8 @@ void TRdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 tin
         if (G(gEnvMap) == 0)
         {
             Rdr_UploadProg(ptr32<u32>(kShapeProgram));
-            Rdr_AddDmaCall(mainPacket);
-            Rdr_AddDmaCall(tris);
+            Rdr_AddConstantsCall(mainPacket, kShapeTemplate);
+            Rdr_AddMeshCall(tris);
         }
         else
         {
@@ -396,14 +400,14 @@ void TRdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 tin
                 putf(env, 0xcc, ee_float(1.0f) - G(gEnvRamp));
             }
             Rdr_UploadProg(ptr32<u32>(kEnvProgram));
-            Rdr_AddDmaCall(envPacket);
-            Rdr_AddDmaCall(tris);
+            Rdr_AddConstantsCall(envPacket, kShapeTemplate);
+            Rdr_AddMeshCall(tris);
             if (shield || G(gEnvFirstPassOnly) == 0)
             {
                 RdrState_ApplyStateBlock(state);
-                Rdr_AddDmaCall(mainPacket);
+                Rdr_AddConstantsCall(mainPacket, kShapeTemplate);
                 Rdr_UploadProg(ptr32<u32>(kEnvProgram));
-                Rdr_AddDmaCall(tris);
+                Rdr_AddMeshCall(tris);
                 RdrState_ApplyDefaultStateBlock();
             }
         }
@@ -424,19 +428,19 @@ void TRdr_VUShapeCell(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32
         if (G(gEnvMap) == 0)
         {
             Rdr_UploadProg(ptr32<u32>(kShapeProgram));
-            Rdr_AddDmaCall(ptr32<void>(mainAddress));
-            Rdr_AddDmaCall(pDMAtag.cast<void>());
+            Rdr_AddConstantsCall(ptr32<void>(mainAddress), kShapeTemplate);
+            Rdr_AddMeshCall(pDMAtag.cast<void>());
         }
         else
         {
             Rdr_UploadProg(ptr32<u32>(kEnvProgram));
-            Rdr_AddDmaCall(ptr32<void>(envAddress));
+            Rdr_AddConstantsCall(ptr32<void>(envAddress), kShapeTemplate);
             const ptr32<sRdrStateBlock> state = envState(sym::envRdrState_459);
-            Rdr_AddDmaCall(pShape->pTri.cast<void>());
+            Rdr_AddMeshCall(pShape->pTri.cast<void>());
             RdrState_ApplyStateBlock(state);
-            Rdr_AddDmaCall(ptr32<void>(mainAddress));
+            Rdr_AddConstantsCall(ptr32<void>(mainAddress), kShapeTemplate);
             Rdr_UploadProg(ptr32<u32>(kEnvProgram));
-            Rdr_AddDmaCall(pShape->pTri.cast<void>());
+            Rdr_AddMeshCall(pShape->pTri.cast<void>());
             RdrState_ApplyDefaultStateBlock();
         }
     }
@@ -469,8 +473,8 @@ void TERdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 ti
         putw(p, 0x16c + light * 0x10u, 0);
     }
     Rdr_UploadProg(ptr32<u32>(kTrackEdProgram));
-    Rdr_AddDmaCall(ptr32<void>(address));
-    Rdr_AddDmaCall(pShape->pTri.cast<void>());
+    Rdr_AddConstantsCall(ptr32<void>(address), kTrackEdTemplate);
+    Rdr_AddMeshCall(pShape->pTri.cast<void>());
 }
 
 // RDR_SKIN.c: animated models (the drivers). The packet carries the camera like a shape's, then each bone's
@@ -599,9 +603,9 @@ void Rdr_VUSkin(ptr32<sRdrVUSkin> pSkin, ptr32<sAnimOutput> pAnimOut, ptr32<_sRd
         std::memcpy(matrix, &skin.mat, sizeof(matrix));
     const rc::gfx::SpanChain span(rc::gfx::DrawKey{rc::gfx::DrawSkin, pSkin.address, 0u, 0u}, matrix);
     Rdr_UploadProg(ptr32<u32>(kSkinProgram));
-    Rdr_AddDmaCall(ptr32<void>(address + 0xf90));
-    Rdr_AddDmaCall(ptr32<void>(address));
-    Rdr_AddDmaCall(pSkin->pTri.cast<void>());
+    Rdr_AddConstantsCall(ptr32<void>(address + 0xf90), kSkinTemplate + 0xf90u);
+    Rdr_AddConstantsCall(ptr32<void>(address), kSkinTemplate);
+    Rdr_AddMeshCall(pSkin->pTri.cast<void>());
 }
 
 // RDR_WATER.c
@@ -659,8 +663,8 @@ void Rdr_Water(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera)
         putw(p, 0xc0 + k * 4u, global(sym::gRdr_WaterLightPos + k * 4u));
     RdrState_ForceApplyStateBlock(ptr32<sRdrStateBlock>(guest_addr(&G(waterStateBlock))));
     Rdr_UploadProg(ptr32<u32>(kWaterProgram));
-    Rdr_AddDmaCall(ptr32<void>(address));
-    Rdr_AddDmaCall(pShape->pTri.cast<void>());
+    Rdr_AddConstantsCall(ptr32<void>(address), kWaterTemplate);
+    Rdr_AddMeshCall(pShape->pTri.cast<void>());
     RdrState_ApplyDefaultStateBlock();
 }
 
@@ -876,7 +880,7 @@ void RdrAlphaAddToDmaChain()
     std::memcpy(&origin.mat, guest_host((sym::sec_rodata + 0x26c8u)), sizeof(sMat33));
     writeShapeCamera(packet, 0xf0, origin, camera);
     Rdr_UploadProg(ptr32<u32>(kShapeProgram));
-    Rdr_AddDmaCall(ptr32<void>(packetAddress));
+    Rdr_AddConstantsCall(ptr32<void>(packetAddress), kShapeTemplate);
 
     const int32_t buffer = G(gRdrPolyPlayer) == 2 ? static_cast<int32_t>((rdr.frameNumber & 1) + 2) : static_cast<int32_t>(rdr.frameNumber & 1);
     uint32_t vif = alpha.pVifCommands[buffer].address;

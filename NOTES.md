@@ -182,6 +182,46 @@ as an earlier run of the same build). What differs in them: the race's order or 
 others the cars' places by small amounts or only what the pictures show of them.
 
 
+## The 3D as records: track, objects, cars, boned models, reflections and water (2026-12-17, 0.5 stage 4b)
+
+`NATIVE_3D_DESIGN.md`, way A. On Vulkan (the emulated GS off) the 3D's states, meshes, VU1 programs and constants reach the
+renderer as records (`decomp/rc_draw3d.h`, `render/gfx/draw3d_record.h`) instead of DMA packets; OpenGL, the emulated GS,
+frame records and the comparisons with the recompiled originals keep the packets (`rc::draw3d::native()`).
+
+- The frame's list of calls stays the draws' order. `Rdr_AddMeshCall` and `Rdr_AddConstantsCall` (rdr.cpp) leave a record
+  for their entry and a call to address 0; the runtime's DMA walk (`chainRecord`), the capture's chain walk and the VIF1
+  reader take the record there. A record counts the stream bytes of its packet, so the draw lists' offsets do not move.
+- A mesh or program packet is taken apart the first time it is drawn (its codes, its data in one piece) and reused; the
+  vertex-animated objects' meshes (`TSORender`), a level's end (1,200 frames unused) and a loaded save state drop it.
+- Constants (camera, tint, lights, a skin's bones, the water's light; `TRdr_VUShape`, `TRdr_VUShapeCell`, `TERdr_VUShape`,
+  `Rdr_VUSkin`, `Rdr_Water`, the transparent list's camera, `RdrPolyInitCamera`) are a template packet's codes with the
+  copy's bytes. The water's template is also the game's scratch for the light and texture values (`Rdr_Water` writes them
+  there, then into its copy), so a template is checked by its codes only.
+- State blocks (`RdrState_ForceApplyStateBlock`): the six registers as the record, sent through the loaded program's direct
+  entry as the packet did.
+- Still packets: the effects' triangles (`RdrPoly*`), the sorted transparent triangles, textures; the page comparison covers
+  those.
+
+`RC_DRAW3D=packets` turns it off; `RC_DRAW3D=check` compares every use of a mesh with its packet and logs a packet it cannot
+take. Checks: the whole corpus in check mode (82 entries, both versions): every draw list identical to the recordings,
+nothing logged. The old and new builds' check lines identical at 21:9 (level 18; Europe level 5 split), 32:9 (level 18;
+level 6 split side by side) and 16:9 at 120 fps (level 13). Vulkan validation: 0 errors, 0 warnings (level 18). OpenGL: the
+race state and sound lines identical to the old build; its screenshots are taken off the game's clock, so pictures were
+compared by eye (level 18, level 6 split): the same.
+
+Times (`frames.py`: real time, 120 fps, 1920x1080 window, 8 cars, 3 runs each, medians of the 600-cycle windows; before ->
+after):
+
+| level | game thread, renderer's share (ms a cycle) | pages compared | reader thread (ms a cycle) | GPU (ms a frame) | process, cores |
+|---|---|---|---|---|---|
+| 18 | 1.72 -> 0.16 | 9.7 -> 0.4 MB | 5.91 -> 5.39 | 1.33 -> 1.30 | 3.00 -> 2.29 |
+| 5 | 0.56 -> 0.11 | 4.5 -> 0.4 MB | 3.81 -> 3.91 | 1.75 -> 1.68 | 1.74 -> 1.62 |
+| 6 | 1.40 -> 0.13 | 8.8 -> 0.3 MB | 5.26 -> 4.65 | 1.30 -> 1.32 | 2.70 -> 2.17 |
+
+The game thread's saving is the page comparison and the runtime's copy of the whole stream (11 MB a picture on level 18)
+for the emulated VIF1, which Vulkan never used. Level 5's reader: six runs each, alternating builds, 3.67-4.10 before and
+3.62-3.91 after (medians 3.78 and 3.90): within the runs' spread.
+
 ## The levels' animated objects move every picture (2026-12-17, 0.5)
 
 User request: "a lot of animated objects in the levels still arent smoothed, some of them seem to run at 30fps". Four kinds

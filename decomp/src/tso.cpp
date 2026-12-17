@@ -6,6 +6,7 @@
 
 #include "anim_fuzz.h"
 
+#include "../rc_draw3d.h"
 #include "../rc_scenery_anim.h"
 
 namespace rc {
@@ -524,6 +525,7 @@ void TSORender(tTime time)
                     mem<ee_float>(dst) = dx;
                     mem<ee_float>(dst + 4u) = dy;
                 }
+                draw3d::meshChanged(ptr32<sRdrVUShape>(shape)->pTri.address);
                 mem<uint32_t>(shape + 0x7cu) = mem<uint32_t>(shape + 0x7cu) | 0x400u;
             }
             if (!(mem<ee_float>(shape) == ee_float(3.0f)))

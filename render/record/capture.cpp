@@ -232,6 +232,7 @@ namespace rc::rec
             // The save state is loaded: a new segment starts with a keyframe of the loaded machine (section 3.4).
             void stateLoaded()
             {
+                ++rc::rd::draw3d::memoryEpoch(); // (on the EE thread, as the recorder)
                 if (!m_eeKnown || std::this_thread::get_id() != m_ee)
                     return;
                 if (m_state != Recording)
@@ -333,6 +334,7 @@ namespace rc::rec
                 m_kick.asr0 = asr0;
                 m_kick.asr1 = asr1;
                 m_kick.callerRa = callerRa;
+                m_kick.draws = channel == 1u && m_kick.mode == 1u ? rc::rd::draw3d::frameOf(tadr) : nullptr;
                 if (recording && m_exact)
                 {
                     // The GS register file before the kick (everything before it has been drawn: exact mode is synchronous).
@@ -368,6 +370,18 @@ namespace rc::rec
                 m_tracker->touch(physAddr, bytes, scratchpad);
                 if (!isTag && m_kick.mode != 1u)
                     m_ranges.push_back({physAddr, bytes, scratchpad});
+            }
+
+            // An entry of the frame's chain that holds a record (render/gfx/draw3d_record.h): the runtime's walk goes on to
+            // the next entry. The stream's offsets go on as if the packet were there.
+            bool chainRecord(uint32_t tagAddress)
+            {
+                const rc::rd::draw3d::Frame *f = rc::rd::draw3d::frameOf(tagAddress);
+                const rc::rd::draw3d::Record *r = f ? f->at(tagAddress) : nullptr;
+                if (!r)
+                    return false;
+                m_streamPos += r->streamBytes;
+                return true;
             }
 
             void kickEnd(const uint8_t *flat, uint32_t flatBytes, uint32_t dmaTags)
@@ -1293,6 +1307,7 @@ namespace rc::rec
             []() { g_capture->hotkey(); },
             [](uint64_t frame, uint64_t levelFrame, uint32_t scene) { g_capture->gameFrame(frame, levelFrame, scene); },
             []() { g_capture->stateLoading(); },
+            [](uint32_t tag) { return g_capture->chainRecord(tag); },
         };
 
         // The capture is made by whichever comes first: RC_FRAME_RECORD (below) or a live consumer (addLiveConsumer, from

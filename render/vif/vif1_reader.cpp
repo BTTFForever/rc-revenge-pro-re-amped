@@ -1201,6 +1201,47 @@ namespace rc::rd
                 stop(kVifGuardCode, "a VIF code the reader does not implement");
             }
 
+            // A draw the game recorded itself: what its packet's codes would have done.
+            void record(const rc::rd::draw3d::Record &r, const rc::rd::draw3d::Frame &f, uint32_t at) override
+            {
+                if (stopped)
+                    return;
+                const auto step = [&](uint32_t c, uint32_t where)
+                {
+                    code = c;
+                    codeAt = at + where;
+                    decode();
+                };
+                switch (r.kind)
+                {
+                case rc::rd::draw3d::Kind::State:
+                    step(0x01000404u, 0u);                            // STCYCL 4, 4
+                    step(0x6C008000u | (r.bytes / 16u) << 16, 4u);    // UNPACK to the input buffer
+                    offset = at + 8u;
+                    bytes(f.bytes.data() + r.data, r.bytes);
+                    step(0x14000000u | r.entry / 8u, r.runAt);        // MSCAL
+                    break;
+                case rc::rd::draw3d::Kind::Mesh:
+                case rc::rd::draw3d::Kind::Draw:
+                {
+                    const uint8_t *data = r.kind == rc::rd::draw3d::Kind::Draw ? f.bytes.data() + r.data : r.mesh->bytes.data();
+                    for (const rc::rd::draw3d::Mesh::Step &s : r.mesh->steps)
+                    {
+                        step(s.code, s.at);
+                        if (stopped)
+                            return;
+                        offset = at + s.at + 4u;
+                        if (s.bytes)
+                            bytes(data + s.data, s.bytes);
+                    }
+                    break;
+                }
+                case rc::rd::draw3d::Kind::None:
+                    break;
+                }
+                offset = at + r.streamBytes;
+            }
+
             bool present(const WalkRange &w) const
             {
                 if (!ram->present || !w.bytes)

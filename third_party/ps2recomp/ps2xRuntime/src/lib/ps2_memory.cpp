@@ -1735,6 +1735,11 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                             ps2x::gssurvey::chainTag(id, addr, tagQwc);
                         if (capture && capture->kickTouch)
                             capture->kickTouch(physTag, 16u, tagInSPR, true);
+                        if (id == 5u && addr == 0u && capture && capture->chainRecord && capture->chainRecord(tagAddr))
+                        {
+                            tagAddr += 16u; // RC: a draw the renderer has as a record (ps2_capture_hooks.h)
+                            continue;
+                        }
 
                         uint32_t dataAddr = 0;
                         bool hasPayload = (tagQwc > 0);
