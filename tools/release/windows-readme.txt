@@ -15,10 +15,18 @@ Playing
 3. Later runs go straight into the game. To use another image or release: rc-launcher.exe --choose-disc
    (or --version usa / --version eu once both are set up).
 
-Settings are in the game's own menus: Game Options > Display (aspect ratio, widescreen, frame rate, smooth motion,
-V-Sync; Graphics... for anti-aliasing, texture filters and the renderer), Game Options > Controls (keyboard and gamepads for each player;
-light bar, adaptive triggers, menu haptics, Steam Controller speaker), Game Options > Audio Setup (volume,
-audio latency), Game Options > Cheats... (the game's own cheats as switches). F11 toggles fullscreen.
+Settings are in the game's own menus, and in a race under the pause menu's Game Options:
+- Game Options > Display: window or fullscreen, aspect ratio (Auto follows your window or monitor), HUD and menu size,
+  split screen, button prompts, loading screens
+- Game Options > Graphics: renderer (Vulkan (Native), or OpenGL (Emulated) if Vulkan gives trouble; applies at the next
+  start), frame rate, smooth motion, V-Sync, variable refresh, anti-aliasing, texture filters
+- Game Options > Controls: keyboard and gamepads for each player, light bar, trigger effects, menu haptics, controller
+  speaker
+- Game Options > Audio Setup: volume, audio latency
+- Game Options > Cheats...: the game's own cheats as switches
+F11 toggles fullscreen. During the opening movie and logos, Cross goes to the next screen and Start skips them all.
+In the pause menu Triangle goes back, and from its first page resumes the race. On an Xbox-style gamepad Cross is A and
+Triangle is Y.
 
 Steam Controller: if it still moves the mouse or types while you play, exit Steam (tray icon) and start the game
 again. Steam's Desktop Layout does this while Steam is running, and the game can't turn it off.
@@ -29,13 +37,13 @@ Files
 -----
 - Settings: %APPDATA%\rc-revenge-pro\ (settings.ini, launcher.ini)
 - Saves (memory cards), logs, shader cache: %LOCALAPPDATA%\rc-revenge-pro\usa or \eu
-  (game\mc0, game\mc1; logs\session.log, the previous run's in session.prev.log)
+  (game\mc0, game\mc1; logs\session.log, the previous run's in session.prev.log, crash reports beside them)
   game\replaced-tracks, if there: old versions of Track Editor tracks you overwrote, left over from earlier versions;
   the game does not use them
 - Icon: the game draws its window icon from your disc's memory card icon (icon.ico in that folder) on the
   first run; the launcher then adds a Start menu shortcut, "RC Revenge Pro Re-Amped", with it.
 If the game stops unexpectedly, the launcher says so and names a crash report (logs\crash-<date>-<time>.txt). Nothing is
-sent anywhere; please include that file when reporting it.
+sent anywhere; please include that file, and session.log, when reporting it.
 
 Some antivirus programs flag new, unsigned programs like this one by heuristics. If yours quarantines a file,
 you can restore it and allow this folder.

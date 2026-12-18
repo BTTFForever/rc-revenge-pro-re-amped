@@ -23,7 +23,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 - A native Vulkan renderer, the default: the game's 3D and 2D drawn on the graphics card from the game's own data,
   instead of an emulation of the PS2's graphics chip. If Vulkan cannot start, the game falls back to the emulated chip on
   OpenGL by itself, and **Game Options > Graphics > Renderer** chooses OpenGL (Emulated) for good (at the next start).
-- Widescreen (16:9, 16:10, 21:9) that shows more of the track instead of stretching, with the HUD pinned to the
+- Widescreen (16:9, 16:10, 21:9, or Auto to follow your window or monitor, up to 32:9) that shows more of the track instead of stretching, with the HUD pinned to the
   corners and menus kept in shape.
 - Drawn at your window's or monitor's full resolution, with anti-aliasing (FXAA, 2x, 4x) and texture filtering
   options for the 3D world and for text and the HUD. On Vulkan, a graphics card too slow for the chosen anti-aliasing
@@ -49,6 +49,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 - Safer saves: the memory card is a folder of files written whole or not at all, and a save that fails (a full disk,
   a crash) keeps your previous one.
 - **Quit Game** at the end of the main menu, with an "Are you sure?" page.
+- The opening movie can be skipped like the logo screens after it, and Back works in the pause menu.
 - A loading-screen setting (the original timing, or at least 2 seconds so each one can be seen).
 - Fixes for bugs found along the way: see the [release notes](https://github.com/BTTFForever/rc-revenge-pro-re-amped/releases).
 
@@ -72,7 +73,8 @@ pads, memory card and sound are PC code (development builds keep the emulated on
 a native Vulkan renderer by default; the
 emulation of the PS2's graphics chip on OpenGL stays as the fallback and the reference. The `decomp-exact` branch
 keeps the accuracy-first decompilation (tag `decomp-exact-2026-11-22`); `main` is the enhanced port. This is a work in progress: please report problems with your
-`session.log` (in `%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\logs\`).
+`session.log`, and after a crash the `crash-<date>-<time>.txt` beside it (in `%LOCALAPPDATA%\rc-revenge-pro\<usa or eu>\logs\`).
+The game writes that file itself; nothing is sent anywhere.
 
 ## Licence
 

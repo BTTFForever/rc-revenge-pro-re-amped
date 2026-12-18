@@ -20,7 +20,7 @@ load and save, these pages themselves) every device has a fixed standard mapping
 confirms or cancels in a menu: a gamepad's A, B, X, Y are Cross, Circle, Square, Triangle (confirm on A, back on Y, as
 the key hints show), LB / RB are L1 / R1, LT / RT are L2 / R2, Start is Start, Back is Select, the stick clicks L3 / R3,
 with the d-pad and both sticks; the keyboard has the default keys below (player 1's; a keyboard that player 2 reads has
-player 2's default keys). Start pauses either way. With Button prompts on "Match controls" the menus' key hints and the
+player 2's default keys). Start pauses either way, and in the pause menu Triangle goes back (from its first page: resumes the race). With Button prompts on "Match controls" the menus' key hints and the
 Track Editor's help show that standard mapping, and the rows of the controller layout pages ("Define Player n
 Controls", which are about driving) show the player's bindings. In the
 menus the keyboard and every connected gamepad can always navigate, whatever the devices

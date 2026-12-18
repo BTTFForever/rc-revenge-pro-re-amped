@@ -201,3 +201,4 @@ eavy token use. |
 | 2026-12-19 | Opus 5.5 | 0.5: split screen, one countdown on the middle line for both players | ~ | ~25 | ~1.5 h | its centre within 0.1 PS2 pixels of the middle in both layouts, 4:3 to 21:9 |
 | 2026-12-19 | Opus 5.5 | 0.5: the reader's helper threads sleep when the graphics card draws the track | ~ | ~15 | ~2 h | level 18 in split screen: 3.2 -> 2.4 cores at 240 fps, the same pictures |
 | 2026-12-19 | Opus 5.5 | 0.5: a crash report beside the log when the game crashes | ~ | ~30 | ~2 h | every crash tried on purpose leaves a file naming the function; nothing is sent |
+| 2026-12-19 | Opus 5.5 | 0.5: the README, the package's readme, DISPLAY and CONTROLS brought up to the menus as they are | ~ | ~3 | ~10 min | Graphics as its own page, the renderers' names, Auto aspect, skipping the opening, Back, crash reports |
