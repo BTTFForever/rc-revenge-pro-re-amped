@@ -1,8 +1,9 @@
 // Decompiled from BACKDROP.c: the boot sequence's still screens and their sound. BackdropDoInitialScreens shows the
 // legal screen, loads the two halves of a stereo VAG into SPU2 memory and starts them, plays the Acclaim movie, then
-// shows three logo screens for up to 300 frames each (cross or circle moves on, start or select skips the rest), and
-// starts the loading movie. The screens are 640x240 24-bit BMPs from \SPLASH\, converted to 32-bit and uploaded to
-// both frame buffers in two 128-line halves.
+// shows three logo screens for up to 300 frames each (either player's cross moves on, either's start skips the rest), and
+// starts the loading movie. Enhancement: the same buttons skip the movie (movieKeys; the original does not read the pad
+// while it plays). The screens are 640x240 24-bit BMPs from \SPLASH\, converted to 32-bit and uploaded to both frame
+// buffers in two 128-line halves.
 //
 // The other five functions are empty; BackdropInit and BackdropTerm are called by MainInit and MainTerm, and
 // BackdropThrowUpBuffer, BackdropFadeUpBuffer and BackdropFadeDown never.
@@ -26,7 +27,7 @@ constexpr uint32_t kFMPrepare = sym::FMPrepare, kFMUnPrepare = sym::FMUnPrepare,
 constexpr uint32_t kSprintf = sym::sprintf, kStrcat = sym::strcat, kFlushCache = sym::FlushCache;
 constexpr uint32_t kSetDefLoadImage = sym::sceGsSetDefLoadImage, kExecLoadImage = sym::sceGsExecLoadImage, kSyncPath = sym::sceGsSyncPath, kSyncV = sym::sceGsSyncV;
 constexpr uint32_t kSifAllocIopHeap = sym::sceSifAllocIopHeap, kSifFreeIopHeap = sym::sceSifFreeIopHeap, kSdTransToIOP = sym::sceSdTransToIOP, kSdRemote = sym::sceSdRemote;
-constexpr uint32_t kDisplayInitHiRes = sym::DisplayInitHiRes, kSwapBuffers = sym::GfxP2_SwapBuffers, kInputSnapshot = sym::InputSnapshot, kInputHit = sym::InputHit;
+constexpr uint32_t kDisplayInitHiRes = sym::DisplayInitHiRes, kSwapBuffers = sym::GfxP2_SwapBuffers, kInputSnapshot = sym::InputSnapshot, kInputHit = sym::InputHit, kInputResetAllHit = sym::InputResetAllHit;
 constexpr uint32_t kMpegLoad = sym::mpegOnInterruptLOAD, kMpegPlay = sym::mpegOnInterruptPLAY, kMpegTerm = sym::mpegOnInterruptTERM, kMpegFinished = sym::mpegOnInterruptFINISHED;
 constexpr uint32_t kSplashFolder = (sym::sec_rodata + 0x248u); // "\splash\"
 constexpr uint32_t kLegal = (sym::sec_rodata + 0x1c8u), kLeftVag = (sym::sec_rodata + 0x1d8u), kRightVag = (sym::sec_rodata + 0x1e8u), kAcclaimMovie = (sym::sec_rodata + 0x1f8u),
@@ -35,8 +36,8 @@ constexpr uint32_t kLegal = (sym::sec_rodata + 0x1c8u), kLeftVag = (sym::sec_rod
 constexpr uint32_t kGsLoadImage = sym::gs_limage, kErrorFn = (sym::resVarG + 0x3d0u); // gs_limage, resVarG.pfLoadErrorFunction
 constexpr uint32_t kWidth = 640u, kHalfHeight = 0x80u;
 constexpr uint32_t kTop = RC_VERSION_EU ? 8u : 0u; // the picture's first line in the frame buffer
-// Pad keys InputHit takes: start and select end the sequence, cross and circle move to the next screen.
-constexpr uint32_t kKeyStart = 0x03u, kKeySelect = 0x13u, kKeyCross = 0x0eu, kKeyCircle = 0x1eu;
+// Pad keys InputHit takes (16 and up are pad 2's): start ends the sequence, cross moves to the next screen.
+constexpr uint32_t kKeyStart = 0x03u, kKeyStart2 = 0x13u, kKeyCross = 0x0eu, kKeyCross2 = 0x1eu;
 
 template <typename T>
 T load(uint32_t address)
@@ -198,12 +199,37 @@ Wait waitScreen(bool anyKeyEnds)
     {
         guest_call(kInputSnapshot);
         guest_call(kSyncV, 0);
-        if (hit(kKeyStart) || hit(kKeySelect))
+        if (hit(kKeyStart) || hit(kKeyStart2))
             return Wait::Skip;
-        if (hit(kKeyCross) || hit(kKeyCircle))
+        if (hit(kKeyCross) || hit(kKeyCross2))
             return anyKeyEnds ? Wait::Skip : Wait::Next;
     }
     return Wait::Timeout;
+}
+
+// Enhancement: the Acclaim movie can be skipped, with the logo screens' buttons (the original never reads the pad while
+// it plays): either player's cross goes on to the first logo screen, start past them all. Looked at once a vertical blank;
+// the player runs on the same interrupt. Never in the offline oracle, where the movie plays out as the original.
+Wait movieKeys()
+{
+    if (g_offline)
+        return Wait::Timeout;
+    guest_call(kInputSnapshot);
+    guest_call(kSyncV, 0);
+    if (hit(kKeyStart) || hit(kKeyStart2))
+        return Wait::Skip;
+    if (hit(kKeyCross) || hit(kKeyCross2))
+        return Wait::Next;
+    return Wait::Timeout;
+}
+
+// The movie's sound is BackdropPlayVAG's two voices, not part of the movie: a skipped movie stops them (volumes to 0,
+// then key off for both).
+void stopVAG()
+{
+    guest_call(kSdRemote, 1, 0x8010, 0, 0);
+    guest_call(kSdRemote, 1, 0x8010, 0x102, 0);
+    guest_call(kSdRemote, 1, 0x8030, 0x1600, 3);
 }
 
 } // namespace
@@ -225,14 +251,29 @@ void BackdropDoInitialScreens()
     BackdropLoadVAG(ptr32<char>(kRightVag));
     guest_call(kMpegLoad, kAcclaimMovie, 0, 1, 0);
     BackdropPlayVAG();
+    // A button pressed at the legal screen (nothing reads the pad there) is not a press for the movie.
+    if (!g_offline)
+    {
+        guest_call(kInputSnapshot);
+        guest_call(kInputResetAllHit);
+    }
     guest_call(kMpegPlay, 0, 0);
     guest_call(kMpegLoad, kCarMovie, 1, 0, 1);
     store<uint32_t>(pBuffer, BackdropLoadBMP24(ptr32<char>(kAscScreen)).address);
     // Polls until the movie thread ends the movie: each poll is a call, so a scheduling point.
+    Wait movie = Wait::Timeout;
     do
         guest_checkpoint();
-    while (guest_call<int32_t>(kMpegFinished) == 0);
+    while (guest_call<int32_t>(kMpegFinished) == 0 && (movie = movieKeys()) == Wait::Timeout);
     guest_call(kMpegTerm, 0);
+    if (movie != Wait::Timeout)
+        stopVAG();
+    if (movie == Wait::Skip)
+    {
+        MemBlockFree(ptr32<memHandle>(pBuffer));
+        guest_call(kMpegPlay, 1, 1);
+        return;
+    }
     BackdropDisplayBMP24(ptr32<void>(load<uint32_t>(pBuffer)), 0);
     G(gRdr).frameNumber += 1;
     BackdropDisplayBMP24(ptr32<void>(load<uint32_t>(pBuffer)), 0);

@@ -5753,6 +5753,19 @@ enhancement: the oracle would now show `BackdropDoInitialScreens` differing from
 Checked by a screenshot every 1.5 s through the intro (USA native and emu, Europe native): Acclaim movie, Acclaim
 Studios screen (about 5 s), logo screen (about 5 s), loading picture, main menu; no Dolby screen.
 
+**Skipping the Acclaim movie** (2026-12-18, a user request; `decomp/src/backdrop.cpp`, `movieKeys`, `stopVAG`). The
+original does not read the pad while the opening movie plays; only the still screens after it can be skipped. Now the
+still screens' buttons skip it: Cross goes on to the Acclaim Studios screen, Start past all of them to the loading movie. The
+pad is read once a vertical blank while the movie plays, the movie is ended as a loading movie is (mpegOnInterruptTERM),
+and its sound, two SPU2 voices of BackdropPlayVAG and no part of the movie, is keyed off. Hits from before the movie are
+dropped, so a button held since the legal screen does not skip it. Never in the offline oracle. The keys the still screens
+look at are 0x03, 0x13, 0x0e and 0x1e: player 1's and player 2's Start and Cross (keys 16 to 31 are pad 2's), not Select and
+Circle as the file said; Select and Circle do nothing in the intro, in the original either. Checked in real time with a
+window picture every 0.4 s and the sound dump, USA and Europe, Vulkan and OpenGL: Cross and Start in the middle and in the
+first half second, held for 3 s (one screen only), held from the legal screen (no skip), player 2's; the sound is silent from
+the skip on, the menu music is at its usual level (the sound chip is set up again after the intro); without a press the
+same pictures and sound as before to the end.
+
 **Runs** (`PS2X_VRR=0 PS2X_VSYNC=off`, scratch APPDATA and LOCALAPPDATA with a settings file that has no
 `audio_engine` line, virtual pads, `RC_FRESH_CARD=1`, `PS2X_AUDIO_STATS=1`, `PS2X_AUDIO_DUMP`, `RC_SPEAKER_LOG=1`;
 races are level 1, 8 cars on autopilot, 80 s; "default" means neither `RC_AUDIO` nor `audio_engine` was set; every
