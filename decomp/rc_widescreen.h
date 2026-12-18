@@ -31,7 +31,9 @@ float widenHalfAngle(float half);
 class AnchorScope
 {
 public:
-    enum Kind : uint8_t { Hud, Ui };
+    // Panel: a menu page's own panel at a side of the screen (the Track Editor's): Ui's settings (the menus' correction
+    // and scale), placed toward its anchor as the HUD is.
+    enum Kind : uint8_t { Hud, Ui, Panel };
     // An anchor (render/gfx/tags.h HudAnchor), or kAuto: the HUD scale toward the screen's (or the half's) edge or
     // corner nearest the element, the widescreen scale about the centre.
     static constexpr uint32_t kAuto = 11;

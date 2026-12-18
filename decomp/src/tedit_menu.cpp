@@ -3,6 +3,7 @@
 // See tedit.h.
 
 #include "tedit.h"
+#include "rc_widescreen.h" // enhanced recomp: the panels at the screen's sides in widescreen
 #include "tedit_fuzz.h"
 
 RC_VERSION_VARIANT(TEditInitialiseEditMenu)
@@ -60,6 +61,7 @@ void TEditInitialiseEditMenu()
 // the resources used (0x19000 fills it).
 void TEditRenderResourceMeter()
 {
+    const widescreen::AnchorScope panel(rc::gfx::AnchorTopLeft, widescreen::AnchorScope::Panel); // widescreen: at the screen's side
 #if RC_VERSION_EU
     GuestFrame frame(0xf0);
     constexpr int16_t kTop = 0xa, kBottom = 0x1a, kBarTop = 0xb, kBarBottom = 0x19;

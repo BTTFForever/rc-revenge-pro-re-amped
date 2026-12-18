@@ -251,8 +251,8 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
         const bool race = raceNonMenu();
         m_widescreen = settings::uiPillarbox();
         m_scale = race ? settings::hudScale() : settings::menuScale();
-        m_split = split && race;
-        m_sideBySide = sideBySide && race;
+        m_split = split && race && kind == Ui;
+        m_sideBySide = sideBySide && race && kind == Ui;
         m_menuRow = race ? 0 : g_menuRow;
     }
     if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide)

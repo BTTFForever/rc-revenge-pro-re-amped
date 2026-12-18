@@ -2,6 +2,7 @@
 // the cursor, the 3D grid lines and the edit menu's three rows of pictures. See tedit.h.
 
 #include "tedit.h"
+#include "rc_widescreen.h" // enhanced recomp: the panels at the screen's sides in widescreen
 #include "tedit_fuzz.h"
 
 RC_VERSION_VARIANT(TEditDEBUGDisplayCursor)
@@ -77,6 +78,7 @@ void TEditDEBUGDisplayCursor()
 #else
     constexpr int32_t kTop = 0x26, kBottom = 0x36, kSignTop = 0x28, kSignBottom = 0x34;
 #endif
+    const widescreen::AnchorScope panel(rc::gfx::AnchorTopLeft, widescreen::AnchorScope::Panel); // widescreen: at the screen's side
     GuestFrame frame(0xc0);
     const uint32_t sprite = frame.local<uint8_t>(0).address, rect = sprite + 0x20u;
     const sTEditClass &t = te();
@@ -269,6 +271,7 @@ void TEditDisplay3DGridLines()
 // row the cursor is on (a 1.2 s cycle).
 void TEditRenderEditMenu(tTime time)
 {
+    const widescreen::AnchorScope panel(rc::gfx::AnchorTopRight, widescreen::AnchorScope::Panel); // widescreen: at the screen's side
     GuestFrame frame(0x100);
     const uint32_t sprite = frame.local<uint8_t>(0).address, rect = sprite + 0x20u;
     const sTEditClass &t = te();

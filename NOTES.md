@@ -7491,3 +7491,14 @@ native record (`draw2d::lineVertex`), the reader gives every line vertex its res
 map, OpenGL) is drawn as before. Measured over 45 successive pictures at 1080p while the view turns: the upright lines at
 one height moved back and forth by up to 4 pixels, now not at all; a line seen from the side moved in steps of 4.5 pixels,
 now smoothly. The far cells' lines, which had a visible kink at each crossing, are straight.
+
+## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
+
+A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'
+settings (HUD and menus, Menu scale), but placed toward its anchor. The resource meter with the piece count and its arrows
+(`TEditRenderResourceMeter`, `TEditDEBUGDisplayCursor`) goes to the top left, the curve, slope and special piece buttons
+(`TEditRenderEditMenu`) to the top right, each group as one with the original's margin. Left centred: the help bar, the 2D
+map, the menu boxes, the name, save and load pages and messages. The far view has no panels and the race test has the race's own
+HUD. Looked at: every editor page at 16:9 (USA), the race test and Europe at 21:9, the piece view at 32:9 and 4:3 (the same
+picture as before there), OpenGL USA at 21:9 and Europe at 16:9. With
+Menu scale below 1.0x the panels shrink as they did, now toward their corners.
