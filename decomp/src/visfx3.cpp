@@ -108,6 +108,13 @@ ptr32<_sVfx_TSFX> Vfx2AddTSFX(ptr32<_sTOBInst> pTOBInst, uint32 flags, uint32 iS
         const auto put8 = [&](uint32_t offset, uint32_t value) { at<uint8_t>(at<uint32_t>(handle) + offset) = static_cast<uint8_t>(value); };
         const auto put16 = [&](uint32_t offset, uint32_t value) { at<uint16_t>(at<uint32_t>(handle) + offset) = static_cast<uint16_t>(value); };
         const auto put32 = [&](uint32_t offset, uint32_t value) { at<uint32_t>(at<uint32_t>(handle) + offset) = value; };
+        // Fix: the original never sets the chimney smoke's frame counter, so when its first puff came (and the random numbers
+        // it draws, which some sounds share) depended on what was in that memory before.
+        const auto startCounter = [&]
+        {
+            if (realtime())
+                put16(0x184, 0);
+        };
         switch (iType)
         {
         case 0: // size 0x1a0
@@ -185,6 +192,7 @@ ptr32<_sVfx_TSFX> Vfx2AddTSFX(ptr32<_sTOBInst> pTOBInst, uint32 flags, uint32 iS
             put8(0x18a, flags >> 16);
             put8(0x18b, iSize);
             put32(0x40, 15);
+            startCounter();
             break;
         case 8: // size 0x190
             alloc(0x190);
@@ -195,6 +203,7 @@ ptr32<_sVfx_TSFX> Vfx2AddTSFX(ptr32<_sTOBInst> pTOBInst, uint32 flags, uint32 iS
             put8(0x18a, flags >> 16);
             put8(0x18b, 160);
             put32(0x40, 15);
+            startCounter();
             break;
         case 9: // size 0x350
             alloc(0x350);
