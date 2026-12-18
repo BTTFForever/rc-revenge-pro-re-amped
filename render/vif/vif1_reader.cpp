@@ -688,12 +688,15 @@ namespace rc::rd
     void Vif1Reader::planData(uint32_t addr, uint32_t count, uint8_t flags)
     {
         pushOp({Op::Data, 0, flags, addr, count, 0, 0, 0, -1, nullptr});
-        planOverlap(addr, count);
+        if (m_planTasks)
+            planOverlap(addr, count);
     }
 
     void Vif1Reader::planBytes(const uint8_t *p, uint32_t n, uint32_t destAt)
     {
         pushOp({Op::Bytes, 0, 0, n, 0, 0, 0, 0, -1, p});
+        if (!m_planTasks)
+            return;
         uint32_t done = 0;
         while (done < n)
         {
@@ -707,6 +710,8 @@ namespace rc::rd
     void Vif1Reader::planView(uint32_t first, uint32_t count, const uint8_t *data, const void *owner)
     {
         pushOp({Op::ViewAdd, 0, 0, first, count, 0, 0, 0, -1, data, owner});
+        if (!m_planTasks)
+            return;
         // addView's effect on the pending views.
         const uint32_t end = first + count;
         for (size_t i = 0; i < m_planViews.size();)
@@ -746,6 +751,11 @@ namespace rc::rd
         if (!identifyProgram(k, pc, offset))
             return false;
         Op op{Op::Run, static_cast<int8_t>(m_program), 0, pc, offset, m_vif.top, m_vif.itop, m_mscalInKick, -1, nullptr};
+        if (!m_planTasks)
+        {
+            pushOp(op);
+            return true;
+        }
         const Vu1ProgramInfo &info = vu1Program(static_cast<uint32_t>(m_program));
         const bool direct = m_options.directEntries && isDirectEntry(info.program, pc);
         const bool family = !direct && rc::shape::hasFastPath(info.program, pc) && info.program != rc::vu1::kSkin && info.program != rc::vu1::kWater;
@@ -909,12 +919,20 @@ namespace rc::rd
         {
             if (!m_pool || m_pool->workers() != m_options.workers)
                 m_pool = std::make_unique<FastPool>(m_options.workers);
+            // Tasks are the track family's runs; with all of it on the graphics card there are none, and the plan is the
+            // stream's decoding alone: no shadow, no prediction, and the workers stay asleep.
+            constexpr uint32_t kTrackFamily = 1u << rc::vu1::kTrdr | 1u << rc::vu1::kEnv | 1u << rc::vu1::kTerdr;
+            m_planTasks = (m_options.gpuPrograms & kTrackFamily) != kTrackFamily;
             if (!m_opHead)
                 m_opHead = new OpChunk;
             m_opWrite = m_opHead;
             m_opWriteAt = 0;
             m_opCount = 0;
             m_opsPublished.store(0, std::memory_order_release);
+            ++m_stats.planKicks;
+        }
+        if (m_planning && m_planTasks)
+        {
             m_planViews = m_views; // (none: a kick ends with every view copied in)
             m_shadow = m_data;
             std::memcpy(m_planVf, m_vf, sizeof(m_planVf));
@@ -925,7 +943,6 @@ namespace rc::rd
                 m_planFast.faultPrograms = m_options.fastFaultPrograms;
             }
             m_pool->begin(mxcsr, m_planFast);
-            ++m_stats.planKicks;
         }
         return m_planning;
     }
@@ -936,7 +953,8 @@ namespace rc::rd
         const bool ok = executePlan(k, mxcsr, sink);
         if (!m_views.empty())
             materialise(kViewEnd); // the RAM view is only the kick's
-        m_pool->finish();          // no worker reads the RAM view after this
+        if (m_planTasks)
+            m_pool->finish(); // no worker reads the RAM view after this
         m_kickExecTicks = nowNs() - t0;
         return ok;
     }
@@ -1312,7 +1330,8 @@ namespace rc::rd
         {
             // What the decoder did not reach (a guard stopped it) is not in the plan; the plan ends here.
             pushOp({Op::End, 0, 0, 0, 0, 0, 0, 0, -1, nullptr});
-            m_pool->close();
+            if (m_planTasks)
+                m_pool->close();
             m_kickDecodeTicks = nowNs() - start;
         }
         else if (!m_views.empty())

@@ -7682,3 +7682,31 @@ picture changes.
 
 Open, for after 0.5: Europe's picture is about 6% flatter than the USA's, because the projection uses the same 0.47 aspect constant
 for its 256 lines as for 240 (the user's decision: not in 0.5).
+
+## The reader's helper threads sleep when they have nothing to do (2026-12-19)
+
+The three `rc-shape` threads classify the track's triangles ahead of the reader ("Workers for the track's triangles"). With the
+3D drawn on the graphics card (`RC_DRAW3D=gpu`, the default) the track programs' runs go there, so there was no task for
+them. They were still woken for every kick and spun until its end. Now a kick's plan has tasks only if one of the three
+track programs (TRdr, Env, TERdr) runs on the processor (`Vif1Reader::m_planTasks`). Without tasks the plan is the stream's
+decoding alone, still beside the runs on `rc-plan`: no shadow of VU memory, no predicted constants, no workers.
+
+Before / after, level races with 8 cars, three alternated runs each (middle one; cores of processor time for the whole game):
+
+| | pictures a second | late | reader, ms | cores |
+|---|---|---|---|---|
+| level 18, one player, 120 fps, V-Sync | 120.0 / 120.0 | 0 / 0 | 1.77 / 1.71 | 0.90 / 0.84 |
+| level 5, one player, 120 fps, V-Sync | 120.0 / 120.0 | 0 / 0 | 1.36 / 1.36 | 0.69 / 0.76 |
+| level 18, top and bottom, 240 fps | 239.6 / 239.7 | 16 / 12 | 3.11 / 3.00 | 3.29 / 2.52 |
+| level 18, side by side, 240 fps | 239.6 / 239.6 | 14 / 13 | 3.03 / 2.91 | 3.16 / 2.40 |
+| level 5, top and bottom, 240 fps | 239.7 / 239.7 | 13 / 10 | 2.52 / 2.23 | 2.53 / 2.10 |
+| level 5, side by side, 240 fps | 239.8 / 239.8 | 9 / 8 | 2.20 / 2.14 | 2.35 / 2.05 |
+
+So the gain is processor time in split screen, about a quarter on level 18. One player at 120 is the same within the
+runs' spread. With `RC_DRAW3D=records` (level 18, 120 fps, V-Sync) the threads work as before: about 0.55 cores, the
+reader 4.5 ms a picture, no new late pictures.
+
+After 0.5: with both views of level 14 drawn, about 1.5 of the reader's 3.7 ms a picture go into the program runs
+themselves ("references" in the log's stages line), 1.1 to 1.4 of it into the track's (`TRdr_VUShapeProg`), although the
+graphics card does their triangles. It is a cost per run, so fewer triangles do not help. No contained change was found;
+taking over several runs at once would be one.

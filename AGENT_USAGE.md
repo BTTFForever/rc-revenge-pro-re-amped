@@ -199,3 +199,4 @@ eavy token use. |
 | 2026-12-19 | Opus 5.5 | 0.5: the pixel shader's filtered textures in floats, the same pictures | ~ | ~20 | ~2 h | level 9's car-to-boat change: 14.5 -> 12.1 ms of graphics card time a picture |
 | 2026-12-19 | Opus 5.5 | 0.5: side by side, the map no longer moves with the cars on it | ~ | ~12 | ~1 h | the map took 628 places in a race -> 1 |
 | 2026-12-19 | Opus 5.5 | 0.5: split screen, one countdown on the middle line for both players | ~ | ~25 | ~1.5 h | its centre within 0.1 PS2 pixels of the middle in both layouts, 4:3 to 21:9 |
+| 2026-12-19 | Opus 5.5 | 0.5: the reader's helper threads sleep when the graphics card draws the track | ~ | ~15 | ~2 h | level 18 in split screen: 3.2 -> 2.4 cores at 240 fps, the same pictures |

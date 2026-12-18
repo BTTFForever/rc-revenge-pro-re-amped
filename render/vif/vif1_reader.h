@@ -318,6 +318,7 @@ namespace rc::rd
         Options m_options;
         std::unique_ptr<FastPool> m_pool;
         bool m_planning = false;          // in the kick in progress
+        bool m_planTasks = false;         // the plan may have tasks for the workers (some track program runs here)
         bool m_viewsOn = false;           // in the kick in progress
         bool m_poison = true;
         OpChunk *m_opHead = nullptr;
