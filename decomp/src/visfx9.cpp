@@ -325,8 +325,10 @@ void VfxRenderer_Bomb(ptr32<_sVfx_Object> mem)
     for (uint32_t row = 0; row < 3; ++row)
         for (uint32_t column = 0; column < 3; ++column)
             at<uint32_t>(shape + 8 + 12 * row + 4 * column) = at<uint32_t>(mat + 0x10 * row + 4 * column);
+    const exactpos::Vec3 rest = vfxpace::projectileRest(m); // enhancement: what the whole units cut off
+    const float restOf[3] = {rest.x, rest.y, rest.z};
     for (uint32_t axis = 0; axis < 3; ++axis)
-        at<float>(shape + 0x2c + 4 * axis) = ee_itof(at<int16_t>(m + 0x14 + 2 * axis));
+        at<float>(shape + 0x2c + 4 * axis) = ee_itof(at<int16_t>(m + 0x14 + 2 * axis)) + ee_float(restOf[axis]);
     const ee_float version(at<float>(shape));
     if (version == ee_float(2.0f))
         guest_call(sym::Rdr_VUShape, ptr32<uint8>(shape), ptr32<uint8>(sym::rdrCameraG), 0); // Rdr_VUShape(shape, &rdrCameraG, 0)
@@ -339,7 +341,7 @@ void VfxRenderer_Bomb(ptr32<_sVfx_Object> mem)
     const uint32_t from = rot, to = frame.local<float>(0x30).address; // v0, v1
     for (uint32_t axis = 0; axis < 3; ++axis)
     {
-        at<float>(from + 4 * axis) = ee_itof(at<int16_t>(m + 0x14 + 2 * axis));
+        at<float>(from + 4 * axis) = ee_itof(at<int16_t>(m + 0x14 + 2 * axis)) + ee_float(restOf[axis]);
         at<float>(to + 4 * axis) = ee_itof(at<int16_t>(m + 0x2c8 + 2 * axis));
     }
     if ((vfx::random15() & 1) == 0)

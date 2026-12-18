@@ -7530,6 +7530,10 @@ moves what such an effect draws by the part that was cut.
 **Particles' own offsets** (115 places): stored finer than a world unit and cut by a shift when drawn; `vfx::exact` adds what the
 shift cut.
 
+**The rocket, the bouncy bomb and the water balloon in flight**: drawn at shorts; `vfxpace::projectileRest` is what those leave
+out of the weapon's own position. The hit tests are as they were. Off an even path, at 120 Hz on level 18: median
+0.60 world units before, 0.11 now.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

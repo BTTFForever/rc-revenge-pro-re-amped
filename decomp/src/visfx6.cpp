@@ -760,8 +760,10 @@ void VfxRenderer_WaterBallFlying(ptr32<_sVfx_Object> mem)
         at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(7);
         at<float>(sp + vfx::spr::kScale) = 15.0f;
         at<uint16_t>(sp + vfx::spr::kAngle) = spinAngle;
+        const exactpos::Vec3 rest = vfxpace::projectileRest(m); // enhancement: what the whole units cut off
         for (int32_t i = 0; i < 3; ++i)
         {
+            const exactpos::Shift exact(rest);
             const uint32_t spin = static_cast<uint32_t>(i) << 8;
             const uint32_t a = ((static_cast<uint32_t>(at<uint16_t>(m + 0x10)) << (i + 5)) + spin) & 0xfff;
             const ee_float fa = vfx::ahead(ee_itof(a), -static_cast<float>(1u << (i + 5)), ph);
@@ -994,9 +996,10 @@ void VfxRenderer_RocketSmoke(ptr32<_sVfx_Object> mem)
     at<uint32_t>(s + vfx::spr::kTexture) = vfx::vfxTexture(0x17);
     at<float>(s + vfx::spr::kScale) = 100.0f;
     at<uint32_t>(s + vfx::spr::kRgb) = 0x3c64;
-    at<float>(s + vfx::spr::kPos) = ee_itof(at<int16_t>(m + 0x14));
-    at<float>(s + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(m + 0x16));
-    at<float>(s + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(m + 0x18));
+    const exactpos::Vec3 rest = vfxpace::projectileRest(m); // enhancement: what the whole units cut off
+    at<float>(s + vfx::spr::kPos) = ee_itof(at<int16_t>(m + 0x14)) + ee_float(rest.x);
+    at<float>(s + vfx::spr::kPos + 4) = ee_itof(at<int16_t>(m + 0x16)) + ee_float(rest.y);
+    at<float>(s + vfx::spr::kPos + 8) = ee_itof(at<int16_t>(m + 0x18)) + ee_float(rest.z);
     at<uint16_t>(s + vfx::spr::kAngle) = spin;
     VfxPS2SpriteRotated3D(ee_float(0.0f));
     vfxpace::trace("rocketspin", m, static_cast<float>(at<uint32_t>(m + 0x2d4)), static_cast<float>(spin), 0.0f, 0.0f); // RC_VFX_TRACE

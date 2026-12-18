@@ -19,6 +19,8 @@
 // 0, so every converted site draws as before.
 #pragma once
 
+#include "rc_exact_pos.h"
+
 #include <cstdint>
 
 namespace rc::vfxpace {
@@ -53,7 +55,10 @@ float tsfxPhase();
 // puts each one at its blended position for the frame's game time (one run behind, as the cars between physics
 // steps; Smooth motion and RC_REALTIME on), and projectilesRestore(), which puts the run's position back.
 // RC_VFX_TRACE=projectile (a test aid) traces the drawn position in every mode.
-void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime);
+// exact (rc_exact_pos.h): the weapon's own position after the run (floats), of which svHookPos has the whole units;
+// projectileRest is what the position projectilesDraw put there leaves out (0 outside it and with RC_WHOLE_PIXELS=1).
+void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime, const float exact[3]);
+exactpos::Vec3 projectileRest(uint32_t vfx);
 void projectileGone(uint32_t vfx);
 void projectilesDraw();
 void projectilesRestore();

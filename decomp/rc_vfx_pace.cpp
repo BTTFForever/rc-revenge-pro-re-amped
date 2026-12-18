@@ -114,21 +114,36 @@ namespace {
 struct Projectile
 {
     int16_t before[3], after[3], saved[3];
+    float beforeExact[3], afterExact[3], rest[3];
     int32_t runTime;
     bool drawn;
 };
 std::unordered_map<uint32_t, Projectile> g_projectiles;
 }
 
-void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime)
+void projectileRan(uint32_t vfx, const int16_t before[3], int32_t runTime, const float exact[3])
 {
     if (vfx == 0u)
         return;
     Projectile &p = g_projectiles[vfx];
+    // the run before's own position, if this run began from it
+    const bool follows = std::memcmp(p.after, before, sizeof p.after) == 0;
+    for (int k = 0; k < 3; ++k)
+        p.beforeExact[k] = follows ? p.afterExact[k] : before[k];
     std::memcpy(p.before, before, sizeof p.before);
     std::memcpy(p.after, guest_host(vfx + 0x14u), sizeof p.after);
+    for (int k = 0; k < 3; ++k)
+        p.afterExact[k] = exactpos::on() && std::fabs(exact[k] - p.after[k]) < 1.0f ? exact[k] : p.after[k];
     p.runTime = runTime;
     p.drawn = false;
+}
+
+exactpos::Vec3 projectileRest(uint32_t vfx)
+{
+    const auto it = g_projectiles.find(vfx);
+    if (!exactpos::on() || it == g_projectiles.end() || !it->second.drawn)
+        return {};
+    return {it->second.rest[0], it->second.rest[1], it->second.rest[2]};
 }
 
 void projectileGone(uint32_t vfx) { g_projectiles.erase(vfx); }
@@ -161,12 +176,18 @@ void projectilesDraw()
             {
                 std::memcpy(p.saved, pos, sizeof p.saved);
                 for (int k = 0; k < 3; ++k)
+                {
                     pos[k] = static_cast<int16_t>(p.before[k] + std::lround((p.after[k] - p.before[k]) * t));
+                    p.rest[k] = p.beforeExact[k] + (p.afterExact[k] - p.beforeExact[k]) * t - pos[k];
+                }
                 p.drawn = true;
             }
         }
         if (trace)
-            vfxpace::trace("projectile", it->first, pos[0], pos[1], pos[2], static_cast<float>(now - p.runTime));
+        {
+            const exactpos::Vec3 rest = projectileRest(it->first);
+            vfxpace::trace("projectile", it->first, pos[0] + rest.x, pos[1] + rest.y, pos[2] + rest.z, static_cast<float>(now - p.runTime));
+        }
         ++it;
     }
 }

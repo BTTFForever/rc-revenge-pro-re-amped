@@ -507,7 +507,10 @@ void WeaponProcess(ptr32<void> pData, tTime time)
         if (ended)
             vfxpace::projectileGone(w.pVfx.address);
         else
-            vfxpace::projectileRan(w.pVfx.address, before, time);
+        {
+            const float exact[3] = {static_cast<float>(w.pos16.x), static_cast<float>(w.pos16.y), static_cast<float>(w.pos16.z)};
+            vfxpace::projectileRan(w.pVfx.address, before, time, exact);
+        }
     }
     if (drawnValues && !ended)
     {
