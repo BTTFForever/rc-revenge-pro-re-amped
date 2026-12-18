@@ -3,17 +3,20 @@
 #                                 the DLLs they need (SDL3, zlib, iconv, winpthread), README.txt, LICENSE.txt,
 #                                 THIRD-PARTY-NOTICES.txt and licenses\ (FFmpeg's LGPL and the DLLs' licences)
 #   dist\RC_Revenge_Pro_Re-Amped-<git describe>-windows-x86_64.zip and its .sha256
+#   dist\symbols-<git describe>\ the same programs with their symbols, for crash reports: keep it, not part of the package
 # Needs MSYS2 as for tools\setup.ps1 (plus make and diffutils: pacman -S --needed make diffutils), and tools\setup.ps1
 # run for each version to include (the recompiled code and generated headers come from your own disc; the release
 # contains the compiled game code, never the disc's files).
-#   tools\release\build.ps1 [-Versions usa,eu] [-NoZip] [-Jobs <n>]   (-Jobs: at most n compile jobs; default: ninja's own)
+#   tools\release\build.ps1 [-Versions usa,eu] [-NoZip] [-Jobs <n>] [-Name v<x.y.z>]   (-Jobs: at most n compile jobs; default: ninja's own.
+#   -Name: the version in the file names and crash reports, for a package built before its tag; default: git describe)
 # FFmpeg: a static build with only the movies' decoder (tools/release/ffmpeg-windows.sh, signature-checked) in
 # C:\msys64\opt\rc-ffmpeg-7.1.1 ($env:RC_FFMPEG_PREFIX: another folder, with no spaces), made on the first run.
 # libstdc++ and libgcc are linked statically. Build folders: build-release-win-<usa|eu|launcher> (ignored by git).
 param(
     [string[]]$Versions = @(),
     [switch]$NoZip,
-    [int]$Jobs = 0
+    [int]$Jobs = 0,
+    [string]$Name = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\version.ps1')
@@ -48,10 +51,11 @@ if (-not (Test-Path (Join-Path $ffmpegWin 'lib\pkgconfig\libavcodec.pc'))) {
 }
 $env:PKG_CONFIG_PATH = "$ffmpegWin\lib\pkgconfig"
 $static = '-static-libgcc -static-libstdc++'
+$describe = if ($Name) { $Name } else { (& git describe --tags --always --dirty).Trim() }
 $jobArgs = if ($Jobs -gt 0) { @('-j', "$Jobs") } else { @() }
 
 Write-Host '== building the launcher'
-Run cmake @('-S', 'launcher', '-B', 'build-release-win-launcher', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_EXE_LINKER_FLAGS=$static")
+Run cmake @('-S', 'launcher', '-B', 'build-release-win-launcher', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
 Run ninja (@('-C', 'build-release-win-launcher') + $jobArgs)
 foreach ($v in $Versions) {
     if ($v -notin 'usa', 'eu') { throw "usa or eu, not $v" }
@@ -59,7 +63,7 @@ foreach ($v in $Versions) {
     # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static, no save states (a
     # development aid: NOTES.md, "Save states: development builds only") and no IOP emulator (only the reference for
     # RC_IOP=emu and RC_AUDIO=emu: NOTES.md, "The IOP emulator out of the releases").
-    Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DCMAKE_EXE_LINKER_FLAGS=$static")
+    Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
     Run ninja (@('-C', "build-release-win-$v", 'rc_revenge_pro') + $jobArgs)
 }
 
@@ -68,6 +72,12 @@ if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item build-release-win-launcher\rc-launcher.exe $dist
 foreach ($v in $Versions) { Copy-Item "build-release-win-$v\rc_revenge_pro.exe" (Join-Path $dist "rc_revenge_pro_$v.exe") }
+# The programs with their symbols, beside the package and never in it: tools\crash_lookup.py turns a crash report's offsets
+# into functions with them. Keep the folder of every release.
+$symbols = Join-Path $root "dist\symbols-$describe"
+if (Test-Path $symbols) { Remove-Item -Recurse -Force $symbols }
+New-Item -ItemType Directory -Force $symbols | Out-Null
+Copy-Item (Join-Path $dist '*.exe') $symbols
 Get-ChildItem $dist -Filter *.exe | ForEach-Object { Run strip @($_.FullName) }
 
 # The DLLs from MSYS2 the programs load (repeated until none is missing: a DLL can need others).
@@ -111,7 +121,6 @@ $bundled = (Get-ChildItem $dist -Filter *.dll).Name
 ($all | Sort-Object -Unique | Where-Object { $_ -notin $bundled }) -join ' ' | Write-Host
 
 if (-not $NoZip) {
-    $describe = (& git describe --tags --always --dirty).Trim()
     $zip = Join-Path $root "dist\RC_Revenge_Pro_Re-Amped-$describe-windows-x86_64.zip"
     if (Test-Path $zip) { Remove-Item $zip }
     Compress-Archive -Path $dist -DestinationPath $zip

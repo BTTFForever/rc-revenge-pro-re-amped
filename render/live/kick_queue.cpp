@@ -4,6 +4,7 @@
 #include "../record/chain_walk.h"
 
 #include "runtime/ps2_hitch_log.h"
+#include "runtime/ps2_crash_info.h"
 
 #include <pthread.h>
 #include <xmmintrin.h>
@@ -334,6 +335,7 @@ namespace rc::live
             lock.unlock();
             {
                 const ps2x::hitch::Stage stage("reader: batch");
+                ps2x::crashinfo::test(ps2x::crashinfo::Place::Reader); // RC_CRASH_TEST
                 handle(*b);
             }
             lock.lock();

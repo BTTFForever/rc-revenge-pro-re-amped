@@ -49,6 +49,7 @@
 #include "present_frag.h"
 #include "present_native_frag.h"
 #include "present_vert.h"
+#include "runtime/ps2_crash_info.h"
 
 #include <SDL3/SDL.h>
 
@@ -446,6 +447,13 @@ namespace
                                      "and million target pixels, waited for in the frame)\n", h.guard.slowMsPerMegapixel());
         }
         h.displayId = static_cast<int>(SDL_GetDisplayForWindow(h.window));
+        {
+            char gpu[512];
+            const RhiLimits *lim = rhi_limits();
+            std::snprintf(gpu, sizeof gpu, "%s; %s", rhi_adapter_name(), lim && lim->driverText ? lim->driverText : "driver unknown");
+            ps2x::crashinfo::set(ps2x::crashinfo::g_gpu, gpu);
+            ps2x::crashinfo::set(ps2x::crashinfo::g_renderer, "Vulkan");
+        }
         std::fprintf(stderr, "[vk-host] SDL %d.%d.%d (%s), adapter \"%s\", swapchain format %d, present mode %s, window %dx%d on display %d (%d Hz)%s\n",
                      SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()),
                      SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver(), rhi_adapter_name(),
@@ -965,6 +973,7 @@ namespace
         const RhiTextureBarrier toPresent{backbuffer, RHI_STATE_RENDER_TARGET, RHI_STATE_PRESENT};
         rhi_cmd_barrier(cl, &toPresent, 1u);
         rhi_submit(cl);
+        ps2x::crashinfo::test(ps2x::crashinfo::Place::Window); // RC_CRASH_TEST
         rhi_present();
         ++h.presents;
         h.nativeCycle = showNative ? native.cycle : 0u;

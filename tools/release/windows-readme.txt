@@ -34,7 +34,8 @@ Files
   the game does not use them
 - Icon: the game draws its window icon from your disc's memory card icon (icon.ico in that folder) on the
   first run; the launcher then adds a Start menu shortcut, "RC Revenge Pro Re-Amped", with it.
-If the game stops unexpectedly, the launcher says so; please include logs\session.log when reporting it.
+If the game stops unexpectedly, the launcher says so and names a crash report (logs\crash-<date>-<time>.txt). Nothing is
+sent anywhere; please include that file when reporting it.
 
 Some antivirus programs flag new, unsigned programs like this one by heuristics. If yours quarantines a file,
 you can restore it and allow this folder.

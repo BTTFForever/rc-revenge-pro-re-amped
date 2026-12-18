@@ -18,6 +18,7 @@
 #include "../rc_ui_pace.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "runtime/ps2_crash_info.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -614,6 +615,7 @@ void MainGameProcess()
         guest_call(kVertAnimFrameUpdate, time);
         gameTime() = time;
         guest_call(kTaskProcess, time);
+        ps2x::crashinfo::test(ps2x::crashinfo::Place::GameFrame); // RC_CRASH_TEST
         RcCameraFrame(static_cast<int32_t>(time));       // enhancement (pacing B1): the race cameras run once a drawn frame
         RcInterpBeginCamera(static_cast<int32_t>(time)); // enhancement: the frame's cameras between physics steps
         SetFrameWindow(0, static_cast<tTime>(gameTime()));

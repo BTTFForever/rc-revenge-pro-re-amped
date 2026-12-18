@@ -177,9 +177,21 @@ target_sources(rc_revenge_pro PRIVATE platform/vk_host.cpp platform/gs_off.cpp $
 if(WIN32)
     # The discrete GPU on hybrid laptops; started with no arguments, hand over to rc-launcher.exe beside it. The window
     # icon from icon.ico (decomp/rc_save_icon.h).
-    target_sources(rc_revenge_pro PRIVATE platform/win_gpu.cpp platform/win_icon.cpp)
+    target_sources(rc_revenge_pro PRIVATE platform/win_gpu.cpp platform/win_icon.cpp platform/crash_report.cpp)
     target_link_libraries(rc_revenge_pro PRIVATE shell32)
     set_source_files_properties(platform/win_gpu.cpp platform/win_icon.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE) # windows.h vs raylib
+    # The crash report names the version (the last tag) and the commit: as of the last configure, so a release is
+    # configured anew (tools/release/build.ps1).
+    execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE RC_CRASH_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE RC_CRASH_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(RC_RELEASE_NAME) # (tools/release/build.ps1 -Name)
+        set(RC_CRASH_VERSION "${RC_RELEASE_NAME}")
+    endif()
+    set_source_files_properties(platform/crash_report.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
+        INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/decomp;${RC_GENERATED_VERSION_DIR};${CMAKE_CURRENT_SOURCE_DIR}/decomp/generated"
+        COMPILE_DEFINITIONS "RC_VERSION_EU=${RC_VERSION_EU};RC_BUILD_VERSION=\"${RC_CRASH_VERSION} (commit ${RC_CRASH_COMMIT})\"")
 endif()
 set_source_files_properties(platform/vk_host.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")

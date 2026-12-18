@@ -19,6 +19,7 @@
 // reads (the defaults below are set only where the environment has none).
 
 #include "disc_image.h"
+#include "../platform/crash_text.h"
 
 #include <SDL3/SDL.h>
 
@@ -28,6 +29,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -527,12 +529,57 @@ void startMenuShortcut(const Release &r)
         CoUninitialize();
 }
 
+// The crash report the game wrote in this run (platform/crash_report.cpp), or nothing.
+fs::path crashReport(const fs::path &logs, fs::file_time_type since)
+{
+    std::error_code ec;
+    fs::path newest;
+    for (const fs::directory_entry &entry : fs::directory_iterator(logs, ec))
+        if (const std::string name = utf8(entry.path().filename()); name.starts_with("crash-") && name.ends_with(".txt"))
+            if (const auto when = entry.last_write_time(ec); !ec && when >= since)
+            {
+                newest = entry.path();
+                since = when;
+            }
+    return newest;
+}
+
+// A short report for a crash the game could not write one for itself: how it ended and the log's last lines.
+fs::path writeCrashReport(const Release &r, const fs::path &logFile, const char *status)
+{
+    const std::time_t now = std::time(nullptr);
+    char stamp[32], when[32];
+    std::strftime(stamp, sizeof stamp, "crash-%Y%m%d-%H%M%S.txt", std::localtime(&now));
+    std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+    const fs::path path = logFile.parent_path() / stamp;
+    std::ofstream out(path, std::ios::binary);
+    out << "RC Revenge Pro: Re-Amped crash report\r\n"
+           "This file stays on this computer unless you send it. Your user name is left out of the paths.\r\n\r\n"
+        << "When: " << when << "\r\nVersion: " RC_LAUNCHER_VERSION ", " << r.label << "\r\nException: " << status
+        << " (from the launcher: the game ended before it could write its own report)\r\nThe log's last lines:\r\n";
+    std::vector<std::string> lines;
+    std::ifstream in(logFile, std::ios::binary);
+    for (std::string line; std::getline(in, line);)
+        lines.push_back(line);
+    const std::string user = utf8(knownDir(L"USERPROFILE").filename());
+    for (size_t i = lines.size() > 60 ? lines.size() - 60 : 0; i < lines.size(); ++i)
+    {
+        std::string clean(lines[i].size() * 4 + 16, '\0');
+        clean.resize(rc::crash::withoutUser(lines[i].data(), lines[i].size(), clean.data(), clean.size(), user.data(), user.size()));
+        out << "  " << clean << "\r\n";
+    }
+    out.close();
+    return out ? path : fs::path();
+}
+
 // Starts the game with its output in the log file and the release's folder as its working folder, and waits for it. A
 // job object ties the game to the launcher: closing the launcher closes the game.
 int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
 {
     SECURITY_ATTRIBUTES inherit = {sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE out = CreateFileW(logFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::error_code ec;
+    const fs::file_time_type started0 = fs::last_write_time(logFile, ec); // (just made)
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     if (out != INVALID_HANDLE_VALUE)
@@ -566,13 +613,16 @@ int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
-    if (code >= 0xC0000000u) // an exception status (access violation, stack overflow, ...), not an exit code
+    fs::path report = ec ? fs::path() : crashReport(logFile.parent_path(), started0);
+    if (code >= 0xC0000000u || !report.empty()) // an exception status (access violation, stack overflow, ...), or abort()
     {
         char hex[16];
         std::snprintf(hex, sizeof hex, "0x%08lX", static_cast<unsigned long>(code));
         log("the game stopped with status " + std::string(hex));
-        tell(SDL_MESSAGEBOX_ERROR, std::string("The game stopped unexpectedly (status ") + hex + ").\n\nIts log is in\n" +
-                                       utf8(logFile) + "\nPlease include it when reporting the problem.");
+        if (report.empty())
+            report = writeCrashReport(r, logFile, hex);
+        tell(SDL_MESSAGEBOX_ERROR, std::string("The game stopped unexpectedly (status ") + hex + ").\n\nA crash report is in\n" +
+                                       utf8(report.empty() ? logFile : report) + "\nPlease include it when reporting the problem.");
         return 1;
     }
     return static_cast<int>(code);

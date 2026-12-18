@@ -82,8 +82,10 @@ expected executable, copies only that executable, and starts the matching game b
 `rc_revenge_pro_eu.exe` beside it, or in this source tree `build-decomp\` or `build-eu\`. Later runs go straight into
 the game. Its choice is kept in `%APPDATA%\rc-revenge-pro\launcher.ini`, everything else in
 `%LOCALAPPDATA%\rc-revenge-pro\<usa|eu>\` (`game\` with the executable and the memory cards, `logs\` with
-`session.log` and the previous run's `session.prev.log`, `shaders\`); an `.iso` is read where it is. It reports a crash
-with the log's location.
+`session.log` and the previous run's `session.prev.log`, `shaders\`); an `.iso` is read where it is. After a crash the
+game leaves `crash-<date>-<time>.txt` in `logs\` too (NOTES.md, "Crash reports"), and the launcher's message names it.
+`python tools/crash_lookup.py <report> <unstripped program>` turns its offsets into functions; `tools\release\build.ps1` keeps
+the unstripped programs of a package in `dist\symbols-<version>\`.
 The window and taskbar icon is the game save's memory card icon (the van the PS2's memory card browser shows), drawn by
 the game from the player's disc once the front end has loaded and kept as `icon.ico` in that folder (nothing from the
 game ships); from the next start the window has it at once, and the launcher adds a Start menu shortcut

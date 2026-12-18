@@ -7,6 +7,7 @@
 #include "runtime/ps2_audio.h"
 #include "ps2_host_platform.h"
 #include "ps2x/iop/iop_subsystem.h"
+#include "runtime/ps2_crash_info.h"
 
 #include <algorithm>
 #include <atomic>
@@ -446,6 +447,17 @@ void writeFile(const Settings &s)
     writeControls(out);
 }
 
+// The main settings in one line: the log's at start, a crash report's (kept up to date).
+void describe(const Settings &s)
+{
+    char text[sizeof ps2x::crashinfo::g_settings];
+    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
+                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
+                 kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
+                 s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker, s.nativeAudio ? "native" : "emu", kRendererNames[s.renderer]);
+    ps2x::crashinfo::set(ps2x::crashinfo::g_settings, text);
+}
+
 // The presentation follows the aspect; the window loop takes requests from the game thread.
 void applyLive(const Settings &before, const Settings &s, bool first)
 {
@@ -606,10 +618,8 @@ __attribute__((constructor(101))) void load()
     PS2AudioBackend::setHostOutput(s.nativeAudio);
     std::fprintf(stderr, "[settings] sound engine: %s\n", s.nativeAudio ? "native" : "emu");
     std::fprintf(stderr, "[settings] renderer: %s%s\n", kRendererNames[s.renderer], g_sawRenderer ? "" : " (no renderer= line: the default)");
-    std::fprintf(stderr, "[settings] %s: aspect %s, hud %s, fullscreen %d, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%\n", g_path.c_str(),
-                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
-                 kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
-                 s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker);
+    describe(s);
+    std::fprintf(stderr, "[settings] %s: %s\n", g_path.c_str(), ps2x::crashinfo::g_settings);
 }
 
 } // namespace
@@ -622,6 +632,7 @@ void set(const Settings &s)
     const Settings before = g_settings;
     g_settings = s;
     applyLive(before, s, false);
+    describe(s);
     if (kRaceFps[s.raceFps] != kRaceFps[before.raceFps])
         ps2_host_display::requestTargetFps(std::max(60, kRaceFps[s.raceFps]));
     if (s.vrr != before.vrr)

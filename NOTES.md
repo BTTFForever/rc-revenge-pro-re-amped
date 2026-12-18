@@ -7710,3 +7710,34 @@ After 0.5: with both views of level 14 drawn, about 1.5 of the reader's 3.7 ms a
 themselves ("references" in the log's stages line), 1.1 to 1.4 of it into the track's (`TRdr_VUShapeProg`), although the
 graphics card does their triangles. It is a cost per run, so fewer triangles do not help. No contained change was found;
 taking over several runs at once would be one.
+
+## Crash reports (2026-12-19)
+
+When the game crashes on Windows it writes `crash-<date>-<time>.txt` beside its log: version and commit, USA or Europe,
+Windows, the renderer, graphics card and driver, the main settings, the exception with its address, the crashed thread's
+stack as program + offset, what the game was doing (menus, race, Track Editor; level, race type, players; the memory card's
+last state), the registers and the log's last 60 lines. Nothing is sent. The user's name is taken out of paths
+(`platform/crash_text.h`: the folder after `\Users\`, and any folder called like the profile's).
+
+- **Who writes it** (`platform/crash_report.cpp`): a thread made at start that sleeps until then, so it has a whole stack.
+  It uses static buffers and system calls only: no heap, no C runtime streams, no loader functions (a module's name comes
+  from the system's list of mapped files). The crashed thread wakes it and waits, for 10 seconds at most. Memory that may be
+  damaged is read with `ReadProcessMemory`. Of a long stack it writes the first 40 and the last 24 frames, so the end of a stack
+  overflow shows where it began. Every line is written out at once, so a report that fails half way keeps its start.
+- **How it hears of a crash.** Four ways, and all pass the crash on, so Windows reports it and the exit status stays:
+  the last-resort filter (after the C runtime's own); `SIGABRT`, for `abort()` and `std::terminate`; a vectored handler for
+  the damaged-heap status only, which never reaches the filter; and the game's fibers.
+- **The fibers.** The recompiled and decompiled game runs on fibers of `third_party/ico_platform`. Their stacks end at
+  `fiber_main`, so Windows finds no last-resort filter there and ends the process. `fiber_main` now has an exception
+  handler of its own that only looks. A stack overflow there ran into a no-access page, where Windows cannot even start a
+  handler; a guard page 32 KB above it makes it an ordinary stack overflow. Other threads get the same 32 KB
+  (`SetThreadStackGuarantee`, from a thread-start callback).
+- **What it cannot see** (a fast-fail, the process ended from outside) the launcher reports itself, from the exit
+  status and the log's end. The launcher's message names the report. It now also appears after an `abort()`, which ends
+  with status 3 and was silent before.
+- **From offsets to functions**: `python tools/crash_lookup.py <report> <unstripped program>`. `tools/release/build.ps1` keeps
+  the unstripped programs of each package in `dist/symbols-<version>/`, outside the package. The report's "stamp" is the
+  program's link time, and the script warns when the two differ.
+- `RC_CRASH_TEST` crashes on purpose (docs/TESTING.md). Tried: a bad write and a bad call, a stack overflow, `abort()`,
+  `std::terminate` and a damaged heap on the game's thread; most of them on the reader's and the window's too; OpenGL; both
+  versions. Each left its report, and the exit status was Windows' own (0xC0000005, 0xC00000FD, 0xC0000374, or 3).

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "runtime/gs/gs_track_batch.h"
+#include "runtime/ps2_crash_info.h"
 
 const char *g_gsTrackVertexShader = nullptr;
 
@@ -1057,6 +1058,13 @@ struct GSHwBackend::Impl
         std::fprintf(stderr, "[gs-hw] render-target renderer ready, scale %s %.2f x %.2f, largest texture %d (%s)\n",
                      fixedScale ? "fixed" : "from the window", scaleX, scaleY, maxTextureSize,
                      reinterpret_cast<const char *>(g.GetString(kRenderer)));
+        ps2x::crashinfo::set(ps2x::crashinfo::g_renderer, "OpenGL");
+        {
+            char gpu[512]; // RC: for a crash report
+            std::snprintf(gpu, sizeof gpu, "%s; OpenGL %s", reinterpret_cast<const char *>(g.GetString(kRenderer)),
+                          reinterpret_cast<const char *>(g.GetString(0x1F02u))); // GL_VERSION, with the driver's
+            ps2x::crashinfo::set(ps2x::crashinfo::g_gpu, gpu);
+        }
         initialized = true;
         return true;
     }

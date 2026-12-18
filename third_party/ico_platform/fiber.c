@@ -8,6 +8,10 @@
 #define MCO_NO_DEFAULT_ALLOCATOR
 
 #include "minicoro/minicoro.h" /* RC: path */
+#ifdef _WIN32
+#include <windows.h>
+#include <excpt.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +71,8 @@ struct IcoFiber {
  *   ...                16 bytes, then the round-up to 64 KB
  */
 #define SLOT_ALIGN ((size_t)64 * 1024)
+/* RC: what a stack overflow leaves to its handlers (slot_alloc) */
+#define ICO_FIBER_STACK_RESERVE ((size_t)32 * 1024)
 
 typedef struct Pool {
     uintptr_t base; /* 0 before the first reservation */
@@ -186,6 +192,15 @@ static void *slot_alloc(size_t size, void *allocator_data)
         ico_vm_decommit((void *)s, pool.page);
         return NULL;
     }
+#ifdef _WIN32
+    {
+        /* RC: the stack's last pages under a guard, as Windows does for its own stacks. minicoro sets the thread's
+           stack bounds, so touching it is a stack overflow the crash report can be written for, with the pages below
+           left to the handlers; the no-access page would end the process without a word. */
+        DWORD before;
+        VirtualProtect((void *)(s + pool.stack_off + ICO_FIBER_STACK_RESERVE), pool.page, PAGE_READWRITE | PAGE_GUARD, &before);
+    }
+#endif
     return (void *)(s + pool.co_off);
 }
 
@@ -219,10 +234,39 @@ static int slot_ok(int slot)
 
 /* --- Fibers ----------------------------------------------------------------- */
 
-static void fiber_main(mco_coro *co)
+/* RC: crashes on a fiber (fiber.h) */
+static void (*crash_handler)(void *);
+
+void ico_fiber_set_crash_handler(void (*handler)(void *exception_pointers))
+{
+    crash_handler = handler;
+}
+
+#if defined(_WIN32) && defined(__x86_64__)
+/* fiber_main's exception handler: asked last, when no frame above takes the
+   exception. It only looks. */
+__attribute__((used)) EXCEPTION_DISPOSITION ico_fiber_exception(EXCEPTION_RECORD *record, void *frame,
+                                                                CONTEXT *context, void *dispatcher)
+{
+    (void)frame;
+    (void)dispatcher;
+    if (crash_handler != NULL && (record->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND)) == 0) {
+        EXCEPTION_POINTERS pointers = {record, context};
+        crash_handler(&pointers);
+    }
+    return ExceptionContinueSearch;
+}
+#endif
+
+static __attribute__((noinline)) void fiber_main(mco_coro *co)
 {
     IcoFiber *f = (IcoFiber *)mco_get_user_data(co);
+#if defined(_WIN32) && defined(__x86_64__)
+    __asm__ volatile(".seh_handler ico_fiber_exception, @except\n\t.seh_handlerdata\n\t.text");
+#endif
     f->fn(f->arg);
+    __asm__ volatile("nop"); /* RC: not a tail call, and a return address before the epilogue, where Windows would
+                                not ask the handler */
 }
 
 IcoFiber *ico_fiber_create_in_slot(int slot, void (*fn)(void *arg), void *arg)

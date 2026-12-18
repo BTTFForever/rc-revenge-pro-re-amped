@@ -10,6 +10,13 @@ endif()
 find_package(SDL3 CONFIG REQUIRED COMPONENTS SDL3-shared)
 add_executable(rc-launcher main.cpp disc_image.cpp)
 target_link_libraries(rc-launcher PRIVATE SDL3::SDL3)
+# A crash report names the version, as of the last configure.
+execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE RC_LAUNCHER_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(RC_RELEASE_NAME)
+    set(RC_LAUNCHER_VERSION "${RC_RELEASE_NAME}")
+endif()
+target_compile_definitions(rc-launcher PRIVATE "RC_LAUNCHER_VERSION=\"${RC_LAUNCHER_VERSION}\"")
 target_compile_options(rc-launcher PRIVATE -Wall -Wextra)
 if(WIN32)
     # A windowed program (no console window); --disc's messages still reach a console it was started from.

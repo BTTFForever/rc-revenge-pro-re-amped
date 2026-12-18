@@ -57,6 +57,11 @@ typedef struct IcoFiber IcoFiber;
    gets the pool's stack, which is always ICO_FIBER_STACK_SIZE). A fiber
    whose fn returns is finished and can only be destroyed. */
 IcoFiber *ico_fiber_create(void (*fn)(void *arg), void *arg, size_t stack_size);
+/* RC: the function a crash on a fiber is passed to first (Windows: an
+   EXCEPTION_POINTERS; never called elsewhere). It returns, and the crash goes
+   on as before. A fiber's stack ends at fiber_main, before the frames where
+   Windows calls SetUnhandledExceptionFilter's function. */
+void ico_fiber_set_crash_handler(void (*handler)(void *exception_pointers));
 /* The same in slot `slot` (0..ICO_FIBER_POOL_SLOTS-1); NULL when the slot
    is in use or out of range, or the memory is not there. */
 IcoFiber *ico_fiber_create_in_slot(int slot, void (*fn)(void *arg), void *arg);
