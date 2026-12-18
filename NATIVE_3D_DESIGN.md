@@ -180,7 +180,7 @@ found as today), and the registers a run leaves for the next one. A block's tria
 | B6 | reflections | Env (the same corner code as TRdr, so the depths are the base pass's) |
 | B7 | water | water |
 | B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | skipped (below) |
-| B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | - |
+| B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | measured (below); default still A |
 
 **B8 (assessed, skipped).** The level's textures are in GS memory after its load ("GS textures to ..." in the log),
 and the texture cache (`render/tex/tex_cache.h`) already decodes a TEX0 key again only when its blocks changed. What
@@ -193,6 +193,25 @@ the game's later transfers overwrite (the 2D, the menus, the animated textures, 
 stale texture is a wrong picture, which the corpus's picture lists cannot catch under B. Left for later: a pool of GPU
 textures reused by size, so a changed animated texture is an upload into an existing image, gets most of that 0.3 ms
 with none of the risk.
+
+**B9: final measurements (after B7; the default stays A until the user decides).** Alternated A, B, two rounds, the
+GPU at the same clocks in every run (1200 / 7000 MHz, read-only nvidia-smi). Reader thread ms a cycle, GPU ms a frame,
+the process's CPU seconds a second:
+
+| fps | level | A reader | B reader | A GPU | B GPU | A CPU/s | B CPU/s |
+|---|---|---|---|---|---|---|---|
+| 120 | 18 | 5.09, 5.31 | 1.89, 1.84 | 1.47, 1.46 | 1.56, 1.59 | 2.38, 2.36 | 1.02, 1.05 |
+| 120 | 6 | 4.90, 4.54 | 1.70, 1.59 | 1.45, 1.45 | 1.52, 1.61 | 2.22, 2.14 | 0.96, 0.94 |
+| 120 | 5 | 4.07, 3.81 | 1.61, 1.51 | 1.86, 1.86 | 1.94, 1.70 | 1.64, 1.64 | 0.82, 0.83 |
+| 120 | split, 8 cars | 3.64, 3.53 | 2.09, 2.06 | 1.58, 1.59 | 1.76, 1.74 | 2.25, 2.21 | 1.28, 1.31 |
+| 240 | 18 | 5.71, 5.33 | 1.78, 1.89 | 1.47, 1.49 | 1.62, 1.67 | 3.58, 3.58 | 1.86, 1.89 |
+| 240 | 6 | 5.30, 5.18 | 1.74, 1.77 | 1.51, 1.53 | 1.60, 1.67 | 3.63, 3.53 | 1.75, 1.85 |
+| 240 | 5 | 4.27, 4.29 | 1.40, 1.33 | 1.38, 1.39 | 1.58, 1.67 | 2.90, 2.95 | 1.47, 1.47 |
+| 240 | split, 8 cars | 3.80, 3.96 | 2.19, 2.21 | 1.53, 1.57 | 1.83, 1.93 | 3.26, 3.32 | 2.43, 2.46 |
+
+B takes the reader thread from 3.5 - 5.7 ms to 1.3 - 2.2 ms a cycle and roughly halves the game's CPU use; the GPU
+does 0.05 - 0.35 ms a frame more (the shader's work), far inside a frame of 8.3 (120) or 4.2 ms (240). No dead path
+was marked for removal: A stays selectable (`RC_DRAW3D=records`) and is the exact reference B is checked against.
 
 After B8, once way B is complete and the user has approved switching to it, exactness with way A is no longer needed: a
 step of its own (with pictures for the user) can drop the PS2's 1/16-pixel grid and the double-precision maths
