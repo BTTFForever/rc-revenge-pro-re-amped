@@ -27,6 +27,7 @@ uint32_t g_element = 1;             // counts elements and packets sent: a recor
 bool g_inElement = false;
 std::vector<uint32_t> g_places;     // the guest addresses of the element's records' places
 Box g_box;
+float g_nudgeX = 0.0f, g_nudgeY = 0.0f; // 1/16 pixels
 
 uint8_t *quadword(uint32_t buffer, int32_t index)
 {
@@ -112,7 +113,7 @@ void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t r
 {
     const int32_t x = static_cast<int32_t>(xy & 0xFFFFu), y = static_cast<int32_t>((xy >> 32) & 0xFFFFu);
     put(textured, st, q, static_cast<uint32_t>((rgbaLow & 0xFFu) | ((rgbaLow >> 32) & 0xFFu) << 8 | (rgbaHigh & 0xFFu) << 16 | ((rgbaHigh >> 32) & 0xFFu) << 24),
-        static_cast<float>(x), static_cast<float>(y), static_cast<uint32_t>(z));
+        static_cast<float>(x) + g_nudgeX, static_cast<float>(y) + g_nudgeY, static_cast<uint32_t>(z));
     if (g_inElement)
     {
         g_box.minX = std::min(g_box.minX, x);
@@ -120,6 +121,18 @@ void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t r
         g_box.minY = std::min(g_box.minY, y);
         g_box.maxY = std::max(g_box.maxY, y);
     }
+}
+
+Nudge::Nudge(float x, float y) : m_x(g_nudgeX), m_y(g_nudgeY)
+{
+    g_nudgeX += x * 16.0f;
+    g_nudgeY += y * 16.0f;
+}
+
+Nudge::~Nudge()
+{
+    g_nudgeX = m_x;
+    g_nudgeY = m_y;
 }
 
 void begin()

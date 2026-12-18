@@ -7537,6 +7537,16 @@ out of the weapon's own position. The hit tests are as they were. Off an even pa
 **The countdown and the finishing position over the car**: placed close to the camera, where a world unit is many
 pixels; the same place is worked out without the cuts.
 
+**The HUD's slide-in**: the panels slide by fractions of a PS2 pixel (`draw2d::Nudge`, Vulkan's native 2D only) and stand on the
+same whole pixels as before when still.
+
+Looked at and left. Already even: the race map's dots, the speedometer's needle, the rain, the aerials, glints, the skinned and
+boned things. World-still things at whole units stand still and stay (scenery lights, skid marks, explosions' centres). The view
+matrix's 4.12 steps (about 0.3 pixels). Ribbons whose ends are shorts between two runs (sparks' and splashes' streaks: short and
+fast). Menu scrolls and the banner (a whole pixel per 59.94 Hz tick, text that a fraction would blur). Still text and panels, split and
+scissor edges, the editor's 2D map. OpenGL draws the camera, shadows and effects with the same positions; its 2D and
+lines keep whole pixels.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

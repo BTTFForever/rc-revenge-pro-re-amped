@@ -22,6 +22,20 @@ void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t r
 // A line's end (PRIM a line) at a position of its own, not cut to 1/16 pixels: x and y in those units, rgba R lowest.
 void lineVertex(float x, float y, uint32_t rgba, uint32_t z);
 
+// While one is alive the vertices are written this far from where their whole positions put them, in pixels: a panel
+// that slides by less than a pixel a frame (hud.cpp).
+class Nudge
+{
+public:
+    Nudge(float x, float y);
+    ~Nudge();
+    Nudge(const Nudge &) = delete;
+    Nudge &operator=(const Nudge &) = delete;
+
+private:
+    float m_x, m_y;
+};
+
 // widescreen::AnchorScope: an element's vertices from begin() on share a place, given once their box is known.
 struct Box
 {

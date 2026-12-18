@@ -190,3 +190,4 @@ eavy token use. |
 | 2026-12-18 | Opus 5.5 | 0.5: the particles' own offsets drawn uncut (115 places) | ~ | ~10 | ~0.5 h | With the row above |
 | 2026-12-18 | Opus 5.5 | 0.5: the rocket, bomb and water balloon in flight at their exact positions | ~ | ~15 | ~0.5 h | 120 Hz, level 18: median 0.60 world units off an even path -> 0.11 |
 | 2026-12-18 | Opus 5.5 | 0.5: the countdown and finishing position placed without the cuts | ~ | ~10 | ~0.5 h | With the row above |
+| 2026-12-18 | Opus 5.5 | 0.5: the HUD panels slide in by fractions of a PS2 pixel | ~ | ~15 | ~0.5 h | With the row above |

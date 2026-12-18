@@ -9,6 +9,7 @@
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_vfx_pace.h"
 #include "../rc_ui_pace.h"
 #include "rc_draw2d.h"
@@ -94,6 +95,7 @@ const ee_float kScreenTopF = ee_float(static_cast<float>(kScreenTop));
 
 ee_float constant(uint32_t address) { return at<ee_float>(address); }
 int16_t slide() { return at<int16_t>(kHudSlide); }
+float g_slideRest = 0.0f; // what slide() leaves out of the slide at the frame's time (SlideAtFrame below): the panels move evenly
 uint32_t hudRes() { return at<uint32_t>(at<uint32_t>(kLevelPtr) + 0x40u); }
 
 // GIF packed data.
@@ -461,6 +463,7 @@ void HudTopRight(ptr32<_sObject> pObj, int8 arg1, int8 player)
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudTopRight, static_cast<uint32_t>(player)}, &hud);
     const uint32_t car = pObj.address;
     const int32_t down = player == 0 ? 0 : (RC_VERSION_EU ? 0x80 : 0x70);
+    const rc::draw2d::Nudge nudge(g_slideRest, -g_slideRest);
     const uint32_t res = hudRes();
     {
         GuestFrame frame(0x90);
@@ -529,6 +532,7 @@ void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player)
     const rc::gfx::HudTag hud{rc::gfx::HudBottomRight, rc::gfx::AnchorBottomRight, {}};
     const rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudBottomRight, static_cast<uint32_t>(player)}, &hud);
+    const rc::draw2d::Nudge nudge(g_slideRest, size == 2 ? g_slideRest * 0.5f : g_slideRest);
     const uint32_t res = hudRes();
     // Europe: 0x20 lower and 12 to the right (dial and digits), no lift for the second player in a split screen.
     constexpr int32_t kRight = RC_VERSION_EU ? 0xc : 0;
@@ -583,6 +587,7 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
     const rc::gfx::HudTag hud{rc::gfx::HudBottomLeft, rc::gfx::AnchorBottomLeft, {}};
     const rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, arg0.address, rc::gfx::HudBottomLeft, static_cast<uint32_t>(player)}, &hud);
+    const rc::draw2d::Nudge nudge(-g_slideRest, g_slideRest);
     const uint32_t res = hudRes();
     const int32_t dx = at<int32_t>(kAINode + 0x1cu) - at<int32_t>(kAINode + 0x14u);
     const int32_t dz = at<int32_t>(kAINode + 0x20u) - at<int32_t>(kAINode + 0x18u);
@@ -763,7 +768,10 @@ struct SlideAtFrame
         saved = at<int16_t>(kHudSlide);
         const int32_t next = (at<int32_t>(kHud + 0x18u) * 7) >> 8;
         const float w = (std::pow(0.875f, phase) - 0.875f) / 0.125f; // 1 at the last run, 0 at the next
-        at<int16_t>(kHudSlide) = static_cast<int16_t>(std::lround(next + (saved - next) * w));
+        const float exact = next + (saved - next) * w;
+        at<int16_t>(kHudSlide) = static_cast<int16_t>(std::lround(exact));
+        if (rc::exactpos::on())
+            g_slideRest = exact - at<int16_t>(kHudSlide);
         held = true;
         if (rc::uipace::logOn())
             rc::uipace::log("hud-slide", at<int16_t>(kHudSlide), saved, now);
@@ -772,6 +780,7 @@ struct SlideAtFrame
     {
         if (held)
             at<int16_t>(kHudSlide) = saved;
+        g_slideRest = 0.0f;
     }
 };
 
