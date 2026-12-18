@@ -585,7 +585,7 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
 {
     // Side tag: this element's sprites and text in the 2D packet.
     const rc::gfx::HudTag hud{rc::gfx::HudBottomLeft, rc::gfx::AnchorBottomLeft, {}};
-    const rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
+    rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, arg0.address, rc::gfx::HudBottomLeft, static_cast<uint32_t>(player)}, &hud);
     const rc::draw2d::Nudge nudge(-g_slideRest, g_slideRest);
     const uint32_t res = hudRes();
@@ -606,6 +606,14 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
         at<int32_t>(kAINode + 0x14u) = -0x3e00;
         x0 = 1;
         scale = 0x3c;
+    }
+    {
+        // Placed by the map's own rectangle (as HudSprite and HudSpriteMirror draw it below), not by the cars' blips.
+        const _sSprite &sprite = *ptr32<_sSprite>(map).get();
+        const int32_t width = static_cast<int32_t>((static_cast<uint32_t>(sprite.width) << 1) & 0xffu), height = static_cast<int32_t>(sprite.height & 0x7fu);
+        const int32_t left = 1728 + x0 - slide() - (at<int32_t>(kMainMirror) != 0 ? width : 0);
+        const int32_t top = static_cast<int32_t>(kScreenTop) + y0 + slide() - 0x40;
+        anchorScope.placeBy(left * 16, top * 16, (left + width) * 16, (top + height) * 16);
     }
     {
         GuestFrame frame(0xb0);

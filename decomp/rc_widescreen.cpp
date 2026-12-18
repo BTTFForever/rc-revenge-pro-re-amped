@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace rc::widescreen {
 
@@ -219,6 +220,22 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
     w.by = ay * (1.0f - s) + dy * s;
 }
 
+// Test aid (RC_HUD_PLACE=1): a line when a HUD element's place (scale and offset, 1/16 pixels) is not the one it had.
+void logPlace(const Walker &w, uint32_t anchor, int half)
+{
+    static const bool on = [] { const char *v = std::getenv("RC_HUD_PLACE"); return v && *v == '1'; }();
+    if (!on)
+        return;
+    static float last[12][2][4] = {};
+    const float now[4] = {w.kx, w.bx, w.ky, w.by};
+    float(&was)[4] = last[std::min(anchor, 11u)][half > 0 ? 1 : 0];
+    if (std::equal(now, now + 4, was))
+        return;
+    std::copy(now, now + 4, was);
+    std::printf("[hud-place] time %d anchor %u half %d slide %d box %d %d %d %d place %.4f %.2f %.4f %.2f\n", at<int32_t>(sym::mainVarG + 0x1cu), anchor,
+                half, at<int16_t>(sym::hudVarG + 0x1cu), w.minX, w.maxX, w.minY, w.maxY, w.kx, w.bx, w.ky, w.by);
+}
+
 } // namespace
 
 RaceMenuScope::RaceMenuScope() { ++g_raceMenu; }
@@ -294,6 +311,8 @@ void AnchorScope::apply()
     w.maxY = std::max(w.maxY, drawn.maxY);
     const auto putInPlace = [&]
     {
+        if (m_kind == Hud)
+            logPlace(w, m_anchor, m_half);
         walk();
         draw2d::place(w.kx, w.bx, w.ky, w.by);
     };
@@ -303,6 +322,13 @@ void AnchorScope::apply()
     // up the font, panels before they slide in): left where it is, so no scale brings it into view.
     if (w.maxX <= kLeftX || w.minX >= kRightX || w.maxY <= kScreenTopY || w.minY >= kCentreY + kHalfLines)
         return;
+    if (m_hasOwn)
+    {
+        w.minX = m_own[0];
+        w.minY = m_own[1];
+        w.maxX = m_own[2];
+        w.maxY = m_own[3];
+    }
     const bool wide = w.maxX - w.minX >= (620 << 4);
     // A full-screen background or fade (edge to edge, most of the height): kept filling. A wide menu border or panel
     // is pillarboxed with its text.

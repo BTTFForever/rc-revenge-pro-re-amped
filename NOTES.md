@@ -7629,3 +7629,23 @@ The change itself is the original's (effect 0x1b): up to 31 streaks and three gl
 alive for 80 steps, so the heavy pictures are several cars changing beside the camera. `VfxAddNew`, its handler, its renderer, the
 two drawing helpers and `ObjectCarChangeOver` against the recompiled originals on random inputs (`RC_SHADOW_FUZZ`, level 9): 0
 mismatches. The car's flag (+0x176) is set as the effect is made, so a second contact in the same pass starts nothing.
+
+## Side by side: the map moved with the cars (2026-12-19)
+
+In the vertical split screen the map moved a little up, down, left and right during a race. `sideBySideMap` placed it by
+the box of all the element drew, and `HudBottomLeft` draws the cars' blips too: one that reached past the map's edge made
+the box larger and the whole map moved. The PS2's layouts and the horizontal split scale about a fixed point, so there
+it never moved. The map's own rectangle now places it (`AnchorScope::placeBy`), the mirrored map's and level 0x61's
+included. The place it rests at is unchanged.
+
+`RC_HUD_PLACE=1` prints a line each time a HUD element's place changes. Races at 60 fps, after the panels are in:
+
+| | places the map took | range across, down (PS2 pixels) |
+|---|---|---|
+| side by side, level 5, before | 628 | 3.1, 4.2 |
+| side by side, level 14, before | 628 | 8.1, 4.2 |
+| side by side, after (both levels; OpenGL; Europe) | 1 | 0, 0 |
+| one above the other, before and after | 1 | 0, 0 |
+
+The other elements kept one place in all these runs, also player 1's mirrored panel and speed: the panel's width is its
+position sign's, which is always drawn, and the speed's digits and the weapon's pictures are one size each.

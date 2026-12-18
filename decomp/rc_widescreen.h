@@ -41,6 +41,13 @@ public:
     ~AnchorScope();
     AnchorScope(const AnchorScope &) = delete;
     AnchorScope &operator=(const AnchorScope &) = delete;
+    // The element is placed by this rectangle (1/16 pixels) instead of the box of all it drew: the map, whose car blips
+    // reach past its edges (NOTES "Side by side: the map moved with the cars").
+    void placeBy(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+    {
+        m_own[0] = x0, m_own[1] = y0, m_own[2] = x1, m_own[3] = y1;
+        m_hasOwn = true;
+    }
 
 private:
     friend void packetSending();
@@ -53,6 +60,8 @@ private:
     float m_scale = 1.0f; // HUD or menu scale
     uint32_t m_anchor = 0, m_buffer = 0;
     int32_t m_tag = -1, m_start = 0;
+    bool m_hasOwn = false;
+    int32_t m_own[4] = {};
 };
 
 // Menus drawn inside this scale toward the screen's top (-1), centre (0) or bottom (1): the key hints under a menu
