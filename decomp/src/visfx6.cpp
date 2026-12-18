@@ -19,6 +19,7 @@ RC_VERSION_VARIANT(VfxRenderer_ReadySteadyGo)
 #include "visfx.h"
 
 #include <algorithm>
+#include <cmath>
 #include <emmintrin.h>
 
 namespace rc {
@@ -35,6 +36,7 @@ void PS2C_Vec16MulScaler(ptr32<_sVec16> pOut, ptr32<_sVec16> pVec, int16 scale);
 uint32 VecNormalise(ptr32<SVECTOR> pOut, ptr32<SVECTOR> pVec); // ai.cpp
 bool_ AColDownCast(ptr32<_sColCellVecPSX> pPos, ptr32<_sColCellVecPSX> pPoi, ptr32<_sColNormalPSX> pNormal, ptr32<uint8> pMatId); // collision.cpp
 void RdrPolyCamera(int32_t channel, ptr32<sceVu0FMATRIX> pMatrix, ptr32<sceVu0FVECTOR> pPos, ee_float dValX, ee_float dValY);
+void RdrZedsWriteOff(int32_t channel);
 
 namespace {
 
@@ -839,6 +841,10 @@ void VfxRenderer_WaterBallFlying(ptr32<_sVfx_Object> mem)
 // +0x1a4) drawn as a sprite that flies in from the camera's side to its place (mem+0x188) over the first 0x17 frames,
 // shrinking and dimming out, and a ring of star sparkles round it. Drawn once, on the first screen of a split screen
 // (or the only one), with the scissor override set while drawing.
+//
+// Split screen, ours (NOTES "One countdown, in the middle, for both players"): one picture on the middle line of the whole
+// screen in both layouts, from its first frame. The PS2's, one above the other, starts where player 1's camera was and is
+// drawn through player 2's, so it drifts in from the side.
 void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
 {
     GuestFrame frame(0xa0);
@@ -846,13 +852,14 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     const uint32_t hudRes = at<uint32_t>(at<uint32_t>(sym::pLvlG) + 0x40); // pLvlG->pHudRes
     const uint32_t screen = at<uint32_t>((sym::mainVarG + 0x378u));                      // mainVarG.iWhichSplitScreen
     const bool split = at<uint8_t>((sym::mainVarG + 0x368u)) != 0;                       // mainVarG.splitScreen
-    // Vertical split screen (rc_split.h): drawn in each half, inside its scissor (the PS2 draws it once, through player
-    // 2's camera, over the whole screen: side by side that would centre it in player 2's half).
-    const bool sideBySide = split && rc::split::sideBySide();
-    if (split && screen != 1 && !sideBySide)
+    if (split && screen != 1)
         return;
+    const bool ours = split && rc::realtime();
+    const rc::split::WholeScreen whole(split && rc::split::sideBySide());
     const uint64_t scissor = G(gRdrStateScissorOverride);
-    G(gRdrStateScissorOverride) = sideBySide ? scissor : screenScissor();
+    G(gRdrStateScissorOverride) = screenScissor();
+    if (ours)
+        RdrZedsWriteOff(0); // the state again before the next polygon, with this scissor
     const uint32_t picture = at<uint32_t>(m + 0x1a4);
     // pacing B2: the picture (its drift, fly-in, spin, size and fade) and the sparkles where they are at the frame's time.
     // The spin steps by its speed while more than 23 frames are left (the handler then zeroes it).
@@ -885,27 +892,24 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     }
     else
         at<uint32_t>(s3 + vfx::spr::kRgb) = 0x606060;
-    // Vertical split screen (0.5 stage 1, 2026-12-15): the handler places the picture by the split-screen camera copy
-    // (+0x110, +0xdc), one player's; drawn in the other player's half it flew in from that half's edge. Side by side
-    // the start is moved by the difference between this view's camera and that copy, so each half's picture flies in
-    // from its own camera's side as on the PS2's single screen (0 for the copy's own view). Nothing else changes.
-    int32_t viewShift[3] = {};
-    if (sideBySide)
-        for (uint32_t lane = 0; lane < 3; ++lane)
-            viewShift[lane] = (at<int16_t>(kVisFx + 0x108 + 2 * lane) + (at<int16_t>(kVisFx + 0xbc + 4 + 6 * lane) >> 2)) -
-                              (at<int16_t>(kVisFx + 0x110 + 2 * lane) + (at<int16_t>(kVisFx + 0xdc + 4 + 6 * lane) >> 2));
-    if (ph > 0.0f)
+    // Ours: the start as the handler places it (a quarter of the view direction ahead, 250 up, 6 more each run), but from the
+    // camera the picture is drawn through, as it is now.
+    float start[3] = {};
+    if (ours)
     {
-        // The drift's position (moved by the shorts at +0x198 a run) at the frame's time, scaled in place.
         for (uint32_t lane = 0; lane < 3; ++lane)
-            pos[lane] = static_cast<int16_t>(vfx::aheadInt(at<int16_t>(m + 0x188 + 2 * lane), at<int16_t>(m + 0x198 + 2 * lane), ph) + viewShift[lane]);
+            start[lane] = static_cast<float>(at<int32_t>(kVisFx + 0xfc + 4 * lane)) / 256.0f + static_cast<float>(at<int16_t>(kVisFx + 0xbc + 4 + 6 * lane)) / 4.0f;
+        start[1] += 250.0f + 6.0f * (static_cast<float>(0x3f - static_cast<int32_t>(life)) + ph);
+        for (uint32_t lane = 0; lane < 3; ++lane)
+            pos[lane] = static_cast<int16_t>(start[lane]);
         pos[3] = at<int16_t>(m + 0x18e);
         PS2C_Vec16MulScaler(ptr32<_sVec16>(pos.address), ptr32<_sVec16>(pos.address), static_cast<int16_t>(t));
     }
-    else if (sideBySide)
+    else if (ph > 0.0f)
     {
+        // The drift's position (moved by the shorts at +0x198 a run) at the frame's time, scaled in place.
         for (uint32_t lane = 0; lane < 3; ++lane)
-            pos[lane] = static_cast<int16_t>(at<int16_t>(m + 0x188 + 2 * lane) + viewShift[lane]);
+            pos[lane] = static_cast<int16_t>(vfx::aheadInt(at<int16_t>(m + 0x188 + 2 * lane), at<int16_t>(m + 0x198 + 2 * lane), ph));
         pos[3] = at<int16_t>(m + 0x18e);
         PS2C_Vec16MulScaler(ptr32<_sVec16>(pos.address), ptr32<_sVec16>(pos.address), static_cast<int16_t>(t));
     }
@@ -931,10 +935,10 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
         for (uint32_t lane = 0; lane < 3; ++lane)
         {
             const uint32_t row = kVisFx + 0xbc + 6 * lane;
-            const float start = at<int16_t>(m + 0x188 + 2 * lane) + at<int16_t>(m + 0x198 + 2 * lane) * ph + static_cast<float>(viewShift[lane]);
+            const float from = ours ? start[lane] : at<int16_t>(m + 0x188 + 2 * lane) + at<int16_t>(m + 0x198 + 2 * lane) * ph;
             const float inFront = static_cast<float>(at<int16_t>(row + 2) * ahead[1] + at<int16_t>(row + 4) * ahead[2]) / 4096.0f +
                                   static_cast<float>(at<int32_t>(kVisFx + 0xfc + 4 * lane)) / 256.0f;
-            place[lane] = start * fromStart + inFront * toHud - static_cast<float>(pos[lane]);
+            place[lane] = from * fromStart + inFront * toHud - static_cast<float>(pos[lane]);
         }
         rest = {place[0], place[1], place[2]};
     }
@@ -945,6 +949,26 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     at<float>(s4 + vfx::spr::kPos + 4) = ee_itof(pos[1]);
     at<float>(s4 + vfx::spr::kPos + 8) = ee_itof(pos[2]);
     VfxPS2SpriteRotated3D(ee_float(-10.0f));
+    if (vfxpace::tracing("countdown"))
+    {
+        // RC_VFX_TRACE=countdown: where the picture just drawn lands on the PS2's screen (its centre's x and y from the
+        // screen's left and top), its width there and its life.
+        const uint32_t quad = G(visFxVarG).pGT4.address, matrix = kVisFx + 0x120;
+        const exactpos::Vec3 view = exactpos::effectsView();
+        const float eye[3] = {at<float>(kVisFx + 0x160) + view.x, at<float>(kVisFx + 0x164) + view.y, at<float>(kVisFx + 0x168) + view.z};
+        float c[4][2];
+        for (uint32_t corner = 0; corner < 4; ++corner)
+        {
+            float v[3] = {};
+            for (uint32_t axis = 0; axis < 3; ++axis)
+                for (uint32_t k = 0; k < 3; ++k)
+                    v[axis] += at<float>(matrix + 0x10 * k + 4 * axis) * (at<float>(quad + 0x10 * corner + 4 * k) - eye[k]);
+            c[corner][0] = rc::split::centreX() - 1728.0f + v[0] / v[2] * at<float>(kVisFx + 0x1b0);
+            c[corner][1] = static_cast<float>(kScreenLines / 2) + (split && !rc::split::sideBySide() ? rc::split::kSecondViewDown : 0.0f) - v[1] / v[2] * at<float>(kVisFx + 0x1b4);
+        }
+        vfxpace::trace("countdown", picture, (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4.0f, (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4.0f,
+                       std::hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]), static_cast<float>(life) - ph);
+    }
     const uint32_t s5 = vfx::sprite();
     at<uint32_t>(s5 + vfx::spr::kTexture) = vfx::vfxTexture(0xe);
     at<uint32_t>(s5 + vfx::spr::kRgb) = at<uint16_t>(m + 0x10) < 0x18 ? 0x404040 : 0x2020;
@@ -960,6 +984,8 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
         VfxPS2SpriteRotated3D(ee_float(-10.0f));
     }
     G(gRdrStateScissorOverride) = scissor;
+    if (ours)
+        RdrZedsWriteOff(0); // and the next effect's, with its half's scissor again
 }
 
 // The rocket's smoke trail and, while the rocket is young (life 0x20 or more), the rocket itself: a glow sprite at the

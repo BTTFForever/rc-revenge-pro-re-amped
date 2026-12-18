@@ -24,6 +24,7 @@ constexpr int kLeftEnd = 0x13f, kRightStart = 0x140;
 constexpr float kHalfShift = 160.0f;
 
 int g_lastVertical = -1;
+bool g_wholeScreen = false;
 
 bool logOn()
 {
@@ -51,6 +52,10 @@ float zoom()
     const float half = settings::aspectRatio() * 0.5f;
     return std::min(1.0f, std::sqrt(half / (4.0f / 3.0f)));
 }
+
+WholeScreen::WholeScreen(bool on) : m_before(g_wholeScreen) { g_wholeScreen = on; }
+WholeScreen::~WholeScreen() { g_wholeScreen = m_before; }
+bool WholeScreen::on() { return g_wholeScreen; }
 
 float centreX()
 {

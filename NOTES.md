@@ -7048,7 +7048,8 @@ those of a 320-pixel half, so nothing else in 3D moves. Two 2D places measured f
 line: the HUD's side-by-side map (`sideBySideMap`, `gap = 0`) and the spinning pickup's target box
 (`VfxRenderer_SpinPickup`, 320 -/+ x instead of 318 / 322).
 
-**8. Player 2's 3-2-1-GO now flies in from its own view's centre.** `VfxHandler_ReadySteadyGo` places the picture's
+**8. Player 2's 3-2-1-GO now flies in from its own view's centre.** (Replaced on 2026-12-19: NOTES "One countdown, in the
+middle, for both players".) `VfxHandler_ReadySteadyGo` places the picture's
 start by the split-screen camera copy (`visFxVarG` +0x110 position, +0xdc rotation), which is one player's camera.
 Side by side, each half draws the picture through its own camera (NOTES "Vertical split screen"). In the other
 player's half the start lay off to the side, so the number flew in from that half's right edge. Now, side by side
@@ -7649,3 +7650,35 @@ included. The place it rests at is unchanged.
 
 The other elements kept one place in all these runs, also player 1's mirrored panel and speed: the panel's width is its
 position sign's, which is always drawn, and the speed's digits and the weapon's pictures are one size each.
+
+## One countdown, in the middle, for both players (2026-12-19)
+
+In both split screens 3-2-1-GO is now one picture on the middle line of the whole screen, from its first frame. It
+replaces the two copies side by side of "0.5 stage 1, items 7 and 8". This is ours on purpose, not the original's. The
+original's code draws it once, through player 2's camera, but starts it from the split screen's camera copy
+(`visFxVarG` +0x110, +0xdc), which is player 1's. One above the other it therefore came in from the right and drifted to the
+middle (read from the code, and seen in our builds before this change; not watched on the original).
+
+- **The start** (`VfxRenderer_ReadySteadyGo`): the handler's own place, a quarter of the view direction ahead, 250 units up and
+  6 more a run, but taken from the camera the picture is drawn through, as it is at that frame.
+- **Side by side** (`split::WholeScreen`, `toWholeScreen` in visfx.cpp): drawn once, in player 2's pass, so after player 1's
+  half is complete, with the whole screen's scissor. Its half's projection is scaled by `zoom()` and centred 160 pixels to the
+  side. The quads' corners are moved in the camera's space, at their own depth, so that they land where player 2's
+  projection one above the other puts them. Nothing else's projection changes. An extra flush with another camera was
+  ruled out: a polygon channel has two packet buffers and one flush a frame.
+- The polygon state is sent again before and after it (`RdrZedsWriteOff`), so that neither it nor the next effect keeps
+  the other's scissor when their texture is the same.
+- With the originals compared (`rc::realtime()` off) it starts as the PS2's. One player is unchanged.
+
+`RC_VFX_TRACE=countdown` prints where each picture lands. Over the whole countdown (level 14, 372 pictures) its centre stays within 0.1
+PS2 pixels of the middle in both layouts, at 4:3, 16:9 and 21:9, 60 and 120 fps, on Vulkan and OpenGL, in both versions, and
+its height and width match between the layouts within 0.07. With `RC_WHOLE_PIXELS=1` it steps by whole units as before, up
+to 3.6 pixels to the left.
+
+Side by side, some of the race's sounds differ from before. Each sparkle takes a random number when drawn, some sounds
+draw from the same numbers, and the sparkles used to be drawn twice. With the second copy's numbers taken all the same, the
+corpus's sound is the old recording's; the race itself is the same either way. One above the other nothing but the
+picture changes.
+
+Open, for after 0.5: Europe's picture is about 6% flatter than the USA's, because the projection uses the same 0.47 aspect constant
+for its 256 lines as for 240 (the user's decision: not in 0.5).

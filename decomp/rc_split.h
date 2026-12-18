@@ -48,6 +48,23 @@ void scaleProjection(float &dValX, float &dValY);
 // dValX/dValY and the PS2's half angle (which the PS2 uses for both pairs of planes); never narrower than needed.
 void halfAngles(float dValX, float dValY, float psHalf, float &sideHalf, float &topHalf);
 
+// While one that is on is alive, the effects' sprites drawn in player 2's half side by side land where the same sprites land
+// one above the other: on the whole screen, at its size (VfxRenderer_ReadySteadyGo, drawn once for both players).
+class WholeScreen
+{
+public:
+    explicit WholeScreen(bool on);
+    ~WholeScreen();
+    WholeScreen(const WholeScreen &) = delete;
+    WholeScreen &operator=(const WholeScreen &) = delete;
+    static bool on();
+
+private:
+    bool m_before;
+};
+// The y centre of player 2's view one above the other, from the screen's (RdrPolyInitCamera).
+constexpr float kSecondViewDown = RC_VERSION_EU ? 64.0f : 56.0f;
+
 // View3dInitViewconeReject: the view cone's half width and height (negative, in the window's units: 160 pixels across
 // half a 4:3 screen at the projection distance) for a half side by side, from the window's width.
 void viewCone(int16_t windowWidth, int16_t &halfX, int16_t &halfY);

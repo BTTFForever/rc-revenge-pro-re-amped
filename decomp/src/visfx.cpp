@@ -11,6 +11,7 @@
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_frame_tick.h"
+#include "../rc_split.h"
 
 #include <emmintrin.h>
 
@@ -836,6 +837,29 @@ void VfxPutGT4FacingPolyVU(ptr32<ee_float> vA, ptr32<ee_float> vB, ptr32<_sGfxTe
 
 namespace {
 
+// Side by side (rc_split.h WholeScreen): the quad's corners moved in the camera's space, at their own depth, so that the half's
+// projection (scaled by zoom(), centred 160 pixels to the side) puts them where the whole screen's would, centred as
+// player 2's view one above the other is.
+void toWholeScreen(uint32_t quad)
+{
+    const uint32_t matrix = sym::visFxVarG + 0x120u; // a camera axis a column: x, y (up), z (ahead)
+    const exactpos::Vec3 rest = exactpos::effectsView();
+    const float eye[3] = {at<float>(kCamTrans) + rest.x, at<float>(kCamTrans + 4) + rest.y, at<float>(kCamTrans + 8) + rest.z};
+    const float zoom = split::zoom();
+    const float side = (split::centreX() - 2048.0f) / at<float>(sym::visFxVarG + 0x1b0u), down = split::kSecondViewDown / at<float>(sym::visFxVarG + 0x1b4u);
+    for (uint32_t corner = 0; corner < 4; ++corner)
+    {
+        float *const v = &at<float>(quad + 0x10u * corner);
+        float view[3] = {};
+        for (uint32_t axis = 0; axis < 3; ++axis)
+            for (uint32_t k = 0; k < 3; ++k)
+                view[axis] += at<float>(matrix + 0x10u * k + 4u * axis) * (v[k] - eye[k]);
+        const float dx = view[0] / zoom - side * view[2] - view[0], dy = view[1] / zoom - down * view[2] - view[1];
+        for (uint32_t k = 0; k < 3; ++k)
+            v[k] += at<float>(matrix + 0x10u * k) * dx + at<float>(matrix + 0x10u * k + 4u) * dy;
+    }
+}
+
 // The four corners of the sprite quad, built from the sprite effect's own 4.12 corner offsets: rotate by the matrix,
 // move to the sprite's position, colour, texture coordinates, draw. `frame` is the caller's frame (local vector at
 // vPos). Both variants end the same way.
@@ -853,6 +877,8 @@ void spriteQuadFinish(const ptr32<ee_float> mat, const ptr32<ee_float> vPos, uin
     for (uint32_t corner = 0; corner < 4; ++corner)
         vfx::vu0Add(quad + 0x10 * corner, vPos.address, quad + 0x10 * corner);
     shiftCorners(quad, 4);
+    if (split::WholeScreen::on())
+        toWholeScreen(quad);
     const uint32_t rgb = at<uint32_t>(sprite + 0x28);
     at<uint32_t>(quad + 0x60) = rgb;
     at<uint32_t>(quad + 0x6c) = rgb;
