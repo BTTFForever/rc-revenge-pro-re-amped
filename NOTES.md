@@ -184,11 +184,11 @@ others the cars' places by small amounts or only what the pictures show of them.
 
 ## The 3D on the graphics card, way B (2026-12-17, 0.5 stage 4b)
 
-`NATIVE_3D_DESIGN.md` section 6. `RC_DRAW3D=gpu` (Vulkan, the enhanced picture, a device with round-toward-zero floats and
+`NATIVE_3D_DESIGN.md` section 6. The default since 2026-12-18; by name `RC_DRAW3D=gpu` (Vulkan, the enhanced picture, a device with round-toward-zero floats and
 doubles in shaders; the session log's `3D triangles:` line says which) hands the TRdr program's texture blocks (track,
 objects, car bodies, effects and the transparent list: everything TRdr draws) to a compute shader, `render/gs2d/shape.comp`,
-instead of the fast path's triangle loop. The records (way A) stay the default until B is approved; `RC_DRAW3D_GPU=trdr`
-names the programs (only TRdr so far).
+instead of the fast path's triangle loop. `RC_DRAW3D=records` is way A, the default until then; `RC_DRAW3D_GPU=trdr,...`
+names the programs (only TRdr in B1).
 
 - B1: the triangles streamed every picture (160 bytes each, about 2 MB a picture on level 18), the run's constants with
   each batch. The shader repeats `Classifier::classify` and `quickTriangle` in the same order under round toward zero and

@@ -4,7 +4,7 @@
 
 For one run, an environment variable overrides the settings file, and several switches exist for testing and comparing. `PERF_INVESTIGATION.md` records each performance change, how it was checked and what it gained.
 
-Overrides: `RC_ASPECT=16:9` (`4:3`, `16:9`, `16:10`, `21:9` or `auto`: the window's shape; `PS2X_WINDOW_SIZE=1280x360` gives a 32:9 window), `RC_DRAW3D=packets` (the 3D as PS2 packets instead of records; `check`: records, each compared with its packet at every use, differences in the log; `gpu`: records, with the VU1 programs' triangles computed on the graphics card, way B, Vulkan only, `RC_DRAW3D_GPU=trdr,env,water,terdr,skin` names the programs), `RC_DRAW2D=packets` (the HUD, fonts and menu boxes as PS2 packets instead of native draws, to compare; `records`: native even beside the emulated GS, for clips), `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`, `RC_HUD_FILTER=original|sharp|nearest`, `RC_TEXTURE_FILTER=original|nearest|aniso2|aniso4|aniso8|aniso16`,
+Overrides: `RC_ASPECT=16:9` (`4:3`, `16:9`, `16:10`, `21:9` or `auto`: the window's shape; `PS2X_WINDOW_SIZE=1280x360` gives a 32:9 window), `RC_DRAW3D=records` (Vulkan: the 3D's triangles computed on the processor, way A, instead of on the graphics card, way B, the default; `gpu`: way B by name, `RC_DRAW3D_GPU=trdr,env,water,terdr,skin` limits it to some programs; `packets`: the 3D as PS2 packets; `check`: records, each compared with its packet at every use, differences in the log), `RC_DRAW2D=packets` (the HUD, fonts and menu boxes as PS2 packets instead of native draws, to compare; `records`: native even beside the emulated GS, for clips), `RC_HUD_SCALE=<50..100>`, `RC_MENU_SCALE=<50..100>`, `RC_BUTTON_PROMPTS=ps2|match|off`, `RC_ANTIALIAS=off|fxaa|2x|4x`, `RC_HUD_FILTER=original|sharp|nearest`, `RC_TEXTURE_FILTER=original|nearest|aniso2|aniso4|aniso8|aniso16`,
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
 `PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).
@@ -158,6 +158,10 @@ builds', as the releases have, decodes the movies a little differently: use `--o
 `--build` takes a build folder or an exe (`{version}` in it becomes usa or eu), `--only game,sound` leaves
 kinds of check out, `--set NAME=VALUE` adds a variable. It needs a version set up (`game/<version>`) and changes nothing of
 yours: each run has its own cards, settings and shader cache, no controller is opened and the sound is muted.
+
+The runs use `RC_DRAW3D=records`, because the recorded draw lists hold the triangles made on the processor. The game's default
+makes them on the graphics card, so a change to the 3D is checked that way too, without the lists:
+`python tools/corpus/corpus.py run full --jobs 3 --set RC_DRAW3D=gpu --only game,movie,sound,card`.
 
 After a change that is meant to alter what is checked, look at the difference, then `record` the entries it touches and
 commit `tools/corpus/expected`. `record` runs each entry twice and refuses one that does not repeat. The repository holds the

@@ -257,13 +257,18 @@ namespace rc::live
         }
         g_host->gpu = true;
         rc::rd::Gs2dVk &vk = g_host->presenter->gs2d();
-        // (Way B, NATIVE_3D_DESIGN.md 6) RC_DRAW3D=gpu: the VU1 programs' triangles computed on the GPU, where the renderer
-        // can draw them (the enhanced picture, a device with round-toward-zero floats); RC_DRAW3D_GPU=trdr,... limits it
-        // to some programs (default every one that has the path). Otherwise way A (the records) or the packets.
+        // (Way B, NATIVE_3D_DESIGN.md 6) The VU1 programs' triangles are computed on the GPU where the renderer can draw
+        // them (the enhanced picture, a device with round-toward-zero floats); RC_DRAW3D_GPU=trdr,... limits it to some
+        // programs (default every one that has the path). RC_DRAW3D=records: way A, on the CPU. The frame records and the
+        // comparisons with the original keep the CPU's triangles unless RC_DRAW3D=gpu asks: their draw lists hold them.
         {
             const char *mode = std::getenv("RC_DRAW3D");
+            const char *record = std::getenv("RC_FRAME_RECORD");
+            const bool asked = mode && *mode;
+            const bool want = asked ? std::strcmp(mode, "gpu") == 0
+                                    : !(record && *record) && !on("RC_VK_VU1", "on") && !on("RC_SHADOW", "1") && !on("RC_DECOMP", "0");
             uint8_t programs = 0;
-            if (mode && std::strcmp(mode, "gpu") == 0 && vk.gpuShape() && g_host->reader)
+            if (want && vk.gpuShape() && g_host->reader)
             {
                 const char *only = std::getenv("RC_DRAW3D_GPU");
                 programs = 1u | 2u | 4u | 8u | 16u; // TRdr (program 0), Env (1), water (2), skin (3), TERdr (4)
@@ -273,9 +278,9 @@ namespace rc::live
                 g_host->reader->frame().setGpuPrograms(programs);
             }
             std::fprintf(stderr, "[vk-native] 3D triangles: %s\n",
-                         programs ? "on the GPU (way B, RC_DRAW3D=gpu)"
-                         : mode && std::strcmp(mode, "gpu") == 0 ? "on the CPU: RC_DRAW3D=gpu asked, the renderer cannot (the exact picture, the exact blend, or no round-toward-zero floats)"
-                                                                  : "on the CPU");
+                         programs ? "on the GPU (way B)"
+                         : want   ? "on the CPU: the renderer cannot on the GPU (the exact picture, the exact blend, or no round-toward-zero floats)"
+                                  : "on the CPU (way A)");
         }
         std::fprintf(stderr, "[vk-native] Gs2dVk ready: blend %s (local read %s); %s\n",
                      vk.readMode() ? "by local read (exact)" : "fixed function with the source bias (D-2D-1)", vk.readAvailable() ? "yes" : "no",

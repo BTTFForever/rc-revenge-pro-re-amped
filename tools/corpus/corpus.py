@@ -198,6 +198,8 @@ def run_game(entry, version, exe, data, folder, extra, dump=False):
         'PS2X_TEST_CLOCK': '1', 'RC_CHECK_LOG': os.path.join(folder, 'check.log'),
         'RC_TEST_END': '0:20000' if end == 'quit' else end,
         'RC_SKIP_INTRO': '1', 'PS2X_DEBUG_PANEL': '0', 'PS2X_GS_GPU': '1', 'PS2X_GS_HW': '1', 'PS2X_GS_THREAD': '1',
+        # the recorded draw lists hold the CPU's triangles; the default (the GPU's): --set RC_DRAW3D=gpu and --only without picture
+        'RC_DRAW3D': 'records',
         'PS2X_MTVU': '1', 'PS2X_VU1_TIMING': '0', 'PS2X_GS_SHADER_PRELOAD': '0', 'RC_TRACK_SHADER': '1', 'RC_VU1_REF': '0',
         'PS2X_FULLSCREEN': '0', 'PS2X_WINDOW_SIZE': '640x480', 'PS2X_VSYNC': 'off', 'PS2X_VRR': '0', 'PS2X_AUDIO_MUTE': '1',
         # no controller is opened, so none is asked to do anything and the prompts never depend on one

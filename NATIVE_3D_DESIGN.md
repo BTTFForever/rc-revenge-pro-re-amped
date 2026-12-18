@@ -123,8 +123,8 @@ levels 18, 5 and 6 with 8 cars.
 
 ## 6. Way B: the triangles on the graphics card (the user's go-ahead, 2026-12-17)
 
-Way A ended with batch 5; textures stay uploads until B8. `RC_DRAW3D=records` (A) stays selectable beside B and stays the
-default until the user approves B; OpenGL keeps the packets.
+Way A ended with batch 5; textures stay uploads until B8. B is the default since 2026-12-18 (the user's approval after
+playing it); `RC_DRAW3D=records` (A) stays selectable beside it and OpenGL keeps the packets.
 
 ### What moves
 
@@ -180,7 +180,7 @@ found as today), and the registers a run leaves for the next one. A block's tria
 | B6 | reflections | Env (the same corner code as TRdr, so the depths are the base pass's) |
 | B7 | water | water |
 | B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | skipped (below) |
-| B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | measured (below); default still A |
+| B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | measured (below); the default since 2026-12-18 |
 
 **B8 (assessed, skipped).** The level's textures are in GS memory after its load ("GS textures to ..." in the log),
 and the texture cache (`render/tex/tex_cache.h`) already decodes a TEX0 key again only when its blocks changed. What
@@ -194,7 +194,7 @@ stale texture is a wrong picture, which the corpus's picture lists cannot catch 
 textures reused by size, so a changed animated texture is an upload into an existing image, gets most of that 0.3 ms
 with none of the risk.
 
-**B9: final measurements (after B7; the default stays A until the user decides).** Alternated A, B, two rounds, the
+**B9: final measurements (after B7; the user made B the default after it).** Alternated A, B, two rounds, the
 GPU at the same clocks in every run (1200 / 7000 MHz, read-only nvidia-smi). Reader thread ms a cycle, GPU ms a frame,
 the process's CPU seconds a second:
 
@@ -220,7 +220,9 @@ where B's GPU time is 0.06 - 0.11 ms above A's), and give sharper geometry. A fl
 for B3 and left out (risk for little gain while A is the reference); multiplying by the powers of two instead of
 dividing changed nothing measurable.
 
-`RC_DRAW3D=gpu` turns B on; `RC_DRAW3D_GPU=trdr,terdr,skin,env,water` limits it to some programs, so that any path can be
+B is on unless `RC_DRAW3D` names another way, or the run is a frame record or a comparison with the original
+(`RC_FRAME_RECORD`, `RC_VK_VU1=on`, `RC_SHADOW=1`, `RC_DECOMP=0`), which keep the CPU's triangles unless `RC_DRAW3D=gpu` asks.
+The corpus runs with `records` (its draw lists are A's). `RC_DRAW3D_GPU=trdr,terdr,skin,env,water` limits it to some programs, so that any path can be
 switched back and compared.
 
 **B7 (done): water.** The water program draws each triangle three times with GS state kicked between the passes (as
