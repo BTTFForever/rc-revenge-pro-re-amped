@@ -61,7 +61,8 @@ bool native()
 }
 #endif
 
-void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t rgbaHigh, uint64_t xy, uint64_t z)
+namespace {
+void put(bool textured, uint64_t st, uint64_t q, uint32_t rgba, float fx, float fy, uint32_t z)
 {
     sGfxP2 &gfx = G(gGfxP2);
     const uint32_t buffer = gfx.pDmaBuff.address;
@@ -86,13 +87,11 @@ void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t r
         gfx.gifTagIdx = index;
         gfx.buffIdx = index + 2;
     }
-    const int32_t x = static_cast<int32_t>(xy & 0xFFFFu), y = static_cast<int32_t>((xy >> 32) & 0xFFFFu);
     struct
     {
         float x, y;
         uint32_t z, rgba;
-    } at{static_cast<float>(x), static_cast<float>(y), static_cast<uint32_t>(z),
-         static_cast<uint32_t>((rgbaLow & 0xFFu) | ((rgbaLow >> 32) & 0xFFu) << 8 | (rgbaHigh & 0xFFu) << 16 | ((rgbaHigh >> 32) & 0xFFu) << 24)};
+    } at{fx, fy, z, rgba};
     std::memcpy(quadword(buffer, gfx.buffIdx), &at, 16);
     if (textured)
     {
@@ -104,6 +103,16 @@ void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t r
     tag += loops; // NLOOP, below its limit
     std::memcpy(quadword(buffer, g_open.tag), &tag, 8);
     gfx.buffIdx = gfx.buffIdx + static_cast<int32_t>(loops);
+}
+} // namespace
+
+void lineVertex(float x, float y, uint32_t rgba, uint32_t z) { put(false, 0, 0, rgba, x, y, z); }
+
+void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t rgbaHigh, uint64_t xy, uint64_t z)
+{
+    const int32_t x = static_cast<int32_t>(xy & 0xFFFFu), y = static_cast<int32_t>((xy >> 32) & 0xFFFFu);
+    put(textured, st, q, static_cast<uint32_t>((rgbaLow & 0xFFu) | ((rgbaLow >> 32) & 0xFFu) << 8 | (rgbaHigh & 0xFFu) << 16 | ((rgbaHigh >> 32) & 0xFFu) << 24),
+        static_cast<float>(x), static_cast<float>(y), static_cast<uint32_t>(z));
     if (g_inElement)
     {
         g_box.minX = std::min(g_box.minX, x);

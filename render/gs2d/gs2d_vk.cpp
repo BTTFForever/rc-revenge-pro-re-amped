@@ -1489,6 +1489,7 @@ namespace rc::rd
                 if (cmd.a == kKindLines || cmd.a == kKindPoints)
                 {
                     std::vector<GsLinePixel> px;
+                    const uint32_t *codes = m_subpix ? m_subpix->find(static_cast<uint32_t>(cmdIndex), subpixHint) : nullptr;
                     for (uint32_t p = 0; p < cmd.b; ++p)
                     {
                         ++m_stats.prims;
@@ -1503,7 +1504,17 @@ namespace rc::rd
                             const int ex0 = static_cast<int>(static_cast<float>(lv[0].x) / 16.0f), ey0 = static_cast<int>(static_cast<float>(lv[0].y) / 16.0f);
                             const int ex1 = static_cast<int>(static_cast<float>(lv[1].x) / 16.0f), ey1 = static_cast<int>(static_cast<float>(lv[1].y) / 16.0f);
                             m_stats.linePixels += static_cast<uint64_t>(std::max(std::abs(ex1 - ex0), std::abs(ey1 - ey0)) + 1);
-                            const double cx0 = ex0 * 16.0 + 8.0, cy0 = ey0 * 16.0 + 8.0, cx1 = ex1 * 16.0 + 8.0, cy1 = ey1 * 16.0 + 8.0;
+                            double cx0 = ex0 * 16.0 + 8.0, cy0 = ey0 * 16.0 + 8.0, cx1 = ex1 * 16.0 + 8.0, cy1 = ey1 * 16.0 + 8.0;
+                            // A 3D line (decomp/src/line.cpp, the Track Editor's grid; its vertices have codes) has its ends where
+                            // they were computed: cut to whole GS pixels, 3 by 4.2 pixels at 1080 lines, each piece of the grid
+                            // jumped by itself as the camera moved.
+                            const uint32_t *lc = codes && codes[2u * p] && codes[2u * p + 1u] ? codes + 2u * p : nullptr;
+                            if (lc)
+                            {
+                                const auto at = [](uint16_t word, uint32_t rest) { return word + (rest & 0x7FFFu) / 32768.0 - 0.5; };
+                                cx0 = at(lv[0].x, lc[0] >> 16), cy0 = at(lv[0].y, lc[0]);
+                                cx1 = at(lv[1].x, lc[1] >> 16), cy1 = at(lv[1].y, lc[1]);
+                            }
                             double dx = cx1 - cx0, dy = cy1 - cy0;
                             const double len = std::sqrt(dx * dx + dy * dy);
                             if (len < 1e-6)
@@ -1511,11 +1522,13 @@ namespace rc::rd
                             else
                                 dx /= len, dy /= len;
                             GsVertex q[4] = {lv[0], lv[0], lv[1], lv[1]}; // start -/+ half a pixel across, end -/+
+                            double exact[4][2] = {};
                             for (int k = 0; k < 4; ++k)
                             {
                                 const double along = k < 2 ? -8.0 : 8.0, across = (k & 1) ? 8.0 : -8.0;
                                 const double qx = (k < 2 ? cx0 : cx1) + dx * along - dy * across;
                                 const double qy = (k < 2 ? cy0 : cy1) + dy * along + dx * across;
+                                exact[k][0] = qx, exact[k][1] = qy;
                                 q[k].x = static_cast<uint16_t>(std::clamp(std::lround(qx), 0l, 65535l));
                                 q[k].y = static_cast<uint16_t>(std::clamp(std::lround(qy), 0l, 65535l));
                                 if (!state.iip())
@@ -1527,9 +1540,11 @@ namespace rc::rd
                                 }
                             }
                             const GsVertex tris[2][3] = {{q[0], q[2], q[1]}, {q[2], q[3], q[1]}};
+                            static const int corner[2][3] = {{0, 2, 1}, {2, 3, 1}};
                             bool first = true;
                             for (const auto &tv : tris)
                             {
+                                const int *corners = corner[&tv - tris];
                                 GsTri t;
                                 if (!gsTriSetup(tv, ofx, ofy, t))
                                     continue;
@@ -1551,6 +1566,16 @@ namespace rc::rd
                                     it.r.flags |= static_cast<uint32_t>(t.bias[k]) << (kPrimEdgeBiasShift + k);
                                 }
                                 doubleBits(t.invArea, it.r.invArea[0], it.r.invArea[1]);
+                                if (lc)
+                                {
+                                    for (int k = 0; k < 3; ++k)
+                                    {
+                                        const float x = static_cast<float>((exact[corners[k]][0] - ofx) / 16.0), y = static_cast<float>((exact[corners[k]][1] - ofy) / 16.0);
+                                        std::memcpy(&it.r.px[k], &x, 4);
+                                        std::memcpy(&it.r.py[k], &y, 4);
+                                    }
+                                    it.r.flags |= kPrimFloatPos;
+                                }
                                 it.box = box;
                                 it.alpha = knownAlpha(tv, 3u);
                                 it.pairWithPrevious = !first;

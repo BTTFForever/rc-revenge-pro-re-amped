@@ -568,7 +568,9 @@ namespace rc::rd
         float qv;
         std::memcpy(&qv, &q, 4);
         m_vertexQ = qv == 0.0f ? 0x3F800000u : q; // as the GS (gif_walk.cpp referenceQ)
-        m_vertexCode = draw2d::codeOf(x, y);
+        // A line always has its code, so that the renderer draws its ends where they are (a line without: the PS2's pixels).
+        const uint32_t type = static_cast<uint32_t>(m_regs[kGsPrim] & 7u);
+        m_vertexCode = type == kPrimLine || type == kPrimLineStrip ? draw2d::codeAlways(x, y) : draw2d::codeOf(x, y);
         ++m_stats.draw2dVertices;
         reg(kGsXyz2, static_cast<uint64_t>(x.fixed) | static_cast<uint64_t>(y.fixed) << 16 | zrgba << 32);
         m_vertexCode = 0u;

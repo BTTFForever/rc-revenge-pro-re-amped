@@ -6,8 +6,8 @@
 //   quadword 0               float kx, bx, ky, by: the element's place, x' = kx x + bx, y' = ky y + by
 //   then, a vertex:          float x, y (1/16 GS pixels, before the place), uint32 z, rgba (R lowest)
 //     and, when textured:    float s, t, q; uint32 0
-// The vertices are triangles in threes, drawn with the GS registers as they stand at that point of the packet. An
-// untextured vertex leaves ST as it was, as the packet's RGBAQ, XYZ2 form does.
+// The vertices are triangles in threes (with PRIM a line: lines in twos, decomp/src/line.cpp), drawn with the GS
+// registers as they stand at that point of the packet. An untextured vertex leaves ST as it was, as the packet's RGBAQ, XYZ2 form does.
 // No dependencies, C++17.
 
 #include <algorithm>
@@ -49,6 +49,7 @@ namespace rc::rd::draw2d
         const float d = std::clamp(p.exact - static_cast<float>(p.fixed), -0.5f, 0.5f);
         return static_cast<uint32_t>(std::clamp(static_cast<int32_t>(std::floor((d + 0.5f) * 32768.0f + 0.5f)), 0, 0x7FFF));
     }
+    inline uint32_t codeAlways(const Placed &x, const Placed &y) { return 0x80000000u | rest15(x) << 16 | rest15(y); }
     // A vertex's code; 0 (none) when both coordinates are where the list has them.
     inline uint32_t codeOf(const Placed &x, const Placed &y)
     {

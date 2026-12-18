@@ -7476,3 +7476,18 @@ HLE provider" is no longer written in host mode (it read as a fault), and `[iop]
   parts stay), so `third-party-notices.txt` is unchanged.
 
 Not covered: a package made with `build.ps1` itself (its build line is the one used here); real controllers; the sound by ear.
+
+## Moving things at whole PS2 pixels (2026-12-18)
+
+The user saw the Track Editor's grid wobble as the view moves. The cause: the game cuts some positions to whole PS2 pixels
+(3 by 4.5 pixels of a 1920x1080 window) or whole world units, and each thing steps by itself. Approved for the grid and for
+everything else that moves and has the same fault; still text and panels stay where they are. `RC_WHOLE_PIXELS=1`
+(`render/gfx/whole_pixels.h`) brings all of the PS2's steps back, to compare.
+
+**The grid (`LineRender3D`, also the AI's debug lines).** Each cell's side is a line of its own, drawn by the GS from
+whole pixel to whole pixel. The game computes the ends as floats, so on the native 2D path they are now written uncut as a
+native record (`draw2d::lineVertex`), the reader gives every line vertex its rest past the list's 1/16 pixel
+(`codeAlways`), and the Vulkan renderer draws a line with such codes from end to end; a line without them (the editor's 2D
+map, OpenGL) is drawn as before. Measured over 45 successive pictures at 1080p while the view turns: the upright lines at
+one height moved back and forth by up to 4 pixels, now not at all; a line seen from the side moved in steps of 4.5 pixels,
+now smoothly. The far cells' lines, which had a visible kink at each crossing, are straight.

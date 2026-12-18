@@ -19,6 +19,8 @@ constexpr bool native() { return false; }
 // One vertex, in the form the packet's writers have it: ST and Q bits, RGBAQ's and XYZ2's PACKED halves (x | y << 32 in
 // 1/16 pixels). Every third ends a triangle. textured false: no ST, Q (the RGBAQ, XYZ2 form).
 void vertex(bool textured, uint64_t st, uint64_t q, uint64_t rgbaLow, uint64_t rgbaHigh, uint64_t xy, uint64_t z);
+// A line's end (PRIM a line) at a position of its own, not cut to 1/16 pixels: x and y in those units, rgba R lowest.
+void lineVertex(float x, float y, uint32_t rgba, uint32_t z);
 
 // widescreen::AnchorScope: an element's vertices from begin() on share a place, given once their box is known.
 struct Box

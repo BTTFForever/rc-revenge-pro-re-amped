@@ -3,6 +3,8 @@
 
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "rc_widescreen.h"
+#include "rc_draw2d.h" // enhanced recomp: the ends not cut to whole pixels
+#include "../../render/gfx/whole_pixels.h"
 #include "ee_math.h"
 
 namespace rc {
@@ -161,6 +163,16 @@ void LineRender3D(ptr32<_sLine3D> pLine)
         return (static_cast<uint64_t>(ee_ftoi((x + ee_float(2048.0f)) * ee_float(16.0f))) & 0xffffu) |
                ((static_cast<uint64_t>(ee_ftoi((ee_float(2048.0f) - y) * ee_float(16.0f))) & 0xffffu) << 32);
     };
+    if (draw2d::native() && !rc::rd::wholePixels())
+    {
+        const uint32_t rgba = line.red | static_cast<uint32_t>(line.green) << 8 | static_cast<uint32_t>(line.blue) << 16;
+        const auto end = [&](ee_float x, ee_float y, uint64_t z)
+        { draw2d::lineVertex((x.v + 2048.0f) * 16.0f, (2048.0f - y.v) * 16.0f, rgba, static_cast<uint32_t>(z)); };
+        end(pxS, pyS, lineDepth(zS, sym::lit4_32796c));
+        end(pxE, pyE, lineDepth(zE, sym::lit4_327970));
+        gfx.gifTagIdx = -1;
+        return;
+    }
     lineVertex(line.red, line.green, line.blue, project(pxS, pyS), lineDepth(zS, sym::lit4_32796c));
     lineVertex(line.red, line.green, line.blue, project(pxE, pyE), lineDepth(zE, sym::lit4_327970));
 }
