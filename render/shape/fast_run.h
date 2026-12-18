@@ -11,7 +11,8 @@
 // Batch 3: TRdr_VUShapeProg entry 0 (track cells, cars and scenery without the env map, RDRPOLY's and RDRALPHA's
 // buffers). Batch 4: EnvRdr_VUShapeProg entries 0 and 0x78 (the shiny pass, with and without the environment map),
 // Rdr_VUSkinProg, TERdr_VUShapeProg entry 0. Every other run declines (the caller runs the lean reference for the whole
-// run, as before): water by design, Rdr_VUShapeProg (never met), the direct entries (the reader copies their packet).
+// run, as before): water by design (but with way B's GPU bit, B7), Rdr_VUShapeProg (never met), the direct entries (the
+// reader copies their packet).
 //
 // No runtime header, no GIF reader: what the path makes goes to a FastSink (the VIF1 reader's adapter of its Path1Sink).
 
@@ -264,6 +265,10 @@ namespace rc::shape
     // Skin: none. The program writes every register it writes for every triangle it reads (VF01-VF04, VF11-VF20,
     // VF24-VF30), and the run's last triangle is the reference's step.
     constexpr uint8_t kSkinFastNotReproduced[32] = {};
+    // (Way B7) Water: the quick path's second scratch register's xyz (VF26), which the run's last triangle (the step's)
+    // leaves only when its last pass is drawn by the quick path; every other register the program writes, that step
+    // leaves as the program does (or, VF24, VF29.w, VF30, the run sets as the program's last kicks leave them).
+    constexpr uint8_t kWaterFastNotReproduced[32] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x7};
 
     // The input a run may walk from TOP before it is declined (quadwords; 4.3): the input buffer of the programs' double
     // buffer. The largest input in the dumps is 383 quadwords (s5/l17). The skin program reads from quadword 512 (its
@@ -292,4 +297,6 @@ namespace rc::shape
     void classifyTerdr(const FastConsts &consts, const FastSegment *segments, uint32_t segmentCount, const FastBlock *blocks, uint32_t blockCount,
                        const FastOptions &options, uint8_t *outcome, uint32_t *nine);
     bool runSkin(uint8_t *vuData, float (*vf)[4], FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input);
+    // (Way B7, fast_water.cpp) The water program, only with its GPU bit (FastOptions::gpuPrograms): no CPU fast path.
+    bool runWater(uint8_t *vuData, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input);
 }

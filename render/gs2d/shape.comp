@@ -10,8 +10,8 @@
 // without gaps from the batch's first record (a sum over the workgroup's 32 triangles at a time), and the batch's draw
 // command (vkCmdDrawIndirect: vertex count, instance count, first vertex, first instance) gets their number.
 //
-// Programs TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers), TERdr (way B4) and the skin
-// program (way B5: boned models).
+// Programs TRdr (track cells, objects, car bodies, RDRPOLY's and RDRALPHA's buffers), TERdr (way B4), the skin
+// program (way B5: boned models), Env (way B6: reflections) and water (way B7: one batch a pass of its three).
 //
 // Input (binding 0, words): [0] batches, [1] the word of the batch table, [2] the word of the constants table (twenty
 // quadwords an entry; the skin program's with its bones after them), [3] zero; the batches (kBatchWords each), the
@@ -32,7 +32,8 @@ layout(std430, set = 0, binding = 3) writeonly buffer Commands { uint w[]; } com
 // A batch: [0] its first record in the output (room for two a triangle), [1] its triangles, [2] the word of its
 // triangles (in the store or the input), [3] OFX, [4] OFY (XYOFFSET, 1/16 pixel), [5] the sub-pixel mask (Gs2dVk's
 // m_subpixMask), [6] its constants' first word in the table, [7] flags (bit 0: the triangles are in the store; bit 1:
-// TERdr's, way B4; bit 2: the skin program's, way B5), [8, 52) the batch's record (state words 35 - 43 used).
+// TERdr's, way B4; bit 2: the skin program's, way B5; bit 3: Env's, way B6; bit 4: water's, way B7, with its pass less one
+// in bits 8 - 9), [8, 52) the batch's record (state words 35 - 43 used).
 const uint kBatchWords = 52u;
 const uint kRecordAt = 8u;
 
@@ -43,6 +44,8 @@ bool g_kept = false;
 bool g_terdr = false; // (way B4) TERdr_VUShapeProg: lit corners, the depth bias only on the quick path
 bool g_skin = false;  // (way B5) Rdr_VUSkinProg: sixteen quadwords a triangle, two bones a corner, no facing test
 bool g_env = false;   // (way B6) EnvRdr_VUShapeProg: TRdr's with the colours' integers, under the map env corners
+bool g_water = false; // (way B7) Rdr_VUWaterProg: TRdr's corners without the bias and the tint, drawn when facing; a pass
+uint g_pass = 1u;     // (way B7) the water pass: 1 as stored, 2 in VU memory 10's colour, 3 that colour and the push
 uvec4 g_tri[16];
 vec4 TQ(uint k) { return uintBitsToFloat(g_tri[k]); }
 bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
@@ -112,6 +115,8 @@ struct Consts
     vec4 M[4], r21, r23, r9, r10, tint;
     vec4 L[7]; // (way B4) TERdr: VU memory 18 - 24, the lights and the colour matrix
     // (way B6) Env: VU memory 7 - 9 (the map's rows) and 10 (its settings); L[0].x the block's VF31.w under the map
+    // (way B7) Water: E[0] VU memory 9 (the third pass's push), E[1] VU memory 11 (its centre); tint VU memory 10 (the
+    // second and third passes' colour, the colour slot's words)
     vec4 E[4];
     // (way B5) The skin program: M is VF05 - VF08 with VF08.xyz the near test (loadAndTransform), tint VU memory 12 (the
     // blend's offset), r21 unused; the bones are VU memory [boneBase, boneBase + bones) at constants quadword 20.
@@ -321,7 +326,7 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         acc = acc + c.M[1] * P.y;
         acc = acc + c.M[2] * P.z;
         acc = acc + c.M[3] * P.w;
-        if (!g_terdr)
+        if (!g_terdr && !g_water)
             acc.z = acc.z + T0.w;
         V[k] = acc;
         T[k] = TQ(4u + k);
@@ -340,6 +345,27 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
             ca = ca + c.L[5].xyz * light.z;
             ca = ca + c.L[6].xyz * light.w;
             col[k] = ivec4(ftoi(ca.x), ftoi(ca.y), ftoi(ca.z), 127);
+        }
+        else if (g_water)
+        {
+            // (Way B7) The colour slot's words as read (no tint); the second and third passes: VU memory 10's.
+            col[k] = g_pass >= 2u ? ivec4(floatBitsToUint(c.tint)) : ivec4(g_tri[7u + k]);
+            if (g_pass == 3u)
+            {
+                // rippleTexture: the direction from the corner to the centre in x and z (as x and y), by its reciprocal
+                // length, by VU memory 9's x and y, added to the texture's x and y.
+                precise float ax = c.E[1].x - P.x;
+                precise float az = c.E[1].z - P.z;
+                const float rl = reciprocalLength(vec3(ax, az, 0.0));
+                precise float sx = ax * rl;
+                precise float sy = az * rl;
+                sx = sx * c.E[0].x;
+                sy = sy * c.E[0].y;
+                precise float tx = T[k].x + sx;
+                precise float ty = T[k].y + sy;
+                T[k].x = tx;
+                T[k].y = ty;
+            }
         }
         else
         {
@@ -404,7 +430,8 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         if (neg(n))
             behind |= 1u << k;
     }
-    if ((!g_skin && winding == (negative ? 128 : 0)) || behind == 7u)
+    // (Way B7) Water has no winding flag: drawn only when it faces the viewer.
+    if ((g_water ? !negative : !g_skin && winding == (negative ? 128 : 0)) || behind == 7u)
         return 0u;
 
     if (behind == 0u)
@@ -517,6 +544,8 @@ void main()
     g_terdr = (I(batch + 7u) & 2u) != 0u;
     g_skin = (I(batch + 7u) & 4u) != 0u;
     g_env = (I(batch + 7u) & 8u) != 0u;
+    g_water = (I(batch + 7u) & 16u) != 0u;
+    g_pass = ((I(batch + 7u) >> 8) & 3u) + 1u;
     c.boneAt = cw / 4u + 20u;
     c.boneBase = I(cw + 76u);
     c.bones = max(I(cw + 77u), 1u);

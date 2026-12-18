@@ -362,6 +362,11 @@ void terdrStep(ShapeProgram &p, int reader);
 const ShapeLayout &skinLayout();
 void skinPrologue(ShapeProgram &p);
 void skinStep(ShapeProgram &p, int reader);
+// (Way B7) The water program's layout, its start (the register packet, the constants, the pass counter) and one
+// triangle's three passes with the kicks around them (water_shape.cpp), for the water path's run's last triangle.
+const ShapeLayout &waterLayout();
+void waterPrologue(ShapeProgram &p);
+void waterStep(ShapeProgram &p, int reader);
 #endif
 
 } // namespace rc::RC_VU1_NAMESPACE

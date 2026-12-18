@@ -107,6 +107,56 @@ void body(ShapeProgram &p, uint32_t top)
 
 } // namespace
 
+#if RC_VU1_LEAN
+// (Way B7, NATIVE_3D_DESIGN.md 6) The program's layout, its start and one triangle's three passes (the inner loop of
+// body, with the kicks after them), for the water path (render/shape/fast_water.cpp): the run's last triangle, and a
+// group of triangles the sink declined. The lean build only: the strict build's text, and so the game's objects, are as
+// before.
+const ShapeLayout &waterLayout() { return kLayout; }
+
+void waterPrologue(ShapeProgram &p)
+{
+    p.kick(20);
+    p.loadConstants();
+    p.storeInt(kPassCounter, 1, 2);
+}
+
+void waterStep(ShapeProgram &p, int reader)
+{
+    for (;;)
+    {
+        if (p.setupTriangle(reader))
+            p.drawTriangle();
+        uint16_t passes = static_cast<uint16_t>(p.loadInt(kPassCounter, 1));
+        if (passes == 0u)
+            break;
+        passes = static_cast<uint16_t>(passes + 32767u);
+        p.storeInt(kPassCounter, 1, passes);
+        reader -= 10;
+        if (passes != 0u)
+        {
+            p[30] = p.load(10);
+            p[24] = p.load(12);
+            p.store(5, p[24]);
+            p.kick(0);
+            p.kick(17);
+            for (int corner = 0; corner < 3; ++corner)
+                p.store(reader + 7 + corner, p[30]);
+        }
+        else
+        {
+            p.kick(14);
+            rippleTexture(p, reader);
+        }
+    }
+    p.storeInt(kPassCounter, 1, 2);
+    p[24] = p.load(13);
+    p.store(5, p[24]);
+    p.kick(0);
+    p.kick(20);
+}
+#endif
+
 void runWaterShape(uint8_t *memory, const float registers[32][4], uint32_t, uint32_t top, KickList &kicks, float (*after)[4])
 {
     ShapeProgram p(memory, registers, kLayout, kicks);

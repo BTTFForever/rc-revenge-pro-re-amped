@@ -327,6 +327,37 @@ names the programs (only TRdr so far).
   (960 - 1,170 MHz, memory mostly 5,000, the card stepping P0 - P8 within a run); at 240 B ran at 1,605 - 1,860 MHz
   and memory 7,000, A at 1,155 - 1,740. The GPU's milliseconds at 120 follow the card's clock state more than the
   work: at 240, busier, B is below A everywhere. Either way 1.1 - 2.1 ms against a frame of 8.3 or 4.2 ms.
+- **B7, water** (Rdr_VUWaterProg, which had no CPU fast path: every run was the lean reference, 1.5 - 1.9 ms a cycle of
+  the reader on levels 18 and 5). The program draws each triangle three times with GS state kicked between the passes:
+  as stored; in VU memory 10's colour (after the header packet with VU memory 12 as its first quadword, and the packet
+  at 17); in that colour with its texture's x and y pushed from the point at VU memory 11 (the direction in x and z by
+  its reciprocal length, by VU memory 9's x and y; after the packet at 14); then the header and the packet at 20 put
+  the state back. `render/shape/fast_water.cpp` (only with the GPU bit; without it the run is the reference's) reads
+  the input through the views and sends a block's triangles as three batches, one a pass, with the same kicks between
+  them; the pass rides in the program number's second byte so the three share their constants. Every pass is drawn in
+  the GS state it has in the program (the kicks write the same values each time); only triangles of one block that
+  overlap on the screen change order. The block's first triangle joins the group when a model of the kicks' register
+  writes (PACKED PRIM, TEX0, CLAMP, A+D: the header writes PRIM, PABE, ALPHA, CLAMP, TEX0 and three A+D, the packets at
+  14, 17 and 20 ALPHA and TEST) shows that the state before it is the others' (in every run seen), else it is a group
+  of its own; the run's last triangle is the reference's step (`waterStep`, the lean build's copy of the triangle
+  loop). The shader: flag bit 4, the pass in bits 8 - 9; TRdr's corners without the depth bias or the tint, drawn when
+  facing (no winding flag), the colour slot's words as read or VU memory 10's, the push with B6's exact reciprocal
+  length. Not reproduced: VF26.xyz when the run's last triangle's last pass is not the quick path's (poisoned in
+  checks); the quick path's w lanes (VF25.w, VF26.w, VF29.w), which reach the packets' ADC bit, are not read by the
+  batches (VF29.w, the only one that decides a triangle, is VU memory 11's w, 0, after the first triangle's third pass).
+- B7's checks: full corpus under `RC_DRAW3D=gpu`: all 82 the same in the race, cars, results, scenes, native 2D, sound
+  and card lines; their picture-list lines differ from display cycle 60 on, as they do today with B6's build (the same
+  hashes: not this step's; under way B the lists change by design); quick corpus (default) 27 of 27; A against B7 at 1920x1080 on levels 18, 24,
+  6, 5, the cup and the horizontal split (10 pairs; the test clock's presents rarely meet on level 5, so every cycle
+  was asked there) at most 0.002% of pixels over 8. The water near the camera differs by 1 - 3 levels on up to 21% of
+  the picture (level 5): its large triangles cross the guard band, where A interpolates the program's clipped corners
+  and B the GPU's (the design's "the same shape, not the same rounding"). Synchronisation validation clean on levels 18 and 5 (0 errors; the
+  layer's own settings warning).
+  Times (alternated A, B without water, B7; 120 fps, two rounds; reader ms a cycle / GPU ms a frame): level 5 A 4.01 /
+  1.84 and 3.80 / 1.96, B6 3.40 / 1.99 and 3.01 / 2.07, B7 1.40 / 1.95 and 1.40 / 1.89; level 18 A 5.58 / 1.47 and
+  5.45 / 1.46, B6 3.26 / 1.60 and 3.07 / 1.69, B7 1.83 / 1.58 and 1.86 / 1.60. The process's CPU seconds a second:
+  level 5 1.59 (A), 1.27 (B6), 0.77 (B7); level 18 2.37, 1.41, 1.02. The water program's reader time 1.94 -> 0.16 ms
+  a cycle (level 5), 1.46 -> 0.10 (level 18).
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

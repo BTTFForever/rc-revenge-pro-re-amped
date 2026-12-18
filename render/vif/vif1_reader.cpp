@@ -507,7 +507,9 @@ namespace rc::rd
         }
         const uint64_t serial = m_viewSerial;
         const bool direct = m_options.directEntries && isDirectEntry(info.program, pc);
-        const bool tryFast = !direct && m_options.fastPaths && m_options.library == Vu1Library::Lean && rc::shape::hasFastPath(info.program, pc);
+        // (Way B7) The water program has a path only for the GPU.
+        const bool tryFast = !direct && m_options.fastPaths && m_options.library == Vu1Library::Lean && rc::shape::hasFastPath(info.program, pc) &&
+                             (info.program != rc::vu1::kWater || ((m_options.gpuPrograms >> rc::vu1::kWater) & 1u));
         // (Batch 5) The views: a fast run of the track family reads its input through the one that holds its first
         // quadword; anything else finds VU memory whole.
         rc::shape::FastInput input;
@@ -746,8 +748,12 @@ namespace rc::rd
         Op op{Op::Run, static_cast<int8_t>(m_program), 0, pc, offset, m_vif.top, m_vif.itop, m_mscalInKick, -1, nullptr};
         const Vu1ProgramInfo &info = vu1Program(static_cast<uint32_t>(m_program));
         const bool direct = m_options.directEntries && isDirectEntry(info.program, pc);
-        const bool family = !direct && rc::shape::hasFastPath(info.program, pc) && info.program != rc::vu1::kSkin;
-        if (!family)
+        const bool family = !direct && rc::shape::hasFastPath(info.program, pc) && info.program != rc::vu1::kSkin && info.program != rc::vu1::kWater;
+        if (!direct && info.program == rc::vu1::kWater && m_options.fastPaths && ((m_options.gpuPrograms >> rc::vu1::kWater) & 1u))
+        {
+            // (Way B7) The water run on the GPU reads its input through the views and leaves them pending; no task.
+        }
+        else if (!family)
             m_planViews.clear(); // the run copies every pending view in first (a reference, a direct entry, a skin run)
         else
         {

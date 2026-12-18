@@ -30,7 +30,7 @@ namespace rc::shape
             {
                 const char *name;
                 uint32_t program;
-            } kPrograms[] = {{"trdr", v::kTrdr}, {"env", v::kEnv}, {"skin", v::kSkin}, {"terdr", v::kTerdr}};
+            } kPrograms[] = {{"trdr", v::kTrdr}, {"env", v::kEnv}, {"skin", v::kSkin}, {"terdr", v::kTerdr}, {"water", v::kWater}};
             mask = 0;
             for (const auto &p : kPrograms)
                 if (std::strcmp(at + 1, p.name) == 0)
@@ -67,6 +67,7 @@ namespace rc::shape
         case v::kEnv: return pc == 0u || pc == 0x78u;
         case v::kSkin: return pc == 0u;
         case v::kTerdr: return pc == 0u;
+        case v::kWater: return pc == 0u; // (way B7) with the GPU bit only: runWater declines without it
         default: return false;
         }
     }
@@ -82,6 +83,7 @@ namespace rc::shape
         case v::kEnv: return runEnv(mem, vf, pc, top, sink, stats, options, input, pre);
         case v::kSkin: return runSkin(mem, vf, sink, stats, options, input);
         case v::kTerdr: return runTerdr(mem, vf, top, sink, stats, options, input, pre);
+        case v::kWater: return runWater(mem, vf, top, sink, stats, options, input);
         default: return false;
         }
     }
@@ -127,7 +129,10 @@ namespace rc::shape
 
     uint32_t fastInputStart(uint32_t program, uint32_t top) { return program == v::kSkin ? kSkinInput : (top & 0x3FFu); }
 
-    const uint8_t *fastNotReproduced(uint32_t program) { return program == v::kSkin ? kSkinFastNotReproduced : kTrdrFastNotReproduced; }
+    const uint8_t *fastNotReproduced(uint32_t program)
+    {
+        return program == v::kSkin ? kSkinFastNotReproduced : program == v::kWater ? kWaterFastNotReproduced : kTrdrFastNotReproduced;
+    }
 
     bool runTrdr(uint8_t *mem, float (*vf)[4], uint32_t top, FastSink &sink, FastStats &stats, const FastOptions &options, const FastInput &input,
                  const FastPre *pre)

@@ -192,6 +192,16 @@ dividing changed nothing measurable.
 `RC_DRAW3D=gpu` turns B on; `RC_DRAW3D_GPU=trdr,terdr,skin,env,water` limits it to some programs, so that any path can be
 switched back and compared.
 
+**B7 (done): water.** The water program draws each triangle three times with GS state kicked between the passes (as
+stored; in VU memory 10's colour after the header with VU memory 12 and the packet at 17; that colour with the texture
+pushed from the point at VU memory 11 after the packet at 14; then the header and the packet at 20 put the state back).
+It had no CPU fast path. `render/shape/fast_water.cpp` sends a block's triangles as three batches, one a pass (the pass in
+the program number's second byte, so the three share their constants), with the same kicks between them: each pass is
+drawn in its own GS state, and only triangles of one block that overlap on the screen change order. The block's first
+triangle joins the others when a model of the kicks' register writes (PRIM, TEX0, CLAMP and A+D) shows that the state
+before it is the state before the others (always, in the game); the run's last triangle is the reference's step. The
+shader: TRdr's corners without the bias or the tint, drawn when facing, the push's reciprocal length as B6's.
+
 ### Checks for every step
 
 - The game must not change: the corpus's race, cars, results, scenes, sound and card lines identical with B. The draw
