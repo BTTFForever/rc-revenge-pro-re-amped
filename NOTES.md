@@ -345,13 +345,17 @@ names the programs (only TRdr so far).
   length. Not reproduced: VF26.xyz when the run's last triangle's last pass is not the quick path's (poisoned in
   checks); the quick path's w lanes (VF25.w, VF26.w, VF29.w), which reach the packets' ADC bit, are not read by the
   batches (VF29.w, the only one that decides a triangle, is VU memory 11's w, 0, after the first triangle's third pass).
-- B7's checks: full corpus under `RC_DRAW3D=gpu`: all 82 the same in the race, cars, results, scenes, native 2D, sound
-  and card lines; their picture-list lines differ from display cycle 60 on, as they do today with B6's build (the same
-  hashes: not this step's; under way B the lists change by design); quick corpus (default) 27 of 27; A against B7 at 1920x1080 on levels 18, 24,
+- B7's checks: full corpus under `RC_DRAW3D=gpu`: all 82 the same in the race, cars, results, scenes, native 2D, movie,
+  sound and card lines. Their picture-list lines differ from the first 3D picture (display cycle 60) on, in every
+  entry and with B6's build alike: the lists are A's, and under B the triangles leave them by design, which is why
+  B's steps run the full corpus with `--only game,movie,sound,card` (B1 - B6 did; nothing was re-recorded); quick corpus (default) 27 of 27; A against B7 at 1920x1080 on levels 18, 24,
   6, 5, the cup and the horizontal split (10 pairs; the test clock's presents rarely meet on level 5, so every cycle
   was asked there) at most 0.002% of pixels over 8. The water near the camera differs by 1 - 3 levels on up to 21% of
-  the picture (level 5): its large triangles cross the guard band, where A interpolates the program's clipped corners
-  and B the GPU's (the design's "the same shape, not the same rounding"). Synchronisation validation clean on levels 18 and 5 (0 errors; the
+  the picture (level 5; level 18's ground 2.3% by 1): only on the near triangles that cross the guard band, which A's
+  CPU clipper cuts into smaller triangles (new corners, their S T Q rounded) and B hands whole to the GPU (the design's
+  "the same shape, not the same rounding", since B1); the far water, through the same three passes and the push, is
+  identical, so the program's arithmetic is copied exactly. The water's rippled texture and its two blended passes
+  make the sub-texel difference show over a larger area than TRdr's ground. Synchronisation validation clean on levels 18 and 5 (0 errors; the
   layer's own settings warning).
   Times (alternated A, B without water, B7; 120 fps, two rounds; reader ms a cycle / GPU ms a frame): level 5 A 4.01 /
   1.84 and 3.80 / 1.96, B6 3.40 / 1.99 and 3.01 / 2.07, B7 1.40 / 1.95 and 1.40 / 1.89; level 18 A 5.58 / 1.47 and

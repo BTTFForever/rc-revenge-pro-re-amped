@@ -179,8 +179,20 @@ found as today), and the registers a run leaves for the next one. A block's tria
 | B5 | boned models | skin (a matrix per bone in the batch's constants) |
 | B6 | reflections | Env (the same corner code as TRdr, so the depths are the base pass's) |
 | B7 | water | water |
-| B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | - |
+| B8 | textures uploaded at level load; the animated ones as they change; GS memory kept for the 2D and menus | skipped (below) |
 | B9 | what is left: the 2D's and the menus' paths, cleanup, final measurements | - |
+
+**B8 (assessed, skipped).** The level's textures are in GS memory after its load ("GS textures to ..." in the log),
+and the texture cache (`render/tex/tex_cache.h`) already decodes a TEX0 key again only when its blocks changed. What
+a race still costs per cycle: the game's own uploads of its animated textures (17 - 19 transfers, 100 - 124 KB a cycle
+on level 18; the flip-books change 20 times a second, so a new frame every third cycle at 60), their decoding, and a
+new GPU texture for each changed one (about 17 a picture). With B7 the reader thread takes 1.4 - 1.9 ms a cycle, of
+which the VIF walk, the references and the sink are 1.6; the texture work is inside the rest, 0.3 ms or less, and the
+GPU's frame time is unchanged by it. Uploading at level load would save at most that, and it needs a model of what
+the game's later transfers overwrite (the 2D, the menus, the animated textures, the split screen's second view): a
+stale texture is a wrong picture, which the corpus's picture lists cannot catch under B. Left for later: a pool of GPU
+textures reused by size, so a changed animated texture is an upload into an existing image, gets most of that 0.3 ms
+with none of the risk.
 
 After B8, once way B is complete and the user has approved switching to it, exactness with way A is no longer needed: a
 step of its own (with pictures for the user) can drop the PS2's 1/16-pixel grid and the double-precision maths
@@ -201,6 +213,10 @@ drawn in its own GS state, and only triangles of one block that overlap on the s
 triangle joins the others when a model of the kicks' register writes (PRIM, TEX0, CLAMP and A+D) shows that the state
 before it is the state before the others (always, in the game); the run's last triangle is the reference's step. The
 shader: TRdr's corners without the bias or the tint, drawn when facing, the push's reciprocal length as B6's.
+Pictures: far water is identical to A's; near water differs by 1 - 3 levels (up to 21% of level 5's picture) on the
+triangles that cross the guard band, cut by A's CPU clipper and drawn whole by B (above: the same shape, not the same
+rounding). Making those equal means B's own copy of that clipper (a polygon cut into several triangles with A's
+rounding of the new corners' S T Q) for every program, not only the water; not done.
 
 ### Checks for every step
 
