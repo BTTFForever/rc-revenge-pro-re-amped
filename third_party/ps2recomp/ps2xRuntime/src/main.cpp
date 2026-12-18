@@ -1,3 +1,4 @@
+#include "runtime/ps2_check_log.h"
 #include "ps2_runtime.h"
 #include "games_database.h"
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
@@ -232,6 +233,8 @@ int main(int argc, char *argv[])
 #endif
         std::cout.flush();
         std::cerr.flush();
+        if (std::FILE *const log = ps2x::checklog::file()) // RC: _Exit writes nothing out
+            std::fflush(log);
         std::_Exit(0);
     }
     catch (const std::exception &e)
