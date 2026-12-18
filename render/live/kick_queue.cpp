@@ -3,6 +3,8 @@
 
 #include "../record/chain_walk.h"
 
+#include "runtime/ps2_hitch_log.h"
+
 #include <pthread.h>
 #include <xmmintrin.h>
 
@@ -243,6 +245,7 @@ namespace rc::live
             {
                 // 8.3: the reader is more than maxClosed cycles behind; the game waits until it has taken one.
                 const Clock::time_point w0 = Clock::now();
+                const ps2x::hitch::Stage stage("game: waits for the reader");
                 m_done.wait(lock, [this] { return m_closedWaiting <= m_opt.maxClosed || m_exit; });
                 const double ns = nsSince(w0);
                 ++m_stats.waits;
@@ -329,7 +332,10 @@ namespace rc::live
             m_queue.pop_front();
             m_busy = true;
             lock.unlock();
-            handle(*b);
+            {
+                const ps2x::hitch::Stage stage("reader: batch");
+                handle(*b);
+            }
             lock.lock();
             m_closedWaiting -= std::min(m_closedWaiting, b->closes);
             m_busy = false;

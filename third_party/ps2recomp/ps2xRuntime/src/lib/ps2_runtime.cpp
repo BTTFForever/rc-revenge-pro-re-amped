@@ -1,5 +1,6 @@
 #include "runtime/gs/gs_survey.h"
 #include "runtime/ps2_async_vif.h"
+#include "runtime/ps2_hitch_log.h"
 #include "ps2_runtime.h"
 #include "runtime/ps2_save_state.h"
 #include "runtime/ps2_display_options.h"
@@ -3303,8 +3304,11 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
                 platform.requestCapture();
         }
         const auto swapStart = Clock::now();
-        platform.present(havePicture && fresh ? pixels->data() : nullptr, havePicture ? width : 0u, havePicture ? height : 0u,
-                         ps2_host_display::aspect());
+        {
+            const ps2x::hitch::Stage stage("window: draw and present");
+            platform.present(havePicture && fresh ? pixels->data() : nullptr, havePicture ? width : 0u, havePicture ? height : 0u,
+                             ps2_host_display::aspect());
+        }
         const auto presented = Clock::now();
         presentLog.hostPresent(platform.presentModeName ? platform.presentModeName() : "?",
                                std::chrono::duration<double, std::milli>(presented - swapStart).count());
@@ -3356,7 +3360,11 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         }
         ps2_host_platform::g_frameSeconds.store(std::chrono::duration<float>(now - previous).count(), std::memory_order_relaxed);
         previous = now;
-        const bool open = platform.pumpEvents();
+        const bool open = [&]
+        {
+            const ps2x::hitch::Stage stage("window: events");
+            return platform.pumpEvents();
+        }();
         // Fullscreen: requested by the settings (Game Options > Display, PS2X_FULLSCREEN) or F11; borderless on the
         // window's monitor at its current mode, as the raylib loop on Windows.
         {
