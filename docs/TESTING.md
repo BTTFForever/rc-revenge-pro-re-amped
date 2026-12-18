@@ -8,7 +8,7 @@ Overrides: `RC_ASPECT=16:9` (`4:3`, `16:9`, `16:10`, `21:9` or `auto`: the windo
 `PS2X_FULLSCREEN=1`, `PS2X_REFRESH_HZ=<n>`, `RC_INTERP=0`, `RC_OVERSCAN=0` (the PS2 picture with its black border, see below), `RC_FULL_FRAME=1`, `PS2X_VSYNC=off|on|adaptive`, `PS2X_VRR=0|1`,
 `PS2X_PAD1_DEVICE`/`PS2X_PAD2_DEVICE=auto|keyboard|pad1|...|keyboard+pad1|none`, `PS2X_BIND_<BUTTON>=<key>` (player 1's keyboard),
 `PS2X_GAMECONTROLLERDB=<gamecontrollerdb.txt>` (extra SDL mappings).
-`PS2X_VRR_LOCK=0` presents each picture as it comes under variable refresh instead of on the game's field grid. `PS2X_PAD_TIMING=1` logs any gamepad update taking 2 ms or more and each Steam Controller lizard-mode send (frame
+`PS2X_VRR_LOCK=0` presents each picture as it comes under variable refresh instead of on the game's field grid. `PS2X_VSYNC_LOCK=0`: with V-Sync on or adaptive, the game's fields no longer kept in step with the screen (`PS2X_VSYNC_LOCK_LOG=1` logs each picture: seconds, how far off in fields, the interval in us). `RC_EXACT_WAIT=0`: the game thread waits for a field with a condition variable as before, not the high-resolution timer. `RC_HITCH_LOG=<ms>` logs every stage of a picture (the game's work, its waits, the reader, the window's drawing) that took longer, with the part of it spent on a processor. `PS2X_PAD_TIMING=1` logs any gamepad update taking 2 ms or more and each Steam Controller lizard-mode send (frame
 dips); `PS2X_STEAM_LIZARD_REFRESH=<seconds>` resends the lizard-mode-off reports at that interval (default: once, on connect).
 `PS2X_PRESENT_LOG=<file>` writes the window's presentation once a second (presents and game fields per second, mean
 and longest gap, swap interval, VRR, monitor rate, then the path: `gl` or `dxgi`; with `dxgi` also the longest

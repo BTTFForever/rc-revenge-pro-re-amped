@@ -7570,3 +7570,29 @@ at 540, 720, 900, 1080, 1440 and 2160 lines in 16:9 and 720 lines in 4:3 and 21:
 USA 540 (row 288), Europe 720 and Europe 2160 (row 1149), the new one nowhere. The legal screen, drawn the same way, has
 no line either (looked at with 540 and 720 lines; its join is between two lines of text). Movies and loading pictures are one
 upload each and have no join.
+
+## Late and repeated pictures: the game thread's wait and the screen's clock (2026-12-18)
+
+Every level was measured at 1920x1080 with 8 cars at 120 and 240 fps (GeForce RTX 2070 SUPER, a 120 Hz screen). No level is too heavy for
+120 fps. What was left came from two waits, not from the levels.
+
+**The wait for a field (`EeEventWait`).** The game thread waited for the next field with a condition variable, which on
+Windows comes back 1.0 ms late at the median and up to 2.2 ms. It now waits on a high-resolution timer (at most 0.54 ms late) with an event
+beside it, so anything posted still wakes it at once, and yields what the timer leaves. V-Sync off, 240 fps, three
+alternated runs each: pictures over 1.5 periods apart went from 5.7 - 6.5% to 0.1% on level 5 and from 8.0 - 10.8% to
+4.4 - 5.2% on level 10, with the same processor use. `RC_EXACT_WAIT=0` is the old wait.
+
+**The fields in step with the screen (`PresentPacing::steer`).** With V-Sync on the presents follow the screen, and the
+game's fields followed their own clock. The two drift, and while the moment a picture was taken lay where the next one
+gets ready, one was shown twice and the next skipped. At 120 fps, runs of 3 minutes, three each: 918 - 1,152 of 20,400
+pictures repeated on level 5 and 682 - 1,815 on level 10; now 0 - 5 and 0 - 6. Release 0.4.2 had it too (3.4% over 11.5
+minutes). Each field's start in real time now moves by at most 1 in 200 of a field, toward pictures being taken half way into a
+field (`PS2X_PRESENT_PHASE`). It acts only with V-Sync on or adaptive, no variable refresh, and the screen's rate within
+1.5 in 100 of the fields'; so not at 60 or 240 fps on a 120 Hz screen. The moment that counts is when
+the host takes the picture (`notePictureTaken`), after the wait for the card: steering by the start of the present left
+repeats for 10 s after the window came back from another screen. The emulated time, the catching up and the slowdown
+of a slow frame are untouched. Over 10 minutes the sound had no gap and its queue stayed at 10.0 ms. The picture's age when its
+present returns is no greater than before. `PS2X_VSYNC_LOCK=0` turns it off.
+
+`RC_HITCH_LOG=<ms>` (`ps2_hitch_log.h`) was written for what is left at 120 fps: it tells a stage that worked from one
+that waited.

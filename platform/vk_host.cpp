@@ -842,6 +842,7 @@ namespace
             request.overlayFilter = ps2_host_display::overlayFilter();
             request.worldFilter = ps2_host_display::worldFilter();
             RhiCommandList cl = rhi_begin_commands();
+            ps2_host_display::notePictureTaken();
             native = rc::live::recordFrame(cl, rc::live::enhanced() ? &request : nullptr);
             rhi_submit(cl);
             if (h.guard.enabled())

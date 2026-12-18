@@ -420,6 +420,8 @@ public:
     // first). The field's scheduled start, so it follows the steady field grid rather than when the game thread got
     // to it: the window presents in step with it (ps2_runtime.cpp).
     [[nodiscard]] int64_t fieldStartNanoseconds() const noexcept { return m_fieldStartNs.load(std::memory_order_acquire); }
+    // Moves the next field's start by this much real time (the window loop keeping the fields in step with the screen).
+    void nudgeNextField(int64_t nanoseconds) noexcept { m_fieldNudgeNs.store(nanoseconds, std::memory_order_release); }
     uint32_t setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_t sp);
 
     [[noreturn]] void waitVSync(uint64_t afterTick, int fixedResult = -1, std::function<void(R5900Context &)> completion = {});
@@ -603,7 +605,7 @@ private:
     uint64_t m_pacingCheckCycle = 0;
     uint64_t m_pacingRefCycle = 0;
     std::chrono::steady_clock::time_point m_pacingRefTime{};
-    std::atomic<int64_t> m_fieldStartNs{0};
+    std::atomic<int64_t> m_fieldStartNs{0}, m_fieldNudgeNs{0};
 
     mutable std::mutex m_snapshotMutex;
     EeKernelSnapshot m_snapshot;

@@ -39,6 +39,8 @@ namespace ps2_host_display
     int monitorRefreshHz();
     // RC: the window loop's frame cap as it is now (hostTargetFps: PS2X_REFRESH_HZ, the frame-rate setting). Main thread.
     int targetFrameRate();
+    // RC: the host platform takes the newest picture for a present now (the window loop's V-Sync pacing). Main thread.
+    void notePictureTaken();
 
     // RC: window-based render resolution (NOTES "Window-based render resolution and anti-aliasing"). The GS renderer
     // draws at the size the picture has in the window (or fullscreen), not at a multiple of the PS2's.

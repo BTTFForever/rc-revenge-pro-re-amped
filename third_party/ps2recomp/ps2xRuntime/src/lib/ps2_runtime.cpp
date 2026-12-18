@@ -44,6 +44,7 @@
 #include <atomic>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <sstream>
 #include <rlgl.h>
 
@@ -165,6 +166,8 @@ namespace ps2_host_display
     std::atomic<bool> variableRefresh{false};
     int hostTargetFps = 60; // the window loop's frame cap without variable refresh (PS2X_REFRESH_HZ, race frame rate)
     std::atomic<int> monitorHz{0};
+    std::chrono::steady_clock::time_point pictureTakenAt{}; // notePictureTaken, until the window loop has used it
+    void notePictureTaken() { pictureTakenAt = std::chrono::steady_clock::now(); }
 
     void requestSwapInterval(int interval)
     {
@@ -3088,6 +3091,43 @@ struct PresentPacing
     const bool vrrLock = [] { const char *v = std::getenv("PS2X_VRR_LOCK"); return !(v && *v == '0'); }();
     Clock::time_point lockedPresent{};
     uint64_t vrrLastTick = 0u;
+    const bool vsyncLock = [] { const char *v = std::getenv("PS2X_VSYNC_LOCK"); return !(v && *v == '0'); }();
+    const bool steerLog = std::getenv("PS2X_VSYNC_LOCK_LOG") != nullptr; // each picture: seconds, fields off, interval in us
+    Clock::time_point lastTake{};
+    double takeInterval = 0.0; // ns between pictures taken, smoothed
+
+    // V-Sync on or adaptive: the presents follow the screen and the fields the game's own clock, and the two drift (120.0
+    // against 119.9 Hz). Whenever the moment a picture is taken came to lie where the next one gets ready, one was shown
+    // twice and the next skipped, for seconds at a time. So the fields follow the screen: while the screen's rate is the
+    // game's and pictures are taken at it (within 1 in 100), each field's start moves by at most 1 in 200 of a field
+    // until pictures are taken `phase` into it. Called once a present; the moment is the last one
+    // the host noted (a present waits for the card before it takes the picture), else now. PS2X_VSYNC_LOCK=0: off.
+    void steer(PS2Runtime &runtime, bool vrr, int swapInterval)
+    {
+        const auto noted = std::exchange(ps2_host_display::pictureTakenAt, {});
+        if (vrr || swapInterval == 0 || phase < 0.0 || !vsyncLock)
+            return;
+        const auto now = noted != Clock::time_point{} ? noted : Clock::now();
+        const double gap = std::chrono::duration<double, std::nano>(now - lastTake).count();
+        lastTake = now;
+        const double period = std::chrono::duration<double, std::nano>(runtime.eeScheduler().vblankPeriod()).count();
+        const int64_t fieldStart = runtime.eeScheduler().fieldStartNanoseconds();
+        if (fieldStart == 0 || period <= 0.0)
+            return;
+        const double screenFields = ps2_host_display::monitorRefreshHz() * period * 1e-9; // (a whole number of Hz)
+        if (screenFields < 0.985 || screenFields > 1.015) // 60 or 240 fps on a 120 Hz screen, the original rate, menus
+            return;
+        if (gap > period * 4.0) // the first one, or the window held up
+            return;
+        takeInterval = takeInterval > 0.0 ? takeInterval + (gap - takeInterval) / 64.0 : gap;
+        if (std::abs(takeInterval - period) > period * 0.01)
+            return;
+        double off = (static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count() - fieldStart) / period) - phase;
+        off -= std::round(off); // how late in the field, in fields: -0.5..0.5
+        runtime.eeScheduler().nudgeNextField(static_cast<int64_t>(std::clamp(off * 0.05, -0.005, 0.005) * period));
+        if (steerLog)
+            std::fprintf(stderr, "[vsync-lock] %.3f %.4f %.1f\n", std::chrono::duration<double>(now.time_since_epoch()).count(), off, takeInterval * 1e-3);
+    }
 
     // Presents on the field grid (V-Sync off, or variable refresh).
     bool lockToFields(bool vrr, int swapInterval) const { return phase >= 0.0 && (vrr ? vrrLock : swapInterval == 0); }
@@ -3280,6 +3320,7 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         if ((presentCount++ & 63u) == 0u && platform.monitorRefreshHz)
             ps2_host_display::monitorHz.store(platform.monitorRefreshHz(), std::memory_order_release);
         pacing.wait(runtime, vrr, swapInterval);
+        pacing.steer(runtime, vrr, swapInterval);
         presentLog.frame(Clock::now(), swapInterval, vrr, runtime.eeScheduler().currentVSyncTick());
 
         const auto submitStart = Clock::now();
@@ -3560,6 +3601,7 @@ void PS2Runtime::run()
             if ((presentCount++ & 63u) == 0u)
                 ps2_host_display::monitorHz.store(GetMonitorRefreshRate(GetCurrentMonitor()), std::memory_order_release);
             pacing.wait(*this, vrr, swapInterval);
+            pacing.steer(*this, vrr, swapInterval);
 #if defined(PS2X_DXGI_PRESENT)
             ps2_dxgi_present::setMode(requestedInterval, vrr, ps2_host_display::monitorRefreshHz());
 #endif

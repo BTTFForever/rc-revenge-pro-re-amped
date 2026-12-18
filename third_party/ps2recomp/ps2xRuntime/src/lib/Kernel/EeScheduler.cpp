@@ -2431,7 +2431,7 @@ void EeScheduler::processDueDeadlines()
                               hostStart + kVBlankDuration,
                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
                 scheduleEvent(scheduled.deadlineCycle + vblankPeriodCycles(),
-                              hostStart + vblankPeriod(),
+                              hostStart + vblankPeriod() + std::chrono::nanoseconds(m_fieldNudgeNs.exchange(0, std::memory_order_acq_rel)),
                               EeEvent{EeEventType::VBlankStart, 0, 0});
                 m_pacingRefCycle = scheduled.deadlineCycle;
                 m_pacingRefTime = hostStart;
