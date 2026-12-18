@@ -246,9 +246,9 @@ void Vfx2Renderer_Butterflies(ptr32<_sVfx_Object> mem)
         const float flapStep = flying ? -3.5f * 128.0f : timer > 1 ? -0.5f * 128.0f : 0.0f;
         const uint32_t phase = (static_cast<uint32_t>(at<uint16_t>(p + 0x10)) << 7) & 0xfff;
         const ee_float turn = vfx::ahead(ee_itof(static_cast<int32_t>(phase)), flapStep, ph);
-        at<float>(centre) = vfx::ahead(ee_itof(x), flying ? at<int16_t>(p + 8) / 8.0f : 0.0f, ph);
-        at<float>(centre + 4) = vfx::ahead(ee_itof(y), flying ? (at<int16_t>(p + 0xa) + 7) / 8.0f : 0.0f, ph);
-        at<float>(centre + 8) = vfx::ahead(ee_itof(z), flying ? at<int16_t>(p + 0xc) / 8.0f : 0.0f, ph);
+        at<float>(centre) = vfx::ahead(vfx::exact(ee_itof(x), at<int16_t>(p), 3), flying ? at<int16_t>(p + 8) / 8.0f : 0.0f, ph);
+        at<float>(centre + 4) = vfx::ahead(vfx::exact(ee_itof(y), at<int16_t>(p + 2), 3), flying ? (at<int16_t>(p + 0xa) + 7) / 8.0f : 0.0f, ph);
+        at<float>(centre + 8) = vfx::ahead(vfx::exact(ee_itof(z), at<int16_t>(p + 4), 3), flying ? at<int16_t>(p + 0xc) / 8.0f : 0.0f, ph);
         const ee_float sine = ee_sinf((turn + turn) * ee_float(at<float>(sym::lit4_3278cc)));
         const ee_float flap = ee_itof(ee_ftoi(sine * ee_float(4096.0f)) >> 7) + ee_float(35.0f);
         const float points[6][3] = {{0.0f, 10.0f, 28.0f}, {0.0f, 0.0f, -28.0f}, {32.0f, 0.0f, 28.0f}, {32.0f, 0.0f, -28.0f}, {-32.0f, 0.0f, 28.0f}, {-32.0f, 0.0f, -28.0f}};
@@ -305,9 +305,9 @@ void Vfx2Renderer_PirateLava(ptr32<_sVfx_TSFX> mem)
     {
         const uint32_t p = m + kParticles + static_cast<uint32_t>(index * 0x18);
         const uint32_t s = vfx::sprite();
-        at<float>(s + vfx::spr::kPos) = vfx::ahead(ee_itof(centre[0] + (at<int16_t>(p) >> 2)), at<int16_t>(p + 8) / 4.0f, ph);
-        at<float>(s + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 0xa) / 4.0f, ph);
-        at<float>(s + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 0xc) / 4.0f, ph);
+        at<float>(s + vfx::spr::kPos) = vfx::ahead(vfx::exact(ee_itof(centre[0] + (at<int16_t>(p) >> 2)), at<int16_t>(p), 2), at<int16_t>(p + 8) / 4.0f, ph);
+        at<float>(s + vfx::spr::kPos + 4) = vfx::ahead(vfx::exact(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 2), 2), at<int16_t>(p + 0xa) / 4.0f, ph);
+        at<float>(s + vfx::spr::kPos + 8) = vfx::ahead(vfx::exact(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 4), 2), at<int16_t>(p + 0xc) / 4.0f, ph);
         (void)prand(); // the original draws a number it does not use
         const int32_t dim = atLeastZero(vfx::aheadInt((0x10 - at<uint16_t>(p + 0x14)) * 8, 8.0f, ph));
         const int32_t blue = atLeastZero(at<uint8_t>(m + 0x64a) - dim);
@@ -335,12 +335,12 @@ void Vfx2Renderer_PirateLava(ptr32<_sVfx_TSFX> mem)
         VfxPutGT4rgba2(glow << 1);
         VfxPutGT4rgba3(glow << 1);
         const float vx = at<int16_t>(p + 8), vy = at<int16_t>(p + 0xa), vz = at<int16_t>(p + 0xc);
-        from[0] = vfx::ahead(ee_itof(centre[0] + (at<int16_t>(p) >> 3)), vx / 8.0f, ph);
-        from[1] = vfx::ahead(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 3)), vy / 8.0f, ph);
-        from[2] = vfx::ahead(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 3)), vz / 8.0f, ph);
-        to[0] = vfx::ahead(ee_itof(centre[0] + (at<int16_t>(p) >> 2)), vx / 4.0f, ph);
-        to[1] = vfx::ahead(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 2)), vy / 4.0f, ph);
-        to[2] = vfx::ahead(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 2)), vz / 4.0f, ph);
+        from[0] = vfx::ahead(vfx::exact(ee_itof(centre[0] + (at<int16_t>(p) >> 3)), at<int16_t>(p), 3), vx / 8.0f, ph);
+        from[1] = vfx::ahead(vfx::exact(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 3)), at<int16_t>(p + 2), 3), vy / 8.0f, ph);
+        from[2] = vfx::ahead(vfx::exact(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 3)), at<int16_t>(p + 4), 3), vz / 8.0f, ph);
+        to[0] = vfx::ahead(vfx::exact(ee_itof(centre[0] + (at<int16_t>(p) >> 2)), at<int16_t>(p), 2), vx / 4.0f, ph);
+        to[1] = vfx::ahead(vfx::exact(ee_itof(centre[1] + (at<int16_t>(p + 2) >> 2)), at<int16_t>(p + 2), 2), vy / 4.0f, ph);
+        to[2] = vfx::ahead(vfx::exact(ee_itof(centre[2] + (at<int16_t>(p + 4) >> 2)), at<int16_t>(p + 4), 2), vz / 4.0f, ph);
         VfxPutGT4FacingPolyVU(ptr32<ee_float>(from.address), ptr32<ee_float>(to.address), ptr32<_sGfxTexture>(vfx::vfxTexture(0x19)), 2,
                               ee_float(256.0f), ee_float(-100.0f));
     }
@@ -393,9 +393,9 @@ void VfxRenderer_CarSplash(ptr32<_sVfx_Object> mem)
             const int32_t green = atLeastZero(blue - 0x28);
             const uint32_t sp = vfx::sprite();
             at<uint8_t>(sp + vfx::spr::kCode) = 2;
-            at<float>(sp + vfx::spr::kPos) = vfx::ahead(ee_itof(static_cast<int16_t>(x)), vx, ph);
-            at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(ee_itof(static_cast<int16_t>(y)), vy, ph);
-            at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(static_cast<int16_t>(z)), vz, ph);
+            at<float>(sp + vfx::spr::kPos) = vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(x)), at<int16_t>(p), 4), vx, ph);
+            at<float>(sp + vfx::spr::kPos + 4) = vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(y)), at<int16_t>(p + 2), 4), vy, ph);
+            at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(z)), at<int16_t>(p + 4), 4), vz, ph);
             at<uint16_t>(sp + vfx::spr::kAngle) = static_cast<uint16_t>(vfx::random15());
             const int32_t sizeBits = vfx::random15() & 0xf;
             const uint32_t s2 = vfx::sprite();

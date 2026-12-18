@@ -253,9 +253,9 @@ void VfxRenderer_TakeTerror(ptr32<_sVfx_Object> mem)
         { return static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(life * times), -static_cast<float>(times), ph)); };
         at<uint32_t>(s + vfx::spr::kRgb) = channel(1) + (channel(4) << 8) + (channel(8) << 16);
         at<float>(s + vfx::spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(life * 2)) + ee_float(5.0f), -2.0f, ph);
-        spritePos(vfx::ahead(ee_itof(static_cast<int16_t>(centre) + (at<int16_t>(p) >> 3)), at<int16_t>(p + 8) / 8.0f, ph),
-                  vfx::ahead(ee_itof(static_cast<int16_t>(centre >> 16) + (at<int16_t>(p + 2) >> 3)), at<int16_t>(p + 0xa) / 8.0f, ph),
-                  vfx::ahead(ee_itof(static_cast<int16_t>(centre >> 32) + (at<int16_t>(p + 4) >> 3)), at<int16_t>(p + 0xc) / 8.0f, ph));
+        spritePos(vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(centre) + (at<int16_t>(p) >> 3)), at<int16_t>(p), 3), at<int16_t>(p + 8) / 8.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(centre >> 16) + (at<int16_t>(p + 2) >> 3)), at<int16_t>(p + 2), 3), at<int16_t>(p + 0xa) / 8.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(static_cast<int16_t>(centre >> 32) + (at<int16_t>(p + 4) >> 3)), at<int16_t>(p + 4), 3), at<int16_t>(p + 0xc) / 8.0f, ph));
         VfxPS2SpriteRotated3D(ee_float(-10.0f));
     }
     if (at<int8_t>(car + 0x19c) != 0 || !(at<uint16_t>(m + 0x10) < 0x31))

@@ -7527,6 +7527,9 @@ renderer's camera every frame.
 position they are placed from was cut to whole units while the car was not, so they shook against it. `exactpos::Shift`
 moves what such an effect draws by the part that was cut.
 
+**Particles' own offsets** (115 places): stored finer than a world unit and cut by a shift when drawn; `vfx::exact` adds what the
+shift cut.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

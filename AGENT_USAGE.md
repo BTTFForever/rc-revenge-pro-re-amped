@@ -187,3 +187,4 @@ eavy token use. |
 | 2026-12-18 | Opus 5.5 | 0.5: the drawn camera at its exact position instead of whole world units (the game's own unchanged) | ~ (context compacted) | ~60 | ~3 h | Still scenery's uneven movement at 1080p, 120 Hz: median 1.3 - 1.7 pixels -> 0.25 - 0.33 at speed; both splits, demo, podium, mirror, menus looked at; full corpus under gpu: every race, movie and card line the same, sound the same but one entry explained in the notes; sync validation clean; picture lines recorded again (this and the six below) |
 | 2026-12-18 | Opus 5.5 | 0.5: the cars' shadows and the boats' foam at their exact corners | ~ | ~10 | ~0.5 h | With the row above |
 | 2026-12-18 | Opus 5.5 | 0.5: the effects that follow a car no longer placed from its position cut to whole units | ~ | ~30 | ~1.5 h | With the row above |
+| 2026-12-18 | Opus 5.5 | 0.5: the particles' own offsets drawn uncut (115 places) | ~ | ~10 | ~0.5 h | With the row above |

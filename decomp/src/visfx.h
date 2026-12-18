@@ -115,6 +115,12 @@ inline int32_t random15() { return prand15(); }
 inline float phase() { return vfxpace::handlerPhase(); }
 inline float tsfxPhase() { return vfxpace::tsfxPhase(); }
 inline ee_float ahead(ee_float drawn, float perRun, float ph) { return ph > 0.0f ? drawn + ee_float(perRun * ph) : drawn; }
+// Enhancement (rc_exact_pos.h): `whole`, a position with value >> shift in it, plus the part that shift cuts off, so a
+// particle moves evenly and not a whole unit at a time. `whole` itself when that is off.
+inline ee_float exact(ee_float whole, int32_t value, uint32_t shift)
+{
+    return exactpos::on() ? whole + ee_float(static_cast<float>(value & ((1 << shift) - 1)) / static_cast<float>(1 << shift)) : whole;
+}
 // In whole units (for the draws that take shorts), rounded to the nearest.
 inline int32_t aheadInt(int32_t drawn, float perRun, float ph)
 {

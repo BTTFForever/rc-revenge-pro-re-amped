@@ -144,9 +144,9 @@ void VfxRenderer_GiveTerror(ptr32<_sVfx_Object> mem)
             continue;
         at<uint16_t>(vfx::sprite() + spr::kAngle) = static_cast<uint16_t>(vfx::random15());
         const uint32_t sparkLife = at<uint16_t>(p + 0x10), twice = sparkLife << 1;
-        spritePos(vfx::ahead(ee_itof(ax + (sh16(p) >> 4)), sh16(p + 8) / 16.0f, ph),
-                  vfx::ahead(ee_itof(ay + (sh16(p + 2) >> 4)), sh16(p + 0xa) / 16.0f, ph),
-                  vfx::ahead(ee_itof(az + (sh16(p + 4) >> 4)), sh16(p + 0xc) / 16.0f, ph));
+        spritePos(vfx::ahead(vfx::exact(ee_itof(ax + (sh16(p) >> 4)), sh16(p), 4), sh16(p + 8) / 16.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(ay + (sh16(p + 2) >> 4)), sh16(p + 2), 4), sh16(p + 0xa) / 16.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(az + (sh16(p + 4) >> 4)), sh16(p + 4), 4), sh16(p + 0xc) / 16.0f, ph));
         // Red and green twice the life, blue the life (sparkLife << 9 is twice << 8, twice << 15 the life << 16).
         const uint32_t twiceNow = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(twice), -2.0f, ph));
         const uint32_t lifeNow = static_cast<uint32_t>(vfx::aheadInt(static_cast<int32_t>(sparkLife), -1.0f, ph));
@@ -603,9 +603,9 @@ void Vfx2Renderer_FinishPosition(ptr32<_sVfx_Object> mem)
     {
         const uint32_t p = m + 0x48 + index * 0x14;
         at<float>(vfx::sprite() + spr::kScale) = vfx::ahead(ee_itof(static_cast<int32_t>(at<uint16_t>(p + 0x10)) * 2 + 4), -2.0f, ph);
-        spritePos(vfx::ahead(ee_itof(sh16(where) + (sh16(p) >> 3)), sh16(p + 8) / 8.0f, ph),
-                  vfx::ahead(ee_itof(sh16(where + 2) + (sh16(p + 2) >> 3)), sh16(p + 0xa) / 8.0f, ph),
-                  vfx::ahead(ee_itof(sh16(where + 4) + (sh16(p + 4) >> 3)), sh16(p + 0xc) / 8.0f, ph));
+        spritePos(vfx::ahead(vfx::exact(ee_itof(sh16(where) + (sh16(p) >> 3)), sh16(p), 3), sh16(p + 8) / 8.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(sh16(where + 2) + (sh16(p + 2) >> 3)), sh16(p + 2), 3), sh16(p + 0xa) / 8.0f, ph),
+                  vfx::ahead(vfx::exact(ee_itof(sh16(where + 4) + (sh16(p + 4) >> 3)), sh16(p + 4), 3), sh16(p + 0xc) / 8.0f, ph));
         at<uint16_t>(vfx::sprite() + spr::kAngle) = static_cast<uint16_t>(vfx::random15());
         VfxPS2SpriteRotated3D(ee_float(4.0f));
     }
