@@ -7596,3 +7596,17 @@ present returns is no greater than before. `PS2X_VSYNC_LOCK=0` turns it off.
 
 `RC_HITCH_LOG=<ms>` (`ps2_hitch_log.h`) was written for what is left at 120 fps: it tells a stage that worked from one
 that waited.
+
+### Textures used again (2026-12-19)
+
+The game changes about 17 of its animated textures 20 times a second, and the renderer made a new texture for each: a
+driver allocation apiece, 1.3 - 2.4 ms on the window's thread in one picture. That was what was left of the late pictures at
+240 fps. Replaced textures are now kept by size (`Gs2dVk::takeTexture`, `giveBackRetired`) and used again once the
+frames that may read them are done; one nobody wanted for 600 frames is freed. The frames are counted by the RHI
+(`rhi_frame_number`): the presenter starts one for every present, so at 60 fps on a 120 Hz screen the frame slot is always the same
+one and cannot be counted by. The uploads go through one buffer a frame slot. V-Sync off, 240 fps, three alternated
+runs of 40 s, pictures over 1.5 periods apart: level 10 565 - 603 -> 1 - 2, level 5 7 - 8 -> 4 - 5, level 18 2 - 12 -> 3 - 5 of about 6,800;
+99th percentile 7.2 -> 4.5 ms on level 10.
+
+With V-Sync on, loading and the movies take the same time (within 0.1 s) with the lock on and off, and the processor use at 120 fps is the same
+with the old wait and the new (0.74 - 0.89 and 0.73 - 0.80 cores).

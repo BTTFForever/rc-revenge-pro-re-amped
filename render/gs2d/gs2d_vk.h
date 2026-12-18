@@ -297,7 +297,23 @@ namespace rc::rd
         RhiBuffer m_records[RHI_FRAMES_IN_FLIGHT]{}; // by frame slot (batch 5: live, lists of two frames are in flight)
         uint64_t m_recordBytes[RHI_FRAMES_IN_FLIGHT] = {};
         std::unordered_map<uint32_t, RhiTexture> m_textures; // TEXTURE id -> its latest upload
-        std::vector<RhiTexture> m_retired;                    // replaced uploads, destroyed after the next submit
+        std::vector<RhiTexture> m_retired;                    // replaced uploads, given back after the next submit
+        // The replaced uploads kept for later ones of the same size. The game changes about 17 of its animated textures 20
+        // times a second, and a new texture is a memory allocation of the driver's each: 1.3 - 2.4 ms on the window's
+        // thread in one picture. A texture is used again once the frames that may read it are done; one nobody wanted
+        // for a while goes.
+        struct Spare
+        {
+            RhiTexture texture;
+            uint64_t frame; // rhi_frame_number when given back
+        };
+        std::unordered_map<uint32_t, std::vector<Spare>> m_spare; // width | height << 16 -> oldest first
+        std::unordered_map<uint32_t, uint32_t> m_texSize;         // texture -> its key in m_spare
+        uint64_t m_spareLooked = 0; // the frame the old ones were last looked for
+        RhiTexture takeTexture(uint32_t w, uint32_t h);
+        void giveBackRetired();
+        RhiBuffer m_texStage[RHI_FRAMES_IN_FLIGHT]{};
+        uint64_t m_texStageBytes[RHI_FRAMES_IN_FLIGHT] = {};
         std::vector<Gs2dPrim> m_scratch;
         // (Way B) The list's SHAPE_BATCH and SHAPE_MESH commands: the compute shader's input, made by build() (shape.comp:
         // batches, constants, streamed triangles), its output records and its draw commands, a buffer of each per frame

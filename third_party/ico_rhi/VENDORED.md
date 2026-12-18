@@ -47,6 +47,9 @@ under ico-pc's `tools/toolchain/deps`).
     (`g_vkr.depthClamp`), `vk/vk_device.c` (set from the features, passed in `VkPhysicalDeviceFeatures2.features`,
     copied in `vkr_fill_limits`), `vk/vk_pipeline.c` (`depthClampEnable`); each marked `RC:`. A pipeline without the
     field set is unchanged.
+  - **`rhi_frame_number` (2026-12-19, 0.5: textures used again):** the number of the frame `rhi_wait_frame` last started,
+    so that `render/gs2d` knows when the frames that may read a replaced texture are done. `rhi.h` (after
+    `rhi_frame_slot`), `vk/vk_cmd.c`; marked `RC:`. Not in the dispatcher's table: the backend's own function.
 - **`CMakeLists.txt`: written for RC** (not upstream's). Two static C libraries as upstream's `ico_rhi_vulkan` and
   `ico_rhi`: `rc_ico_rhi_vulkan` (the backend, compiled with `RHI_BACKEND_PREFIX=vk`, `VK_NO_PROTOTYPES`,
   `ICO_RHI_HAVE_SDL=1`, and `ICO_RHI_DEBUG_DEFAULT=1` in Debug builds, as upstream) and `rc_ico_rhi` (the dispatcher,

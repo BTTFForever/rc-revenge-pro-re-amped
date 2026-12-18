@@ -442,6 +442,18 @@ namespace rc::rd
         for (RhiTexture t : m_retired)
             rhi_destroy_texture(t);
         m_retired.clear();
+        for (auto &s : m_spare)
+            for (const Spare &t : s.second)
+                rhi_destroy_texture(t.texture);
+        m_spare.clear();
+        m_texSize.clear();
+        for (uint32_t i = 0; i < RHI_FRAMES_IN_FLIGHT; ++i)
+        {
+            if (m_texStage[i].id)
+                rhi_destroy_buffer(m_texStage[i]);
+            m_texStage[i] = RhiBuffer{};
+            m_texStageBytes[i] = 0;
+        }
         for (RhiTexture *t : {&m_targets[0], &m_targets[1], &m_depth, &m_probeTarget, &m_dummy})
             if (t->id)
             {
@@ -925,6 +937,52 @@ namespace rc::rd
         return true;
     }
 
+    RhiTexture Gs2dVk::takeTexture(uint32_t w, uint32_t h)
+    {
+        const uint32_t key = w | h << 16;
+        if (const auto it = m_spare.find(key); it != m_spare.end() && !it->second.empty() &&
+                                               rhi_frame_number() - it->second.front().frame >= RHI_FRAMES_IN_FLIGHT)
+        {
+            const RhiTexture t = it->second.front().texture;
+            it->second.erase(it->second.begin());
+            return t;
+        }
+        RhiTextureDesc td{};
+        td.width = w;
+        td.height = h;
+        td.mipLevels = 1u;
+        td.format = RHI_FMT_RGBA8_UNORM;
+        td.usage = RHI_TEX_SAMPLED | RHI_TEX_COPY_DST;
+        td.debugName = "gs2d texture";
+        const RhiTexture t = rhi_create_texture(&td);
+        if (t.id)
+            m_texSize[t.id] = key;
+        return t;
+    }
+
+    void Gs2dVk::giveBackRetired()
+    {
+        const uint64_t now = rhi_frame_number();
+        for (RhiTexture t : m_retired)
+            m_spare[m_texSize[t.id]].push_back({t, now});
+        m_retired.clear();
+        // What a level or a menu left behind: the RHI defers the destroy until the frame slot's work is done.
+        constexpr uint64_t kKeepFrames = 600u;
+        if (now - m_spareLooked < 64u)
+            return;
+        m_spareLooked = now;
+        for (auto &s : m_spare)
+        {
+            size_t old = 0;
+            while (old < s.second.size() && now - s.second[old].frame > kKeepFrames)
+            {
+                m_texSize.erase(s.second[old].texture.id);
+                rhi_destroy_texture(s.second[old++].texture);
+            }
+            s.second.erase(s.second.begin(), s.second.begin() + static_cast<std::ptrdiff_t>(old));
+        }
+    }
+
     bool Gs2dVk::build(const DrawList &list, std::vector<Draw> &draws, std::vector<RhiTexture> &fresh, RhiCommandList cl)
     {
         std::vector<Gs2dPrim> &rec = m_scratch;
@@ -1395,20 +1453,14 @@ namespace rc::rd
             }
             case kOpTexture:
             {
-                RhiTextureDesc td{};
-                td.width = cmd.c & 0xFFFFu;
-                td.height = cmd.c >> 16;
-                td.mipLevels = 1u;
-                td.format = RHI_FMT_RGBA8_UNORM;
-                td.usage = RHI_TEX_SAMPLED | RHI_TEX_COPY_DST;
-                td.debugName = "gs2d texture";
-                if (!td.width || !td.height || cmd.payloadBytes < td.width * td.height * 4u)
+                const uint32_t w = cmd.c & 0xFFFFu, h = cmd.c >> 16;
+                if (!w || !h || cmd.payloadBytes < w * h * 4u)
                     break;
-                RhiTexture t = rhi_create_texture(&td);
+                RhiTexture t = takeTexture(w, h);
                 if (!t.id)
                     return false;
                 fresh.push_back(t);
-                ups.push_back({t, list.data(cmd), td.width, td.height});
+                ups.push_back({t, list.data(cmd), w, h});
                 current[cmd.a] = t;
                 ++m_stats.textures;
                 break;
@@ -1876,9 +1928,21 @@ namespace rc::rd
             uint64_t bytes = 0;
             for (const Up &u : ups)
                 bytes += static_cast<uint64_t>(u.w) * u.h * 4u;
-            const RhiBufferDesc bd{bytes, RHI_BUF_COPY_SRC, RHI_MEM_UPLOAD, "gs2d texture upload"};
-            RhiBuffer ub = rhi_create_buffer(&bd);
-            uint8_t *p = static_cast<uint8_t *>(rhi_map_buffer(ub));
+            // One buffer a frame slot, as the records: the slot's last frame is done.
+            const uint32_t slot = rhi_frame_slot();
+            RhiBuffer &ub = m_texStage[slot];
+            if (m_texStageBytes[slot] < bytes)
+            {
+                if (ub.id)
+                    rhi_destroy_buffer(ub);
+                uint64_t size = 1u << 18;
+                while (size < bytes)
+                    size *= 2u;
+                const RhiBufferDesc bd{size, RHI_BUF_COPY_SRC, RHI_MEM_UPLOAD, "gs2d texture upload"};
+                ub = rhi_create_buffer(&bd);
+                m_texStageBytes[slot] = ub.id ? size : 0u;
+            }
+            uint8_t *p = ub.id ? static_cast<uint8_t *>(rhi_map_buffer(ub)) : nullptr;
             if (!p)
                 return false;
             uint64_t at = 0;
@@ -1889,16 +1953,18 @@ namespace rc::rd
             }
             rhi_unmap_buffer(ub);
             at = 0;
+            std::vector<RhiTextureBarrier> change;
+            for (const Up &u : ups)
+                change.push_back({u.t, RHI_STATE_UNDEFINED, RHI_STATE_COPY_DST}); // (a used one's old picture is not kept)
+            rhi_cmd_barrier(cl, change.data(), static_cast<uint32_t>(change.size()));
             for (const Up &u : ups)
             {
-                const RhiTextureBarrier toCopy{u.t, RHI_STATE_UNDEFINED, RHI_STATE_COPY_DST};
-                rhi_cmd_barrier(cl, &toCopy, 1u);
                 rhi_cmd_copy_buffer_to_texture(cl, ub, at, u.w * 4u, u.t, 0u, RhiRect{0, 0, u.w, u.h});
-                const RhiTextureBarrier toRead{u.t, RHI_STATE_COPY_DST, RHI_STATE_SHADER_READ};
-                rhi_cmd_barrier(cl, &toRead, 1u);
                 at += static_cast<uint64_t>(u.w) * u.h * 4u;
             }
-            rhi_destroy_buffer(ub); // deferred by the RHI until the frame's work is done
+            for (RhiTextureBarrier &b : change)
+                b = {b.texture, RHI_STATE_COPY_DST, RHI_STATE_SHADER_READ};
+            rhi_cmd_barrier(cl, change.data(), static_cast<uint32_t>(change.size()));
         }
         // The textures the list leaves current replace the kept ones.
         for (auto &kv : current)
@@ -2202,11 +2268,7 @@ namespace rc::rd
         if (m_blitStage.id)
             rhi_destroy_buffer(m_blitStage); // deferred by the RHI until the frame's work is done
         m_blitStage = RhiBuffer{};
-        // Replaced uploads: the RHI defers a destroy until the frame slot's work is done, so this is safe before the
-        // list is submitted.
-        for (RhiTexture t : m_retired)
-            rhi_destroy_texture(t);
-        m_retired.clear();
+        giveBackRetired();
         return true;
     }
 
@@ -2320,9 +2382,7 @@ namespace rc::rd
         uint32_t pitch = 0;
         const bool ok = rhi_readback_texture(m_probeTarget, RHI_ASPECT_COLOR, out.data(), out.size() * 4u, &pitch) && pitch == kWidth * 16u;
         rhi_wait_idle();
-        for (RhiTexture t : m_retired)
-            rhi_destroy_texture(t);
-        m_retired.clear();
+        giveBackRetired();
         return ok;
     }
 }

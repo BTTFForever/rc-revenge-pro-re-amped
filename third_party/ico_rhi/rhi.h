@@ -1250,6 +1250,9 @@ void rhi_wait_frame(void);
  * finished.  Per-frame resources outside the RHI (upload buffers, query
  * results) are keyed by it, not by a counter of their own. */
 uint32_t rhi_frame_slot(void);
+/* RC: the number of the frame rhi_wait_frame last started (Vulkan only): what
+ * frame n used is done once the number is n + RHI_FRAMES_IN_FLIGHT. */
+uint64_t rhi_frame_number(void);
 /* true when rhi_begin_commands can give one more list in the current slot
  * (Vulkan: fewer than its lists a slot are begun; the others always).  The
  * renderer asks before it ends a picture's list to begin the present's own

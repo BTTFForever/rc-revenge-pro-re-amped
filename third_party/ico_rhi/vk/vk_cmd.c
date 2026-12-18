@@ -374,6 +374,12 @@ uint32_t rhi_frame_slot(void)
     return (uint32_t)(g_vkr.frameIndex % RHI_FRAMES_IN_FLIGHT);
 }
 
+/* RC: */
+uint64_t rhi_frame_number(void)
+{
+    return g_vkr.frameIndex;
+}
+
 bool rhi_commands_left(void)
 {
     return vkr_cur_frame()->listCount < VKR_MAX_CMD_LISTS;
