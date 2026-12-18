@@ -9,6 +9,7 @@
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "rc_widescreen.h"
 #include "display_fuzz.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 
 #include <cstring>
 #include "rc_split.h"
@@ -279,6 +280,7 @@ void View3dFrameInit(ptr32<window3dDefinition>, ptr32<_matPsx> pViewMatrix)
     view3dClass &view = G(view3dVarG);
     const uint32_t base = guest_addr(&view);
     const bool mirrored = G(mirrorVarG).bMirrored != 0;
+    exactpos::noteView(pViewMatrix.address);
     uint8_t copy[0x20];
     std::memcpy(copy, pViewMatrix.get(), sizeof(copy));
     std::memcpy(guest_host(base + 0xcu), copy, sizeof(copy));

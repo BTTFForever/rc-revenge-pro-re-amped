@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_split.h"
 #include "rc_decomp.h"
 
@@ -349,6 +350,14 @@ void LsCameraToRdr(ptr32<_sRdrCamera> pCam)
     cam.pos.z = ee_itof(z);
     cam.pos.x = ee_itof(x);
     cam.pos.y = ee_itof(y);
+    if (exactpos::on())
+    {
+        const exactpos::Vec3 rest = exactpos::view({x, y, z});
+        exactpos::noteRenderer(rest);
+        cam.pos.x = cam.pos.x + ee_float(rest.x);
+        cam.pos.y = cam.pos.y + ee_float(rest.y);
+        cam.pos.z = cam.pos.z + ee_float(rest.z);
+    }
     cam.mat.Zz = turn(zz);
 }
 
@@ -588,9 +597,10 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
     shape.pos.x = ee_itof(object.pos.x) * 0.00390625_f;
     shape.pos.y = ee_itof(py) * 0.00390625_f;
     shape.pos.z = ee_itof(pz) * 0.00390625_f;
-    const ee_float dx = shape.pos.x - camera.pos.x;
-    ee_float dy = shape.pos.y - camera.pos.y;
-    const ee_float dz = shape.pos.z - camera.pos.z;
+    const exactpos::Vec3 rest = exactpos::renderer(); // enhancement: seen or not as ever
+    const ee_float dx = shape.pos.x - ee_float(exactpos::whole(static_cast<float>(camera.pos.x), rest.x));
+    ee_float dy = shape.pos.y - ee_float(exactpos::whole(static_cast<float>(camera.pos.y), rest.y));
+    const ee_float dz = shape.pos.z - ee_float(exactpos::whole(static_cast<float>(camera.pos.z), rest.z));
     const ee_float radius = ee_itof(static_cast<int32_t>(head.radius));
     const ee_float depth = dx * camera.mat.Zx + dy * camera.mat.Zy + dz * camera.mat.Zz;
     ee_float side = dx * camera.mat.Xx + dy * camera.mat.Xy + dz * camera.mat.Xz;

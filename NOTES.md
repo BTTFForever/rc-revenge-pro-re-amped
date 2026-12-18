@@ -7505,6 +7505,22 @@ map, OpenGL) is drawn as before. Measured over 45 successive pictures at 1080p w
 one height moved back and forth by up to 4 pixels, now not at all; a line seen from the side moved in steps of 4.5 pixels,
 now smoothly. The far cells' lines, which had a visible kink at each crossing, are straight.
 
+**The camera.** Its position is 24.8 fixed point, but the view matrix, and from it the renderer's, the transparent pass's
+and the effects' cameras, had whole world units, while the cars are drawn at 1/256: the scenery and the cars stepped
+against each other. `rc_exact_pos.h` keeps the fraction beside the game's data and adds it where the integers become
+floats (`LsCameraToRdr`, `alphaCamera`, `VfxSetupCameraMatrix`). The game's own camera is unchanged, also the blended one.
+What is decided from the camera's place still uses the whole units (which objects are in view, `RendObjRender` and
+`IsInViewCone`; where glints and rain start): the effects and some sounds share one sequence of random numbers, and a
+glint that started a frame earlier changed the pitch of later sounds in 57 of the corpus's 82 entries. One entry's sound
+(Europe, `cup`, after the podium) still differs and was recorded again: the original never sets the chimney smoke's
+counter (`Vfx2Handler_Smoking`, +0x184) when the effect is made, so its first puff depends on what was in that memory,
+here older picture data. Measured at 120 Hz
+for still points 420 units ahead, projected at 1080p with an assumed 65 degree view, as the distance from an even path
+through the two pictures before and after: above 1500 units a second the median went from 1.3 to 0.25 pixels on level 5 and
+from 1.7 to 0.33 on level 18, the 95th percentile from 2.9 to 0.6 and from 3.3 to 0.75; at 100 to 600 units a second the
+median from 1.5 to 0.34 and from 1.1 to 0.31. What is left is mostly the view matrix's 4.12 steps. `RC_INTERP_LOG=3` logs the
+renderer's camera every frame.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

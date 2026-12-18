@@ -13,6 +13,7 @@ RC_VERSION_VARIANT(RdrAlphaCameraToRdrCamera)
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "../rc_draw3d.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "ee_math.h"
 
 namespace rc {
@@ -698,6 +699,13 @@ void alphaCamera(_sRdrCamera &cam)
     cam.pos.x = ee_itof(trans.x);
     cam.pos.y = ee_itof(trans.y);
     cam.pos.z = ee_itof(trans.z);
+    if (exactpos::on())
+    {
+        const exactpos::Vec3 rest = exactpos::view({trans.x, trans.y, trans.z});
+        cam.pos.x = cam.pos.x + ee_float(rest.x);
+        cam.pos.y = cam.pos.y + ee_float(rest.y);
+        cam.pos.z = cam.pos.z + ee_float(rest.z);
+    }
     cam.mat.Zz = unit(t.mat.Zz);
     const ee_float toAngle = *static_cast<ee_float *>(guest_host(sym::lit4_327bc4));
     const ee_float toRadians = *static_cast<ee_float *>(guest_host(sym::lit4_327bc8));

@@ -904,6 +904,7 @@ void Vfx2Renderer_TTclock(ptr32<_sVfx_Object> mem)
     at<float>(offset + 8) = 13.5f;
     sceVu0ApplyMatrix(ptr32<ee_float>(offset), ptr32<ee_float>((sym::visFxVarG + 0x170u)), ptr32<ee_float>(offset));
     vfx::vu0Add(offset, (sym::visFxVarG + 0x160u), offset);
+    vfx::addView(offset);
     int32_t remaining = static_cast<int32_t>(at<uint16_t>(m + kLifeSpan)) - 0x40;
     remaining = remaining > -1 ? remaining : 0;
     const float remainingStep = remaining > 0 ? -1.0f : 0.0f;

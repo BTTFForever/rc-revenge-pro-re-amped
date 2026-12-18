@@ -4,6 +4,7 @@
 
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "../rc_frame_tick.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "rc_decomp.h"
 
 // Europe variants (NOTES.md "Europe version"): VfxRenderer_SpinPickup (the pickup flies to the weapon icon from 0x80,
@@ -136,8 +137,19 @@ void VfxSetupCameraMatrix()
     VfxPutUV1(ee_float(0.0f), ee_float(0.0f));
     VfxPutUV2(ee_float(1.0f), ee_float(1.0f));
     VfxPutUV3(ee_float(0.0f), ee_float(1.0f));
+    if (exactpos::on()) // enhancement: the effects are drawn from the exact camera; the block keeps the whole units
+    {
+        const exactpos::Vec3 rest = exactpos::view({at<int32_t>(trans), at<int32_t>(trans + 4), at<int32_t>(trans + 8)});
+        exactpos::noteEffectsView(rest);
+        at<float>(s + 0x160) = tx + ee_float(rest.x);
+        at<float>(s + 0x164) = ty + ee_float(rest.y);
+        at<float>(s + 0x168) = tz + ee_float(rest.z);
+    }
     RdrPolyCamera(0, ptr32<sceVu0FMATRIX>(s + 0x120), ptr32<sceVu0FVECTOR>(s + 0x160), at<float>(s + 0x1b0), at<float>(s + 0x1b4));
     RdrPolyCamera(2, ptr32<sceVu0FMATRIX>(s + 0x120), ptr32<sceVu0FVECTOR>(s + 0x160), at<float>(s + 0x1b0), at<float>(s + 0x1b4));
+    at<float>(s + 0x160) = tx;
+    at<float>(s + 0x164) = ty;
+    at<float>(s + 0x168) = tz;
 }
 
 // The heat ray aerial's glow: sprites round the aerial's tip. The tip is the car's aerial node in the world (24.8 fixed
@@ -545,6 +557,7 @@ void VfxRenderer_SpinPickup(ptr32<_sVfx_Object> mem)
     at<float>(offset + 8) = 270.0f;
     sceVu0ApplyMatrix(ptr32<ee_float>(offset), ptr32<ee_float>(kVisFx + 0x170), ptr32<ee_float>(offset));
     vfx::vu0Add(offset, kVisFx + 0x160, offset);
+    vfx::addView(offset);
     const ee_float t = vfx::ahead(ee_float(1.0f) - ee_itof(at<uint16_t>(m + 0x10)) * ee_float(0.015625f), 0.015625f, ph);
     guest_call(sym::sceVu0InterVectorXYZ, t, ptr32<ee_float>(pos), ptr32<ee_float>(offset), ptr32<ee_float>(sp + vfx::spr::kPos)); // sceVu0InterVectorXYZ
     guest_call(sym::sceVu0CopyVectorXYZ, ptr32<ee_float>(sp + vfx::spr::kPos), ptr32<ee_float>(pos));                              // sceVu0CopyVectorXYZ

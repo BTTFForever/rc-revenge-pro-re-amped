@@ -6,6 +6,7 @@
 
 #include "anim_fuzz.h"
 
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_draw3d.h"
 #include "../rc_scenery_anim.h"
 
@@ -86,9 +87,10 @@ ee_float IsInViewCone(ptr32<_sVec3> pPos, f32 radius)
 {
     const uint32_t cam = kRdrCamera;
     const ee_float r = radius;
-    const ee_float dx = mem<ee_float>(pPos.address) - mem<ee_float>(cam + 0xbcu);
-    const ee_float dy = mem<ee_float>(pPos.address + 4u) - mem<ee_float>(cam + 0xc0u);
-    const ee_float dz = mem<ee_float>(pPos.address + 8u) - mem<ee_float>(cam + 0xc4u);
+    const exactpos::Vec3 rest = exactpos::renderer(); // enhancement: seen or not as ever
+    const ee_float dx = mem<ee_float>(pPos.address) - ee_float(exactpos::whole(mem<float>(cam + 0xbcu), rest.x));
+    const ee_float dy = mem<ee_float>(pPos.address + 4u) - ee_float(exactpos::whole(mem<float>(cam + 0xc0u), rest.y));
+    const ee_float dz = mem<ee_float>(pPos.address + 8u) - ee_float(exactpos::whole(mem<float>(cam + 0xc4u), rest.z));
     const auto row = [&](uint32_t at) { return dx * mem<ee_float>(at) + dy * mem<ee_float>(at + 4u) + dz * mem<ee_float>(at + 8u); };
     ee_float x = row(cam + 0x98u);
     ee_float y = row(cam + 0xa4u);

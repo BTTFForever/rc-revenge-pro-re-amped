@@ -12,6 +12,7 @@
 #include "../rc_scenery_anim.h"
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_vfx_pace.h"
 
 #include <algorithm>
@@ -446,19 +447,22 @@ void RcRefreshRaceUpdate()
 }
 
 namespace interp {
-// RC_INTERP_LOG=2: the drawn camera 0 and its car each frame (frames 3000-3600), to check the motion is even
+// RC_INTERP_LOG=2: the drawn camera 0 and its car each frame (frames 3000-3600; =3: every frame), to check the motion is
+// even: the renderer's camera (position, and the rows of its turn), then the game's
 void logDrawn(int32_t time, float t)
 {
-    static const bool log2 = [] { const char *v = std::getenv("RC_INTERP_LOG"); return v && *v == '2'; }();
+    static const char level = [] { const char *v = std::getenv("RC_INTERP_LOG"); return v ? *v : '\0'; }();
     static uint64_t drawn = 0;
-    if (!log2 || ++drawn < 3000u || drawn >= 3600u)
+    if (level < '2' || (level == '2' && (++drawn < 3000u || drawn >= 3600u)))
         return;
     const uint32_t target = at<uint32_t>(kCameras + 0xacu);
     const uint32_t phys = target ? at<uint32_t>(target + 0x20u) : 0u;
     const uint32_t state = phys ? at<uint32_t>(phys + 0x1e8u) : 0u;
-    const uint32_t rdr = sym::rdrCameraG;
-    std::fprintf(stderr, "[interp-rdr] %.1f %.1f %.1f\n", static_cast<float>(at<ee_float>(rdr + 0xbcu)),
-                 static_cast<float>(at<ee_float>(rdr + 0xc0u)), static_cast<float>(at<ee_float>(rdr + 0xc4u)));
+    const sRdrCamera &rdr = G(rdrCameraG);
+    const sMat33 &m = rdr.mat;
+    const auto f = [](ee_float v) { return static_cast<double>(static_cast<float>(v)); };
+    std::fprintf(stderr, "[interp-rdr] %.4f %.4f %.4f mat %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n", f(rdr.pos.x), f(rdr.pos.y), f(rdr.pos.z),
+                 f(m.Xx), f(m.Xy), f(m.Xz), f(m.Yx), f(m.Yy), f(m.Yz), f(m.Zx), f(m.Zy), f(m.Zz));
     std::fprintf(stderr, "[interp-cam] time %d cam %d %d %d car %d %d %d mat %d %d %d blend %.3f step %d\n", time,
                  at<int32_t>(kCameras + 0x38u), at<int32_t>(kCameras + 0x3cu), at<int32_t>(kCameras + 0x40u),
                  state ? at<int32_t>(state + 4u) : 0, state ? at<int32_t>(state + 8u) : 0, state ? at<int32_t>(state + 12u) : 0,
@@ -724,6 +728,8 @@ void RcInterpBeginCamera(int32_t time)
 {
     using namespace interp;
     camApplied = false;
+    for (uint32_t k = 0; k < 2; ++k)
+        exactpos::noteBlended(kCameras + k * kCameraBytes, {}, false);
     if (!enabled() || !stepped)
         return;
     const float t = blendFactor(time);
@@ -744,6 +750,18 @@ void RcInterpBeginCamera(int32_t time)
         blendInts(base, cam.prev, cam.cur, 0u, 3, t);                  // pos
         blendShortMatrix(base, cam.prev, cam.cur, 0x24u - 0xcu, t);    // matrix
         blendInts(base, cam.prev, cam.cur, 0x24u - 0xcu + 0x14u, 3, t); // matrix translation
+        if (exactpos::on())
+        {
+            float rest[3]; // what that rounded blend leaves out: the exact place is the positions' blend plus any shake's
+            for (uint32_t a = 0; a < 3; ++a)
+            {
+                const uint32_t trans = 0x24u - 0xcu + 0x14u + 4u * a;
+                const auto shake = [&](const uint8_t *from) { return get<int32_t>(from, trans) - (get<int32_t>(from, 4u * a) >> 8); };
+                const double before = get<int32_t>(cam.prev, 4u * a) / 256.0 + shake(cam.prev), now = get<int32_t>(cam.cur, 4u * a) / 256.0 + shake(cam.cur);
+                rest[a] = static_cast<float>(before + (now - before) * t - at<int32_t>(base + trans));
+            }
+            exactpos::noteBlended(kCameras + k * kCameraBytes, {rest[0], rest[1], rest[2]});
+        }
         std::memcpy(cam.drawn, guest_host(base), sizeof(cam.drawn));
         camBlended[k] = true;
         camApplied = true;

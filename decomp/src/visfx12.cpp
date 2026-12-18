@@ -800,6 +800,7 @@ void skyLayer(uint32_t style, ee_float size, ee_float top, ee_float xShift, ee_f
             {
                 const uint32_t v = G(visFxVarG).pGT4.address + corner;
                 vfx::vu0Add(v, v, kCameraPos);
+                vfx::addView(v);
             }
             RdrPoly(0, G(visFxVarG).pGT4);
         }

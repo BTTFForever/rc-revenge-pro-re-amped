@@ -5,6 +5,7 @@
 #include "ee_math.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 
 namespace rc {
 
@@ -62,6 +63,16 @@ void sortPosFromCar(uint32_t fx, ptr32<_sObject> pObj, uint32_t frameSize, uint3
 // VU0 vadd/vsub on one vector, as sceVu0AddVector and sceVu0SubVector do it (the vector registers are not updated).
 void vu0Add(uint32_t dst, uint32_t a, uint32_t b);
 void vu0Sub(uint32_t dst, uint32_t a, uint32_t b);
+// Enhancement (rc_exact_pos.h): a place worked out from the effects' camera at whole units, moved to the exact one.
+inline void addView(uint32_t place)
+{
+    if (!exactpos::on())
+        return;
+    const exactpos::Vec3 rest = exactpos::effectsView();
+    at<float>(place) += rest.x;
+    at<float>(place + 4) += rest.y;
+    at<float>(place + 8) += rest.z;
+}
 
 // The particle ring most effects keep from +0x40: four bytes (mask, count, head, tail), then the particles. The head and
 // tail are indexes into the particle array; the original loads the head with lb and compares it with the tail as a
