@@ -605,7 +605,7 @@ void VfxRenderer_CarRocket(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x180);
     const uint32_t m = mem.address;
     const ptr32<_sObject> car(at<uint32_t>(m + 0x350));
-    const uint64_t aerial = VfxCarAerialVal(car, 5);
+    const uint64_t aerial = VfxCarAerialValDrawn(car, 5); // enhancement: the aerial between its runs (rc_vfx_pace.h)
     const ptr32<ee_float> carMatrix = VfxPSXToVUMatrix(ptr32<MATRIX>(integerState(car.address) + 0x28));
     if (!(VfxHasCarBeenRendered(car) < 0x157c))
         return;

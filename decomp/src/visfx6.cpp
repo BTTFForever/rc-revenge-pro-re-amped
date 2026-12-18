@@ -157,9 +157,10 @@ void VfxRenderer_CarHeatRayAerial(ptr32<_sVfx_Object> mem)
                frame.local<uint8>(0x10));
     const uint32_t position = frame.local<uint8>(0x10).address;
     const ee_float unit(0.00390625f); // 1/256
-    const uint32_t tip = at<uint32_t>(car + 0x40) + 0x80;
+    float tip[3];
+    vfxpace::aerialSection(at<uint32_t>(car + 0x40), 4, tip); // (+0x80) enhancement: between the aerial's runs (rc_vfx_pace.h)
     const ee_float x = ee_itof(at<int32_t>(position)) * unit, y = ee_itof(at<int32_t>(position + 4)) * unit, z = ee_itof(at<int32_t>(position + 8)) * unit;
-    const ee_float tx = ee_float(at<float>(tip)) + x, ty = ee_float(at<float>(tip + 4)) + y, tz = ee_float(at<float>(tip + 8)) + z;
+    const ee_float tx = ee_float(tip[0]) + x, ty = ee_float(tip[1]) + y, tz = ee_float(tip[2]) + z;
     SVECTOR &where = G(svVelTemp);
     where.vx = static_cast<int16>(ee_ftoi(tx));
     where.vy = static_cast<int16>(ee_ftoi(ty));
@@ -464,9 +465,12 @@ void VfxRenderer_Aerial(ptr32<_sVfx_Object> mem)
     if (!(drawn < 0x157c))
         return;
     const uint32_t sect = frame.local<float>(0x110).address; // six points, 16 bytes each
+    const float *drawnSections = vfxpace::aerialDrawn(m); // enhancement: the shape between the handler's runs (rc_vfx_pace.h)
     for (int32_t i = 5; i >= 0; --i)
     {
         sceVu0CopyVector(ptr32<ee_float>(sect + 0x10 * i), ptr32<ee_float>(m + 0x40 + 0x10 * i));
+        if (drawnSections)
+            std::memcpy(&at<float>(sect + 0x10 * i), drawnSections + 4 * i, 12);
         vfx::vu0Add(sect + 0x10 * i, where, sect + 0x10 * i);
     }
     const auto grey = [] { for (auto put : {VfxPutGT4rgba0, VfxPutGT4rgba1, VfxPutGT4rgba2, VfxPutGT4rgba3}) put(0x80505050u); };

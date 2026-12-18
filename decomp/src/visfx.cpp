@@ -954,14 +954,18 @@ void aerialWorldPosition(const GuestFrame &frame, ptr32<_sObject> pObj)
 }
 
 // The section n of the aerial's chain plus that position in whole units, as shorts in the shared vector svVelTemp.
-void aerialSectionPosition(const GuestFrame &frame, ptr32<_sObject> pObj, int32 n)
+// `drawn`: the section where it is drawn between the handler's runs (rc_vfx_pace.h aerialDrawn), else the stored one.
+void aerialSectionPosition(const GuestFrame &frame, ptr32<_sObject> pObj, int32 n, bool drawn = false)
 {
     const uint32_t position = frame.local<uint8>(0x10).address;
     const uint32_t section = pObj->pVfx_Aerial.address + 0x40u + (static_cast<uint32_t>(n) << 4);
+    float s[3] = {at<float>(section), at<float>(section + 4), at<float>(section + 8)};
+    if (drawn)
+        vfxpace::aerialSection(pObj->pVfx_Aerial.address, n, s);
     const ee_float scale = 0.00390625f; // 1/256
-    const ee_float x = ee_float(at<float>(section)) + ee_itof(at<int32_t>(position)) * scale;
-    const ee_float y = ee_float(at<float>(section + 4)) + ee_itof(at<int32_t>(position + 4)) * scale;
-    const ee_float z = ee_float(at<float>(section + 8)) + ee_itof(at<int32_t>(position + 8)) * scale;
+    const ee_float x = ee_float(s[0]) + ee_itof(at<int32_t>(position)) * scale;
+    const ee_float y = ee_float(s[1]) + ee_itof(at<int32_t>(position + 4)) * scale;
+    const ee_float z = ee_float(s[2]) + ee_itof(at<int32_t>(position + 8)) * scale;
     SVECTOR &out = G(svVelTemp);
     out.vx = static_cast<int16>(ee_ftoi(x));
     out.vy = static_cast<int16>(ee_ftoi(y));
@@ -988,6 +992,16 @@ uint64_t VfxCarAerialVal(ptr32<_sObject> pObj, int32 n)
     GuestFrame frame(0x50);
     aerialWorldPosition(frame, pObj);
     aerialSectionPosition(frame, pObj, n);
+    const SVECTOR &out = G(svVelTemp);
+    return static_cast<uint64_t>(static_cast<uint16_t>(out.vx)) | (static_cast<uint64_t>(static_cast<uint16_t>(out.vy)) << 16) |
+           (static_cast<uint64_t>(static_cast<uint16_t>(out.vz)) << 32) | (static_cast<uint64_t>(static_cast<uint16_t>(out.pad)) << 48);
+}
+
+uint64_t VfxCarAerialValDrawn(ptr32<_sObject> pObj, int32 n)
+{
+    GuestFrame frame(0x50);
+    aerialWorldPosition(frame, pObj);
+    aerialSectionPosition(frame, pObj, n, true);
     const SVECTOR &out = G(svVelTemp);
     return static_cast<uint64_t>(static_cast<uint16_t>(out.vx)) | (static_cast<uint64_t>(static_cast<uint16_t>(out.vy)) << 16) |
            (static_cast<uint64_t>(static_cast<uint16_t>(out.vz)) << 32) | (static_cast<uint64_t>(static_cast<uint16_t>(out.pad)) << 48);
@@ -1336,8 +1350,8 @@ void VfxRenderer_BlastLightning(ptr32<_sVfx_Object> mem)
     const ptr32<_sObject> first(at<uint32_t>(m + 0x40)), second(at<uint32_t>(m + 0x44));
     if (VfxHasCarBeenRendered(first) >= 0x157c && VfxHasCarBeenRendered(second) >= 0x157c)
         return;
-    const uint64_t a = VfxCarAerialVal(first, 5);
-    const uint64_t b = VfxCarAerialVal(second, 5);
+    const uint64_t a = VfxCarAerialValDrawn(first, 5); // enhancement: the aerials between their runs (rc_vfx_pace.h)
+    const uint64_t b = VfxCarAerialValDrawn(second, 5);
     const ptr32<ee_float> from = frame.local<ee_float>(0x80), to = frame.local<ee_float>(0x90);
     from[0] = ee_itof(static_cast<int16_t>(a));
     from[1] = ee_itof(static_cast<int16_t>(a >> 16));

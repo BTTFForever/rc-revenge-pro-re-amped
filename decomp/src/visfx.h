@@ -31,6 +31,9 @@ void VfxPutGT4FacingPolyVU(ptr32<ee_float> vA, ptr32<ee_float> vB, ptr32<_sGfxTe
 void VfxPutGT4FacingContinueVU(ptr32<ee_float> vA, ptr32<ee_float> vB);
 ptr32<ee_float> VfxPSXToVUMatrix(ptr32<MATRIX> pMat);
 uint64_t VfxCarAerialVal(ptr32<_sObject> pObj, int32 n);
+// Enhancement (rc_vfx_pace.h aerialDrawn): VfxCarAerialVal with the section where it is drawn between the aerial's
+// handler runs; for the renderers (the handlers keep VfxCarAerialVal). The same as it when nothing is blended.
+uint64_t VfxCarAerialValDrawn(ptr32<_sObject> pObj, int32 n);
 uint64_t VfxCarPositionVal(ptr32<_sObject> pObj);
 ptr32<_sVfx_Object> VfxAddNewPlace(int32 iX, int32 iY, int32 iZ, int32 iType);
 bool_ MemBlockAllocLo(ptr32<memHandle> pHandle, uint32 size);                                  // mem.cpp

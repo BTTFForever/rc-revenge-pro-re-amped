@@ -93,8 +93,8 @@ void VfxRenderer_GiveTerror(ptr32<_sVfx_Object> mem)
     const uint32_t car = at<uint32_t>(m + 0x2cc);
     if (!(carDistance(car) < 0x157c))
         return;
-    const uint64_t aerial = VfxCarAerialVal(ptr32<_sObject>(car), 5);
-    (void)VfxCarAerialVal(ptr32<_sObject>(car), 5); // the original fetches it twice and keeps the second in a dead local
+    const uint64_t aerial = VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // enhancement: the aerial between its runs (rc_vfx_pace.h)
+    (void)VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // the original fetches it twice and keeps the second in a dead local
     const int16_t ax = static_cast<int16_t>(aerial), ay = static_cast<int16_t>(aerial >> 16), az = static_cast<int16_t>(aerial >> 32);
     const uint32_t ground = frame.local<float>(0x20).address, sky = frame.local<float>(0x30).address;
     at<float>(ground) = ee_itof(ax);
@@ -114,8 +114,10 @@ void VfxRenderer_GiveTerror(ptr32<_sVfx_Object> mem)
                        frame.local<float>(0x60).address, frame.local<float>(0x50).address, frame.local<float>(0x70).address);
     at<uint16_t>(vfx::sprite() + spr::kAngle) = static_cast<uint16_t>(vfx::random15());
     const uint32_t tip = at<uint32_t>(car + 0x40); // the aerial effect: its last section is at +0x90
-    for (uint32_t lane = 0; lane < 12; lane += 4)
-        at<uint32_t>(vfx::sprite() + spr::kPos + lane) = at<uint32_t>(tip + 0x90 + lane);
+    float drawnTip[3];
+    vfxpace::aerialSection(tip, 5, drawnTip); // enhancement: between the aerial's runs (rc_vfx_pace.h)
+    for (uint32_t lane = 0; lane < 3; ++lane)
+        at<float>(vfx::sprite() + spr::kPos + 4 * lane) = drawnTip[lane];
     const float ph = vfx::phase(); // pacing B2: the glow and the sparks where they are at the frame's time
     int32_t glow = atLeastZero(vfx::aheadInt(static_cast<int32_t>(at<uint16_t>(m + 0x10)) << 2, -4.0f, ph)); // the life: one less a run
     if (!(glow < 0x81))
@@ -173,7 +175,7 @@ void VfxRenderer_CarHeatRayBlast(ptr32<_sVfx_Object> mem)
         distance = Sqr32(static_cast<uint32_t>(dx * dx + dy * dy + dz * dz));
     if (!(carDistance(car) < 0x157c) && !(distance < 0x7d0))
         return;
-    const uint64_t aerial = VfxCarAerialVal(ptr32<_sObject>(car), 5);
+    const uint64_t aerial = VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // enhancement: between the aerial's runs (rc_vfx_pace.h)
     const uint32_t aim = frame.local<SVECTOR>(0xd0).address, turned = frame.local<SVECTOR>(0xc0).address;
     // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
     at<uint16_t>(aim) = static_cast<uint16_t>(prandNDRange(0, 0x80) - 0x40);

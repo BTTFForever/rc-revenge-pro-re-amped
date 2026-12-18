@@ -681,6 +681,9 @@ void VfxHandler_Aerial(ptr32<_sVfx_Object> mem)
 {
     GuestFrame frame(0x240);
     const uint32_t m = mem.address;
+    // Enhancement (rc_vfx_pace.h aerialRan): the six sections before the run, so the renderers draw them between runs.
+    float sectionsBefore[24];
+    std::memcpy(sectionsBefore, &at<float>(m + 0x40), sizeof sectionsBefore);
     const uint32_t car = at<uint32_t>(m + 0xb0);
     at<uint32_t>(car + 0x40) = m;
     const uint32_t rendObj = at<uint32_t>(car + 0x18);
@@ -771,6 +774,7 @@ void VfxHandler_Aerial(ptr32<_sVfx_Object> mem)
     }
     sortAtCarInFrame(m, car, 0x160);
     at<float>(m + 0x24) = ee_float(at<float>(m + 0x24)) - ee_float(50.0f);
+    vfxpace::aerialRan(m, sectionsBefore, vfxpace::handlerTime());
 }
 
 // --- the spin pickup --------------------------------------------------------------------------------------------------

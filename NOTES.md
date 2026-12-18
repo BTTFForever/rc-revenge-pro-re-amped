@@ -409,6 +409,31 @@ cars, results, scenes, sound and card files are unchanged everywhere. Recorded a
 Cost (`cost.py`, 2,400 ticks under the test clock, 4 runs each, median wall time, stepped -> smooth): level 16 (103 boned
 objects) 11.08 -> 11.00 s, level 4 (89) 11.96 -> 12.02 s: within the runs' spread.
 
+## The cars' aerials move every picture (2026-12-18, 0.5)
+
+User report: the aerials on top of the cars "seem to be still animating around 30fps". Each car's aerial is an effect
+(`VfxHandler_Aerial`, visfx10.cpp) whose handler runs on the effects' 25 ms clock (B2) and sets the six section offsets
+(+0x40 to +0x9f, from the aerial's base in the world) by its spring and bend. Every renderer drawing from them held the
+shape between runs, so at 120 fps the shape changed in one picture of three.
+
+`rc_vfx_pace` (`aerialRan` / `aerialDrawn` / `aerialSection`): the handler gives the offsets before its run, the table
+keeps both by effect address, and the renderers read the offsets blended one run behind with the handlers' factor (as the
+weapons' values, `valueDrawn`), only with Smooth motion and `RC_REALTIME` on. No blend for a first run, offsets no longer
+the run's (the effect gone or reused), a record over 100 ms old, or a step of over 200 units (a reset). Drawing only: the
+stored offsets are never written, the handler and everything else read them as before. Readers changed: the aerial
+(`VfxRenderer_Aerial`), the lightning along it and its sparks (`VfxRenderer_AerialLightning`), the damage lightning
+(`VfxRenderer_DamageLightning`, base and points), the heat ray's tip (visfx6), the terror's and the heat-ray blast's
+(visfx11), the rocket on the aerial (visfx4) and the blast lightning between two aerials (visfx.cpp), through
+`VfxCarAerialValDrawn` where they used `VfxCarAerialVal`; the handlers keep `VfxCarAerialVal`. The two views of a split
+take the same blend (made once a picture).
+
+Measured (`RC_VFX_TRACE=aerial`, level 5 in real time, 8 aerials, share of drawn pictures in which an aerial's tip moved,
+stored -> drawn): 120 fps 31.8% -> 96.1% (25,802 pictures), 240 fps 15.8% -> 95.2% (49,850); the rest is an aerial at rest.
+Corpus: with `RC_REALTIME=0` and with `RC_INTERP=0` seven race entries (reverse, both splits' drives, level 5, race-120,
+drive, level 24) match the earlier build's runs exactly; with the defaults 70 of 82 entries differ only in their picture
+lists (3D and the 2D lines of the same pictures); race state, cars, results, scenes, sound and card files unchanged.
+Recorded again, each run twice.
+
 ## Back in the pause menu (2026-12-17, 0.5)
 
 User decision: the pause menu shows **Back** in its hint bar on every page, as the front end does, and on its first page Back

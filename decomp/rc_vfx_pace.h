@@ -68,6 +68,19 @@ void projectilesRestore();
 void valueRan(uint32_t key, int32_t before, int32_t after, int32_t runTime);
 int32_t valueDrawn(uint32_t key, int32_t stored, bool wrap16 = false, int32_t maxJump = 0x7fffffff);
 
+// The aerials (2026-12-18): VfxHandler_Aerial sets the six section offsets of a car's aerial (vectors at +0x40 to +0x9f
+// of the effect, from the tip's place in the world) every 25 ms, and the renderers that draw from them (the aerial, the
+// lightning on it, the heat ray's and the terror's tips, the rocket's and the blast's) held its shape between runs. The
+// handler calls aerialRan() after a run with the offsets before it; a renderer reads aerialDrawn(), the offsets blended
+// one run behind (Smooth motion and RC_REALTIME on), or null: the stored ones (no record, a record older than 100 ms, a
+// first run, a jump, or offsets that are no longer the run's). The stored offsets are never written here.
+// RC_VFX_TRACE=aerial (a test aid): the tip as drawn and as stored (x, z), once a picture an aerial is blended.
+void aerialRan(uint32_t aerial, const float before[24], int32_t runTime);
+const float *aerialDrawn(uint32_t aerial);
+// A section's offset as drawn: aerialDrawn's, else the stored one (x, y, z).
+void aerialSection(uint32_t aerial, int32_t n, float out[3]);
+int32_t handlerTime(); // the last VfxUpdate's scheduled game time
+
 // RC_TICK_LOG (a test aid): pace counters. note() adds one event of the given kind; logSecond() writes the counts and
 // clears them.
 enum class Kind : uint8_t

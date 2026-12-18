@@ -357,7 +357,8 @@ constexpr uint32_t kNodeCalcWorldPos = sym::NodeCalcWorldPos;
 
 // One spark at an aerial point: `phase` (0 to 7) picks the point (phase - 1) and the size (growing to the middle point,
 // then shrinking); the sprite lies along the aerial there (the direction to the point before) and spins at random.
-void aerialSpark(uint32_t points, const int32_t tip[3], uint32_t phase, uint32_t rgb, uint32_t svDir)
+// (Enhancement: `drawn`, the aerial's six points between its handler's runs, rc_vfx_pace.h.)
+void aerialSpark(uint32_t points, const float (*drawn)[3], const int32_t tip[3], uint32_t phase, uint32_t rgb, uint32_t svDir)
 {
     if (static_cast<int32_t>(phase) <= 0)
         return;
@@ -366,12 +367,14 @@ void aerialSpark(uint32_t points, const int32_t tip[3], uint32_t phase, uint32_t
     at<uint32_t>(s + vfx::spr::kRgb) = rgb;
     at<float>(s + vfx::spr::kScale) = ee_itof((n - 3 > 0 ? 6 - n : n) * 4 + 0xc);
     const uint32_t q = points + static_cast<uint32_t>(n) * 0x10;
-    at<float>(s + vfx::spr::kPos) = ee_float(at<float>(q)) + ee_itof(tip[0]);
-    at<float>(s + vfx::spr::kPos + 4) = ee_float(at<float>(q + 4)) + ee_itof(tip[1]);
-    at<float>(s + vfx::spr::kPos + 8) = ee_float(at<float>(q + 8)) + ee_itof(tip[2]);
+    const auto point = [&](int32_t i, uint32_t axis) { return i >= 0 && i < 6 ? drawn[i][axis] : at<float>(points + static_cast<uint32_t>(i * 0x10) + 4 * axis); };
+    (void)q;
+    at<float>(s + vfx::spr::kPos) = ee_float(point(n, 0)) + ee_itof(tip[0]);
+    at<float>(s + vfx::spr::kPos + 4) = ee_float(point(n, 1)) + ee_itof(tip[1]);
+    at<float>(s + vfx::spr::kPos + 8) = ee_float(point(n, 2)) + ee_itof(tip[2]);
     const int32_t spin = vfx::random15();
     for (uint32_t axis = 0; axis < 3; ++axis)
-        at<int16_t>(svDir + 2 * axis) = static_cast<int16_t>(ee_ftoi(ee_float(at<float>(q + 4 * axis)) - ee_float(at<float>(q - 0x10 + 4 * axis))));
+        at<int16_t>(svDir + 2 * axis) = static_cast<int16_t>(ee_ftoi(ee_float(point(n, axis)) - ee_float(point(n - 1, axis))));
     at<uint16_t>(vfx::sprite() + vfx::spr::kAngle) = static_cast<uint16_t>(spin);
     VfxPS2SpriteGroundRotated3D(ptr32<SVECTOR>(svDir), ee_float(0.0f));
 }
@@ -392,18 +395,23 @@ void VfxRenderer_AerialLightning(ptr32<_sVfx_Object> mem)
     const uint32_t points = at<uint32_t>(car + 0x40) + 0x40;
     if (!(carDrawnDistance(car) < 0x157c))
         return;
+    // Enhancement: the aerial's points between its handler's runs (rc_vfx_pace.h).
+    float drawn[6][3];
+    for (int32_t i = 0; i < 6; ++i)
+        vfxpace::aerialSection(points - 0x40, i, drawn[i]);
     const uint32_t a = frame.local<float>(0).address, b = frame.local<float>(0x10).address; // vu[0], vu[1]
     for (int32_t i = 5; i > 0; --i)
     {
         const uint32_t p = points + static_cast<uint32_t>(i) * 0x10;
         const ee_float tx = ee_itof(at<int32_t>(position) >> 8), ty = ee_itof(at<int32_t>(position + 4) >> 8), tz = ee_itof(at<int32_t>(position + 8) >> 8);
         const uint32_t shake = m + 0x40 + static_cast<uint32_t>(i) * 8, before = shake - 8;
-        at<float>(a) = (ee_float(at<float>(p)) + ee_itof(at<int16_t>(shake))) + tx;
-        at<float>(a + 4) = (ee_float(at<float>(p + 4)) + ee_itof(at<int16_t>(shake + 2))) + ty;
-        at<float>(a + 8) = (ee_float(at<float>(p + 8)) + ee_itof(at<int16_t>(shake + 4))) + tz;
-        at<float>(b) = (ee_float(at<float>(p - 0x10)) + ee_itof(at<int16_t>(before))) + tx;
-        at<float>(b + 4) = (ee_float(at<float>(p - 0xc)) + ee_itof(at<int16_t>(before + 2))) + ty;
-        at<float>(b + 8) = (ee_float(at<float>(p - 8)) + ee_itof(at<int16_t>(before + 4))) + tz;
+        (void)p;
+        at<float>(a) = (ee_float(drawn[i][0]) + ee_itof(at<int16_t>(shake))) + tx;
+        at<float>(a + 4) = (ee_float(drawn[i][1]) + ee_itof(at<int16_t>(shake + 2))) + ty;
+        at<float>(a + 8) = (ee_float(drawn[i][2]) + ee_itof(at<int16_t>(shake + 4))) + tz;
+        at<float>(b) = (ee_float(drawn[i - 1][0]) + ee_itof(at<int16_t>(before))) + tx;
+        at<float>(b + 4) = (ee_float(drawn[i - 1][1]) + ee_itof(at<int16_t>(before + 2))) + ty;
+        at<float>(b + 8) = (ee_float(drawn[i - 1][2]) + ee_itof(at<int16_t>(before + 4))) + tz;
         VfxPutGT4rgba0(0x606060);
         VfxPutGT4rgba1(0x606060);
         VfxPutGT4rgba2(0x606060);
@@ -418,8 +426,8 @@ void VfxRenderer_AerialLightning(ptr32<_sVfx_Object> mem)
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xb);
     const int32_t tip[3] = {at<int32_t>(position) >> 8, at<int32_t>(position + 4) >> 8, at<int32_t>(position + 8) >> 8};
     const uint32_t svDir = frame.local<uint8>(0x20).address;
-    aerialSpark(points, tip, (0u - at<uint16_t>(m + 0x10)) & 7, 0x282828, svDir);
-    aerialSpark(points, tip, (3u - at<uint16_t>(m + 0x10)) & 7, 0x2c2c00, svDir);
+    aerialSpark(points, drawn, tip, (0u - at<uint16_t>(m + 0x10)) & 7, 0x282828, svDir);
+    aerialSpark(points, drawn, tip, (3u - at<uint16_t>(m + 0x10)) & 7, 0x2c2c00, svDir);
 }
 
 // The damage lightning on a car's aerial (the car at +0x78): bolts from the aerial's base (its first point moved by the
@@ -438,14 +446,16 @@ void VfxRenderer_DamageLightning(ptr32<_sVfx_Object> mem)
     for (uint32_t axis = 0; axis < 3; ++axis)
     {
         const ee_float tip = ee_itof(at<int32_t>(position + 4 * axis)) * ee_float(0.00390625f);
-        at<int16_t>(kSvVelTemp + 2 * axis) = static_cast<int16_t>(ee_ftoi(ee_float(at<float>(aerial + 0x40 + 4 * axis)) + tip));
+        float base[3];
+        vfxpace::aerialSection(aerial, 0, base); // enhancement: between the aerial's runs (rc_vfx_pace.h)
+        at<int16_t>(kSvVelTemp + 2 * axis) = static_cast<int16_t>(ee_ftoi(ee_float(base[axis]) + tip));
     }
     if (!(carDrawnDistance(car) < 0x157c))
         return;
     const uint32_t sv = frame.local<uint8>(0).address; // sv[6], 8 bytes each
     for (int32_t i = 5; i >= 0; --i)
     {
-        const uint64_t point = VfxCarAerialVal(ptr32<_sObject>(car), i);
+        const uint64_t point = VfxCarAerialValDrawn(ptr32<_sObject>(car), i); // enhancement (rc_vfx_pace.h)
         const uint32_t v = sv + static_cast<uint32_t>(i) * 8, shake = m + 0x40 + static_cast<uint32_t>(i) * 8;
         std::memcpy(&at<uint8_t>(v), &point, 8);
         for (uint32_t axis = 0; axis < 3; ++axis)

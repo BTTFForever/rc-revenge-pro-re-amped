@@ -107,6 +107,7 @@ void tsfxRan(int32_t scheduledTime)
     g_tsfxRan = true;
 }
 float handlerPhase() { return phaseAfter(g_handlerTime, g_handlerRan); }
+int32_t handlerTime() { return g_handlerTime; }
 float tsfxPhase() { return phaseAfter(g_tsfxTime, g_tsfxRan); }
 
 namespace {
@@ -235,6 +236,75 @@ int32_t valueDrawn(uint32_t key, int32_t stored, bool wrap16, int32_t maxJump)
     if (tracing("wblend"))
         trace("wblend", key, static_cast<float>(stored), static_cast<float>(drawn), t, static_cast<float>(gameTimeNow() - v.runTime));
     return wrap16 ? static_cast<int32_t>(static_cast<uint16_t>(drawn)) : drawn;
+}
+
+namespace {
+struct Aerial
+{
+    float before[24], after[24], drawn[24];
+    int32_t runTime;
+    bool blend;
+    uint64_t pass; // the frame (frametick::passes()) `drawn` was made for
+};
+std::unordered_map<uint32_t, Aerial> g_aerials;
+} // namespace
+
+void aerialRan(uint32_t aerial, const float before[24], int32_t runTime)
+{
+    if (!on() || aerial == 0u)
+        return;
+    if (g_aerials.size() > 64) // one a car; effects reused at other addresses only cost a lookup until then
+        g_aerials.clear();
+    Aerial &a = g_aerials[aerial];
+    // a first run (no record, or the stored offsets are not the last run's: a new effect here) is not blended
+    a.blend = a.runTime != 0 && std::memcmp(a.after, before, sizeof a.after) == 0;
+    std::memcpy(a.before, before, sizeof a.before);
+    std::memcpy(a.after, guest_host(aerial + 0x40u), sizeof a.after);
+    a.runTime = runTime;
+    a.pass = ~0ull;
+}
+
+const float *aerialDrawn(uint32_t aerial)
+{
+    if (g_aerials.empty() || aerial == 0u)
+        return nullptr;
+    const auto it = g_aerials.find(aerial);
+    if (it == g_aerials.end())
+        return nullptr;
+    Aerial &a = it->second;
+    if (std::memcmp(a.after, guest_host(aerial + 0x40u), sizeof a.after) != 0)
+    {
+        g_aerials.erase(it); // the effect is gone, or something else moved it
+        return nullptr;
+    }
+    float t = 0.0f;
+    if (!a.blend || !runFactor(a.runTime, t))
+        return nullptr;
+    const uint64_t pass = frametick::passes();
+    if (a.pass != pass)
+    {
+        // drawn from the run's end back towards its start: (1 - t) of the run left to go (as valueDrawn)
+        for (int i = 0; i < 24; ++i)
+        {
+            const float d = a.after[i] - a.before[i];
+            if (d > 200.0f || d < -200.0f) // a jump (the reset after a crash) is drawn where it is
+                return nullptr;
+            a.drawn[i] = (i & 3) == 3 ? a.after[i] : a.after[i] - d * (1.0f - t);
+        }
+        a.pass = pass;
+        if (tracing("aerial"))
+            trace("aerial", aerial, a.drawn[20], a.drawn[22], a.after[20], a.after[22]); // the tip as drawn and as stored
+    }
+    return a.drawn;
+}
+
+void aerialSection(uint32_t aerial, int32_t n, float out[3])
+{
+    const float *d = aerialDrawn(aerial);
+    const float *src = d ? d + 4 * n : static_cast<const float *>(guest_host(aerial + 0x40u + 0x10u * static_cast<uint32_t>(n)));
+    out[0] = src[0];
+    out[1] = src[1];
+    out[2] = src[2];
 }
 
 void note(Kind kind, uint32_t amount)
