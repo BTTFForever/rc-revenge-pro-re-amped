@@ -4,6 +4,7 @@
 
 #include "ai_fuzz.h"
 #include "../rc_frame_tick.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "rc_decomp.h"
 
 // Europe variant: VfxRenderer_DamageLightning computes in another order (the same body).
@@ -606,12 +607,17 @@ void VfxRenderer_ShadowFoam(ptr32<_sVfx_Object> mem)
     const uint32_t matrix = at<uint32_t>(at<uint32_t>(car + 0x20) + 0x1e8) + 0x28;
     const uint32_t offset = frame.local<uint8>(0x10).address, sv = frame.local<uint8>(0x20).address;
     bool missing = false;
+    float exact[4][3]; // enhancement: the corners not cut to whole units
     for (uint32_t corner = 0; corner < 4; ++corner)
     {
         at<uint16_t>(offset + 2) = 0;
         static constexpr uint8_t kX[4] = {0x68, 0x6e, 0x68, 0x6e}, kZ[4] = {0x72, 0x72, 0x6c, 0x6c};
         at<uint16_t>(offset) = at<uint16_t>(head + kX[corner]);
         at<uint16_t>(offset + 4) = static_cast<uint16_t>(at<uint16_t>(head + kZ[corner]) - 10);
+        const int32_t size32 = at<uint8_t>(m + 0x44 + corner);
+        for (uint32_t axis = 0; axis < 3; axis += 2)
+            exact[corner][axis] = static_cast<float>(at<int16_t>(matrix + 6 * axis) * at<int16_t>(offset) + at<int16_t>(matrix + 6 * axis + 4) * at<int16_t>(offset + 4)) / 4096.0f *
+                                      static_cast<float>(size32) / 32.0f + static_cast<float>(at<int32_t>(integer + 4 + 4 * axis)) / 256.0f;
         PS2C_SetGteMatrix(ptr32<_sMat>(matrix));
         PS2C_GteMatrixMulVec16(ptr32<_sVec16>(offset));
         PS2C_GetVec16GteResult(ptr32<_sVec16>(offset));
@@ -622,6 +628,7 @@ void VfxRenderer_ShadowFoam(ptr32<_sVfx_Object> mem)
         const uint16_t z = static_cast<uint16_t>(((at<int16_t>(offset + 4) * static_cast<int32_t>(size)) >> 5) + position[2]);
         at<uint16_t>(offset + 4) = z;
         at<uint16_t>(offset) = x;
+        exact[corner][1] = static_cast<float>(height);
         if (!(ee_float(-32768.0f) <= height))
         {
             missing = true;
@@ -640,6 +647,12 @@ void VfxRenderer_ShadowFoam(ptr32<_sVfx_Object> mem)
         return;
     const uint32_t colour = static_cast<uint32_t>(fade + (fade << 8) + (fade << 16));
     VfxPutGT4vecs(ptr32<SVECTOR>(sv + 0x10), ptr32<SVECTOR>(sv + 0x18), ptr32<SVECTOR>(sv), ptr32<SVECTOR>(sv + 8));
+    if (exactpos::on())
+    {
+        static constexpr uint32_t kOrder[4] = {2, 3, 0, 1};
+        for (uint32_t v = 0; v < 4; ++v)
+            std::memcpy(&at<float>(G(visFxVarG).pGT4.address + 0x10 * v), exact[kOrder[v]], 12);
+    }
     VfxPutGT4rgba2(colour);
     VfxPutGT4rgba3(colour);
     VfxPutGT4rgba0(colour);
@@ -694,12 +707,20 @@ void VfxRenderShadows()
         const int32_t wideX = at<int16_t>(bodge), wideZ = at<int16_t>(bodge + 2);
         const uint32_t head = at<uint32_t>(at<uint32_t>(car + 0x18));
         const uint32_t matrix = at<uint32_t>(at<uint32_t>(car + 0x20) + 0x1e8) + 0x28;
+        float exact[4][3]; // enhancement: the corners not cut to whole units (each stepped by itself as the car moved)
         for (uint32_t corner = 0; corner < 4; ++corner)
         {
             at<uint16_t>(offset + 2) = 0;
             const bool right = corner == 1 || corner == 3, front = corner < 2;
             at<uint16_t>(offset) = static_cast<uint16_t>(right ? at<uint16_t>(head + 0x6e) + wideX : at<uint16_t>(head + 0x68) - wideX);
             at<uint16_t>(offset + 4) = static_cast<uint16_t>(front ? at<uint16_t>(head + 0x72) + wideZ : at<uint16_t>(head + 0x6c) - wideZ);
+            const auto turned = [&](uint32_t row)
+            {
+                return static_cast<float>(at<int16_t>(matrix + 6 * row) * at<int16_t>(offset) + at<int16_t>(matrix + 6 * row + 4) * at<int16_t>(offset + 4)) / 4096.0f +
+                       static_cast<float>(at<int32_t>(integer + 4 + 4 * row)) / 256.0f;
+            };
+            exact[corner][0] = turned(0);
+            exact[corner][2] = turned(2);
             PS2C_SetGteMatrix(ptr32<_sMat>(matrix));
             PS2C_GteMatrixMulVec16(ptr32<_sVec16>(offset));
             PS2C_GetVec16GteResult(ptr32<_sVec16>(offset));
@@ -707,6 +728,7 @@ void VfxRenderShadows()
             const uint16_t y = static_cast<uint16_t>(at<uint16_t>(offset + 2) + position[1]);
             const uint16_t z = static_cast<uint16_t>(at<uint16_t>(offset + 4) + position[2]);
             const ee_float height(at<float>(at<uint32_t>(car + 0x20) + corner * 0x48 + 0xec));
+            exact[corner][1] = static_cast<float>(height) + 3.0f;
             at<uint16_t>(offset) = x;
             at<uint16_t>(offset + 2) = y;
             at<uint16_t>(offset + 4) = z;
@@ -728,7 +750,7 @@ void VfxRenderShadows()
         static constexpr uint8_t kCorner[4] = {1, 3, 0, 2};
         for (uint32_t v = 0; v < 4; ++v)
             for (uint32_t axis = 0; axis < 3; ++axis)
-                at<float>(quad + 0x10 * v + 4 * axis) = ee_itof(at<int16_t>(sv + kCorner[v] * 8 + 2 * axis));
+                at<float>(quad + 0x10 * v + 4 * axis) = exactpos::on() ? ee_float(exact[kCorner[v]][axis]) : ee_itof(at<int16_t>(sv + kCorner[v] * 8 + 2 * axis));
         for (uint32_t c = 0; c < 4; ++c)
             at<uint32_t>(quad + 0x60 + 4 * c) = 0x242424;
         at<float>(quad + 0x70) = -10.0f;

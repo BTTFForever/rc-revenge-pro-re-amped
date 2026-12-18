@@ -7521,6 +7521,8 @@ from 1.7 to 0.33 on level 18, the 95th percentile from 2.9 to 0.6 and from 3.3 t
 median from 1.5 to 0.34 and from 1.1 to 0.31. What is left is mostly the view matrix's 4.12 steps. `RC_INTERP_LOG=3` logs the
 renderer's camera every frame.
 
+**The cars' shadows** (and a boat's foam): the four corners are placed by their exact positions.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'
