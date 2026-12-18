@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ps2_runtime.h"
+#include "runtime/ee_event_wait.h"
 
 #include <array>
 #include <atomic>
@@ -582,7 +583,7 @@ private:
     uint32_t m_debugPublishCountdown = 0u;
 
     mutable std::mutex m_eventMutex;
-    std::condition_variable m_eventCv;
+    EeEventWait m_eventCv;
     std::deque<EeEvent> m_events;
     std::vector<ScheduledEvent> m_deadlines;
     std::deque<GuestInvocation> m_pendingInvocations;

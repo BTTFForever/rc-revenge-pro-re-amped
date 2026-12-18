@@ -192,3 +192,4 @@ eavy token use. |
 | 2026-12-18 | Opus 5.5 | 0.5: the countdown and finishing position placed without the cuts | ~ | ~10 | ~0.5 h | With the row above |
 | 2026-12-18 | Opus 5.5 | 0.5: the HUD panels slide in by fractions of a PS2 pixel | ~ | ~15 | ~0.5 h | With the row above |
 | 2026-12-18 | Opus 5.5 | 0.5: a log of the stages of a picture that took long (RC_HITCH_LOG) | ~ | ~5 | ~0.2 h | A test aid |
+| 2026-12-18 | Opus 5.5 | 0.5: the hardest levels measured; the game thread waits for a field on a high-resolution timer | ~ | ~40 | ~3 h | 240 fps, late pictures: level 5 from 5.7 - 6.5% to 0.1%, level 10 from 8.0 - 10.8% to 4.4 - 5.2% |
