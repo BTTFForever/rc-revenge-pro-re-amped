@@ -195,9 +195,10 @@ the same files. Its study can start any time.
 (Native)". So the game keeps building PS2 packets whenever OpenGL runs, and the emulated GS, VU1 and the packet path are not
 removed by phases 4 and 5; they are what the native path is checked against.
 
-**Release (user, 2026-12-17):** phases 2 to 5 move from 0.6 forward to 0.5, and 5.1/7.1 surround moves back to 0.6. Phase
-4 goes first (its first part, the HUD, fonts, sprites and menu boxes, is done: HUD_NATIVE_DESIGN.md), then 3 and 2, then 5.
-The loading-screen warm-up follows phase 4, since it prepares the pipelines that phase settles.
+**Releases (user, 2026-12-18; replaces the 2026-12-17 order).** 0.5: what is on main, the 3D without the 1/16-pixel grid if
+the pictures are approved, the speed work on the hardest levels and a tested release build. 1.0: fixes from 0.5's players,
+the Track Editor's save crash settled, the simpler frame-rate setting (the monitor's rate and fractions of it) and the
+pipelines prepared on the loading screens. After 1.0: surround, the ghost car and phases 2, 3 and 5.
 
 **After it all (user, 2026-12-17): the heaviest levels again.** Once the game is fully native, go through the levels that
 are hardest to draw and still slow down (18, 5, 6, 9, 24; split screen on 18 first) and do another optimization pass, with
