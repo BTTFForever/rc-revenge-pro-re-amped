@@ -920,6 +920,25 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     PS2C_Vec16MulScaler(ptr32<_sVec16>(hud.address), ptr32<_sVec16>(hud.address), static_cast<int16_t>(0x1000 - t));
     for (int lane = 0; lane < 3; ++lane)
         pos[lane] = static_cast<int16_t>(static_cast<uint16_t>(pos[lane]) + static_cast<uint16_t>(hud[lane]));
+    // Enhancement (rc_exact_pos.h): the same place not cut to whole units: near the camera one is several pixels, and both
+    // the picture's drift and the camera's own movement stepped by them.
+    exactpos::Vec3 rest;
+    if (exactpos::on())
+    {
+        const float toHud = static_cast<float>(0x1000 - t) / 4096.0f, fromStart = static_cast<float>(t) / 4096.0f;
+        const int32_t ahead[3] = {0, split ? -0x28 : -0x2c, 0xd2};
+        float place[3];
+        for (uint32_t lane = 0; lane < 3; ++lane)
+        {
+            const uint32_t row = kVisFx + 0xbc + 6 * lane;
+            const float start = at<int16_t>(m + 0x188 + 2 * lane) + at<int16_t>(m + 0x198 + 2 * lane) * ph + static_cast<float>(viewShift[lane]);
+            const float inFront = static_cast<float>(at<int16_t>(row + 2) * ahead[1] + at<int16_t>(row + 4) * ahead[2]) / 4096.0f +
+                                  static_cast<float>(at<int32_t>(kVisFx + 0xfc + 4 * lane)) / 256.0f;
+            place[lane] = start * fromStart + inFront * toHud - static_cast<float>(pos[lane]);
+        }
+        rest = {place[0], place[1], place[2]};
+    }
+    const exactpos::Shift exact(rest);
     const uint32_t s4 = vfx::sprite();
     at<uint8_t>(s4 + vfx::spr::kCode) = 2;
     at<float>(s4 + vfx::spr::kPos) = ee_itof(pos[0]);

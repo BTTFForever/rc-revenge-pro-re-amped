@@ -7534,6 +7534,9 @@ shift cut.
 out of the weapon's own position. The hit tests are as they were. Off an even path, at 120 Hz on level 18: median
 0.60 world units before, 0.11 now.
 
+**The countdown and the finishing position over the car**: placed close to the camera, where a world unit is many
+pixels; the same place is worked out without the cuts.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

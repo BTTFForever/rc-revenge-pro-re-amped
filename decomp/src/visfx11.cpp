@@ -547,6 +547,7 @@ void Vfx2Renderer_FinishPosition(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + spr::kCode) = 2;
     at<float>(vfx::sprite() + spr::kScale) = 48.0f;
     const uint32_t where = frame.local<SVECTOR>(0).address;
+    exactpos::Vec3 rest; // enhancement: what the whole units cut off
     if (at<uint32_t>(at<uint32_t>(kCamera) + 0xac) == 0)
         std::memcpy(&at<uint8_t>(where), &at<uint8_t>(m + 0x188), 8);
     else
@@ -581,7 +582,19 @@ void Vfx2Renderer_FinishPosition(ptr32<_sVfx_Object> mem)
         PS2C_Vec16MulScaler(ptr32<_sVec16>(above), ptr32<_sVec16>(above), static_cast<int16>(0x1000 - mix));
         for (uint32_t axis = 0; axis < 6; axis += 2)
             at<uint16_t>(where + axis) = static_cast<uint16_t>(at<uint16_t>(where + axis) + at<uint16_t>(above + axis));
+        if (exactpos::on())
+        {
+            const float wave = static_cast<float>(sine4096(time << 2, sym::lit4_3278d4)) / 256.0f + 100.0f;
+            const auto lane = [&](uint32_t n, float raised)
+            {
+                const float overCar = static_cast<float>(at<int32_t>(again + 4 + 4 * n)) / 256.0f + raised;
+                return (at<int16_t>(m + 0x188 + 2 * n) * static_cast<float>(mix) + overCar * static_cast<float>(0x1000 - mix)) / 4096.0f -
+                       static_cast<float>(sh16(where + 2 * n));
+            };
+            rest = {lane(0, 0.0f), lane(1, wave), lane(2, 0.0f)};
+        }
     }
+    const exactpos::Shift exact(rest);
     spritePos(ee_itof(sh16(where)), ee_itof(sh16(where + 2)), ee_itof(sh16(where + 4)));
     VfxPS2SpriteRotated3D(ee_float(0.0f));
     at<uint32_t>(vfx::sprite() + spr::kTexture) = vfx::vfxTexture(0xe);
