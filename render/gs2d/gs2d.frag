@@ -185,6 +185,35 @@ vec4 footprintSample(vec2 uv, vec2 dx, vec2 dy, float taps, int sw, int sh, uint
 }
 #endif
 
+#if defined(GS2D_SCALED) && !defined(GS2D_DSTREAD) && !defined(GS2D_PROBE)
+#define GS2D_LEAN
+// The same integers without leaving floats (NOTES.md "The pixel shader in floats"): a conversion costs a graphics card
+// several additions, and a filtered pixel had over sixty. Adding and taking away 1.5 * 2^23 rounds a float to the nearest
+// integer; every value below is an integer of at most 24 bits, so each step is exact. Checked against the integer
+// rules for every float from 0 to 255 and every product.
+vec4 nearestOf(precise vec4 v)
+{
+    precise vec4 up = v + 12582912.0;
+    precise vec4 n = up - 12582912.0;
+    return n;
+}
+// x >> 7 (the floor) for an integer x of at most 17 bits and a sign.
+vec4 shift7(vec4 x)
+{
+    precise vec4 v = (x - 63.5) * 0.0078125;
+    return nearestOf(v);
+}
+vec4 texelF(int u, int v) { return nearestOf(texelFetch(sampler2D(uTex, uSampler), ivec2(u, v), 0) * 255.0); }
+// wrapCoord for a coordinate and the next one: the mode is looked at once.
+ivec2 wrapPair(int c, int size, uint mode, int mn, int mx)
+{
+    const int mask = mode == 0u ? size - 1 : mode == 3u ? mn : -1;
+    const int lo = mode < 2u ? 0 : mode == 2u ? mn : int(0x80000000u), hi = mode < 2u ? size - 1 : mode == 2u ? mx : 0x7FFFFFFF;
+    const ivec2 v = min(max(ivec2(c, c + 1) & mask, lo), hi);
+    return mode == 3u ? v | mx : v;
+}
+#endif
+
 void main()
 {
     const uint flags = W(35u);
@@ -313,6 +342,37 @@ void main()
 #else
     // Texel and texture function (6.3).
     uvec4 src = vc;
+#ifdef GS2D_LEAN
+    vec4 srcF = vec4(0.0);
+    // Not for the filter options and the planted faults (word 40), nor coordinates so far out that they have no fraction.
+    const bool lean = tme && linear && (W(40u) & 0x7FFFu) == 0u && abs(uf) < 4194304.0 && abs(vf) < 4194304.0;
+    if (lean)
+    {
+        const ivec2 u = wrapPair(iu, 1 << int((test >> 20) & 15u), (test >> 16) & 3u, int(W(38u) & 0xFFFFu), int(W(38u) >> 16));
+        const ivec2 v = wrapPair(iv, 1 << int((test >> 24) & 15u), (test >> 18) & 3u, int(W(39u) & 0xFFFFu), int(W(39u) >> 16));
+        const vec4 c00 = texelF(u.x, v.x), c10 = texelF(u.y, v.x), c01 = texelF(u.x, v.y), c11 = texelF(u.y, v.y);
+        precise vec4 top = c00 + (c10 - c00) * fu;
+        precise vec4 bot = c01 + (c11 - c01) * fu;
+        precise vec4 m = top + (bot - top) * fv;
+        // Round half up: the nearest integer, and the next one where a half went down.
+        const vec4 n = nearestOf(m);
+        precise vec4 rest = m - n;
+        const vec4 t = n + vec4(greaterThanEqual(rest, vec4(0.5)));
+        const uint tfx = (test >> 12) & 3u;
+        const bool tcc = ((test >> 14) & 1u) != 0u;
+        const vec4 vcF = vec4(vc);
+        if (tfx == 1u)
+            srcF = vec4(t.rgb, tcc ? t.a : vcF.a);
+        else
+        {
+            const vec4 lit = min(shift7(t * vcF), vec4(255.0));
+            srcF.rgb = tfx != 0u ? min(lit.rgb + vcF.a, vec3(255.0)) : lit.rgb;
+            srcF.a = !tcc ? vcF.a : tfx == 0u ? lit.a : tfx == 2u ? min(t.a + vcF.a, 255.0) : t.a;
+        }
+        src = uvec4(srcF);
+    }
+    else
+#endif
     if (tme)
     {
         const int sw = 1 << int((test >> 20) & 15u), sh = 1 << int((test >> 24) & 15u);
@@ -349,6 +409,10 @@ void main()
             src.a = !tcc ? vc.a : tfx == 0u ? min((t.a * vc.a) >> 7u, 255u) : tfx == 2u ? min(t.a + vc.a, 255u) : t.a;
         }
     }
+#ifdef GS2D_LEAN
+    if (!lean)
+        srcF = vec4(src);
+#endif
     const uint as = src.a;
 
     // Alpha test (5.2): the part this draw writes.
@@ -388,6 +452,21 @@ void main()
     const uint f = factor == 1u ? as : fix;
     vec3 a;
     vec3 d;
+#ifdef GS2D_LEAN
+    if (term == 0u)
+    {
+        // sourcePart for the three channels.
+        const float ab = ((abcd & 3u) == 0u ? 1.0 : 0.0) - (((abcd >> 2) & 3u) == 0u ? 1.0 : 0.0);
+        const uint csel = (abcd >> 4) & 3u;
+        const float c = csel == 0u ? srcF.a : csel == 2u ? float(fix) : 0.0;
+        vec3 p3 = (abcd >> 6) == 0u ? srcF.rgb : vec3(0.0);
+        if (ab != 0.0)
+            p3 += shift7(vec4(srcF.rgb * (ab * c), 0.0)).rgb;
+        a = config == 0u ? clamp(p3, vec3(0.0), vec3(255.0)) : config == 1u ? max(p3, vec3(0.0)) : max(-p3, vec3(0.0));
+        d = vec3(kd == 1u ? 1.0 : 0.0);
+    }
+    else
+#endif
     if (term == 0u)
     {
         for (uint k = 0u; k < 3u; ++k)

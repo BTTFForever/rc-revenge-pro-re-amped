@@ -196,3 +196,4 @@ eavy token use. |
 | 2026-12-18 | Opus 5.5 | 0.5: with V-Sync on, the fields kept in step with the screen | ~ | ~60 | ~4 h | 120 fps, repeated pictures in 3 minutes: 682 - 1,815 -> 0 - 6 |
 | 2026-12-19 | Opus 5.5 | 0.5: the chimney smoke's first puff no longer timed by leftover memory | ~ | ~15 | ~1 h | 18 corpus entries re-recorded; all 18 pass the old recordings without this change |
 | 2026-12-19 | Opus 5.5 | 0.5: the animated textures used again instead of a driver allocation each | ~ | ~25 | ~1.5 h | 240 fps, level 10, late pictures in 40 s: 565 - 603 -> 1 - 2 |
+| 2026-12-19 | Opus 5.5 | 0.5: the pixel shader's filtered textures in floats, the same pictures | ~ | ~20 | ~2 h | level 9's car-to-boat change: 14.5 -> 12.1 ms of graphics card time a picture |

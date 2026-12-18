@@ -7610,3 +7610,22 @@ runs of 40 s, pictures over 1.5 periods apart: level 10 565 - 603 -> 1 - 2, leve
 
 With V-Sync on, loading and the movies take the same time (within 0.1 s) with the lock on and off, and the processor use at 120 fps is the same
 with the old wait and the new (0.74 - 0.89 and 0.73 - 0.80 cores).
+
+### The pixel shader in floats (2026-12-19)
+`render/gs2d/gs2d.frag`, `GS2D_LEAN`: a filtered texture's four reads, its blend between them, the texture function and
+the source's part of the blend are worked out in floats that hold the same integers, where the rules of the GS were
+written in integers. A conversion between the two costs a graphics card several additions. Rounding is an addition and
+a subtraction of 1.5 * 2^23 (`nearestOf`), marked `precise` so that the compiler keeps it. The filter options
+(anisotropic filtering and the others of word 40), unfiltered textures and the shapes that read the picture take the
+integer path as before.
+
+Checked: the rounding for every float from 0 to 255 and the shift for every product, against the integer rules. Level
+9's change from car to boat (about 60 screens of glow at its heaviest), 120 pictures at 1970 x 1098: byte-identical, 14.2 - 14.7 ->
+12.0 - 12.2 ms a picture in three alternated runs (the heaviest 30 -> 27 ms), on an RTX 2070 SUPER. Only a picture with many
+layers gains; an ordinary one is held up elsewhere. 25 more pictures, one in 60 of
+a race on level 18: byte-identical.
+
+The change itself is the original's (effect 0x1b): up to 31 streaks and three glows for each car changing, stepped every 25 ms and
+alive for 80 steps, so the heavy pictures are several cars changing beside the camera. `VfxAddNew`, its handler, its renderer, the
+two drawing helpers and `ObjectCarChangeOver` against the recompiled originals on random inputs (`RC_SHADOW_FUZZ`, level 9): 0
+mismatches. The car's flag (+0x176) is set as the effect is made, so a second contact in the same pass starts nothing.
