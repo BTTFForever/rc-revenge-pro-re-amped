@@ -76,7 +76,7 @@ namespace rc::replay
     DlstCheck::DlstCheck(const DlstOptions &options) : m(std::make_unique<Impl>())
     {
         m->opt = options;
-        m->reader.setListSink([this](uint64_t cycle, const DrawList &list, uint32_t k2)
+        m->reader.setListSink([this](uint64_t cycle, const DrawList &list, uint32_t k2, const rc::rd::SubpixSide &)
                               {
                                   std::vector<uint8_t> enc;
                                   if (!m->spare.empty())
