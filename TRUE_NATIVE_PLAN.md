@@ -100,7 +100,7 @@ Stage 4b so far: states, track, objects, cars, boned models, reflections, water,
 records (NOTES); textures still GIF uploads. Way B (the user's go-ahead 2026-12-17; `NATIVE_3D_DESIGN.md` 6): B1, the
 TRdr program's triangles computed by a compute shader (`RC_DRAW3D=gpu`, beside the records until approved); B2, the
 meshes kept on the graphics card (the reader thread and the GPU below the records' times); B3, the effects joined; B4,
-the Track Editor's pieces; B5, the boned models.
+the Track Editor's pieces; B5, the boned models; B6, the reflections.
 
 **Phase 5: the data model.** Native pointers and structs in place of guest RAM and `ptr32`; data files converted at load
 time; card saves kept compatible through a converter. Plain floats instead of `ee_float` (in line with the thesis:

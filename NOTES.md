@@ -306,6 +306,27 @@ names the programs (only TRdr so far).
   A, B without skin (RC_DRAW3D_GPU=trdr,terdr), B with it, twice, gave GPU 1.30 / 1.76 / 1.67 and 1.61 / 1.99 / 1.66
   (B with the skin program at or below B without it). A second pipeline for skin batches (a specialisation constant,
   so the track programs' variant keeps its registers) was tried and measured no better (1.82, 1.86): not kept.
+- **B6, reflections** (EnvRdr_VUShapeProg, the shiny pass of cars and other models, entries 0 and 0x78): its texture
+  blocks go to the compute shader as TRdr's (flag bit 3), the same corners and depth bias, so the depths are the base
+  pass's. Without the map the colours are the integers of the colour slot's floats, tinted. Under the map (VU memory
+  10.z) the corners are environmentCorners': the normal packed in the colours' fractions, the direction from VF21, two
+  reciprocal lengths a corner, emulated exactly (the lanes normalised as `norm`, the sum of squares in floats cut toward
+  zero, its square root from the double root put right by exact float squares, one over it as `vuDivide`), and one
+  tinted colour a block from the intensity; the block's VF31.w goes in constants quadword 13 (unused by Env), so blocks
+  with another factor make another constant set (level 18: 31 k -> 56 k sets in 700 ticks). An env-mapped run's last
+  triangle stays the CPU's step (VF26.w reaches the water program's packets). Level 18 in 700 ticks: 232 k batches and
+  5.2 M triangles more on the GPU; the Env program's reader time 0.24 -> 0.19 ms a cycle.
+- B6's checks: full corpus under `RC_DRAW3D=gpu` 82 of 82, quick corpus 27 of 27; A against B6 at 1920x1080 on levels
+  18, 5, 24, 14, the cup and the horizontal split (12 pairs) at most 0.002% of pixels over 8; synchronisation validation
+  clean on levels 18 and 5.
+  Times alternated strictly with A (two rounds, means of the two; reader ms a cycle / GPU ms a frame), with the GPU's
+  clocks sampled read-only (`nvidia-smi`, every 0.5 s, median graphics / memory MHz): at 120 fps level 18 A 5.34 /
+  1.40, B 3.22 / 1.68; level 6 A 4.74 / 1.52, B 2.89 / 1.84; level 5 A 3.64 / 1.99, B 3.16 / 2.03; the 8-car split A
+  3.70 / 1.72, B 2.03 / 1.92; at 240 fps level 18 A 5.62 / 1.39, B 3.32 / 1.12; level 6 A 4.94 / 1.32, B 3.07 / 1.12;
+  level 5 A 4.10 / 1.28, B 3.17 / 1.25; the split A 3.78 / 1.20, B 2.09 / 1.14. At 120 fps both ways ran at low clocks
+  (960 - 1,170 MHz, memory mostly 5,000, the card stepping P0 - P8 within a run); at 240 B ran at 1,605 - 1,860 MHz
+  and memory 7,000, A at 1,155 - 1,740. The GPU's milliseconds at 120 follow the card's clock state more than the
+  work: at 240, busier, B is below A everywhere. Either way 1.1 - 2.1 ms against a frame of 8.3 or 4.2 ms.
 
 ## The 3D as records: track, objects, cars, boned models, reflections, water and effects (2026-12-17, 0.5 stage 4b)
 

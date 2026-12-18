@@ -599,6 +599,38 @@ namespace rc::shape::detail
                 kickPacket(p, sink, 0, fKickCut);
                 p.vi11 = 26;
                 ++st.blocks;
+                if (((opt.gpuPrograms >> v::kEnv) & 1u) && n > 0)
+                {
+                    // (Way B6) The block's triangles to the GPU as TRdr's, but for an env-mapped run's last one (its step
+                    // leaves VF26-VF28 as the program does). Under the map the constants carry the block's VF31.w (the
+                    // intensity's factor) in quadword 13, which the Env program does not otherwise use.
+                    int m = n;
+                    if (envMap && !fLast && lastTri >= reader && lastTri < reader + 10 * n)
+                        m = (lastTri - reader) / 10;
+                    if (m > 0)
+                    {
+                        thread_local std::vector<uint8_t> gathered;
+                        gathered.resize(static_cast<size_t>(m) * 160u);
+                        const uint8_t *tris = src.span(reader, 10 * m, gathered.data());
+                        const void *owner = tris != gathered.data() ? src.owner() : nullptr;
+                        FastConsts blockConsts = consts;
+                        std::memset(blockConsts.q[13], 0, 16);
+                        if (envMap)
+                            std::memcpy(blockConsts.q[13], &p.r[31].f[3], 4);
+                        if (sink.batch(v::kEnv, blockConsts.q[0], 320u, tris, static_cast<uint32_t>(m), owner))
+                        {
+                            if (usePre)
+                                for (int t = 0; t < m; ++t)
+                                    if (pre->outcome[ordinal + static_cast<uint32_t>(t)] == kOutDrawn)
+                                        preNine += kNineStride;
+                            st.in += static_cast<uint32_t>(m);
+                            st.gpu += static_cast<uint32_t>(m);
+                            reader += 10 * m;
+                            ordinal += static_cast<uint32_t>(m);
+                            n -= m;
+                        }
+                    }
+                }
                 for (; n != 0; --n, reader += 10, ++ordinal)
                 {
                     if (envMap && reader == lastTri && !fLast)

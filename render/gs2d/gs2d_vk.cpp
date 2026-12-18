@@ -1722,7 +1722,7 @@ namespace rc::rd
                 // names them: the list's last SHAPE_CONSTS, and a kept mesh's bytes in the store.
                 const bool kept = cmd.op == kOpShapeMesh;
                 const uint32_t n = cmd.b;
-                if (!haveState || !m_shape.ready() || (cmd.a != 0u && cmd.a != 3u && cmd.a != 4u) || !n) // TRdr; skin (way B5); TERdr (way B4)
+                if (!haveState || !m_shape.ready() || (cmd.a != 0u && cmd.a != 1u && cmd.a != 3u && cmd.a != 4u) || !n) // TRdr; Env (way B6); skin (way B5); TERdr (way B4)
                     break;
                 const uint8_t *pl = list.data(cmd);
                 const uint32_t triBytes = shapeTriangleBytes(cmd.a);
@@ -1782,7 +1782,7 @@ namespace rc::rd
                     h[4] = static_cast<uint32_t>((state.xyoffset >> 32) & 0xFFFFu);
                     h[5] = m_subpixMask ? m_subpixMask : 0xFFFFFFFFu;
                     h[6] = consts;
-                    h[7] = (kept ? 1u : 0u) | (cmd.a == 4u ? 2u : 0u) | (cmd.a == 3u ? 4u : 0u);
+                    h[7] = (kept ? 1u : 0u) | (cmd.a == 4u ? 2u : 0u) | (cmd.a == 3u ? 4u : 0u) | (cmd.a == 1u ? 8u : 0u);
                     Gs2dPrim r = tpl;
                     r.flags |= part << kPrimPartShift;
                     std::memcpy(h + 8, &r, sizeof(r));

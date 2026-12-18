@@ -42,6 +42,7 @@ uint I(uint i) { return inb.w[i]; }
 bool g_kept = false;
 bool g_terdr = false; // (way B4) TERdr_VUShapeProg: lit corners, the depth bias only on the quick path
 bool g_skin = false;  // (way B5) Rdr_VUSkinProg: sixteen quadwords a triangle, two bones a corner, no facing test
+bool g_env = false;   // (way B6) EnvRdr_VUShapeProg: TRdr's with the colours' integers, under the map env corners
 uvec4 g_tri[16];
 vec4 TQ(uint k) { return uintBitsToFloat(g_tri[k]); }
 bool neg(float v) { return (floatBitsToUint(v) >> 31) != 0u; }
@@ -72,10 +73,46 @@ float vuDivide(float a, float b)
 
 float vuReciprocal(float z) { return vuDivide(1.0, z); }
 
+// (Way B6) vu_shape.h norm: a zero exponent flushed to a signed zero, an infinity or NaN the largest float of its sign.
+float vuNorm(float v)
+{
+    const uint raw = floatBitsToUint(v);
+    const uint e = raw & 0x7F800000u;
+    if (e == 0u)
+        return uintBitsToFloat(raw & 0x80000000u);
+    if (e == 0x7F800000u)
+        return uintBitsToFloat((raw & 0x80000000u) | 0x7F7FFFFFu);
+    return v;
+}
+
+// (Way B6) vu_shape.h reciprocalLength under round toward zero: the lanes normalised, x*x + y*y + z*z, its square root
+// cut toward zero (the double root, then put right by exact float squares in doubles), one by it cut toward zero.
+float reciprocalLength(vec3 v)
+{
+    const float x = vuNorm(v.x), y = vuNorm(v.y), z = vuNorm(v.z);
+    precise float xx = x * x;
+    precise float yy = y * y;
+    precise float zz = z * z;
+    precise float xy = xx + yy;
+    precise float s = xy + zz;
+    if (s == 0.0)
+        return s;
+    const double ds = double(s);
+    float r = float(sqrt(ds));
+    if (double(r) * double(r) > ds)
+        r = uintBitsToFloat(floatBitsToUint(r) - 1u);
+    const float up = uintBitsToFloat(floatBitsToUint(r) + 1u);
+    if (double(up) * double(up) <= ds)
+        r = up;
+    return vuDivide(1.0, r);
+}
+
 struct Consts
 {
     vec4 M[4], r21, r23, r9, r10, tint;
     vec4 L[7]; // (way B4) TERdr: VU memory 18 - 24, the lights and the colour matrix
+    // (way B6) Env: VU memory 7 - 9 (the map's rows) and 10 (its settings); L[0].x the block's VF31.w under the map
+    vec4 E[4];
     // (way B5) The skin program: M is VF05 - VF08 with VF08.xyz the near test (loadAndTransform), tint VU memory 12 (the
     // blend's offset), r21 unused; the bones are VU memory [boneBase, boneBase + bones) at constants quadword 20.
     uint boneAt, boneBase, bones;
@@ -306,12 +343,57 @@ uint shade(uint batch, Consts c, uint tri, out Out3 a[3], out Out3 b[3])
         }
         else
         {
-            // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read.
-            const ivec4 ints = ivec4(g_tri[7u + k]);
+            // applyTint of the integers: xyz = ftoi(f * tint.w + tint), w as read. (Way B6) Env: the integers of the
+            // colour slot's floats (every lane; the fraction is the map's normal).
+            const vec4 raw = TQ(7u + k);
+            const ivec4 ints = g_env ? ivec4(ftoi(raw.x), ftoi(raw.y), ftoi(raw.z), ftoi(raw.w)) : ivec4(g_tri[7u + k]);
             precise vec3 fc = vec3(ints.xyz);
             precise vec3 ta = fc * c.tint.w;
             precise vec3 tr = ta + c.tint.xyz;
             col[k] = ivec4(ftoi(tr.x), ftoi(tr.y), ftoi(tr.z), ints.w);
+        }
+    }
+    if (g_env && (int(floatBitsToUint(c.E[3].z) << 16) >> 16) > 0)
+    {
+        // (Way B6) Under the map (fast_track.h envCorners, env_shape.cpp environmentCorners): one colour for the block
+        // from its intensity, tinted; the textures from the normal packed in the colours' fractions and the direction
+        // from VF21 to the corner.
+        precise float intensity = c.E[3].w * c.L[0].x;
+        precise float scaled = 127.0 * intensity;
+        precise float level = float(ftoi(scaled < 127.0 ? scaled : 127.0));
+        precise float la = level * c.tint.w;
+        precise vec3 tinted = la + c.tint.xyz;
+        const ivec4 blockColour = ivec4(ftoi(tinted.x), ftoi(tinted.y), ftoi(tinted.z), 128);
+        vec3 nk[3];
+        float scale[3];
+        for (uint k = 0u; k < 3u; ++k)
+        {
+            const vec3 packed = TQ(7u + k).xyz;
+            const vec3 whole = vec3(float(ftoi(packed.x)), float(ftoi(packed.y)), float(ftoi(packed.z)));
+            precise vec3 nn = packed - whole;
+            nn = nn - 0.5;
+            nn = nn + nn;
+            precise vec3 eye = V[k].xyz - c.r21.xyz;
+            const float rl = reciprocalLength(eye);
+            eye = eye * rl;
+            nn = nn * nn;
+            nn = nn * eye;
+            nn = nn * 2.0;
+            nn = nn - eye;
+            precise vec3 acc = nn * c.E[0].xyz;
+            acc = acc + nn * c.E[1].xyz;
+            nn = acc + nn * c.E[2].xyz;
+            nn.z = nn.z + 1.0;
+            scale[k] = reciprocalLength(nn);
+            nk[k] = nn;
+        }
+        for (uint k = 0u; k < 3u; ++k)
+        {
+            precise vec2 st = nk[k].xy * scale[k];
+            st = st * 0.5;
+            st = st + 0.5;
+            T[k] = vec4(st, 1.0, k == 0u ? intensity : 0.0);
+            col[k] = blockColour;
         }
     }
     precise float nearNeg = 0.0 - c.r23.z;
@@ -429,9 +511,12 @@ void main()
     c.tint = uintBitsToFloat(inq.q[cw / 4u + 8u]);
     for (uint k = 0u; k < 7u; ++k)
         c.L[k] = uintBitsToFloat(inq.q[cw / 4u + 13u + k]);
+    for (uint k = 0u; k < 4u; ++k)
+        c.E[k] = uintBitsToFloat(inq.q[cw / 4u + 9u + k]);
     g_kept = (I(batch + 7u) & 1u) != 0u;
     g_terdr = (I(batch + 7u) & 2u) != 0u;
     g_skin = (I(batch + 7u) & 4u) != 0u;
+    g_env = (I(batch + 7u) & 8u) != 0u;
     c.boneAt = cw / 4u + 20u;
     c.boneBase = I(cw + 76u);
     c.bones = max(I(cw + 77u), 1u);

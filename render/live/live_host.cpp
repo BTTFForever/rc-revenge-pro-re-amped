@@ -266,9 +266,10 @@ namespace rc::live
             if (mode && std::strcmp(mode, "gpu") == 0 && vk.gpuShape() && g_host->reader)
             {
                 const char *only = std::getenv("RC_DRAW3D_GPU");
-                programs = 1u | 8u | 16u; // TRdr (program 0), skin (3), TERdr (4)
+                programs = 1u | 2u | 8u | 16u; // TRdr (program 0), Env (1), skin (3), TERdr (4)
                 if (only && *only)
-                    programs = (std::strstr(only, "trdr") ? 1u : 0u) | (std::strstr(only, "skin") ? 8u : 0u) | (std::strstr(only, "terdr") ? 16u : 0u);
+                    programs = (std::strstr(only, "trdr") ? 1u : 0u) | (std::strstr(only, "env") ? 2u : 0u) | (std::strstr(only, "skin") ? 8u : 0u) |
+                               (std::strstr(only, "terdr") ? 16u : 0u);
                 g_host->reader->frame().setGpuPrograms(programs);
             }
             std::fprintf(stderr, "[vk-native] 3D triangles: %s\n",
