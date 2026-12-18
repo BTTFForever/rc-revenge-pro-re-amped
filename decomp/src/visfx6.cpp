@@ -177,6 +177,8 @@ void VfxRenderer_CarHeatRayAerial(ptr32<_sVfx_Object> mem)
     where.vx = static_cast<int16>(ee_ftoi(tx));
     where.vy = static_cast<int16>(ee_ftoi(ty));
     where.vz = static_cast<int16>(ee_ftoi(tz));
+    const exactpos::Shift exact(exactpos::on() ? exactpos::Vec3{static_cast<float>(tx) - ee_ftoi(tx), static_cast<float>(ty) - ee_ftoi(ty), static_cast<float>(tz) - ee_ftoi(tz)}
+                                               : exactpos::Vec3{}); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);

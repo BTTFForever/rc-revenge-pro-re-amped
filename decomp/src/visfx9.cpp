@@ -93,6 +93,7 @@ void VfxRenderer_CarWaterBall(ptr32<_sVfx_Object> mem)
     const uint32_t m = mem.address;
     const uint32_t car = at<uint32_t>(m + 0x650);
     const uint64_t aerial = VfxCarAerialVal(ptr32<_sObject>(car), 5);
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     if (!(carDrawnDistance(car) < 0x157c))
         return;
     const ee_float ax = ee_itof(static_cast<int16_t>(aerial)), ay = ee_itof(static_cast<int16_t>(aerial >> 16)),
@@ -117,6 +118,7 @@ void VfxRenderer_CarWaterBall(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     for (uint32_t index = ringHeadU(m); index != ringTail(m); index = (index + 1) & ringMask(m))
     {
+        const exactpos::Shift placed(exactpos::Vec3{}); // the drops have their own places
         const uint32_t p = m + 0x50 + index * 0x30;
         sceVu0CopyVector(ptr32<ee_float>(vfx::sprite() + vfx::spr::kPos), ptr32<ee_float>(p));
         const uint32_t s = vfx::sprite();
@@ -226,11 +228,13 @@ void VfxRenderer_TakeTerror(ptr32<_sVfx_Object> mem)
         return;
     const uint64_t aerial = VfxCarAerialVal(ptr32<_sObject>(car), 5);
     (void)VfxCarAerialVal(ptr32<_sObject>(car), 5);
+    const exactpos::Vec3 groundRest = exactpos::last(); // enhancement: what the whole units cut off
     const uint32_t ground = frame.local<float>(0x20).address, sky = frame.local<float>(0x30).address; // v[0], v[1]
     at<float>(ground) = ee_itof(static_cast<int16_t>(aerial));
     at<float>(ground + 4) = ee_itof(static_cast<int16_t>(aerial >> 16));
     at<float>(ground + 8) = ee_itof(static_cast<int16_t>(aerial >> 32));
     const uint64_t centre = VfxCarAerialVal(ptr32<_sObject>(car), 0);
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     sceVu0CopyVector(ptr32<ee_float>(sky), ptr32<ee_float>(ground));
     at<float>(sky + 4) = ee_float(at<float>(sky + 4)) + ee_float(2000.0f);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
@@ -259,6 +263,7 @@ void VfxRenderer_TakeTerror(ptr32<_sVfx_Object> mem)
     int32_t base = (static_cast<int32_t>(at<uint16_t>(m + 0x10)) - 4) * 16;
     base = base < 0xc1 ? base : 0xc0;
     const uint32_t colour = boltColour(base);
+    const exactpos::Shift exactBolt(groundRest);
     vfx::lightningBolt(ground, sky, colour, vfx::vfxTexture(0x19), ee_float(25.0f), ee_float(-10.0f), frame.local<float>(0x40).address, frame.local<float>(0x60).address,
                   frame.local<float>(0x50).address, frame.local<float>(0x70).address);
 }
@@ -393,6 +398,7 @@ void VfxRenderer_AerialLightning(ptr32<_sVfx_Object> mem)
     const uint32_t rendObj = at<uint32_t>(car + 0x18);
     const uint32_t position = frame.local<uint8>(0x30).address; // pvPosition
     guest_call(kNodeCalcWorldPos, ptr32<uint8>(at<uint32_t>(car + 0x3c)), ptr32<uint8>(rendObj + 0x18), ptr32<uint8>(rendObj + 4), ptr32<uint8>(position));
+    const exactpos::Shift exact(exactpos::of(position)); // enhancement: what the whole units cut off
     const uint32_t points = at<uint32_t>(car + 0x40) + 0x40;
     if (!(carDrawnDistance(car) < 0x157c))
         return;
@@ -462,6 +468,7 @@ void VfxRenderer_DamageLightning(ptr32<_sVfx_Object> mem)
         for (uint32_t axis = 0; axis < 3; ++axis)
             add16(v + 2 * axis, at<uint16_t>(shake + 2 * axis));
     }
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units of its base cut off
     const float ph = vfx::phase(); // pacing B2: the fade (the life loses one a run) where it is at the frame's time
     int32_t fade = vfx::aheadInt(0x84 - static_cast<int32_t>(at<uint16_t>(m + 0x10)) * 8, 8.0f, ph);
     VfxPutGT4rgba2(0);

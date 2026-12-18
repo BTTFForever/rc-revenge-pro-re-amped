@@ -16,6 +16,7 @@
 #include "runtime/ps2_input_bindings.h"
 #include "../rc_cars.h"
 #include "../rc_realtime.h"
+#include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 
 // Europe variant: AINodeGetReSpawnNode differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -112,6 +113,7 @@ ptr32<SVECTOR> VfxCarPositionPoi(ptr32<_sObject> pObj)
     out.vz = static_cast<int16>(static_cast<uint32_t>(pos.z) >> 8);
     out.vx = static_cast<int16>(static_cast<uint32_t>(pos.x) >> 8);
     out.vy = static_cast<int16>(static_cast<uint32_t>(pos.y) >> 8);
+    exactpos::noteLast({exactpos::part(pos.x), exactpos::part(pos.y), exactpos::part(pos.z)});
     return ptr32<SVECTOR>(guest_addr(&out));
 }
 

@@ -410,6 +410,7 @@ uint64_t VfxCarPositionVal(ptr32<_sObject> pObj)
     out.vx = static_cast<int16>(pos.x >> 8);
     out.vy = static_cast<int16>(pos.y >> 8);
     out.vz = static_cast<int16>(pos.z >> 8);
+    exactpos::noteLast({exactpos::part(pos.x), exactpos::part(pos.y), exactpos::part(pos.z)});
     return static_cast<uint64_t>(static_cast<uint16_t>(out.vx)) | (static_cast<uint64_t>(static_cast<uint16_t>(out.vy)) << 16) |
            (static_cast<uint64_t>(static_cast<uint16_t>(out.vz)) << 32) | (static_cast<uint64_t>(static_cast<uint16_t>(out.pad)) << 48);
 }
@@ -421,6 +422,7 @@ namespace {
 void wheelPosition(ptr32<_sObject> pObj, int32 iWheel)
 {
     SVECTOR &out = G(svVelTemp2);
+    exactpos::noteLast({});
     if (static_cast<uint32_t>(pObj->pDef->type) < static_cast<uint32_t>(OBJECT_TYPE_BADDRC_BOAT))
     {
         const ee_float scale = 0.00390625f; // 1/256
@@ -431,6 +433,7 @@ void wheelPosition(ptr32<_sObject> pObj, int32 iWheel)
         out.vx = static_cast<int16>(ee_ftoi(x));
         out.vy = static_cast<int16>(ee_ftoi(y));
         out.vz = static_cast<int16>(ee_ftoi(z));
+        exactpos::noteLast({static_cast<float>(x) - ee_ftoi(x), static_cast<float>(y) - ee_ftoi(y), static_cast<float>(z) - ee_ftoi(z)});
     }
     else
     {
@@ -734,6 +737,21 @@ void facingVector(const GuestFrame &frame, uint32_t quad, ee_float width)
 
 } // namespace
 
+// Enhancement (rc_exact_pos.h): the quad's corners 0 to count - 1 moved by what their effect's position left out.
+static void shiftCorners(uint32_t quad, int count)
+{
+    const exactpos::Vec3 &by = exactpos::shift();
+    if (by.x == 0.0f && by.y == 0.0f && by.z == 0.0f)
+        return;
+    for (int c = 0; c < count; ++c)
+    {
+        float *const corner = &at<float>(quad + 0x10u * c);
+        corner[0] += by.x;
+        corner[1] += by.y;
+        corner[2] += by.z;
+    }
+}
+
 // Ends A and B as shorts (whole units).
 void VfxPutGT4vecs(ptr32<SVECTOR> svA, ptr32<SVECTOR> svB, ptr32<SVECTOR> svC, ptr32<SVECTOR> svD)
 {
@@ -745,6 +763,7 @@ void VfxPutGT4vecs(ptr32<SVECTOR> svA, ptr32<SVECTOR> svB, ptr32<SVECTOR> svC, p
         at<float>(quad + 0x10u * c + 4) = ee_itof(corners[c]->vy);
         at<float>(quad + 0x10u * c + 8) = ee_itof(corners[c]->vz);
     }
+    shiftCorners(quad, 4);
 }
 
 // Continues a ribbon from ends given as shorts: the width vector is the one the last call left.
@@ -758,6 +777,7 @@ void VfxPutGT4FacingContinue(ptr32<SVECTOR> svA, ptr32<SVECTOR> svB)
     at<float>(quad + 0x10) = ee_itof(svB->vx);
     at<float>(quad + 0x14) = ee_itof(svB->vy);
     at<float>(quad + 0x18) = ee_itof(svB->vz);
+    shiftCorners(quad, 2);
     ribbonCorners(quad, kCont2);
     RdrPoly(0, ptr32<_sRdrPoly>(quad));
 }
@@ -772,6 +792,7 @@ void VfxPutGT4FacingContinueVU(ptr32<ee_float> vA, ptr32<ee_float> vB)
         at<float>(quad + 4u * i) = vA[i];
         at<float>(quad + 0x10 + 4u * i) = vB[i];
     }
+    shiftCorners(quad, 2);
     ribbonCorners(quad, kCont2);
     RdrPoly(0, ptr32<_sRdrPoly>(quad));
 }
@@ -787,6 +808,7 @@ void VfxPutGT4FacingPoly(ptr32<SVECTOR> svA, ptr32<SVECTOR> svB, ptr32<_sGfxText
     at<float>(quad + 0x10) = ee_itof(svB->vx);
     at<float>(quad + 0x14) = ee_itof(svB->vy);
     at<float>(quad + 0x18) = ee_itof(svB->vz);
+    shiftCorners(quad, 2);
     facingVector(frame, quad, width);
     ribbonCorners(quad, kCont);
     at<float>(quad + 0x70) = fZOffset;
@@ -804,6 +826,7 @@ void VfxPutGT4FacingPolyVU(ptr32<ee_float> vA, ptr32<ee_float> vB, ptr32<_sGfxTe
         at<float>(quad + 4u * i) = vA[i];
         at<float>(quad + 0x10 + 4u * i) = vB[i];
     }
+    shiftCorners(quad, 2);
     facingVector(frame, quad, width);
     ribbonCorners(quad, kCont);
     at<float>(quad + 0x70) = fZOffset;
@@ -829,6 +852,7 @@ void spriteQuadFinish(const ptr32<ee_float> mat, const ptr32<ee_float> vPos, uin
     sceVu0ApplyMatrix(ptr32<ee_float>(quad + 0x30), mat, ptr32<ee_float>(quad + 0x30));
     for (uint32_t corner = 0; corner < 4; ++corner)
         vfx::vu0Add(quad + 0x10 * corner, vPos.address, quad + 0x10 * corner);
+    shiftCorners(quad, 4);
     const uint32_t rgb = at<uint32_t>(sprite + 0x28);
     at<uint32_t>(quad + 0x60) = rgb;
     at<uint32_t>(quad + 0x6c) = rgb;
@@ -970,6 +994,7 @@ void aerialSectionPosition(const GuestFrame &frame, ptr32<_sObject> pObj, int32 
     out.vx = static_cast<int16>(ee_ftoi(x));
     out.vy = static_cast<int16>(ee_ftoi(y));
     out.vz = static_cast<int16>(ee_ftoi(z));
+    exactpos::noteLast({static_cast<float>(x) - ee_ftoi(x), static_cast<float>(y) - ee_ftoi(y), static_cast<float>(z) - ee_ftoi(z)});
 }
 
 } // namespace
@@ -1197,6 +1222,7 @@ void VfxRenderer_CarSmoke(ptr32<_sVfx_Object> mem)
     where.vx = static_cast<int16>(pos.x >> 8);
     where.vy = static_cast<int16>(pos.y >> 8);
     where.vz = static_cast<int16>(pos.z >> 8);
+    const exactpos::Shift exact({exactpos::part(pos.x), exactpos::part(pos.y), exactpos::part(pos.z)}); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 4;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = texture;
     const float ph = vfx::phase(); // pacing B2: the puffs where they are at the frame's time
@@ -1236,6 +1262,7 @@ void VfxRenderer_Sparks(ptr32<_sVfx_Object> mem)
     where.vx = static_cast<int16>(pos.x >> 8);
     where.vy = static_cast<int16>(pos.y >> 8);
     where.vz = static_cast<int16>(pos.z >> 8);
+    const exactpos::Shift exact({exactpos::part(pos.x), exactpos::part(pos.y), exactpos::part(pos.z)}); // enhancement: what the whole units cut off
     const ptr32<SVECTOR> head = frame.local<SVECTOR>(0), tail = frame.local<SVECTOR>(8);
     const float ph = vfx::phase(); // pacing B2: the sparks where they are at the frame's time
     for (uint32_t index = at<uint8_t>(m + 0x42); index != at<uint8_t>(m + 0x43); index = (index + 1) & at<uint8_t>(m + 0x40))

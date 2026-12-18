@@ -323,6 +323,7 @@ void Vfx2Renderer_CarRight(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x80);
     const uint32_t m = mem.address;
     const uint32_t pos = VfxCarPositionPoi(ptr32<_sObject>(at<uint32_t>(m + 0x1c4))).address;
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
@@ -667,6 +668,7 @@ void Vfx2Renderer_UFOBurner(ptr32<_sVfx_Object> mem)
     if (!(VfxHasCarBeenRendered(car) < 0x157c))
         return;
     const uint64_t position = VfxCarPositionVal(car);
+    const exactpos::Vec3 rest = exactpos::last(); // enhancement: what the whole units cut off
     const ptr32<MATRIX> matrix = VfxCarMatrixPoi(car);
     const int16_t px = static_cast<int16_t>(position), py = static_cast<int16_t>(position >> 16), pz = static_cast<int16_t>(position >> 32);
     const float ph = vfx::phase(); // pacing B2: the swing where it is at the frame's time (the handler adds 8 a run)
@@ -698,6 +700,7 @@ void Vfx2Renderer_UFOBurner(ptr32<_sVfx_Object> mem)
         at<float>(s + vfx::spr::kPos) = ee_itof(px + at<int16_t>(result));
         at<float>(s + vfx::spr::kPos + 4) = ee_itof(py + at<int16_t>(result + 2));
         at<float>(s + vfx::spr::kPos + 8) = ee_itof(pz + at<int16_t>(result + 4));
+        const exactpos::Shift exact(rest + exactpos::turned(matrix.address, point[0], point[1], point[2]));
         VfxPS2SpriteRotated3D(ee_float(-10.0f));
     }
 }

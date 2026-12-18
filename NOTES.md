@@ -7523,6 +7523,10 @@ renderer's camera every frame.
 
 **The cars' shadows** (and a boat's foam): the four corners are placed by their exact positions.
 
+**Effects that follow a car** (smoke, sparks, fire, dust, spray, oil, the weapons' effects on a car, the marks over it): the
+position they are placed from was cut to whole units while the car was not, so they shook against it. `exactpos::Shift`
+moves what such an effect draws by the part that was cut.
+
 ## Track Editor: the panels at the screen's sides in widescreen (2026-12-18)
 
 A user request: as the race HUD does. `AnchorScope::Panel` is a panel of a menu page at a side of the screen: the menus'

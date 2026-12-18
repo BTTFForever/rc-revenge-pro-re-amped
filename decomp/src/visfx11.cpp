@@ -95,6 +95,7 @@ void VfxRenderer_GiveTerror(ptr32<_sVfx_Object> mem)
         return;
     const uint64_t aerial = VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // enhancement: the aerial between its runs (rc_vfx_pace.h)
     (void)VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // the original fetches it twice and keeps the second in a dead local
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     const int16_t ax = static_cast<int16_t>(aerial), ay = static_cast<int16_t>(aerial >> 16), az = static_cast<int16_t>(aerial >> 32);
     const uint32_t ground = frame.local<float>(0x20).address, sky = frame.local<float>(0x30).address;
     at<float>(ground) = ee_itof(ax);
@@ -176,6 +177,7 @@ void VfxRenderer_CarHeatRayBlast(ptr32<_sVfx_Object> mem)
     if (!(carDistance(car) < 0x157c) && !(distance < 0x7d0))
         return;
     const uint64_t aerial = VfxCarAerialValDrawn(ptr32<_sObject>(car), 5); // enhancement: between the aerial's runs (rc_vfx_pace.h)
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     const uint32_t aim = frame.local<SVECTOR>(0xd0).address, turned = frame.local<SVECTOR>(0xc0).address;
     // Enhancement: the presentation random source (rc_realtime.h, pacing B0b).
     at<uint16_t>(aim) = static_cast<uint16_t>(prandNDRange(0, 0x80) - 0x40);
@@ -277,6 +279,7 @@ void VfxRenderer_CarWaterCovered(ptr32<_sVfx_Object> mem)
     v.vx = static_cast<int16>(at<int32_t>(state + 4) >> 8);
     v.vy = static_cast<int16>(at<int32_t>(state + 8) >> 8);
     v.vz = static_cast<int16>(at<int32_t>(state + 0xc) >> 8);
+    const exactpos::Shift exact(exactpos::of(state + 4)); // enhancement: what the whole units cut off
     const int16_t cx = v.vx, cy = v.vy, cz = v.vz;
     if (!(carDistance(car) < 0x157c))
         return;
@@ -304,6 +307,7 @@ void VfxRenderer_CarWaterCovered(ptr32<_sVfx_Object> mem)
     at<uint8_t>(vfx::sprite() + spr::kCode) = 2;
     for (uint32_t index = ringHeadU(m); index != ringTail(m); index = (index + 1) & ringMask(m))
     {
+        const exactpos::Shift placed(exactpos::Vec3{}); // the drops have their own places
         const uint32_t p = m + 0x50 + index * 0x30;
         copyVector(vfx::sprite() + spr::kPos, p);
         for (uint32_t lane = 0; ph > 0.0f && lane < 12; lane += 4) // the drop moves by its velocity (+0x10) a run

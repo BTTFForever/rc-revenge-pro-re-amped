@@ -762,6 +762,9 @@ void Vfx2Renderer_TumbleWeed(ptr32<_sVfx_TSFX> mem)
 // The cartoon cloud under the carousel car: a flat shadow sprite, then a spinning star above it, both at the car's x and z.
 void Vfx2CloudCarouselCar(ptr32<_sObject> pObj)
 {
+    exactpos::Vec3 rest = exactpos::of(pObj->pRendObj.address + 4); // enhancement: what the whole units cut off
+    rest.y = 0.0f; // the height is the cloud's own
+    const exactpos::Shift exact(rest);
     {
         GuestFrame frame(0x40);
         uint32_t sp = vfx::sprite();
@@ -802,6 +805,7 @@ void Vfx2TargetCar(ptr32<_sObject> pObj)
     uint32_t sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     const uint32_t rendObj = pObj->pRendObj.address;
+    const exactpos::Shift exact(exactpos::of(rendObj + 4)); // enhancement: what the whole units cut off
     sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kFlipX) = 1;
     const uint32_t texture = vfx::vfxTexture(0x16);
@@ -862,6 +866,7 @@ void Vfx2Renderer_SkullFart(ptr32<_sVfx_Object> mem)
     if (VfxHasCarBeenRendered(car) >= 0x157c)
         return;
     const uint32_t where = guest_call<ptr32<SVECTOR>>(sym::VfxCarPositionPoi, car).address; // VfxCarPositionPoi
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     uint32_t sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(0xe);
@@ -984,6 +989,7 @@ void VfxRenderer_Spray(ptr32<_sVfx_Object> mem)
     if (at<uint8_t>(m + kRing + 1) == 0 || VfxHasCarBeenRendered(car) >= 0x157c)
         return;
     const uint64_t position = VfxCarPositionVal(car);
+    exactpos::Vec3 rest = exactpos::last(); // enhancement: what the whole units cut off
     const ptr32<SVECTOR> from = frame.local<SVECTOR>(0), to = frame.local<SVECTOR>(8), where = frame.local<SVECTOR>(0x10);
     where->vx = static_cast<int16>(position);
     where->vy = static_cast<int16>(position >> 16);
@@ -996,13 +1002,18 @@ void VfxRenderer_Spray(ptr32<_sVfx_Object> mem)
         const ee_float wheel = ee_float(at<float>(physics + 0xb0)) * ee_float(0.00390625f);
         const ee_float radius = ee_itof(ee_ftoi(at<float>(data + 0x2c)) >> 8);
         where->vy = static_cast<int16>(ee_ftoi(wheel - radius));
+        rest.y = static_cast<float>(wheel - radius) - ee_ftoi(wheel - radius);
     }
     else // a boat: the third sphere's bottom, adjusted for the liquid under it
     {
         const uint32_t sphere = at<uint32_t>(physics + 0x1e0);
         const ee_float bottom = ee_float(at<float>(sphere + 0x324)) - ee_float(at<float>(sphere + 0x378));
         where->vy = static_cast<int16>(ee_ftoi(bottom + ee_float(at<float>(sphere + 0x398))) >> 8);
+        rest.y = exactpos::part(ee_ftoi(bottom + ee_float(at<float>(sphere + 0x398))));
     }
+    if (!exactpos::on())
+        rest = {};
+    const exactpos::Shift exact(rest);
     const float ph = vfx::phase(); // pacing B2: the drops (the ribbons' far ends) where they are at the frame's time
     for (uint32_t index = at<uint8_t>(m + kRing + 2); index != at<uint8_t>(m + kRing + 3); index = (index + 1) & at<uint8_t>(m + kRing))
     {

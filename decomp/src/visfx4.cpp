@@ -284,6 +284,7 @@ void VfxRenderer_CarFire(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x90);
     const uint32_t m = mem.address;
     const uint32_t pos = VfxCarPositionPoi(ptr32<_sObject>(at<uint32_t>(m + 0x344))).address;
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
@@ -470,6 +471,7 @@ void VfxRenderer_WheelDust(ptr32<_sVfx_Object> mem)
     GuestFrame frame(0x90);
     const uint32_t m = mem.address;
     const uint64_t wheel = VfxWheelPositionVal(ptr32<_sObject>(at<uint32_t>(m + 0x1c4)), at<uint16_t>(m + 0x1c8));
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0xd);
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
@@ -512,6 +514,7 @@ void VfxRenderer_HeatRayDamage(ptr32<_sVfx_Object> mem)
     G(svVelTemp).vz = static_cast<int16>(static_cast<uint32_t>(pos.z) >> 8);
     G(svVelTemp).vx = static_cast<int16>(static_cast<uint32_t>(pos.x) >> 8);
     G(svVelTemp).vy = static_cast<int16>(static_cast<uint32_t>(pos.y) >> 8);
+    const exactpos::Shift exact({exactpos::part(pos.x), exactpos::part(pos.y), exactpos::part(pos.z)}); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     at<uint8_t>(vfx::sprite() + vfx::spr::kCode) = 2;
     at<uint32_t>(vfx::sprite() + vfx::spr::kTexture) = vfx::vfxTexture(0);
@@ -606,6 +609,7 @@ void VfxRenderer_CarRocket(ptr32<_sVfx_Object> mem)
     const uint32_t m = mem.address;
     const ptr32<_sObject> car(at<uint32_t>(m + 0x350));
     const uint64_t aerial = VfxCarAerialValDrawn(car, 5); // enhancement: the aerial between its runs (rc_vfx_pace.h)
+    const exactpos::Vec3 rest = exactpos::last(); // enhancement: what the whole units cut off
     const ptr32<ee_float> carMatrix = VfxPSXToVUMatrix(ptr32<MATRIX>(integerState(car.address) + 0x28));
     if (!(VfxHasCarBeenRendered(car) < 0x157c))
         return;
@@ -613,6 +617,12 @@ void VfxRenderer_CarRocket(ptr32<_sVfx_Object> mem)
     at<float>(pos) = ee_itof(static_cast<int16_t>(aerial));
     at<float>(pos + 4) = ee_itof(static_cast<int16_t>(aerial >> 16));
     at<float>(pos + 8) = ee_itof(static_cast<int16_t>(aerial >> 32));
+    if (exactpos::on())
+    {
+        at<float>(pos) += rest.x;
+        at<float>(pos + 4) += rest.y;
+        at<float>(pos + 8) += rest.z;
+    }
     const uint32_t sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
@@ -900,6 +910,7 @@ void VfxRenderer_OilDump(ptr32<_sVfx_Object> mem)
     if (!carNear(car, 0x157c))
         return;
     followCar(car);
+    const exactpos::Shift exact(exactpos::of(integerState(car) + 4)); // enhancement: what the whole units cut off
     at<uint8_t>(vfx::sprite() + vfx::spr::kFlipX) = 0;
     // The handler's last run (the effect's life 1 to 0) moves nothing.
     const float ph = at<uint16_t>(m + kLifeSpan) != 1 ? vfx::phase() : 0.0f; // pacing B2: the drops where they are at the frame's time
@@ -953,6 +964,7 @@ void VfxRenderer_SpeedUp(ptr32<_sVfx_Object> mem)
     if (!carNear(car, 0x1d4c))
         return;
     followCar(car);
+    const exactpos::Shift exact(exactpos::of(integerState(car) + 4)); // enhancement: what the whole units cut off
     const uint32_t sp = vfx::sprite();
     at<uint8_t>(sp + vfx::spr::kFlipX) = 0;
     at<uint8_t>(sp + vfx::spr::kCode) = 2;
@@ -1006,6 +1018,7 @@ void VfxRenderer_CarRespawn(ptr32<_sVfx_Object> mem)
     if (!carNear(car, 0x1d4c) || at<int16_t>(car + 0x172) != 0)
         return;
     const ptr32<SVECTOR> where = VfxCarPositionPoi(ptr32<_sObject>(car));
+    const exactpos::Shift exact(exactpos::last()); // enhancement: what the whole units cut off
     const ptr32<SVECTOR> sv = frame.local<SVECTOR>(0), sv1 = frame.local<SVECTOR>(8);
     const int16_t angle = at<int16_t>(m + 0x2c8);
     // The original sets these before it overwrites them with the car's position.
@@ -1073,6 +1086,7 @@ void VfxRenderer_CarChangeOver(ptr32<_sVfx_Object> mem)
     if (!carNear(car, 0x1d4c))
         return;
     followCar(car);
+    const exactpos::Shift exact(exactpos::of(integerState(car) + 4)); // enhancement: what the whole units cut off
     const float ph = vfx::phase(); // pacing B2: the streaks, the glows and their spin where they are at the frame's time
     // The spin's next step is its speed (+0x2ce), except on the first run (life 0x50), which only starts it.
     const int32_t spinStep = at<uint16_t>(m + kLifeSpan) == 0x50 ? 0 : at<int16_t>(m + 0x2ce);
@@ -1158,8 +1172,10 @@ void VfxRenderer_SargeLights(ptr32<_sVfx_Object> mem)
         offsetZ = 0xb;
     }
     const uint32_t offset = frame.local<uint8>(0x10).address; // svOffset
+    exactpos::Vec3 rest; // enhancement: what the turned offset and the car's position cut off
     const auto turn = [&](int32_t x)
     {
+        rest = exactpos::of(state + 4) + exactpos::turned(state + 0x28, x, offsetY, offsetZ);
         at<int16_t>(offset) = static_cast<int16_t>(x);
         at<int16_t>(offset + 2) = static_cast<int16_t>(offsetY);
         at<int16_t>(offset + 4) = static_cast<int16_t>(offsetZ);
@@ -1191,7 +1207,10 @@ void VfxRenderer_SargeLights(ptr32<_sVfx_Object> mem)
     at<uint32_t>(sp + vfx::spr::kTexture) = vfx::vfxTexture(1);
     at<uint16_t>(sp + vfx::spr::kAngle) = 0;
     place(sp);
-    VfxPS2SpriteRotated3D(ee_float(-20.0f));
+    {
+        const exactpos::Shift exact(rest);
+        VfxPS2SpriteRotated3D(ee_float(-20.0f));
+    }
     turn(-offsetX);
     sp = vfx::sprite();
     place(sp);
@@ -1201,6 +1220,7 @@ void VfxRenderer_SargeLights(ptr32<_sVfx_Object> mem)
     if (second > 0x6e)
         second += 0x7d;
     at<uint32_t>(sp + vfx::spr::kRgb) = static_cast<uint32_t>((second >> 1) * 0x100 + second * 0x10000);
+    const exactpos::Shift exact(rest);
     VfxPS2SpriteRotated3D(ee_float(-20.0f));
 }
 
