@@ -7515,3 +7515,16 @@ map, the menu boxes, the name, save and load pages and messages. The far view ha
 HUD. Looked at: every editor page at 16:9 (USA), the race test and Europe at 21:9, the piece view at 32:9 and 4:3 (the same
 picture as before there), OpenGL USA at 21:9 and Europe at 16:9. With
 Menu scale below 1.0x the panels shrink as they did, now toward their corners.
+
+## The black line across the opening logos (2026-12-18)
+
+A user report, Vulkan only. The still screens (`BackdropDisplayBMP24`: legal, Acclaim Studios, logo) are two uploads of half
+the picture's lines, one above the other, and `Gs2dVk::record`'s blit draws each to its own rectangle of the window. The
+rectangle's edges were fractions of a pixel, and the pixels were chosen by a scissor of whole ones and a viewport of the
+fractions: where the join fell just under a pixel's centre neither half drew that row, and the black under them showed. At
+1280x720, Europe, the join is at row 383; whether there is a line depends on the window's height. The viewport is now the
+same whole-pixel rectangle (`hostRect`), so two uploads that meet in the picture meet in the window. Looked for along the join
+at 540, 720, 900, 1080, 1440 and 2160 lines in 16:9 and 720 lines in 4:3 and 21:9, USA and Europe: the old build has the line at
+USA 540 (row 288), Europe 720 and Europe 2160 (row 1149), the new one nowhere. The legal screen, drawn the same way, has
+no line either (looked at with 540 and 720 lines; its join is between two lines of text). Movies and loading pictures are one
+upload each and have no join.

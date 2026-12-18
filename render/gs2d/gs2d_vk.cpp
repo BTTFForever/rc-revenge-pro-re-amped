@@ -2051,7 +2051,9 @@ namespace rc::rd
                 if (m_scaled)
                 {
                     // (Vulkan R4) The upload is a picture of b.rect's GS pixels: a texture of its own, drawn bilinear
-                    // into the rectangle's host pixels (a pixel's centre on its place in the picture).
+                    // into the rectangle's host pixels. The viewport has the scissor's whole-pixel edges (less than a pixel
+                    // from b.rect's), so that uploads side by side meet: with b.rect's own edges the host row whose centre
+                    // lay between them was drawn by neither (the opening logos' two halves, a black line at most sizes).
                     RhiTextureDesc td{};
                     td.width = b.rect.w;
                     td.height = b.rect.h;
@@ -2067,9 +2069,9 @@ namespace rc::rd
                     rhi_cmd_copy_buffer_to_texture(cl, m_blitStage, b.offset, b.rect.w * 4u, picture, 0u, RhiRect{0, 0, b.rect.w, b.rect.h});
                     const RhiTextureBarrier toRead{picture, RHI_STATE_COPY_DST, RHI_STATE_SHADER_READ};
                     rhi_cmd_barrier(cl, &toRead, 1u);
-                    drawPicture(cl, picture, b.target, static_cast<float>(b.rect.x) * m_sx, static_cast<float>(b.rect.y) * m_sy,
-                                static_cast<float>(b.rect.w) * m_sx, static_cast<float>(b.rect.h) * m_sy,
-                                hostRect(b.rect.x, b.rect.y, b.rect.x + static_cast<int>(b.rect.w) - 1, b.rect.y + static_cast<int>(b.rect.h) - 1));
+                    const RhiRect host = hostRect(b.rect.x, b.rect.y, b.rect.x + static_cast<int>(b.rect.w) - 1, b.rect.y + static_cast<int>(b.rect.h) - 1);
+                    drawPicture(cl, picture, b.target, static_cast<float>(host.x), static_cast<float>(host.y), static_cast<float>(host.w),
+                                static_cast<float>(host.h), host);
                     rhi_destroy_texture(picture); // deferred by the RHI until the frame's work is done
                     continue;
                 }
