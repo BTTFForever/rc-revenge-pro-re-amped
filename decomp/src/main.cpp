@@ -363,6 +363,11 @@ void MainTrackEdInit()
         guest_call(kDisplaySetBackground, 0, 0, 0x64);
     }
     call(kRdrAlphaInit);
+    // Vertical split screen (rc_split.h): the editor never sets up its camera; it draws with the one the last race or menu
+    // left. If that was a half's, with a half's projection and side planes, it is set up again at its own angle, whole-screen
+    // now (TEditInit cleared the split-screen byte).
+    if (split::halfCamera())
+        guest_call(sym::Rdr_SetupCamera, sym::rdrCameraG, static_cast<int32_t>(G(rdrCameraG).viewAngle));
 }
 
 // The track editor's frame loop, until it is left.

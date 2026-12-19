@@ -42,9 +42,18 @@ int view()
 
 bool sideBySide() { return settings::splitVertical() && view() != 0 && splitByte(); }
 
+namespace
+{
+bool g_halfCamera = false;
+}
+void noteCamera(bool half) { g_halfCamera = half; }
+bool halfCamera() { return g_halfCamera; }
+
+bool inTrackEditor() { return at<uint32_t>(sym::mainVarG + 8u) == 2u; }
+
 bool raceSideBySide()
 {
-    return settings::splitVertical() && splitByte() && static_cast<uint32_t>(G(mainVarG).status) != 0u;
+    return settings::splitVertical() && splitByte() && !inTrackEditor() && static_cast<uint32_t>(G(mainVarG).status) != 0u;
 }
 
 float zoom()

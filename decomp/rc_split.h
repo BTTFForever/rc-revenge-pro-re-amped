@@ -28,6 +28,12 @@ namespace rc::split {
 int view();
 // Side by side for the half being drawn: the setting is on and a half is being drawn.
 bool sideBySide();
+// The game is in the Track Editor (mainVarG's running mode). Its Multiplayer Race sets the split-screen byte while its own
+// car menus, which are whole-screen, are still to come.
+bool inTrackEditor();
+// Whether the camera last set up (Rdr_SetupCamera) was a half's, whatever the setting says by now.
+void noteCamera(bool half);
+bool halfCamera();
 // The 2D: this is a two-player race drawn side by side (the setting, the split-screen byte, a race running).
 bool raceSideBySide();
 // The projection's scale (both axes) for a half drawn side by side.

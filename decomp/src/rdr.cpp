@@ -175,6 +175,7 @@ void Rdr_SetupCamera(ptr32<_sRdrCamera> pCamera, tAngle viewAngle)
     // Widescreen (rc_settings): Hor+, the x projection scaled by (4/3)/aspect and the side planes widened.
     ee_float sideHalf = rc::settings::widescreen() ? ee_float(rc::widescreen::widenHalfAngle(static_cast<float>(x))) : x;
     ee_float topHalf = x;
+    rc::split::noteCamera(rc::split::sideBySide());
     if (rc::split::sideBySide())
     {
         // Vertical split screen (rc_split.h): a half's projection, its side planes at its own edges.

@@ -203,3 +203,5 @@ eavy token use. |
 | 2026-12-19 | Opus 5.5 | 0.5: a crash report beside the log when the game crashes | ~ | ~30 | ~2 h | every crash tried on purpose leaves a file naming the function; nothing is sent |
 | 2026-12-19 | Opus 5.5 | 0.5: the README, the package's readme, DISPLAY and CONTROLS brought up to the menus as they are | ~ | ~3 | ~10 min | Graphics as its own page, the renderers' names, Auto aspect, skipping the opening, Back, crash reports |
 | 2026-12-19 | Opus 5.5 | 0.5: no folders of the build machine in the programs | ~ | ~2 | ~5 min | The Vulkan layer's error messages carried full source paths |
+| 2026-12-19 | Opus 5.5 | 0.5: the Track Editor's two-player car pages whole again in split screen | ~ | ~5 | ~1.5 h | Found by playing the package; the pages were laid out as a race's halves, in earlier releases too |
+| 2026-12-19 | Opus 5.5 | 0.5: the Track Editor's whole view back after a side-by-side race | ~ | ~5 | ~1.5 h | The editor kept a half screen's camera; in earlier releases too |

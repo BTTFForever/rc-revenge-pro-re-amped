@@ -7741,3 +7741,30 @@ last state), the registers and the log's last 60 lines. Nothing is sent. The use
 - `RC_CRASH_TEST` crashes on purpose (docs/TESTING.md). Tried: a bad write and a bad call, a stack overflow, `abort()`,
   `std::terminate` and a damaged heap on the game's thread; most of them on the reader's and the window's too; OpenGL; both
   versions. Each left its report, and the exit status was Windows' own (0xC0000005, 0xC00000FD, 0xC0000374, or 3).
+
+## Track Editor: the two-player car pages (2026-12-19)
+
+Track Editor > Play Track > Multiplayer Race opens "Player 1 / Player 2, select a vehicle". With Split screen: Vertical the
+car list was empty, the box torn in two and the hint bar moved right; with Horizontal and a HUD scale below 100% the list
+had a gap in its middle. Releases up to 0.4.2 have it too.
+
+- **Cause.** The editor sets the split-screen byte (`mainVarG+0x368`) when Multiplayer Race is chosen, before its car pages,
+  and its status is not 0, so the 2D code took the two pages for a race's two halves and laid them out as such.
+- **Fix.** `split::inTrackEditor()` (the running mode, `mainVarG+8`, is 2): `raceSideBySide()` and `rc_widescreen.cpp`'s
+  `splitScreen()` are false there. The race that follows runs in mode 3, so its own layout is as before.
+- Checked by picture: the pages (Vertical at 16:10 and 4:3, Horizontal at 16:10, HUD scale 75%), then the race, its pause
+  menu, its results and the way back into the editor, in both splits.
+
+## Track Editor: the view after a side-by-side race (2026-12-19)
+
+After a two-player race drawn side by side on a custom track, the editor drew its grid in a strip in the middle only and
+everything smaller. Releases up to 0.4.2 have it too.
+
+- **Cause.** The editor never sets up its camera (`rdrCameraG`): it draws with the one the last race or menu left. Side by
+  side that is a half's, with a half's projection and side planes.
+- **Fix.** `Rdr_SetupCamera` notes whether the camera was a half's (`split::noteCamera`). `MainTrackEdInit` sets it up again
+  at its own angle when it was. It goes by the camera, not by the Split screen setting, which can change in the pause menu.
+  In every other case nothing is called.
+- Checked by picture, USA and Europe, 16:10 and 4:3: the view is the one after a Horizontal race. Opened from the front end
+  and after a one-player race (USA) the view is as before the fix. A second two-player race works, and so does quitting a
+  race after changing the setting.

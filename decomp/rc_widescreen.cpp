@@ -125,7 +125,7 @@ int g_raceMenu = 0;                // RaceMenuScopes open
 int g_menuRow = 0;                 // MenuRowScope: where the menus scale toward (-1 top, 0 centre, 1 bottom)
 AnchorScope *g_outermost = nullptr; // the scope that applies (for a packet sent inside it)
 
-bool splitScreen() { return at<uint8_t>(sym::mainVarG + 0x368u) != 0; }
+bool splitScreen() { return at<uint8_t>(sym::mainVarG + 0x368u) != 0 && !split::inTrackEditor(); }
 // A race's own 2D (not the front end, whose loop runs with status 0, nor a race's full-screen menus).
 bool raceNonMenu() { return static_cast<uint32_t>(G(mainVarG).status) != 0u && g_raceMenu == 0; }
 
