@@ -4565,7 +4565,7 @@ traces. sceSdInit's writes include a 16-halfword block put at SPU2 0x5000 by the
 zeroes 0x26C0 bytes per core by DMA at 0x1DD940 and 0x1FD940; sceSdInit writes core 1's PMON/NON twice and never core
 0's.
 
-Traces (USA unless said; 8-car autopilot races; in `C:\Users\Charlton\Desktop\RC Revenge Pro\audio-traces\`, outside
+Traces (USA unless said; 8-car autopilot races; in the `audio-traces` folder, outside
 the repository, each with `.pcm` and a `.summary.txt`):
 
 | trace | scenario | trace s | trace MB | PCM MB |

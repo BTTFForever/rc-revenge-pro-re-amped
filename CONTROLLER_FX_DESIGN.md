@@ -2,7 +2,7 @@
 
 Light bar (DualShock 4 / DualSense), adaptive triggers (DualSense) and impulse triggers (Xbox), menu haptics and
 surface rumble, and the game's sound effects through the 2026 Steam Controller's haptic pads. Modelled on Motor Mash's
-(`C:\Users\Charlton\Desktop\Motor Mash`, commit add7177: `tools/mmcda/pad.h`, `rumble.h`, `steamhap.h`; same author),
+(a separate project, commit add7177: `tools/mmcda/pad.h`, `rumble.h`, `steamhap.h`; same author),
 with RC's own event sources. Every feature can be switched off or turned down in the Controls menus and is saved in
 settings.ini. Decided by the user, 2026-12-03: all four features, menu rows plus settings.ini; the native renderer
 waits for 0.4/0.5.
