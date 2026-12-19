@@ -94,4 +94,6 @@ foreach(t rc_ico_rhi_vulkan rc_ico_rhi)
     # may be newer than upstream's)
     target_compile_options(${t} PRIVATE -fno-strict-aliasing -fwrapv -ffp-contract=off -fno-fast-math
                            -Wall -Wextra -Wno-unused-parameter)
+    # RC: its error messages carry __FILE__; without this the programs hold the build machine's folders.
+    target_compile_options(${t} PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 endforeach()
