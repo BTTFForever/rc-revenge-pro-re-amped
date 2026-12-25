@@ -289,6 +289,7 @@ void race()
                              cars[port]->carAI.iTimeFinishedRace == 0;
         setDriving(port, driving);
     }
+    ps2_input_bindings::setOnePlayer(m.noHuman == 1);
 }
 
 void front()

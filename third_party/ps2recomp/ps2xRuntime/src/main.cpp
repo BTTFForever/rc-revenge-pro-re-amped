@@ -1,6 +1,7 @@
 #include "runtime/ps2_check_log.h"
 #include "ps2_runtime.h"
 #include "games_database.h"
+#include "runtime/ps2_display_options.h"
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
 #include "ps2_debug_panel.h"
 #endif
@@ -217,7 +218,7 @@ int main(int argc, char *argv[])
         if (!runtime.initialize(windowTitle.c_str()))
         {
             std::cerr << "Failed to initialize PS2 runtime" << std::endl;
-            return 1;
+            return std::max(1, ps2_host_display::exitStatus());
         }
 
         if (!runtime.loadELF(filePathStr))
@@ -235,7 +236,7 @@ int main(int argc, char *argv[])
         std::cerr.flush();
         if (std::FILE *const log = ps2x::checklog::file()) // RC: _Exit writes nothing out
             std::fflush(log);
-        std::_Exit(0);
+        std::_Exit(ps2_host_display::exitStatus());
     }
     catch (const std::exception &e)
     {

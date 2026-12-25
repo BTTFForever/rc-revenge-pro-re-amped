@@ -285,7 +285,12 @@ void readFile(Settings &s)
         const auto eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos)
             continue;
-        const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        const auto trimmed = [](const std::string &text) // (edited by hand: "vsync = on ")
+        {
+            const auto first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
+            return first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
+        };
+        const std::string key = trimmed(line.substr(0, eq)), value = trimmed(line.substr(eq + 1));
         const int number = std::atoi(value.c_str());
         if (key == "aspect")
             s.aspect = aspectFromText(value);
@@ -394,7 +399,9 @@ void writeFile(const Settings &s)
 {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(g_path).parent_path(), ec);
-    std::ofstream out(g_path);
+    // Written beside the file and put in its place once whole: a crash or a full disk never leaves half of it.
+    const std::string fresh = g_path + ".tmp";
+    std::ofstream out(fresh);
     if (!out)
     {
         std::fprintf(stderr, "[settings] cannot write %s\n", g_path.c_str());
@@ -454,6 +461,14 @@ void writeFile(const Settings &s)
         << "cheat_mirror=" << (s.cheatMirror ? 1 : 0) << "\n"
         << "cheat_cups=" << (s.cheatCups ? 1 : 0) << "\n";
     writeControls(out);
+    out.close();
+    if (out)
+        std::filesystem::rename(fresh, g_path, ec);
+    if (!out || ec)
+    {
+        std::fprintf(stderr, "[settings] could not write %s; the file is as it was\n", g_path.c_str());
+        std::filesystem::remove(fresh, ec);
+    }
 }
 
 // The main settings in one line: the log's at start, a crash report's (kept up to date).

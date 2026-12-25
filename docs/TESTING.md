@@ -52,6 +52,9 @@ presenter cycles ...` line ends with the time of the window's own pass and the t
 picture (`RC_VK_PICTURE=native`, `RC_VK_READER=fast`; each may still be set, `RC_VK_PICTURE=gs` or
 `RC_VK_READER=strict` for the old pieces); `RC_RENDERER=vk` keeps every `RC_VK_*` at its old default (the emulated GS
 picture in the Vulkan window unless `RC_VK_PICTURE=native`), so older test scripts mean what they meant.
+`RC_VK_TEST_LOST=<n>` ends the game as if the graphics device were lost at the n-th picture (exit status 4);
+`ICO_VK_FAKE_NO_FLOAT64=1` plays a card without 64-bit floats in shaders (Intel Arc). `PS2X_PAUSE_ON_FOCUS=0|1`: whether losing the
+focus pauses a race (off by default when a test plays the pads).
 `RC_VK_TEST_FAIL=init` (Vulkan not started) or `=native` (the native renderer refused after the device was made) fakes
 a failure: the run falls back to OpenGL (`[vk-host] Vulkan could not start ...`), as it does when the Vulkan loader
 finds no driver (`VK_LOADER_DRIVERS_SELECT=*none*` shows that one for real). The slow-GPU guard of the enhanced

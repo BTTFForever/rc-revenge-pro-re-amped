@@ -60,16 +60,18 @@ int cvtt(float v)
 }
 
 // The reference's ExactLround then int, for a bilinear value: beyond 2^23 (or NaN) std::lround's long, its low 32 bits
-// kept (0 for NaN, infinities and beyond 2^63). The float is an integer there; its double is exact, and so is the modulo.
+// kept (0 for NaN, infinities and beyond 2^63). The float is an integer there: its 24 bits shifted up, exactly, and without
+// a double, which not every device has (Intel Arc).
 int exactLroundInt(precise float v)
 {
     if (!(abs(v) < 8388608.0))
     {
         if (!(abs(v) < 9223372036854775808.0))
             return 0;
-        const double d = double(v);
-        const double q = floor(d / 4294967296.0lf);
-        return int(uint(d - q * 4294967296.0lf));
+        const uint bits = floatBitsToUint(v);
+        const uint shift = ((bits >> 23) & 0xFFu) - 150u; // 0 to 39
+        const uint low = shift < 32u ? ((bits & 0x7FFFFFu) | 0x800000u) << shift : 0u;
+        return int((bits >> 31) != 0u ? 0u - low : low);
     }
     return roundHalfUp(v);
 }

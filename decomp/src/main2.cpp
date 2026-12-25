@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "../rc_cars.h"
+#include "runtime/ps2_input_bindings.h"
 
 // Europe variant: CheckPads stores pauseReasonG in another order (the same body).
 RC_VERSION_VARIANT(CheckPads)
@@ -317,6 +318,10 @@ uint32_t pauseMenuStep(uint32_t pm)
         uint32_t paused = pmHalf(0x366);
         if (at<uint16_t>(kPauseDelay) != 0 && paused == 0)
             hit1 = hit2 = 0;
+        // Enhancement: a controller that dropped out, or the window left, pauses as player 1's Start would (their pause menu
+        // takes the keyboard and any controller, so it can always be left).
+        if (paused == 0 && status() == 1 && ps2_input_bindings::takePauseRequest())
+            hit1 = 1;
         if (status() != 0x10 && (hit1 != 0 || hit2 != 0))
         {
             const uint32_t menu = at<uint32_t>(kPauseMenu);

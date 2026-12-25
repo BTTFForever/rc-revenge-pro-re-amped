@@ -14,21 +14,32 @@ runs with a new heap check. Fixed here:
   2026-11-09 did not come back.
 - USA's `drive-split` was recorded again: its 3-2-1-GO still was the one from before 0483d07.
 
-Found, still open, worst first (C: seen in a test, R: read in the code):
+Found by reading the code (R) or in a test (C), and fixed the same day:
 
-1. C: a path with a letter outside ASCII before the game's folder (a Windows user name such as José): the game ends at once, exit 1.
-2. R: the launcher shows nothing when the game ends with code 0 or 1 because of an error; none for a CPU without AVX2 either.
-3. C: minimised on Vulkan nobody takes the draw lists (`Mailbox::push`): 40 s of game took over 165 s, and memory doubled.
-4. R: a lost graphics device leaves the last picture for good (`vk_host.cpp` `present`).
-5. R: no `shaderFloat64` (Intel 11th generation and Arc, by Intel's own page) means no Vulkan renderer.
-6. R: settings.ini is written in place; a crash or a full disk then loses it.
-7. R: a controller that drops out does not pause the race; nor does losing the focus. A decision.
-8. R: in single player the second controller is kept for player 2.
-9. R: numpad, Caps Lock and a few more keys cannot be bound on Vulkan (`scancodeFor`).
-10. R: a new track replaces one whose name differs only in capitals.
-11. R: a cut-off .iso is accepted; the game then loads for ever.
-12. R: OpenGL picks track textures per triangle, which only NVIDIA promises to draw right (`gs_hw_backend.cpp`).
-13. R: session.log holds the Windows user name, and players are asked to post it.
+1. C: a path with a letter outside ASCII before the game's folder (a Windows user name such as José) ended the game at once.
+   `platform/windows.manifest` (a resource of the game and the launcher) makes UTF-8 the code page of every narrow path; a .cue
+   that is not UTF-8 is read in the computer's own code page.
+2. R: the launcher said nothing when the game ended with code 0 or 1 because of an error. The game now ends with a status of
+   `ps2_host_display::ExitStatus` (1 an error, 3 no usable graphics, 4 the device lost), and the launcher says what it means and
+   where the log is. It also checks for AVX2 before it starts the game.
+3. C: minimised on Vulkan nobody took the draw lists: they were merged again and again, 12 frames a second instead of 60, and memory
+   doubled. The window loop now takes them (`present` draws them and shows nothing).
+4. R: a lost graphics device left the last picture for good. The game ends with status 4 (`RC_VK_TEST_LOST=<n>` fakes it).
+5. R: no `shaderFloat64` (Intel 11th generation and Arc) meant no Vulkan renderer, though those cards have Vulkan. The scaled
+   `gs2d.frag` used a double in one place, `exactLroundInt` beyond 2^23; it is integer shifts now, equal to the old one over a third
+   of all floats of that range. Only the exact picture and `shape.comp` still need it: such a card draws the 3D's triangles from
+   the CPU (way A). `ICO_VK_FAKE_NO_FLOAT64=1` plays one: its pictures are way A's to the byte. Not tried on an Intel card.
+6. R: settings.ini and launcher.ini are written to a file beside them, which then takes their place; spaces round a key or a value
+   are ignored.
+7. R: the race pauses when a driving player's gamepad drops out (not one laid aside for the keyboard) and when the window loses the
+   focus (`takePauseRequest`; player 1's pause menu, which the keyboard and any gamepad can leave). Focus pauses are off when a
+   test plays the pads (`PS2X_PAUSE_ON_FOCUS=0|1` says so itself).
+8. R: in a race with one human player, player 1 now reads every gamepad nobody chose (player 2's Auto one did nothing).
+9. R: the numpad, Caps / Scroll / Num Lock, Print Screen, Pause and Menu can be bound on Vulkan.
+10. R: track names are compared without capitals, as the card's folders are Windows'.
+11. R: an image that ends before the disc's last file is refused, with its size and the size it should have.
+12. R: OpenGL's track textures picked per triangle only on NVIDIA (`PS2X_GS_HW_TRACK_MULTITEX=1` tries them elsewhere).
+13. R: the launcher takes the Windows user name out of session.log and session.prev.log.
 , e.g. `tGS_BGCOLOR.p0` at 4 instead of 3). The whole build uses
   `-mno-ms-bitfields` on MinGW (top-level CMakeLists).
 - **`std::mutex` is not constant-initialised on MinGW-w64** (no constexpr constructor; glibc's is). The settings load

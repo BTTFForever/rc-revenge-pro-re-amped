@@ -98,6 +98,12 @@ namespace ps2_input_bindings
     // so neither a binding nor a device setting can lock the menus or make a driving button confirm in them.
     void setDriving(int player, bool driving);
     bool driving(int player);
+    // The race has one human player: while they drive, every gamepad no player chose is theirs (else player 2's Auto one
+    // would do nothing).
+    void setOnePlayer(bool one);
+    // The race should pause, once per event: the gamepad a driving player was using is gone, or the window lost the focus
+    // (not while a test plays the pads: PS2X_PAD_*; PS2X_PAUSE_ON_FOCUS=0/1 says so itself).
+    bool takePauseRequest();
 
     // The analog throttle while the player drives: how far AnalogAccelerate and AnalogBrake are pressed, 0..1, past
     // a small dead zone (0 below it). False (and zeros) when neither is, when the player is not driving, during a

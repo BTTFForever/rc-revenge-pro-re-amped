@@ -76,7 +76,10 @@ namespace
                       KeyBackspace = 259, KeyInsert = 260, KeyDelete = 261, KeyRight = 262, KeyLeft = 263, KeyDown = 264,
                       KeyUp = 265, KeyPageUp = 266, KeyPageDown = 267, KeyHome = 268, KeyEnd = 269, KeyF1 = 290,
                       KeyLeftShift = 340, KeyLeftControl = 341, KeyLeftAlt = 342, KeyLeftSuper = 343,
-                      KeyRightShift = 344, KeyRightControl = 345, KeyRightAlt = 346, KeyRightSuper = 347;
+                      KeyRightShift = 344, KeyRightControl = 345, KeyRightAlt = 346, KeyRightSuper = 347, KeyMenu = 348,
+                      KeyCapsLock = 280, KeyScrollLock = 281, KeyNumLock = 282, KeyPrintScreen = 283, KeyPause = 284, KeyKp0 = 320,
+                      KeyKpDecimal = 330, KeyKpDivide = 331, KeyKpMultiply = 332, KeyKpSubtract = 333, KeyKpAdd = 334, KeyKpEnter = 335,
+                      KeyKpEqual = 336;
         constexpr int MouseLeft = 0, MouseRight = 1, MouseMiddle = 2;
         // GAMEPAD_BUTTON_*: 1..17 in this order; GAMEPAD_AXIS_*: 0..5
         enum : int
@@ -111,6 +114,8 @@ namespace
             return static_cast<SDL_Scancode>(SDL_SCANCODE_1 + (key - rl::KeyZero - 1));
         if (key >= rl::KeyF1 && key < rl::KeyF1 + 12)
             return static_cast<SDL_Scancode>(SDL_SCANCODE_F1 + (key - rl::KeyF1));
+        if (key >= rl::KeyKp0 + 1 && key <= rl::KeyKp0 + 9)
+            return static_cast<SDL_Scancode>(SDL_SCANCODE_KP_1 + (key - rl::KeyKp0 - 1));
         switch (key)
         {
         case rl::KeyZero: return SDL_SCANCODE_0;
@@ -148,6 +153,20 @@ namespace
         case rl::KeyRightControl: return SDL_SCANCODE_RCTRL;
         case rl::KeyRightAlt: return SDL_SCANCODE_RALT;
         case rl::KeyRightSuper: return SDL_SCANCODE_RGUI;
+        case rl::KeyCapsLock: return SDL_SCANCODE_CAPSLOCK;
+        case rl::KeyScrollLock: return SDL_SCANCODE_SCROLLLOCK;
+        case rl::KeyNumLock: return SDL_SCANCODE_NUMLOCKCLEAR;
+        case rl::KeyPrintScreen: return SDL_SCANCODE_PRINTSCREEN;
+        case rl::KeyPause: return SDL_SCANCODE_PAUSE;
+        case rl::KeyMenu: return SDL_SCANCODE_APPLICATION;
+        case rl::KeyKp0: return SDL_SCANCODE_KP_0;
+        case rl::KeyKpDecimal: return SDL_SCANCODE_KP_PERIOD;
+        case rl::KeyKpDivide: return SDL_SCANCODE_KP_DIVIDE;
+        case rl::KeyKpMultiply: return SDL_SCANCODE_KP_MULTIPLY;
+        case rl::KeyKpSubtract: return SDL_SCANCODE_KP_MINUS;
+        case rl::KeyKpAdd: return SDL_SCANCODE_KP_PLUS;
+        case rl::KeyKpEnter: return SDL_SCANCODE_KP_ENTER;
+        case rl::KeyKpEqual: return SDL_SCANCODE_KP_EQUALS;
         default: return SDL_SCANCODE_UNKNOWN;
         }
     }
@@ -880,8 +899,21 @@ namespace
     void present(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect)
     {
         Host &h = g_host;
-        if (!h.window || rhi_device_lost())
+        if (!h.window)
             return;
+        // A lost device cannot be drawn with again: the game ends and the launcher says why (RC_VK_TEST_LOST=<n>: as if at
+        // the n-th picture).
+        static const uint64_t testLost = [] { const char *v = std::getenv("RC_VK_TEST_LOST"); return v ? std::strtoull(v, nullptr, 10) : 0ull; }();
+        static uint64_t calls = 0;
+        if (rhi_device_lost() || (testLost && ++calls >= testLost))
+        {
+            static bool told = false;
+            if (!told)
+                std::fprintf(stderr, "[vk-host] the graphics device was lost: the game ends\n");
+            told = true;
+            ps2_host_display::fail(ps2_host_display::ExitGraphicsLost);
+            return;
+        }
         if (h.native && h.f7Presses && rc::gsoff::active())
         {
             // (R2) There is no emulated GS picture to show.
@@ -935,6 +967,10 @@ namespace
                     std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(wait * 1000.0)));
             }
         }
+        // Minimised: nothing to show, but the lists were taken. Left waiting they were merged again and again, which slowed
+        // the game to a crawl and grew without end.
+        if (minimized())
+            return;
         const bool showNative = h.native && h.showNative && native.valid && native.height;
         h.nativeShown = showNative;
         if (h.gpuReady && pixels && width && height && !showNative)

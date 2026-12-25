@@ -279,7 +279,7 @@ namespace rc::live
             }
             std::fprintf(stderr, "[vk-native] 3D triangles: %s\n",
                          programs ? "on the GPU (way B)"
-                         : want   ? "on the CPU: the renderer cannot on the GPU (the exact picture, the exact blend, or no round-toward-zero floats)"
+                         : want   ? "on the CPU: the renderer cannot on the GPU (the exact picture, the exact blend, or no round-toward-zero or 64-bit floats)"
                                   : "on the CPU (way A)");
         }
         std::fprintf(stderr, "[vk-native] Gs2dVk ready: blend %s (local read %s); %s\n",

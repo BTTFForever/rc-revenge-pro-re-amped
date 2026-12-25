@@ -11,7 +11,9 @@ Controls** leads to the same pages. Each has the player's device (Auto, Keyboard
 connected gamepads' names; gamepads that are not connected are marked and skipped), **Buttons...** and **D-pad and
 sticks...** pages, and Reset to defaults. **Auto** (the default for both players): player 1 reads the keyboard and every
 connected gamepad player 2 does not use (all of them drive; rumble goes to the one used last), player 2 the next
-gamepad connected after player 1's (kept while it stays connected; with one gamepad, player 2 has none). A chosen
+gamepad connected after player 1's (kept while it stays connected; with one gamepad, player 2 has none); in a race with one
+player, player 1 reads that one too. A race pauses by itself when the gamepad a driving player was using drops out, and when the
+window loses the focus. A chosen
 gamepad that is not connected (at start, or unplugged) counts as Auto until it is back (logged as `[controls]`). **Race
 controls and menu controls are separate** (2026-12-06): the bindings on these pages apply only while a player drives (a
 race, a Track Editor race or test drive: from the countdown until that player's car has finished, and not while

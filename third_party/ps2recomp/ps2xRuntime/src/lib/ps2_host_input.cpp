@@ -853,6 +853,8 @@ namespace ps2_host_input
         int g_p2AutoPad = -1;                          // player 2's Auto gamepad, kept while connected
         bool g_fallback[kPadPorts] = {false, false};  // logged: a chosen gamepad not connected
         std::atomic<int64_t> g_drivingUntil[kPadPorts]{}; // each player drives until (steady clock, ns; 0: not)
+        std::atomic<bool> g_onePlayer{false};         // the race has one human player
+        std::atomic<bool> g_pauseRequest{false};      // takePauseRequest
         std::atomic<float> g_throttle[kPadPorts][2]{};  // the analog throttle: accelerate, brake (0..1)
         // Button prompts: when each device was last pressed (a count of presses seen; 0 never): the keyboard, the slots.
         uint64_t g_pressCount = 0, g_keyboardPressed = 0, g_padPressed[ps2_host_gamepad::kSlots]{};
@@ -874,6 +876,44 @@ namespace ps2_host_input
                 if (std::fabs(ps2_host_gamepad::axis(slot, a)) > 0.5f)
                     return true;
             return false;
+        }
+
+        bool isDriving(uint32_t port);
+
+        // The window loop, before resolvePlayers: the reasons for a pause (takePauseRequest).
+        void watchForPause()
+        {
+            static const bool onFocus = []
+            {
+                if (const char *v = std::getenv("PS2X_PAUSE_ON_FOCUS"); v && *v)
+                    return *v != '0';
+                for (const char *name : {"PS2X_PAD_LIVE", "PS2X_PAD_REPLAY", "PS2X_PAD_SCRIPT"})
+                    if (const char *v = std::getenv(name); v && *v)
+                        return false;
+                return true;
+            }();
+            static bool hadFocus = false;
+            static bool hadPad[ps2_host_gamepad::kSlots]{};
+            const bool focus = hostWindowFocused();
+            const char *why = hadFocus && !focus && onFocus && (isDriving(0u) || isDriving(1u)) ? "the window lost the focus" : nullptr;
+            hadFocus = focus;
+            {
+                std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);
+                for (uint32_t i = 0; i < kPadPorts; ++i)
+                {
+                    const int slot = g_lastPad[i];
+                    if (slot >= 0 && hadPad[slot] && !ps2_host_gamepad::present(slot) && isDriving(i) &&
+                        !(g_active[i].keyboard && g_keyboardPressed > g_padPressed[slot])) // (not one laid aside for the keyboard)
+                        why = i == 0u ? "player 1's gamepad is gone" : "player 2's gamepad is gone";
+                }
+            }
+            for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
+                hadPad[slot] = ps2_host_gamepad::present(slot);
+            if (why)
+            {
+                std::cerr << "[controls] pausing the race: " << why << std::endl;
+                g_pauseRequest.store(true);
+            }
         }
 
         // Explicit choices first (a chosen gamepad that is connected); a player on Auto, or whose chosen gamepad is not
@@ -939,7 +979,7 @@ namespace ps2_host_input
             if (isAuto[0])
             {
                 r[0].keyboard = true;
-                r[0].pads = free & ~r[1].pads;
+                r[0].pads = g_onePlayer.load(std::memory_order_relaxed) && isDriving(0u) ? free : free & ~r[1].pads;
             }
             static const bool logKeys = [] { const char *v = std::getenv("PS2X_GAMEPAD_LOG"); return v && *v && *v != '0'; }();
             for (int k = 32; k <= 348; ++k)
@@ -1250,6 +1290,7 @@ namespace ps2_host_input
         sampleMouse();
         ps2_host_gamepad::update();
         runLiveInput();
+        watchForPause();
         resolvePlayers();
         runCapture();
         runRumble();
@@ -1828,6 +1869,14 @@ namespace ps2_input_bindings
             return;
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         g_drivingUntil[player].store(driving ? until.time_since_epoch().count() : 0, std::memory_order_relaxed);
+    }
+
+    void setOnePlayer(bool one) { ps2_host_input::g_onePlayer.store(one, std::memory_order_relaxed); }
+
+    bool takePauseRequest()
+    {
+        using namespace ps2_host_input;
+        return g_pauseRequest.load(std::memory_order_relaxed) && g_pauseRequest.exchange(false) && (isDriving(0u) || isDriving(1u));
     }
 
     bool driving(int player)

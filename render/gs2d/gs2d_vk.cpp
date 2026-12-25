@@ -162,8 +162,8 @@ namespace rc::rd
             return fail("the device has no dual-source blending (RENDERER_2D_DESIGN.md 4.2)");
         if (!lim->depth32Attachment)
             return fail("the device has no D32F depth attachment");
-        if (!lim->shaderFloat64)
-            return fail("the device has no shaderFloat64 (decision U2's fallback is not built)");
+        if (!lim->shaderFloat64 && !m_opt.scaled) // the enhanced picture's shaders use none
+            return fail("the device has no shaderFloat64, which the exact picture needs");
         m_haveRead = lim->localRead;
         if (!m_haveRead && m_opt.blend == kBlendRead)
             return fail("the exact blend was asked for, but the device has no dynamic rendering local read (RhiLimits.localRead)");
@@ -191,10 +191,11 @@ namespace rc::rd
         m_vertPoints = makeShader(RHI_STAGE_VERTEX, spv_gs2d_points_vert, sizeof(spv_gs2d_points_vert), "gs2d.vert points");
         m_frag = m_scaled ? makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_scaled_frag, sizeof(spv_gs2d_scaled_frag), "gs2d.frag scaled")
                           : makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_frag, sizeof(spv_gs2d_frag), "gs2d.frag");
-        m_fragProbe = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_probe_frag, sizeof(spv_gs2d_probe_frag), "gs2d.frag probe");
+        if (lim->shaderFloat64) // (a test's)
+            m_fragProbe = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_probe_frag, sizeof(spv_gs2d_probe_frag), "gs2d.frag probe");
         m_seedVert = makeShader(RHI_STAGE_VERTEX, spv_gs2d_seed_vert, sizeof(spv_gs2d_seed_vert), "gs2d_seed.vert");
         m_seedFrag = makeShader(RHI_STAGE_FRAGMENT, spv_gs2d_seed_frag, sizeof(spv_gs2d_seed_frag), "gs2d_seed.frag");
-        if (!m_layouts[0].id || !m_layouts[1].id || !m_layouts[2].id || !m_vert.id || !m_vertPoints.id || !m_frag.id || !m_fragProbe.id ||
+        if (!m_layouts[0].id || !m_layouts[1].id || !m_layouts[2].id || !m_vert.id || !m_vertPoints.id || !m_frag.id || (lim->shaderFloat64 && !m_fragProbe.id) ||
             !m_seedVert.id || !m_seedFrag.id)
             return fail("shaders or layouts");
         if (m_haveRead)
@@ -335,8 +336,9 @@ namespace rc::rd
         probe.colorCount = 1u;
         probe.depthFormat = RHI_FMT_UNKNOWN;
         probe.debugName = "gs2d probe";
-        m_probePipeline = rhi_create_pipeline(&probe);
-        if (!m_seedPipeline.id || !m_probePipeline.id || !m_sampler.id)
+        if (m_fragProbe.id)
+            m_probePipeline = rhi_create_pipeline(&probe);
+        if (!m_seedPipeline.id || (m_fragProbe.id && !m_probePipeline.id) || !m_sampler.id)
             return fail("seed or probe pipeline");
         if (m_scaled)
         {

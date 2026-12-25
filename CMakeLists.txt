@@ -179,6 +179,8 @@ if(WIN32)
     # icon from icon.ico (decomp/rc_save_icon.h).
     target_sources(rc_revenge_pro PRIVATE platform/win_gpu.cpp platform/win_icon.cpp platform/crash_report.cpp)
     target_link_libraries(rc_revenge_pro PRIVATE shell32)
+    include(platform/windows_manifest.cmake) # UTF-8 paths
+    rc_add_manifest(rc_revenge_pro)
     set_source_files_properties(platform/win_gpu.cpp platform/win_icon.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE) # windows.h vs raylib
     # The crash report names the version (the last tag) and the commit: as of the last configure, so a release is
     # configured anew (tools/release/build.ps1).

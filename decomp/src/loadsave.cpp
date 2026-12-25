@@ -144,6 +144,20 @@ uint32 trackNames(eCard card, bool forSave)
 
 } // namespace
 
+namespace {
+
+// Whether two track names are one on this card: its folders are Windows', where "TRACK1" and "Track1" are the same. The
+// original compared them exactly, and a save under the other name then replaced the first without a word.
+bool sameName(const char *a, const char *b)
+{
+    for (; *a && std::tolower(static_cast<unsigned char>(*a)) == std::tolower(static_cast<unsigned char>(*b)); ++a, ++b)
+    {
+    }
+    return *a == *b;
+}
+
+} // namespace
+
 namespace loadsave {
 
 // LoadSaveFileExists' steps: 6 starts opening the file, 7 waits (no file: result true, exists false), 4 closes it, 5
@@ -319,7 +333,7 @@ void LoadSaveGenerateDefaultTrackSaveName(eCard card, ptr32<char> saveName, bool
         {
             const uint32_t name = entryName(card, i);
             if (startsWith(sym::revolt2TrackId, name) &&
-                std::strcmp(str(name + static_cast<uint32_t>(std::strlen(str(sym::revolt2TrackId)))), saveName.get()) == 0)
+                sameName(str(name + static_cast<uint32_t>(std::strlen(str(sym::revolt2TrackId)))), saveName.get()))
             {
                 unique = false;
                 break;
@@ -347,10 +361,10 @@ bool_ LoadSaveCheckForUniqueTrackSaveName(eCard card, ptr32<char> saveName, bool
         const uint32_t trackName = entry + static_cast<uint32_t>(std::strlen(str(sym::revolt2TrackId)));
         if (overwriteExistingSave == 1 && std::strcmp(str(sym::revolt2TrackSaveIdToDelete), str(entry)) == 0)
         {
-            if (std::strcmp(str(trackName), str(name)) == 0)
+            if (sameName(str(trackName), str(name)))
                 return 1;
         }
-        else if (std::strcmp(str(trackName), str(name)) == 0)
+        else if (sameName(str(trackName), str(name)))
             return 0;
     }
     return 1;

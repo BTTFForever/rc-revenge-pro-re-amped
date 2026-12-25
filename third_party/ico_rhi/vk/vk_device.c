@@ -1783,7 +1783,8 @@ static bool vkr_create_device(void)
         const bool fakeNoVs = noVs && noVs[0] && noVs[0] != '0';
         g_vkr.vertexStores = avail.vertexPipelineStoresAndAtomics == VK_TRUE && !fakeNoVs;
         /* RC: shaderFloat64 enabled where offered (RhiLimits.shaderFloat64) */
-        g_vkr.shaderFloat64 = avail.shaderFloat64 == VK_TRUE;
+        const char *noF64 = getenv("ICO_VK_FAKE_NO_FLOAT64"); /* =1: as on Intel Arc */
+        g_vkr.shaderFloat64 = avail.shaderFloat64 == VK_TRUE && !(noF64 && noF64[0] && noF64[0] != '0');
         /* RC: depthClamp enabled where offered (RhiLimits.depthClamp) */
         g_vkr.depthClamp = avail.depthClamp == VK_TRUE;
         /* RC: whether 32-bit floats may round toward zero (RhiLimits.

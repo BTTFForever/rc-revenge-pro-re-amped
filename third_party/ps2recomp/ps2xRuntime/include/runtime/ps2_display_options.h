@@ -43,6 +43,16 @@ namespace ps2_host_display
     // window loop sees it at its next frame and stops the runtime.
     void requestQuit();
     bool quitRequested();
+    // RC: what the program ends with, so that the launcher can tell the player why (launcher/main.cpp has the texts).
+    enum ExitStatus : int
+    {
+        ExitOk = 0,
+        ExitError = 1,        // an error in the log
+        ExitNoGraphics = 3,   // neither Vulkan nor OpenGL 4.6
+        ExitGraphicsLost = 4, // the graphics driver stopped or was reset
+    };
+    void fail(ExitStatus status); // from any thread: ends the game with it; the first one counts
+    int exitStatus();
     // The window's swap interval (0 off, 1 v-sync, -1 adaptive: late swaps tear instead of waiting, where the driver
     // has GLX_EXT_swap_control_tear, else 1), applied by the window loop.
     void requestSwapInterval(int interval);

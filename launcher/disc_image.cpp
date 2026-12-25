@@ -6,6 +6,13 @@
 #include <fstream>
 #include <regex>
 #include <sstream>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace launcher {
 namespace {
@@ -42,6 +49,28 @@ bool seekTo(std::FILE *f, uint64_t offset)
 
 uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
 
+#ifdef _WIN32
+// Text in the computer's own code page as a wide path. (CP_ACP is UTF-8 in this program: platform/windows.manifest.)
+std::wstring fromLocalText(const std::string &s)
+{
+    DWORD page = 1252;
+    GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&page), sizeof page / sizeof(wchar_t));
+    std::wstring w(s.size(), L'\0');
+    w.resize(static_cast<size_t>(MultiByteToWideChar(page ? page : 1252, 0, s.data(), static_cast<int>(s.size()), w.data(), static_cast<int>(w.size()))));
+    return w;
+}
+#endif
+
+// A file name written in a .cue: UTF-8, or the code page of the computer that made it (taken to be this one's).
+std::filesystem::path cueName(const std::string &s)
+{
+#ifdef _WIN32
+    if (!s.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0) == 0)
+        return fromLocalText(s);
+#endif
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
 // A .cue's first FILE entry, else the path itself.
 std::filesystem::path resolveCue(const std::filesystem::path &path, std::string &error)
 {
@@ -58,7 +87,7 @@ std::filesystem::path resolveCue(const std::filesystem::path &path, std::string 
     const std::string s = text.str();
     std::smatch m;
     if (std::regex_search(s, m, std::regex(R"(FILE\s+\"([^\"]+)\")")) || std::regex_search(s, m, std::regex(R"(FILE\s+(\S+))")))
-        return path.parent_path() / m[1].str();
+        return path.parent_path() / cueName(m[1].str());
     error = path.filename().string() + " has no FILE line";
     return {};
 }
@@ -84,7 +113,7 @@ DiscImage::DiscImage(const std::filesystem::path &path)
         m_error = m_path.filename().string() + " is too small to be a disc image";
         return;
     }
-    m_raw = size % kRaw == 0 && std::memcmp(head, kSync, sizeof kSync) == 0;
+    m_raw = std::memcmp(head, kSync, sizeof kSync) == 0;
     if (m_raw)
     {
         if (head[15] == 1)
@@ -100,16 +129,51 @@ DiscImage::DiscImage(const std::filesystem::path &path)
     }
     else
     {
-        if (size % kSector)
-        {
-            m_error = m_path.filename().string() + " is neither an ISO (2048-byte sectors) nor a raw BIN (2352-byte sectors)";
-            return;
-        }
-        m_sectors = size / kSector;
+        m_sectors = size / kSector; // (an odd size: a copy that stopped early, seen below)
     }
     uint8_t pvd[kSector];
     if (!sector(16, 1, pvd) || pvd[0] != 1 || std::memcmp(pvd + 1, "CD001", 5) != 0)
-        m_error = m_path.filename().string() + " has no ISO 9660 file system";
+        m_error = m_path.filename().string() + " is not a disc image the game can use: neither an ISO (2048-byte sectors) nor a raw BIN (2352-byte sectors) with a disc's file system";
+    else if (const uint64_t end = filesEnd(); end > m_sectors) // a copy or download that stopped early
+        m_error = m_path.filename().string() + " is incomplete: it holds " + std::to_string(m_sectors * kSector >> 20) + " MB, but the disc's files take " +
+                  std::to_string(end * kSector >> 20) + " MB. Please copy it from your disc again.";
+}
+
+uint64_t DiscImage::filesEnd()
+{
+    uint8_t pvd[kSector];
+    if (!sector(16, 1, pvd))
+        return 0;
+    uint64_t end = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> folders{{le32(pvd + 156 + 2), le32(pvd + 156 + 10)}};
+    for (size_t i = 0; i < folders.size() && i < 1000; ++i)
+    {
+        const auto [extent, size] = folders[i];
+        const uint32_t sectors = (size + kSector - 1) / kSector;
+        end = std::max<uint64_t>(end, uint64_t(extent) + sectors);
+        std::vector<uint8_t> dir(size_t(sectors) * kSector);
+        if (size > 1u << 20 || !sector(extent, sectors, dir.data()))
+            continue;
+        for (size_t pos = 0; pos + 34 <= size;)
+        {
+            const uint8_t *rec = dir.data() + pos;
+            if (rec[0] == 0) // records do not cross sectors
+            {
+                pos = (pos / kSector + 1) * kSector;
+                continue;
+            }
+            if (rec[0] < 34 || pos + rec[0] > dir.size())
+                break;
+            const uint32_t at = le32(rec + 2), bytes = le32(rec + 10);
+            const bool self = rec[32] == 1 && rec[33] <= 1; // "." and ".."
+            if ((rec[25] & 2) && !self)
+                folders.emplace_back(at, bytes);
+            else if (!(rec[25] & 2))
+                end = std::max<uint64_t>(end, uint64_t(at) + (uint64_t(bytes) + kSector - 1) / kSector);
+            pos += rec[0];
+        }
+    }
+    return end;
 }
 
 DiscImage::~DiscImage()

@@ -178,6 +178,15 @@ namespace ps2_host_display
     // RC (Quit Game on the main menu, 2026-12-10): the window loops stop as for the window's close button.
     std::atomic<bool> quitRequest{false};
 
+    static std::atomic<int> g_exitStatus{ExitOk};
+    void fail(ExitStatus status)
+    {
+        int none = ExitOk;
+        g_exitStatus.compare_exchange_strong(none, status, std::memory_order_acq_rel);
+        requestQuit();
+    }
+    int exitStatus() { return g_exitStatus.load(std::memory_order_acquire); }
+
     void requestQuit()
     {
         quitRequest.store(true, std::memory_order_release);
@@ -1430,6 +1439,12 @@ bool PS2Runtime::initialize(const char *title)
                 SetConfigFlags(FLAG_WINDOW_HIDDEN);
             InitWindow(ps2_host_display::initialWidth > 0 ? ps2_host_display::initialWidth : HOST_WINDOW_WIDTH,
                        ps2_host_display::initialHeight > 0 ? ps2_host_display::initialHeight : HOST_WINDOW_HEIGHT, title);
+            if (!IsWindowReady()) // RC: no OpenGL context
+            {
+                std::cerr << "Failed to open an OpenGL window" << std::endl;
+                ps2_host_display::fail(ps2_host_display::ExitNoGraphics);
+                return false;
+            }
             if (ps2_host_display::startMaximized && !ps2_host_display::headless)
                 MaximizeWindow();
             SetExitKey(KEY_NULL);
@@ -3455,12 +3470,13 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         keepDisplayAwake(!platform.minimized()); // RC (GitHub issue 1)
         if (platform.minimized())
         {
-            if (!platform.pumpEvents() || ps2_host_display::quitRequested())
+            if (!platform.pumpEvents() || ps2_host_input::liveQuit() || ps2_host_display::quitRequested())
             {
                 runtime.requestStop();
                 break;
             }
             ps2_host_input::sample();
+            platform.present(nullptr, 0u, 0u, ps2_host_display::aspect()); // shows nothing: takes the game's pictures as they come
             std::this_thread::sleep_for(std::chrono::duration<double>(1.0 / 120.0)); // raylib loop: WaitTime(1.0 / 120.0)
             previous = lastPresent = Clock::now();
             continue;
@@ -3649,10 +3665,12 @@ void PS2Runtime::run()
         catch (const std::exception &e)
         {
             std::cerr << "Error during program execution: " << e.what() << std::endl;
+            ps2_host_display::fail(ps2_host_display::ExitError);
         }
         catch (...)
         {
             std::cerr << "Error during program execution: unknown exception" << std::endl;
+            ps2_host_display::fail(ps2_host_display::ExitError);
         }
         gameThreadFinished.store(true, std::memory_order_release); });
 
@@ -3692,7 +3710,7 @@ void PS2Runtime::run()
         {
             PollInputEvents();
             ps2_host_input::sample();
-            if (WindowShouldClose() || ps2_host_display::quitRequested())
+            if (WindowShouldClose() || ps2_host_input::liveQuit() || ps2_host_display::quitRequested())
             {
                 requestStop();
                 break;

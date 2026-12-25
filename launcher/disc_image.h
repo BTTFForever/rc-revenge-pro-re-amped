@@ -38,6 +38,7 @@ public:
 private:
     bool sector(uint64_t lba, uint32_t count, uint8_t *out);
     std::optional<std::pair<uint32_t, uint32_t>> find(const std::string &name); // extent, size
+    uint64_t filesEnd(); // the sector after the last one a file on the disc uses
 
     std::filesystem::path m_path;
     std::FILE *m_file = nullptr;

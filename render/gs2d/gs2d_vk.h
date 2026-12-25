@@ -38,8 +38,8 @@
 // drawn as their GS pixel's rectangle, an IMAGE_BLIT as a filtered picture, and the texture filter options apply
 // (Options::overlayFilter, worldFilter). Without it nothing here changes: the exact picture, 640 x 256.
 //
-// Needs a device made with rhi_init (headless is enough) offering dual-source blending, a D32F attachment and
-// shaderFloat64 (the RHI edit of decision U2): create() refuses otherwise. One thread.
+// Needs a device made with rhi_init (headless is enough) offering dual-source blending and a D32F attachment,
+// and for the exact picture shaderFloat64 (the RHI edit of decision U2): create() refuses otherwise. One thread.
 
 #include "gs_cover.h"
 #include "gs_plan.h"

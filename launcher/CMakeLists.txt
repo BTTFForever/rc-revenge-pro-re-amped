@@ -21,6 +21,8 @@ target_compile_options(rc-launcher PRIVATE -Wall -Wextra)
 if(WIN32)
     # A windowed program (no console window); --disc's messages still reach a console it was started from.
     set_target_properties(rc-launcher PROPERTIES WIN32_EXECUTABLE ON)
+    include(../platform/windows_manifest.cmake) # UTF-8 paths
+    rc_add_manifest(rc-launcher)
 endif()
 if(WIN32)
     target_link_libraries(rc-launcher PRIVATE shell32 ole32 uuid) # CommandLineToArgvW; the Start menu shortcut

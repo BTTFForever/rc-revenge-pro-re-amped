@@ -92,7 +92,8 @@ void setEnv(const char *name, const std::string &value, bool overwrite)
 #ifdef _WIN32
     if (!overwrite && std::getenv(name))
         return;
-    _putenv_s(name, value.c_str());
+    const auto wide = [](const std::string &s) { return fs::path(std::u8string(s.begin(), s.end())).wstring(); };
+    _wputenv_s(wide(name).c_str(), wide(value).c_str());
 #else
     setenv(name, value.c_str(), overwrite ? 1 : 0);
 #endif
@@ -138,10 +139,16 @@ void saveConfig(const Config &c)
 {
     std::error_code ec;
     fs::create_directories(configDir(), ec);
-    std::ofstream out(configDir() / "launcher.ini");
+    const fs::path path = configDir() / "launcher.ini", fresh = configDir() / "launcher.ini.tmp"; // whole or not at all
+    std::ofstream out(fresh);
     out << "# RC Revenge Pro: Re-Amped launcher (rc-launcher --choose-disc picks another disc image)\n";
     for (const auto &[k, v] : c)
         out << k << '=' << v << '\n';
+    out.close();
+    if (out)
+        fs::rename(fresh, path, ec);
+    if (!out || ec)
+        log("could not write " + utf8(path));
 }
 
 // ---- Dialogs ----
@@ -544,6 +551,51 @@ fs::path crashReport(const fs::path &logs, fs::file_time_type since)
     return newest;
 }
 
+// The log without the player's name, as players are asked to send it.
+void cleanLog(const fs::path &logFile)
+{
+    const std::string user = utf8(knownDir(L"USERPROFILE").filename());
+    fs::path fresh = logFile;
+    fresh += L".tmp";
+    std::error_code ec;
+    {
+        std::ifstream in(logFile, std::ios::binary);
+        if (!in)
+            return;
+        std::ofstream out(fresh, std::ios::binary);
+        if (!out)
+            return;
+        for (std::string line, clean; std::getline(in, line);)
+        {
+            clean.resize(line.size() * 4 + 16);
+            clean.resize(rc::crash::withoutUser(line.data(), line.size(), clean.data(), clean.size(), user.data(), user.size()));
+            out << clean << '\n';
+        }
+        out.close();
+        if (!out)
+        {
+            fs::remove(fresh, ec);
+            return;
+        }
+    }
+    fs::rename(fresh, logFile, ec);
+    if (ec)
+        fs::remove(fresh, ec);
+}
+
+// What the game's exit statuses mean (ps2_display_options.h ExitStatus); null for a normal end.
+const char *whyItEnded(DWORD code)
+{
+    switch (code)
+    {
+    case 0: return nullptr;
+    case 3: return "The game could not use your graphics card. It needs Vulkan 1.1 or OpenGL 4.6: please install the newest driver from "
+                   "your graphics card's maker.";
+    case 4: return "The graphics driver stopped or was reset, so the game had to close. Anything saved to the memory card is safe.";
+    default: return "The game stopped because of an error.";
+    }
+}
+
 // A short report for a crash the game could not write one for itself: how it ended and the log's last lines.
 fs::path writeCrashReport(const Release &r, const fs::path &logFile, const char *status)
 {
@@ -613,6 +665,7 @@ int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
+    cleanLog(logFile);
     fs::path report = ec ? fs::path() : crashReport(logFile.parent_path(), started0);
     if (code >= 0xC0000000u || !report.empty()) // an exception status (access violation, stack overflow, ...), or abort()
     {
@@ -624,6 +677,11 @@ int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
         tell(SDL_MESSAGEBOX_ERROR, std::string("The game stopped unexpectedly (status ") + hex + ").\n\nA crash report is in\n" +
                                        utf8(report.empty() ? logFile : report) + "\nPlease include it when reporting the problem.");
         return 1;
+    }
+    if (const char *why = whyItEnded(code))
+    {
+        log("the game ended with status " + std::to_string(code));
+        tell(SDL_MESSAGEBOX_ERROR, std::string(why) + "\n\nIts log is in\n" + utf8(logFile) + "\nPlease include it when reporting the problem.");
     }
     return static_cast<int>(code);
 }
@@ -638,6 +696,15 @@ int play(const Release &r)
                                        " beside the launcher). Reinstalling should bring it back.");
         return 1;
     }
+#if defined(__x86_64__)
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("avx2")) // the game is built for it and would crash at its first use
+    {
+        tell(SDL_MESSAGEBOX_ERROR, "This computer's processor does not have AVX2, which the game needs. Most processors from about 2013 on have it "
+                                   "(Intel Haswell, AMD Ryzen and newer).");
+        return 1;
+    }
+#endif
     if (!chooseGpu())
         return 1;
     // What tools/play.sh sets for playing; anything already in the environment wins.
@@ -647,7 +714,7 @@ int play(const Release &r)
     const std::pair<const char *, std::string> defaults[] = {
         {"PS2X_DEBUG_PANEL", "0"}, {"PS2X_GS_GPU", "1"}, {"PS2X_GS_HW", "1"}, {"PS2X_GS_THREAD", "1"}, {"PS2X_MTVU", "1"},
         {"PS2X_VU1_TIMING", "0"}, {"PS2X_EE_HOST_PACING", "1"}, {"PS2X_GS_SHADER_PRELOAD", "0"}, {"PS2X_GS_SHADER_CACHE", "1"},
-        {"PS2X_GS_SHADER_CACHE_DIR", shaders.string()}, {"RC_TRACK_SHADER", "1"}, {"RC_VU1_REF", "0"},
+        {"PS2X_GS_SHADER_CACHE_DIR", utf8(shaders)}, {"RC_TRACK_SHADER", "1"}, {"RC_VU1_REF", "0"},
     };
     for (const auto &[name, value] : defaults)
         setEnv(name, value, false);
@@ -658,6 +725,9 @@ int play(const Release &r)
     const fs::path logs = dataDir(r) / "logs", logFile = logs / "session.log";
     fs::create_directories(logs, ec);
     fs::rename(logFile, logs / "session.prev.log", ec);
+#ifdef _WIN32
+    cleanLog(logs / "session.prev.log"); // (left as it was if the launcher was closed before the game)
+#endif
     log("starting " + utf8(*binary) + " (" + r.label + "), output in " + logFile.string());
 
     if (g_sdl)
@@ -710,7 +780,7 @@ int play(const Release &r)
 
 } // namespace
 
-int main(int argc, char **argv)
+int run(int argc, char **argv)
 {
 #ifdef _WIN32
     // A windowed program has no console: use the one it was started from, if any, for the terminal messages.
@@ -811,4 +881,17 @@ int main(int argc, char **argv)
         }
     }
     return play(*release);
+}
+
+int main(int argc, char **argv)
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    catch (const std::exception &e) // a path that is not text, a folder that cannot be read
+    {
+        tell(SDL_MESSAGEBOX_ERROR, std::string("The launcher had to stop: ") + e.what());
+        return 1;
+    }
 }

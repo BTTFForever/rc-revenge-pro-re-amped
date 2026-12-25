@@ -912,6 +912,7 @@ struct GSHwBackend::Impl
         if (!context.Create(error) || !gl().graphics)
         {
             std::fprintf(stderr, "[gs-hw] GL unavailable: %s\n", error.c_str());
+            ps2_host_display::fail(ps2_host_display::ExitNoGraphics); // RC: a black window otherwise
             failed = true;
             return false;
         }
@@ -919,9 +920,13 @@ struct GSHwBackend::Impl
         const GLuint v = compile(GSGL::kVertexShader,
                                  {kVsSource, g_gsTrackVertexShader ? g_gsTrackVertexShader : "void trackMain() { gl_Position = vec4(2.0); }\n", kVsMain});
         // PS2X_GS_HW_TRACK_MULTITEX=0: every track texture block is its own draw again (as before the multi-texture batches).
+        // Each triangle picks its own texture handle there, which GL_ARB_bindless_texture leaves undefined within a draw:
+        // only NVIDIA draws it right for certain (PS2X_GS_HW_TRACK_MULTITEX=1 tries it anywhere).
         const char *multiSetting = std::getenv("PS2X_GS_HW_TRACK_MULTITEX");
+        const char *vendor = reinterpret_cast<const char *>(g.GetString(kVendor));
+        const bool nvidia = vendor && std::strstr(vendor, "NVIDIA");
         multiTex = g.GetTextureHandleARB && g.MakeTextureHandleResidentARB && g.MakeTextureHandleNonResidentARB &&
-                   g_gsTrackVertexShader != nullptr && !(multiSetting && *multiSetting == '0');
+                   g_gsTrackVertexShader != nullptr && (multiSetting && *multiSetting ? *multiSetting != '0' : nvidia);
         GLuint f = multiTex ? compile(GSGL::kFragmentShader, {kFsVersionMulti, kFsSource, kReinterpretSource, kFsTail}) : 0u;
         if (!f)
         {
@@ -930,6 +935,7 @@ struct GSHwBackend::Impl
         }
         if (!v || !f)
         {
+            ps2_host_display::fail(ps2_host_display::ExitNoGraphics);
             failed = true;
             return false;
         }
@@ -945,6 +951,7 @@ struct GSHwBackend::Impl
             GLsizei n = 0;
             g.GetProgramInfoLog(program, sizeof(log), &n, log);
             std::fprintf(stderr, "[gs-hw] link error: %s\n", log);
+            ps2_host_display::fail(ps2_host_display::ExitNoGraphics);
             failed = true;
             return false;
         }
