@@ -652,7 +652,7 @@ namespace
             if (!desktop || !D::pickMonitorMode(sizes.data(), static_cast<int>(sizes.size()), {desktop->w, desktop->h}, size) ||
                 !SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, desktop->refresh_rate, false, &exclusive))
             {
-                std::fprintf(stderr, "[screen] the monitor has no mode of %d lines: borderless, the picture scaled\n", std::abs(D::renderLines()));
+                std::fprintf(stderr, "[screen] the monitor has no mode of %d lines in its own shape: borderless, the picture scaled\n", std::abs(D::renderLines()));
                 mode = D::ScreenBorderless;
             }
         }

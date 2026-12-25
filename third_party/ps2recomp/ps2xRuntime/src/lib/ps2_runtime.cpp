@@ -271,7 +271,8 @@ namespace ps2_host_display
             if (lines < 0 ? modes[i].width != 640 || modes[i].height != 480 : modes[i].height != lines)
                 continue;
             const float off = std::fabs(static_cast<float>(modes[i].width) / static_cast<float>(modes[i].height) - shape);
-            if (off < best)
+            // Another shape would have bars or be stretched, as the monitor scales it: the picture is scaled instead.
+            if (off < best && (lines < 0 || off < shape * 0.03f))
             {
                 best = off;
                 mode = modes[i];
@@ -432,7 +433,7 @@ static int setRaylibScreenMode(int current, int want, bool &restoreMaximized)
             desktop = {GetMonitorWidth(monitor), GetMonitorHeight(monitor)};
         if (!D::pickMonitorMode(sizes.data(), static_cast<int>(sizes.size()), desktop, mode))
         {
-            std::fprintf(stderr, "[screen] the monitor has no mode of %d lines: borderless, the picture scaled\n", std::abs(D::renderLines()));
+            std::fprintf(stderr, "[screen] the monitor has no mode of %d lines in its own shape: borderless, the picture scaled\n", std::abs(D::renderLines()));
             want = D::ScreenBorderless;
         }
     }

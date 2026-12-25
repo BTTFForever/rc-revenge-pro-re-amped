@@ -32,8 +32,8 @@ namespace ps2_host_display
     int takeScreenMode(bool isFullscreen, bool toggle);
     // The window's size for renderLines(), at most workWidth x workHeight with its shape kept; false: any size.
     bool resolutionWindowSize(int workWidth, int workHeight, int &width, int &height);
-    // The monitor mode for renderLines() out of a monitor's modes: that many lines, the shape nearest the desktop's; false:
-    // none.
+    // The monitor mode for renderLines() out of a monitor's modes: that many lines in the desktop's shape (640 x 480 for the
+    // PS2's); false: none.
     struct ScreenSize { int width, height; };
     bool pickMonitorMode(const ScreenSize *modes, int count, ScreenSize desktop, ScreenSize &mode);
     // The window loop's frame cap, from any thread.

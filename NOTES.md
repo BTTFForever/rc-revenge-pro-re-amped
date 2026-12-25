@@ -7781,7 +7781,8 @@ Issue 3 on GitHub: the mouse pointer stays on the screen, and there is no choice
   one to one.
 - **Screen mode** (settings key `fullscreen`, 0, 1, 2; 1 is what it always was): a window takes the resolution's size, at
   most the desktop's; borderless leaves the monitor alone; exclusive sets the monitor to the resolution (`pickMonitorMode`:
-  the shape nearest the desktop's, 640 x 480 for the PS2's), or is borderless where the monitor has no such mode. SDL and
+  in the desktop's shape, or 640 x 480 for the PS2's), or is borderless where the monitor has no such mode: a 16:9 monitor
+  often has 720 x 480 only at 480 lines, which showed bars. SDL and
   GLFW give the monitor its own mode back when the game loses the focus and at its end. A change waits a second in
   exclusive, so stepping through the menu does not switch the monitor at every step. F11 goes between the window and the
   fullscreen mode set.
