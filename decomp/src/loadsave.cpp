@@ -109,7 +109,9 @@ bool_ createDirAndIcon(eCard card, ptr32<char> dirName, bool track)
 }
 
 // LoadSaveGetRevoltTrackSaveNames and ...LoadNames: the names of the tracks on the card whose save file opens (an
-// entry whose file does not open loses its name's first byte), into trackSaveNamesG.
+// entry whose file does not open loses its name's first byte), into trackSaveNamesG. Its 16 names of 15 characters are
+// the most that are listed: the original wrote on, over the points for each place, with more on the card than the game
+// itself saves (a folder that players can copy tracks into).
 uint32 trackNames(eCard card, bool forSave)
 {
     GuestFrame frame(0xe0u);
@@ -119,6 +121,8 @@ uint32 trackNames(eCard card, bool forSave)
     {
         const uint32_t name = entryName(card, i);
         if (!startsWith(sym::revolt2TrackId, name))
+            continue;
+        if (count >= 0x10u || std::strlen(str(name)) - std::strlen(str(sym::revolt2TrackId)) >= 0x10u)
             continue;
         savePath(fileName, name);
         if (CardFileExistsNow(card, ptr32<char>(fileName)) == 0)

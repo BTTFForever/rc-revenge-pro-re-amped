@@ -9,11 +9,15 @@
 // The functions are written from the instructions in their order of loads and stores, since a block header made at a
 // new place can overlap the one it replaces.
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "mem_fuzz.h"
 
 namespace rc {
+
+extern int32_t g_mostListCalls; // rdr.cpp
 
 namespace {
 
@@ -25,9 +29,85 @@ ptr32<_sMemBlock> asBlock(ptr32<_sMemFreeBlock> block) { return block.cast<_sMem
 
 } // namespace
 
+// A test aid (RC_HEAP_CHECK=1): checks every block's header and the free ring once a game frame, and reports the first
+// damage with the blocks around it, a full heap, and the heap's use every 3600 frames. It writes nothing to the game.
+bool heapCheckOn()
+{
+    static const bool on = []
+    {
+        const char *v = std::getenv("RC_HEAP_CHECK");
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+
+void heapCheck(unsigned long long frame)
+{
+    static bool damaged = false;
+    static uint32_t leastFree = 0xffffffffu;
+    const memClass &mem = G(memVarG);
+    if (!heapCheckOn() || damaged || !mem.pPool)
+        return;
+    const ptr32<_sMemFreeBlock> header = mem.pHeader;
+    const uint32_t start = mem.pPool.address, end = start + mem.size;
+    const auto report = [&](const char *what, uint32_t block, uint32_t before)
+    {
+        damaged = true;
+        std::fprintf(stderr, "[heap-check] DAMAGED frame %llu: %s at 0x%x after block 0x%x\n", frame, what, block, before);
+        for (uint32_t at : {before, block})
+            if (at >= start && at + 0x20u <= end)
+                for (uint32_t row = 0; row < 0x20u; row += 0x10u)
+                {
+                    uint32_t w[4];
+                    std::memcpy(w, guest_host(at + row), sizeof(w));
+                    std::fprintf(stderr, "[heap-check]   0x%x: %08x %08x %08x %08x\n", at + row, w[0], w[1], w[2], w[3]);
+                }
+        std::fflush(stderr);
+    };
+    uint32_t used = 0, free = 0, freeBytes = 0, largest = 0, before = header.address;
+    for (uint32_t at = start; at != end;)
+    {
+        if (at < start || at + kHeaderBytes > end || (at & 3u))
+            return report("a block outside the pool", at, before);
+        const ptr32<_sMemFreeBlock> block(at);
+        if (block->type != MEM_BLOCK_TYPE_USED && block->type != MEM_BLOCK_TYPE_FREE)
+            return report("a header with no known type", at, before);
+        if (block->size < kHeaderBytes || block->size > end - at || block->pPrev.address != before)
+            return report("a wrong size or link back", at, before);
+        if (block->pNext.address != (at + block->size == end ? header.address : at + block->size))
+            return report("a wrong link on", at, before);
+        if (block->type == MEM_BLOCK_TYPE_FREE)
+        {
+            ++free;
+            freeBytes += block->size;
+            largest = block->size > largest ? block->size : largest;
+        }
+        else
+            ++used;
+        before = at;
+        at += block->size;
+    }
+    uint32_t ring = 0, last = header.address;
+    for (ptr32<_sMemFreeBlock> block = header->pNextFree; block != header; block = block->pNextFree)
+    {
+        if (block.address < start || block.address >= end || block->type != MEM_BLOCK_TYPE_FREE ||
+            block->pPrevFree.address != last || ++ring > free)
+            return report("a free ring that is not the free blocks", block.address, last);
+        last = block.address;
+    }
+    if (ring != free)
+        return report("a free block missing from the ring", last, header.address);
+    leastFree = freeBytes < leastFree ? freeBytes : leastFree;
+    if (frame % 3600u == 0)
+        std::fprintf(stderr, "[heap-check] frame %llu: %u used, %u free, %u KB free, largest %u KB, least so far %u KB; longest draw list %d of 1000\n", frame, used,
+                     free, freeBytes >> 10, largest >> 10, leastFree >> 10, g_mostListCalls);
+}
+
 // What the game does when the heap is full: nothing, and the allocation reports failure.
 bool_ MemOutOfMemory()
 {
+    if (heapCheckOn())
+        std::fprintf(stderr, "[heap-check] FULL: an allocation did not fit (%u KB free in all)\n", G(memVarG).memFree >> 10);
     return 0;
 }
 

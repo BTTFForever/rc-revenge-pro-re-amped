@@ -1431,13 +1431,13 @@ void Vfx3Rain()
         std::memcpy(tickMotion[screen & 1], guest_host(vu2), 16);
         frametick::countRainStep();
     }
-    if (fallN != 0)
-        vfxpace::note(vfxpace::Kind::RainStep, fallN);
     else
     {
         std::memcpy(guest_host(vu2), tickMotion[screen & 1], 16);
         starts = startCap;
     }
+    if (fallN != 0)
+        vfxpace::note(vfxpace::Kind::RainStep, fallN);
     guest_call(kMulMatrix, ptr32<float>(mat), ptr32<float>((sym::visFxVarG + 0x170u)), ptr32<float>(oldMat));
     const int squarings = n >= 4 ? 3 : n >= 2 ? 4 : 5; // the turn over n ticks raised to 32 / n
     for (int i = 0; i < squarings; ++i)

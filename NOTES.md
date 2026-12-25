@@ -1,30 +1,35 @@
-# RC Revenge Pro (SLUS-20153): static recompilation
 
-A native Windows and Linux build of the PS2 game, made with PS2Recomp. Set it up with `tools/setup.ps1` (Windows) or `tools/setup.sh` and start it with `tools/play.ps1` or `tools/play.sh` (see `README.md`).
+## A check of everything before 1.0 (2026-12-26)
 
-Status on 2026-11-09: boots, plays video and music, renders the menus and races correctly, and runs
-at a steady 60 fps at the main menu and mostly 50-60 fps in the attract-mode race. Game speed follows the frame rate.
+Four independent read-throughs (renderer, game additions, saves and launcher, sound, input and window), the full corpus, and long
+runs with a new heap check. Fixed here:
 
-## Moving to Windows (2026-11-26)
-The project folder was trimmed from 33 GB to 1.5 GB to move it by USB drive to the Windows 11 PC (RTX 2070S), which
-is the main build target from now on. Removed (all can be regenerated or are kept elsewhere):
-- every `fork/build-*` folder (Linux builds, including ~24 GB of frame dumps in `build-*/frame-dumps`; recapture them
-  with `tools/capture_dumps.sh` if they are needed again), and `fork/dist` (the v0.1.0 AppImage is on the GitHub release);
-- the `fork-exp` worktree (branch `exp/quick-dirty` is pushed, including the last recording);
-- `disc/`, `disc_eu/` and the `fork/game/` symlinks (`tools/setup.sh` extracts the disc files from the ISO again);
-- the `.bin`/`.cue` rips (each ISO was checked to be byte-identical to a fresh conversion of its `.bin`; the
-  executables inside match setup.sh's SHA-1s).
-Kept next to `fork/`: both ISOs, the BIOS dumps, `ico-pc/`, `ghidra_ee/`, `backups/` (git bundles). There are no
-symlinks left and no Windows-illegal file names. The memory cards in ~/.local/share/rc-revenge-pro were empty.
-The build scripts (setup.sh, play.sh, release/) are Linux/bash; a Windows build needs its own set-up.
+- **Split-screen rain** (`Vfx3Rain`): player 2's view started no drops of its own since 38e1f10, an `else` that had come off its
+  `if`. It had rain only near player 1. Races are the same.
+- **More than 16 tracks on a card** (`trackNames`): the original wrote the names past their table, over the points for each place.
+  16 are listed.
+- `TEditSetTrackUnit` refuses a fourth layer, past the end of the grid.
+- `RC_HEAP_CHECK=1` (docs/TESTING.md). 46 demo races one after another, 8 cars in split screen at 32:9 on levels 5, 14 and 18, and
+  level 3 in the rain: no damage and no full heap. The longest draw list was 444 of 1000. The level 3 demo's freeze parked on
+  2026-11-09 did not come back.
+- USA's `drive-split` was recorded again: its 3-2-1-GO still was the one from before 0483d07.
 
-## Windows build (2026-11-26): native, USA and Europe to a race
-Toolchain: MSYS2's MinGW-w64 (MINGW64 environment: GCC 16.2, CMake, Ninja, SDL3 3.4.22, FFmpeg 8, glslang, xxhash,
-zlib; packages in README "Requirements"), Python 3.14 for Windows. MSVC was not tried: the code relies on GCC
-extensions throughout, and GCC was the fastest compiler on Linux. Scripts: `tools/setup.ps1`, `tools/play.ps1` and
-`tools/version.ps1` (the counterparts of setup.sh, play.sh and version.sh). What had to change:
-- **Bitfield layout.** MinGW defaults to `-mms-bitfields` (MSVC layout), which moved fields after bitfields in 20 PS2
-  structs (`rc_layout_check.cpp`'s static asserts, e.g. `tGS_BGCOLOR.p0` at 4 instead of 3). The whole build uses
+Found, still open, worst first (C: seen in a test, R: read in the code):
+
+1. C: a path with a letter outside ASCII before the game's folder (a Windows user name such as José): the game ends at once, exit 1.
+2. R: the launcher shows nothing when the game ends with code 0 or 1 because of an error; none for a CPU without AVX2 either.
+3. C: minimised on Vulkan nobody takes the draw lists (`Mailbox::push`): 40 s of game took over 165 s, and memory doubled.
+4. R: a lost graphics device leaves the last picture for good (`vk_host.cpp` `present`).
+5. R: no `shaderFloat64` (Intel 11th generation and Arc, by Intel's own page) means no Vulkan renderer.
+6. R: settings.ini is written in place; a crash or a full disk then loses it.
+7. R: a controller that drops out does not pause the race; nor does losing the focus. A decision.
+8. R: in single player the second controller is kept for player 2.
+9. R: numpad, Caps Lock and a few more keys cannot be bound on Vulkan (`scancodeFor`).
+10. R: a new track replaces one whose name differs only in capitals.
+11. R: a cut-off .iso is accepted; the game then loads for ever.
+12. R: OpenGL picks track textures per triangle, which only NVIDIA promises to draw right (`gs_hw_backend.cpp`).
+13. R: session.log holds the Windows user name, and players are asked to post it.
+, e.g. `tGS_BGCOLOR.p0` at 4 instead of 3). The whole build uses
   `-mno-ms-bitfields` on MinGW (top-level CMakeLists).
 - **`std::mutex` is not constant-initialised on MinGW-w64** (no constexpr constructor; glibc's is). The settings load
   (`rc_settings.cpp`, `constructor(101)`, before every dynamic initialiser) locks `ps2_host_input`'s bindings mutex:

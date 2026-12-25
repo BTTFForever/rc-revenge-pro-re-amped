@@ -432,6 +432,8 @@ void TEditGetTrackUnitInstanceNum(int16 xPos, int16 yPos, ptr32<uint8> instanceN
 
 void TEditSetTrackUnit(uint16 xPos, uint16 yPos, ptr32<_sTrackUnit> pTrackUnitData, uint8 instanceNum)
 {
+    if (instanceNum >= 3) // the grid has three layers; the random track's last resort could ask for a fourth, past its end
+        return;
     const int32_t layer = instanceNum != 0 ? static_cast<int8_t>(instanceNum) * 256 : 0;
     const uint32_t unit = unitAddress(layer + xPos + yPos * 16);
     const uint16_t tileId = at<uint16_t>(pTrackUnitData.address);

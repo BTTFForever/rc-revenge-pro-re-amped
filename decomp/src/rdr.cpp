@@ -25,6 +25,7 @@ RC_VERSION_VARIANT(RdrPolyInitCamera)
 #include "ee_math.h"
 #include "vifpk.h"
 
+#include <algorithm>
 #include <initializer_list>
 
 namespace rc {
@@ -287,6 +288,8 @@ void Rdr_Init()
     RdrState_Init();
 }
 
+int32_t g_mostListCalls = 0; // the longest chain so far, of its 1000 (RC_HEAP_CHECK reports it)
+
 // Ends the frame: closes the GS packet, swaps the buffers (waiting for the vertical blank), ends this frame's tag chain
 // and starts VIF1 on it (the chains of even and odd frames are 1000 tags apart).
 void Rdr_EndFrame()
@@ -300,6 +303,7 @@ void Rdr_EndFrame()
     const int32_t n = rdr.currDmaTag;
     const uint32_t tags = rdr.pDmaTag.address;
     rdr.currDmaTag = n + 1;
+    g_mostListCalls = std::max(g_mostListCalls, n - ((rdr.frameNumber & 1u) == 0 ? 0 : 1000));
     sDmaTag &end = *ptr32<sDmaTag>(tags + static_cast<uint32_t>(n) * 16u);
     end.id = 0x70; // end
     end.qwc = 0;

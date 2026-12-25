@@ -82,6 +82,7 @@ static void rcInstallHostIopModules(PS2Runtime &runtime)
 namespace rc
 {
     void installDecomp(PS2Runtime &runtime);
+    void heapCheck(unsigned long long frame); // decomp/src/mem.cpp
     using RecompFn = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
     RecompFn decompOr(uint32_t address, RecompFn fallback);
     inline RecompFn decompOr(const FnInfo &fn) { return decompOr(fn.address, fn.original); }
@@ -598,6 +599,7 @@ namespace
         const uint64_t gameFrame = g_gameFrames.fetch_add(1u, std::memory_order_relaxed) + 1u;
         sceneLogFrame(rdram, runtime, gameFrame);
         testEnd(runtime);
+        rc::heapCheck(gameFrame);
         // RC_AUDIO_TRACE: a frame record (with the IOP and SPU2 time since the last) and a label at each scene change,
         // the scene id as RC_SCENE_LOG's.
         if (ps2x::iop::AudioTrace *const trace = ps2x::iop::g_audioTrace)
