@@ -25,6 +25,8 @@ namespace {
 
 constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f, 0.0f}; // auto: 0, the window's
 constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9", "auto"};
+constexpr const char *kResolutionNames[ResolutionCount] = {"auto", "2160", "1440", "1080", "720", "480", "ps2"};
+constexpr int kResolutionLines[ResolutionCount] = {0, 2160, 1440, 1080, 720, 480, -2 * kScreenLines}; // ps2: both fields' lines, 480 or 512
 constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
 constexpr const char *kHudFilterNames[HudFilterCount] = {"original", "sharp", "nearest"};
 constexpr const char *kTextureFilterNames[TextureFilterCount] = {"original", "nearest", "aniso2", "aniso4", "aniso8", "aniso16"};
@@ -290,7 +292,9 @@ void readFile(Settings &s)
         else if (key == "hud")
             s.hudCorrected = value != "stretched";
         else if (key == "fullscreen")
-            s.fullscreen = number != 0;
+            s.screen = std::clamp(number, 0, 2);
+        else if (key == "resolution")
+            s.resolution = nameIndex(kResolutionNames, value);
         else if (key == "antialias")
             s.antiAlias = antiAliasFromText(value);
         else if (key == "hud_filter")
@@ -298,7 +302,7 @@ void readFile(Settings &s)
         else if (key == "texture_filter")
             s.textureFilter = nameIndex(kTextureFilterNames, value);
         else if (key == "scale") // before the window-based render resolution (2026-12-07): the size follows the window
-            std::fprintf(stderr, "[settings] scale=%s ignored: the render resolution follows the window (antialias= for more)\n", value.c_str());
+            std::fprintf(stderr, "[settings] scale=%s ignored: the picture is drawn at the size of the window (resolution= for less, antialias= for more)\n", value.c_str());
         else if (key == "race_fps")
             s.raceFps = fpsIndex(number);
         else if (key == "smooth_motion")
@@ -399,8 +403,13 @@ void writeFile(const Settings &s)
     out << "# RC Revenge Pro enhanced recomp settings (also in Game Options > Display, Graphics and Controls)\n"
         << "aspect=" << kAspectNames[s.aspect] << "\n"
         << "hud=" << (s.hudCorrected ? "corrected" : "stretched") << "\n"
-        << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
-        << "# Anti-aliasing: off, fxaa, 2x or 4x (supersampling); the render resolution follows the window\n"
+        << "# Screen mode: 0 a window of the resolution's size, 1 borderless (the monitor as it is, the picture scaled),\n"
+        << "# 2 exclusive (the monitor set to the resolution)\n"
+        << "fullscreen=" << s.screen << "\n"
+        << "# Resolution: auto (the picture is drawn at its size in the window), 2160, 1440, 1080, 720 or 480 lines, or ps2\n"
+        << "# (the PS2's television picture: 640 x 480, 512 in Europe)\n"
+        << "resolution=" << kResolutionNames[s.resolution] << "\n"
+        << "# Anti-aliasing: off, fxaa, 2x or 4x (supersampling)\n"
         << "antialias=" << kAntiAliasNames[s.antiAlias] << "\n"
         << "# Texture filters: hud_filter (text, HUD, menus) original, sharp or nearest; texture_filter (the 3D world)\n"
         << "# original, nearest, aniso2, aniso4, aniso8 or aniso16\n"
@@ -451,8 +460,8 @@ void writeFile(const Settings &s)
 void describe(const Settings &s)
 {
     char text[sizeof ps2x::crashinfo::g_settings];
-    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
-                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.fullscreen, kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
+    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, resolution %s, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
+                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.screen, kResolutionNames[s.resolution], kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
                  s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker, s.nativeAudio ? "native" : "emu", kRendererNames[s.renderer]);
     ps2x::crashinfo::set(ps2x::crashinfo::g_settings, text);
@@ -463,12 +472,14 @@ void applyLive(const Settings &before, const Settings &s, bool first)
 {
     if (first || before.aspect != s.aspect)
         ps2_host_display::setAspect(kAspects[s.aspect]);
+    if (first || before.resolution != s.resolution)
+        ps2_host_display::setRenderLines(kResolutionLines[s.resolution]);
     if (first || before.antiAlias != s.antiAlias)
         ps2_host_display::setAntiAliasing(s.antiAlias);
     if (first || before.hudFilter != s.hudFilter || before.textureFilter != s.textureFilter)
         ps2_host_display::setTextureFilters(s.hudFilter, s.textureFilter);
-    if (!first && before.fullscreen != s.fullscreen)
-        ps2_host_display::requestFullscreen(s.fullscreen);
+    if (!first && (before.screen != s.screen || before.resolution != s.resolution))
+        ps2_host_display::requestScreenMode(s.screen);
     if (first || before.vsync != s.vsync)
         ps2_host_display::requestSwapInterval(swapInterval(s.vsync));
     if (first || before.vrr != s.vrr)
@@ -545,7 +556,9 @@ __attribute__((constructor(101))) void load()
     if (envSet("RC_UNLOCK_ALL", v))
         s.cheatCars = s.cheatTracks = s.cheatReversed = s.cheatMirror = *v != '0';
     if (envSet("PS2X_FULLSCREEN", v))
-        s.fullscreen = *v != '0';
+        s.screen = std::clamp(std::atoi(v), 0, 2);
+    if (envSet("RC_RESOLUTION", v))
+        s.resolution = nameIndex(kResolutionNames, v);
     if (envSet("RC_ANTIALIAS", v))
         s.antiAlias = antiAliasFromText(v);
     if (envSet("RC_HUD_FILTER", v))
@@ -588,8 +601,10 @@ __attribute__((constructor(101))) void load()
     ps2_host_display::setOverscanCrop((1.0f - rc::overscanZoom()) * 0.5f);
     // The runtime reads these itself. (PS2X_GS_HW_SCALE, if set, is a fixed render scale instead of the window's: a
     // test override, read by the renderer.)
-    if (s.fullscreen)
-        setenv("PS2X_FULLSCREEN", "1", 1);
+    if (s.screen)
+        setenv("PS2X_FULLSCREEN", std::to_string(s.screen).c_str(), 1);
+    else if (s.resolution != ResolutionAuto && !envSet("PS2X_WINDOW_SIZE", v))
+        ps2_host_display::requestScreenMode(s.screen); // the window's size
     if (kRaceFps[s.raceFps] > 60)
         setenv("PS2X_REFRESH_HZ", std::to_string(kRaceFps[s.raceFps]).c_str(), 1);
     if (s.aspect != Aspect4x3)

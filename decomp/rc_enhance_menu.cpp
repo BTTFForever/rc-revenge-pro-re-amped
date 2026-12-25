@@ -96,13 +96,13 @@ struct Choice
 enum Setting
 {
     SetAspect, SetHud, SetScreenMode, SetAntiAlias, SetHudFilter, SetTextureFilter, SetFrameRate, SetSmoothMotion, SetVsync,
-    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, kEnhanceCount
+    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, kEnhanceCount
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
     {"HUD and menus: %s", "Corrected*Stretched", 2},
-    {"Screen mode: %s", "Window*Fullscreen", 2},
-    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4}, // the render resolution follows the window (settings key antialias)
+    {"Screen mode: %s", "Window*Borderless*Exclusive", 3},
+    {"Anti-aliasing: %s", "Off*FXAA*2x*4x", 4}, // settings key antialias
     {"Text and HUD filter: %s", "Original*Sharp*Nearest", 3}, // settings key hud_filter
     {"Texture filter: %s", "Original*Nearest*Anisotropic 2x*Anisotropic 4x*Anisotropic 8x*Anisotropic 16x", 6}, // texture_filter
     {"Frame rate: %s", "60*90*120*144*165*240", 6}, // races, and the menus with Smooth motion (settings key race_fps)
@@ -116,9 +116,10 @@ constexpr Choice kChoices[] = {
     {"Loading screens: %s", "Original*2 seconds", 2}, // the shortest a loading movie is shown (mpeg.cpp)
     // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
     {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2},
+    {"Resolution: %s", "Auto*2160p*1440p*1080p*720p*480p*Original PS2", 7}, // Auto: the window's; with Screen mode, whose window or monitor takes it
 };
 static_assert(sizeof(kChoices) / sizeof(kChoices[0]) == kEnhanceCount);
-constexpr Setting kDisplayRows[] = {SetScreenMode, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
+constexpr Setting kDisplayRows[] = {SetScreenMode, SetResolution, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
 constexpr Setting kGraphicsRows[] = {SetRenderer, SetFrameRate, SetSmoothMotion, SetVsync, SetVrr, SetAntiAlias, SetTextureFilter, SetHudFilter};
 static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
 
@@ -128,7 +129,8 @@ int value(const settings::Settings &s, int i)
     {
     case SetAspect: return s.aspect;
     case SetHud: return s.hudCorrected ? 0 : 1;
-    case SetScreenMode: return s.fullscreen ? 1 : 0;
+    case SetScreenMode: return s.screen;
+    case SetResolution: return s.resolution;
     case SetAntiAlias: return s.antiAlias;
     case SetHudFilter: return s.hudFilter;
     case SetTextureFilter: return s.textureFilter;
@@ -151,7 +153,8 @@ void apply(settings::Settings &s, int i, int v)
     {
     case SetAspect: s.aspect = v; break;
     case SetHud: s.hudCorrected = v == 0; break;
-    case SetScreenMode: s.fullscreen = v != 0; break;
+    case SetScreenMode: s.screen = v; break;
+    case SetResolution: s.resolution = v; break;
     case SetAntiAlias: s.antiAlias = v; break;
     case SetHudFilter: s.hudFilter = v; break;
     case SetTextureFilter: s.textureFilter = v; break;

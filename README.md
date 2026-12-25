@@ -30,7 +30,8 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
   at your frame rate gets less of it while it needs to, instead of the picture stalling (your setting is kept).
 - High frame rates (up to 240) with Smooth motion, which draws cars and cameras between the game's physics steps.
   Game speed is unchanged.
-- V-Sync, adaptive V-Sync and variable refresh (G-SYNC / FreeSync); borderless fullscreen; no black border.
+- V-Sync, adaptive V-Sync and variable refresh (G-SYNC / FreeSync); borderless or exclusive fullscreen at a choice of
+  resolutions, down to the PS2's own; no black border.
 - HUD and menu scale, split screen side by side, and the intro and movies kept at 4:3.
 
 **Controls**

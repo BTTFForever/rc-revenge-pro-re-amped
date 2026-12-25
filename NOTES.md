@@ -7768,3 +7768,24 @@ everything smaller. Releases up to 0.4.2 have it too.
 - Checked by picture, USA and Europe, 16:10 and 4:3: the view is the one after a Horizontal race. Opened from the front end
   and after a one-player race (USA) the view is as before the fix. A second two-player race works, and so does quitting a
   race after changing the setting.
+
+## Resolution, screen modes and the mouse pointer (2026-12-25)
+
+Issue 3 on GitHub: the mouse pointer stays on the screen, and there is no choice of resolution, the PS2's included.
+
+- **Resolution** (Display; settings key `resolution`, `RC_RESOLUTION`): Auto (the window's, as before), 2160p to 480p, or
+  Original PS2: the television picture, 640 x 480 (both fields' lines of the 240 drawn), 640 x 512 in Europe. The picture is
+  drawn at it in every screen mode, on both renderers: `ps2_host_display::renderRequest` scales the window's size by it.
+  Smaller than the window it is scaled up (bilinear, with FXAA when that is on: `present_native.frag` mode 4); larger, it
+  goes through the supersampling resolve. Lines count over the whole window's height, so 1080p on a 1080 monitor is still
+  one to one.
+- **Screen mode** (settings key `fullscreen`, 0, 1, 2; 1 is what it always was): a window takes the resolution's size, at
+  most the desktop's; borderless leaves the monitor alone; exclusive sets the monitor to the resolution (`pickMonitorMode`:
+  the shape nearest the desktop's, 640 x 480 for the PS2's), or is borderless where the monitor has no such mode. SDL and
+  GLFW give the monitor its own mode back when the game loses the focus and at its end. A change waits a second in
+  exclusive, so stepping through the menu does not switch the monitor at every step. F11 goes between the window and the
+  fullscreen mode set.
+- **The pointer** is hidden after two seconds at rest while the game has the keyboard, and back with the first motion or
+  click (`restCursor`; the raylib loop has the same).
+- Checked by picture and log: every resolution on both renderers in a window, stepping through them in the menu, USA, and
+  the PS2's in Europe. The black rain of the same issue was not reproduced: Vulkan and OpenGL, both blends, fake devices.

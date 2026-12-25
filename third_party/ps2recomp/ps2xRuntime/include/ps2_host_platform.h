@@ -26,7 +26,7 @@ namespace ps2_host_platform
         bool (*minimized)();
         bool (*focused)();
         void (*windowSize)(int *width, int *height);
-        void (*toggleFullscreen)();
+        void (*setScreenMode)(int mode); // ps2_host_display::ScreenMode, at ps2_host_display::renderLines()
         // pixels: RGBA8, width * height * 4 bytes, or null when the picture has not changed since the last call;
         // width or height 0: no picture yet. aspect: the shape to show it at (ps2_host_display::aspect()).
         void (*present)(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect);

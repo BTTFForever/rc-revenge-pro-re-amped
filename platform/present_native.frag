@@ -6,6 +6,7 @@
 //   0  scaled: bilinear, the sample held inside the source rectangle (the exact picture, a picture of another size)
 //   1  one to one: the source rectangle has the destination's size, each pixel fetched
 //   2  one to one with FXAA (after Timothy Lottes' FXAA 3.11, quality version, sub-pixel 0.5: the GL path's)
+//   4  scaled with FXAA (a lower Resolution setting)
 //   3  supersampling resolve: each window pixel the area-weighted mean of the source pixels under it, in linear light
 // Bind group 0: the parameters (slot 0 = binding 0); group 2: texture slot 1 = binding 17, sampler slot 1 = binding 33
 // (bilinear, clamped).
@@ -140,6 +141,8 @@ void main()
         c = fxaa(u.src.xy + p);
     else if (mode == 3)
         c = resolve(p);
+    else if (mode == 4)
+        c = fxaa(u.src.xy + p / u.dst.zw * u.src.zw);
     else
         c = sampleAt(u.src.xy + p / u.dst.zw * u.src.zw);
     outColor = vec4(c, 1.0);

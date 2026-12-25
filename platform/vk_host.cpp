@@ -13,7 +13,7 @@
 //
 // (Vulkan R1, 2026-12-08) The window at parity with the raylib window: the runtime's host loop paces it as the raylib
 // loop (frame-rate setting, field grid, variable-refresh cap); the settings' V-Sync / adaptive / variable refresh are
-// present modes (setPresentMode; RC_VK_VSYNC is gone), fullscreen is borderless from the settings and F11, the first
+// present modes (setPresentMode; RC_VK_VSYNC is gone), fullscreen from the settings and F11, the first
 // size is the raylib window's, and "shot <name>" reads back the window as drawn (requestCapture / takeCapture).
 //
 // (Renderer plan P1 step 7 batch 5) RC_VK_PICTURE=native presents the native picture instead (render/live/live_host.h:
@@ -165,6 +165,8 @@ namespace
         uint32_t previousMouseButtons = 0u;
         float mouseX = 0.0f, mouseY = 0.0f;
         bool mouseCaptured = false;
+        bool cursorHidden = false;    // the pointer, put away while the mouse rests (restCursor)
+        uint64_t mouseMovedAt = 0;    // SDL_GetTicks of the last motion or click
         // raylib numbers gamepads by GLFW joystick slot: the lowest free one at connection.
         std::array<SDL_Gamepad *, kMaxGamepads> gamepads{};
 
@@ -523,6 +525,30 @@ namespace
         }
     }
 
+    // The mouse pointer is put away once the mouse has rested for two seconds over a game that has the keyboard, and is back
+    // with the first motion or click. (Captured, SDL hides it itself.)
+    void restCursor()
+    {
+        Host &h = g_host;
+        const uint64_t now = SDL_GetTicks();
+        if (h.mouseX != 0.0f || h.mouseY != 0.0f || h.mouseButtons != 0u || h.mouseMovedAt == 0)
+            h.mouseMovedAt = now;
+        const bool rest = !h.mouseCaptured && now - h.mouseMovedAt > 2000u && SDL_GetKeyboardFocus() == h.window;
+        if (rest == h.cursorHidden)
+            return;
+        h.cursorHidden = rest;
+        static bool said = false;
+        if (rest && !said)
+        {
+            std::fprintf(stderr, "[vk-host] mouse at rest: pointer hidden until it moves\n");
+            said = true;
+        }
+        if (rest)
+            SDL_HideCursor();
+        else
+            SDL_ShowCursor();
+    }
+
     bool pumpEvents()
     {
         Host &h = g_host;
@@ -578,7 +604,7 @@ namespace
                 break;
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
             case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
-                std::fprintf(stderr, "[vk-host] %s\n", event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ? "fullscreen (borderless)" : "windowed");
+                std::fprintf(stderr, "[vk-host] %s\n", event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ? "fullscreen" : "windowed");
                 break;
             default:
                 break;
@@ -589,6 +615,7 @@ namespace
         for (int i = 0; i < SDL_SCANCODE_COUNT; ++i)
             h.keys[i] = i < count && state[i];
         h.mouseButtons = SDL_GetMouseState(nullptr, nullptr);
+        restCursor();
         return !h.closeRequested;
     }
 
@@ -602,14 +629,56 @@ namespace
             SDL_GetWindowSize(g_host.window, width, height);
     }
 
-    void toggleFullscreen()
+    // The window as a ps2_host_display::ScreenMode at the resolution asked for (renderLines). SDL gives the monitor its own mode
+    // back while an exclusive window is minimised (it is when it loses the focus) and at the end.
+    void setScreenMode(int mode)
     {
-        if (!g_host.window)
+        namespace D = ps2_host_display;
+        SDL_Window *window = g_host.window;
+        if (!window)
             return;
-        const bool fullscreen = (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_FULLSCREEN) != 0;
-        SDL_SetWindowFullscreenMode(g_host.window, nullptr); // borderless at the desktop's mode, as raylib's F11
-        SDL_SetWindowFullscreen(g_host.window, !fullscreen);
-        SDL_SyncWindow(g_host.window); // the window's flags say the new state before the loop asks again
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        SDL_DisplayMode exclusive{};
+        if (mode == D::ScreenExclusive)
+        {
+            const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(display);
+            int count = 0;
+            SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(display, &count);
+            std::vector<D::ScreenSize> sizes;
+            for (int i = 0; modes && i < count; ++i)
+                sizes.push_back({modes[i]->w, modes[i]->h});
+            SDL_free(modes);
+            D::ScreenSize size{};
+            if (!desktop || !D::pickMonitorMode(sizes.data(), static_cast<int>(sizes.size()), {desktop->w, desktop->h}, size) ||
+                !SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, desktop->refresh_rate, false, &exclusive))
+            {
+                std::fprintf(stderr, "[screen] the monitor has no mode of %d lines: borderless, the picture scaled\n", std::abs(D::renderLines()));
+                mode = D::ScreenBorderless;
+            }
+        }
+        if (mode == D::ScreenWindow)
+        {
+            SDL_SetWindowFullscreen(window, false);
+            SDL_SyncWindow(window);
+            SDL_Rect work{};
+            int top = 0, left = 0, bottom = 0, right = 0, w = 0, h = 0;
+            SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+            if (SDL_GetDisplayUsableBounds(display, &work) && D::resolutionWindowSize(work.w - left - right, work.h - top - bottom, w, h))
+            {
+                if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
+                    SDL_RestoreWindow(window);
+                SDL_SetWindowSize(window, w, h);
+                SDL_SetWindowPosition(window, work.x + (work.w - w) / 2, work.y + top + std::max(0, (work.h - top - bottom - h) / 2));
+            }
+        }
+        else
+        {
+            SDL_SetWindowFullscreenMode(window, mode == D::ScreenExclusive ? &exclusive : nullptr); // null: the desktop's mode
+            SDL_SetWindowFullscreen(window, true);
+            if (mode == D::ScreenExclusive)
+                std::fprintf(stderr, "[screen] exclusive fullscreen: the monitor at %dx%d, %.0f Hz\n", exclusive.w, exclusive.h, exclusive.refresh_rate);
+        }
+        SDL_SyncWindow(window); // the window's flags say the new state before the loop asks again
     }
 
     bool fullscreen() { return g_host.window && (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_FULLSCREEN) != 0; }
@@ -681,7 +750,7 @@ namespace
     // (ps2_host_display::layoutPicture), the overscan crop taken off. One to one when the picture has the size the
     // layout asks for (the enhanced picture; FXAA runs there), the supersampling resolve when it was drawn larger by
     // the anti-aliasing factor, else bilinear with the crop as a fraction of the picture (the exact picture, a picture
-    // from before a resize, a PS2X_GS_HW_TARGET size).
+    // from before a resize, a PS2X_GS_HW_TARGET size, a lower Resolution setting; with FXAA when that is on).
     void drawNative(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
     {
         Host &h = g_host;
@@ -700,11 +769,13 @@ namespace
             src[3] = static_cast<float>(layout.showHeight) * k;
             mode = k > 1.0f ? 3 : s.fxaa ? 2 : 1;
         }
-        else if (k > 1.0f && src[2] >= layout.width && src[3] >= layout.height)
-            mode = 3;
+        else if ((k > 1.0f || src[2] > layout.width * 1.01f) && src[2] >= layout.width && src[3] >= layout.height)
+            mode = 3; // drawn larger than shown: anti-aliasing, or a Resolution above the window's
+        else if (s.fxaa)
+            mode = 4;
         if (mode != h.lastMode)
         {
-            static const char *const kModes[4] = {"scaled (bilinear)", "one to one", "one to one with FXAA", "supersampling resolve"};
+            static const char *const kModes[5] = {"scaled (bilinear)", "one to one", "one to one with FXAA", "supersampling resolve", "scaled with FXAA"};
             std::fprintf(stderr, "[vk-host] native picture %.1fx%.1f shown %s: source %.1f,%.1f %.1fx%.1f at %.0f,%.0f %.0fx%.0f in %ux%u\n", pw, ph,
                          kModes[mode], src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, targetWidth, targetHeight);
             h.lastMode = mode;
@@ -1120,7 +1191,7 @@ namespace
         minimized,
         focused,
         windowSize,
-        toggleFullscreen,
+        setScreenMode,
         present,
         keyDown,
         keyPressed,

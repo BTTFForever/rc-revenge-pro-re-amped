@@ -130,7 +130,8 @@ namespace ps2_host_display
     }
 
     int initialWidth = 0, initialHeight = 0;
-    std::atomic<int> fullscreenRequest{-1}; // -1 none, 0 window, 1 fullscreen
+    std::atomic<int> screenMode{ScreenWindow};
+    std::atomic<bool> screenRequested{false};
     std::atomic<int> targetFpsRequest{0};
 
     void setInitialWindowSize(int width, int height)
@@ -139,9 +140,32 @@ namespace ps2_host_display
         initialHeight = height;
     }
 
-    void requestFullscreen(bool fullscreen)
+    void requestScreenMode(int mode)
     {
-        fullscreenRequest.store(fullscreen ? 1 : 0, std::memory_order_release);
+        screenMode.store(std::clamp(mode, 0, static_cast<int>(ScreenExclusive)), std::memory_order_relaxed);
+        screenRequested.store(true, std::memory_order_release);
+    }
+
+    int takeScreenMode(bool isFullscreen, bool toggle)
+    {
+        using Clock = std::chrono::steady_clock;
+        static bool waiting = false;
+        static Clock::time_point due;
+        const int mode = screenMode.load(std::memory_order_relaxed);
+        if (toggle)
+        {
+            waiting = false;
+            return isFullscreen ? ScreenWindow : std::max<int>(mode, ScreenBorderless);
+        }
+        if (screenRequested.exchange(false, std::memory_order_acq_rel))
+        {
+            waiting = true;
+            due = Clock::now() + std::chrono::milliseconds(mode == ScreenExclusive ? 1000 : 0);
+        }
+        if (!waiting || Clock::now() < due)
+            return -1;
+        waiting = false;
+        return mode;
     }
 
     void requestTargetFps(int fps)
@@ -192,6 +216,7 @@ namespace ps2_host_display
 
     // RC: window-based render resolution and anti-aliasing (ps2_display_options.h).
     std::atomic<int> antiAliasingMode{AntiAliasingOff};
+    std::atomic<uint64_t> windowPixels{0u}; // publishLayout's window: width in the low half, height in the high
     std::atomic<uint64_t> renderSize{0u}; // bit 63: set; width in bits 0-19, height in bits 20-39
 
     void setAntiAliasing(int mode)
@@ -202,6 +227,57 @@ namespace ps2_host_display
     int antiAliasing()
     {
         return antiAliasingMode.load(std::memory_order_relaxed);
+    }
+
+    std::atomic<int> renderLineCount{0};
+
+    void setRenderLines(int lines)
+    {
+        renderLineCount.store(lines, std::memory_order_relaxed);
+    }
+
+    int renderLines()
+    {
+        return renderLineCount.load(std::memory_order_relaxed);
+    }
+
+    bool resolutionWindowSize(int workWidth, int workHeight, int &width, int &height)
+    {
+        const int lines = renderLines();
+        if (lines == 0)
+            return false;
+        const float shape = displayAspect.load(std::memory_order_relaxed);
+        const float h = static_cast<float>(lines < 0 ? 480 : lines); // the PS2's: 640 x 480, wider with a wider aspect
+        const float w = std::round(h * (shape > 0.0f ? shape : lines < 0 ? 4.0f / 3.0f : 16.0f / 9.0f));
+        const float k = std::min({1.0f, static_cast<float>(std::max(workWidth, 320)) / w, static_cast<float>(std::max(workHeight, 240)) / h});
+        width = static_cast<int>(std::lround(w * k));
+        height = static_cast<int>(std::lround(h * k));
+        return true;
+    }
+
+    bool pickMonitorMode(const ScreenSize *modes, int count, ScreenSize desktop, ScreenSize &mode)
+    {
+        const int lines = renderLines();
+        if (lines == 0)
+        {
+            mode = desktop;
+            return true;
+        }
+        const float shape = static_cast<float>(desktop.width) / static_cast<float>(std::max(desktop.height, 1));
+        float best = 1e9f;
+        for (int i = 0; i < count; ++i)
+        {
+            // The PS2's picture: 640 x 480 in Europe too, as monitors have no 512 lines.
+            if (lines < 0 ? modes[i].width != 640 || modes[i].height != 480 : modes[i].height != lines)
+                continue;
+            const float off = std::fabs(static_cast<float>(modes[i].width) / static_cast<float>(modes[i].height) - shape);
+            if (off < best)
+            {
+                best = off;
+                mode = modes[i];
+            }
+        }
+        return best < 1e9f;
     }
 
     // RC: texture filtering (ps2_display_options.h).
@@ -238,6 +314,19 @@ namespace ps2_host_display
             return false;
         width = static_cast<uint32_t>(v & 0xFFFFFu);
         height = static_cast<uint32_t>((v >> 20) & 0xFFFFFu);
+        const int lines = forced ? 0 : renderLines();
+        const uint64_t window = windowPixels.load(std::memory_order_acquire);
+        if (lines < 0 && static_cast<uint32_t>(window) != 640u) // a window or monitor of 640 across is that size already
+        {
+            width = 640u;
+            height = static_cast<uint32_t>(-lines);
+        }
+        else if (const uint32_t windowLines = static_cast<uint32_t>(window >> 32); lines > 0 && windowLines != 0u && windowLines != static_cast<uint32_t>(lines))
+        {
+            const double k = static_cast<double>(lines) / windowLines;
+            width = std::max(1u, static_cast<uint32_t>(std::lround(width * k)));
+            height = std::max(1u, static_cast<uint32_t>(std::lround(height * k)));
+        }
         return true;
     }
 
@@ -252,6 +341,8 @@ namespace ps2_host_display
 
     void publishLayout(const PictureLayout &layout)
     {
+        windowPixels.store(static_cast<uint32_t>(layout.screenWidth) | static_cast<uint64_t>(static_cast<uint32_t>(layout.screenHeight)) << 32,
+                           std::memory_order_release);
         renderSize.store((1ull << 63) | static_cast<uint64_t>(std::clamp(layout.fullWidth, 0, 0xFFFFF)) |
                              (static_cast<uint64_t>(std::clamp(layout.fullHeight, 0, 0xFFFFF)) << 20),
                          std::memory_order_release);
@@ -283,6 +374,8 @@ namespace ps2_host_display
         // rounded up: at least the fraction asked for, so no row or column of the unpainted border shows
         layout.cropX = static_cast<int>(std::ceil(layout.showWidth * crop / (1.0f - 2.0f * crop) - 0.001f));
         layout.cropY = static_cast<int>(std::ceil(layout.showHeight * crop / (1.0f - 2.0f * crop) - 0.001f));
+        layout.screenWidth = static_cast<int>(std::lround(screenWidth * pixelsPerUnit));
+        layout.screenHeight = static_cast<int>(std::lround(screenHeight * pixelsPerUnit));
         layout.fullWidth = layout.showWidth + 2 * layout.cropX;
         layout.fullHeight = layout.showHeight + 2 * layout.cropY;
         return layout;
@@ -311,6 +404,77 @@ extern "C" unsigned long glXGetCurrentDrawable();
 extern "C" const char *glXQueryExtensionsString(void *display, int screen);
 extern "C" void (*glXGetProcAddressARB(const unsigned char *name))();
 #endif
+
+struct GLFWmonitor;
+struct GLFWvidmode { int width, height, redBits, greenBits, blueBits, refreshRate; };
+extern "C" GLFWmonitor **glfwGetMonitors(int *count);
+extern "C" const GLFWvidmode *glfwGetVideoModes(GLFWmonitor *monitor, int *count);
+
+// The raylib window from one ps2_host_display::ScreenMode to another, at the resolution asked for (renderLines); the mode it
+// is in then. Borderless is an undecorated window over the monitor; exclusive is GLFW's fullscreen, which sets the monitor's
+// mode, gives it back while the game is minimised (it is when it loses the focus) and at the end.
+static int setRaylibScreenMode(int current, int want, bool &restoreMaximized)
+{
+    namespace D = ps2_host_display;
+    static int windowWidth = 0, windowHeight = 0; // the window's size before a fullscreen mode
+    const int monitor = GetCurrentMonitor();
+    D::ScreenSize mode{};
+    if (want == D::ScreenExclusive)
+    {
+        int monitors = 0, count = 0;
+        GLFWmonitor **list = glfwGetMonitors(&monitors);
+        const GLFWvidmode *found = monitor < monitors ? glfwGetVideoModes(list[monitor], &count) : nullptr;
+        std::vector<D::ScreenSize> sizes;
+        for (int i = 0; found && i < count; ++i)
+            sizes.push_back({found[i].width, found[i].height});
+        static D::ScreenSize desktop{};
+        if (current != D::ScreenExclusive)
+            desktop = {GetMonitorWidth(monitor), GetMonitorHeight(monitor)};
+        if (!D::pickMonitorMode(sizes.data(), static_cast<int>(sizes.size()), desktop, mode))
+        {
+            std::fprintf(stderr, "[screen] the monitor has no mode of %d lines: borderless, the picture scaled\n", std::abs(D::renderLines()));
+            want = D::ScreenBorderless;
+        }
+    }
+    if (want == D::ScreenBorderless && current == want)
+        return current;
+    ps2_host_input::releaseMouse();
+    if (current == D::ScreenBorderless)
+        ToggleBorderlessWindowed();
+    else if (current == D::ScreenExclusive)
+    {
+        ToggleFullscreen();
+        SetWindowSize(windowWidth, windowHeight);
+    }
+    else if (want != D::ScreenWindow)
+    {
+        // A fullscreen window is sized by its mode; a maximised one would stay framed.
+        restoreMaximized = IsWindowMaximized();
+        if (restoreMaximized)
+            RestoreWindow();
+        windowWidth = GetScreenWidth();
+        windowHeight = GetScreenHeight();
+    }
+    if (want == D::ScreenBorderless)
+        ToggleBorderlessWindowed();
+    else if (want == D::ScreenExclusive)
+    {
+        SetWindowSize(mode.width, mode.height);
+        ToggleFullscreen();
+        std::fprintf(stderr, "[screen] exclusive fullscreen: the monitor at %dx%d\n", mode.width, mode.height);
+    }
+    else if (int w = 0, h = 0; D::resolutionWindowSize(GetMonitorWidth(monitor) - 16, GetMonitorHeight(monitor) - 88, w, h))
+    {
+        if (IsWindowMaximized())
+            RestoreWindow();
+        const Vector2 at = GetMonitorPosition(monitor);
+        SetWindowSize(w, h);
+        SetWindowPosition(static_cast<int>(at.x) + (GetMonitorWidth(monitor) - w) / 2, static_cast<int>(at.y) + std::max(32, (GetMonitorHeight(monitor) - 48 - h) / 2));
+    }
+    else if (restoreMaximized && current != D::ScreenWindow)
+        MaximizeWindow();
+    return want;
+}
 
 // Sets the window's swap interval; returns the interval applied (-1 falls back to 1 without late-swap tearing).
 static int applySwapInterval(int interval)
@@ -1235,8 +1399,8 @@ bool PS2Runtime::initialize(const char *title)
             // fullscreen, applied by the host loop.
             ps2_host_platform::g_initialWidth = ps2_host_display::initialWidth > 0 ? ps2_host_display::initialWidth : HOST_WINDOW_WIDTH;
             ps2_host_platform::g_initialHeight = ps2_host_display::initialHeight > 0 ? ps2_host_display::initialHeight : HOST_WINDOW_HEIGHT;
-            if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && *v == '1' && !ps2_host_display::headless)
-                ps2_host_display::requestFullscreen(true);
+            if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && (*v == '1' || *v == '2') && !ps2_host_display::headless)
+                ps2_host_display::requestScreenMode(*v - '0');
             if (!platform->open(title))
             {
                 // RC (Vulkan as the default): a host that withdrew its hooks (install(nullptr)) falls back to the
@@ -1259,9 +1423,9 @@ bool PS2Runtime::initialize(const char *title)
             if (ps2_host_display::startMaximized && !ps2_host_display::headless)
                 MaximizeWindow();
             SetExitKey(KEY_NULL);
-            // PS2X_FULLSCREEN=1 (or the settings file): fullscreen over the whole monitor at its current mode.
-            if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && *v == '1' && !ps2_host_display::headless)
-                ps2_host_display::requestFullscreen(true);
+            // PS2X_FULLSCREEN=1 or 2 (or the settings file): borderless or exclusive fullscreen.
+            if (const char *v = std::getenv("PS2X_FULLSCREEN"); v && (*v == '1' || *v == '2') && !ps2_host_display::headless)
+                ps2_host_display::requestScreenMode(*v - '0');
         }
         if (ps2_host_display::headless || PS2AudioBackend::hostOutput()) // RC: the native sound path's own output
         {
@@ -3406,18 +3570,13 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
             const ps2x::hitch::Stage stage("window: events");
             return platform.pumpEvents();
         }();
-        // Fullscreen: requested by the settings (Game Options > Display, PS2X_FULLSCREEN) or F11; borderless on the
-        // window's monitor at its current mode, as the raylib loop on Windows.
+        // The screen mode: requested by the settings (Game Options > Display, PS2X_FULLSCREEN) or F11.
+        if (const int want = ps2_host_display::takeScreenMode(platform.fullscreen && platform.fullscreen(),
+                                                              ps2_host_input::windowKeyPressed(KEY_F11)); // the keyboard, or a PS2X_PAD_LIVE "key F11" line
+            want >= 0)
         {
-            int want = ps2_host_display::fullscreenRequest.exchange(-1, std::memory_order_acq_rel);
-            const bool isFullscreen = platform.fullscreen && platform.fullscreen();
-            if (ps2_host_input::windowKeyPressed(KEY_F11)) // the keyboard, or a PS2X_PAD_LIVE "key F11" line
-                want = isFullscreen ? 0 : 1;
-            if (want >= 0 && (want == 1) != isFullscreen)
-            {
-                ps2_host_input::releaseMouse();
-                platform.toggleFullscreen();
-            }
+            ps2_host_input::releaseMouse();
+            platform.setScreenMode(want);
         }
         ps2_host_input::sample();
 #if PS2X_SAVE_STATES
@@ -3800,58 +3959,35 @@ void PS2Runtime::run()
             frameTimes.write(*this, submitStart, swapStart, sharedFrame, shared ? sharedFrame.sequence : eeScheduler().currentVSyncTick(),
                              shared, shared ? 1 : 0);
 #if !defined(PLATFORM_VITA)
-        // Fullscreen: requested by the settings (Game Options > Enhancements) or F11. True fullscreen on the current
-        // monitor at its current mode (no mode switch, over the desktop's panels); the picture keeps its aspect.
+        // The screen mode: requested by the settings (Game Options > Display, PS2X_FULLSCREEN) or F11.
         {
-            int want = ps2_host_display::fullscreenRequest.exchange(-1, std::memory_order_acq_rel);
-#if defined(_WIN32)
-            // Windows: borderless fullscreen (an undecorated window covering the monitor). GLFW's true fullscreen
-            // takes the display exclusively and the monitor re-syncs on every switch, even at the same mode.
-            const bool isFullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-            if (IsKeyPressed(KEY_F11))
-                want = isFullscreen ? 0 : 1;
-            if (want >= 0 && (want == 1) != isFullscreen)
-            {
-                ps2_host_input::releaseMouse();
-                if (want == 1)
-                {
-                    restoreMaximized = IsWindowMaximized();
-                    if (restoreMaximized)
-                        RestoreWindow(); // borderless mode sizes the window itself; a maximized one would stay framed
-                    ToggleBorderlessWindowed();
-                }
-                else
-                {
-                    ToggleBorderlessWindowed();
-                    if (restoreMaximized)
-                        MaximizeWindow();
-                }
-            }
-#else
-            if (IsKeyPressed(KEY_F11))
-                want = IsWindowFullscreen() ? 0 : 1;
-            if (want >= 0 && (want == 1) != IsWindowFullscreen())
-            {
-                ps2_host_input::releaseMouse();
-                if (want == 1)
-                {
-                    restoreMaximized = IsWindowMaximized();
-                    const int monitor = GetCurrentMonitor();
-                    SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
-                    ToggleFullscreen();
-                }
-                else
-                {
-                    ToggleFullscreen();
-                    SetWindowSize(ps2_host_display::initialWidth > 0 ? ps2_host_display::initialWidth : HOST_WINDOW_WIDTH,
-                                  ps2_host_display::initialHeight > 0 ? ps2_host_display::initialHeight : HOST_WINDOW_HEIGHT);
-                    if (restoreMaximized)
-                        MaximizeWindow();
-                }
-            }
-#endif
+            static int current = ps2_host_display::ScreenWindow;
+            const int want = ps2_host_display::takeScreenMode(current != ps2_host_display::ScreenWindow, IsKeyPressed(KEY_F11));
+            if (want >= 0)
+                current = setRaylibScreenMode(current, want, restoreMaximized);
         }
 #endif
+        {
+            // The mouse pointer is put away once the mouse has rested for two seconds over a game that has the keyboard, and
+            // is back with the first motion or click (platform/vk_host.cpp's restCursor). Not while it is captured: raylib
+            // has hidden it then. Before the input's sample, whose click may capture it.
+            static bool rested = false;
+            static double movedAt = GetTime();
+            const Vector2 moved = GetMouseDelta();
+            if (moved.x != 0.0f || moved.y != 0.0f || IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+                movedAt = GetTime();
+            const bool rest = GetTime() - movedAt > 2.0 && IsWindowFocused();
+            if (rest && !rested && !IsCursorHidden())
+            {
+                HideCursor();
+                rested = true;
+            }
+            else if (!rest && rested)
+            {
+                ShowCursor();
+                rested = false;
+            }
+        }
         ps2_host_input::sample();
         if (IsKeyPressed(KEY_F3))
             ps2x::perfoverlay::toggle();

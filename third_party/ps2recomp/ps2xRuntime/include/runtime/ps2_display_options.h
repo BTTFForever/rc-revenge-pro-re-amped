@@ -22,9 +22,21 @@ namespace ps2_host_display
     void setHeadless(bool enabled);
     // The window's first size (0: the default 640x480).
     void setInitialWindowSize(int width, int height);
-    // From any thread; the window loop applies them: true fullscreen on the current monitor (or back to a window),
-    // and the window loop's frame cap.
-    void requestFullscreen(bool fullscreen);
+    // From any thread; the window loop applies it: how the picture is on the monitor, with setRenderLines' resolution (which
+    // the picture is drawn at in every mode). A window takes that size; borderless covers the monitor at its own mode and the
+    // picture is scaled; exclusive sets the monitor to that mode (borderless where it has none).
+    enum ScreenMode : int { ScreenWindow = 0, ScreenBorderless, ScreenExclusive };
+    void requestScreenMode(int mode);
+    // For the window loops. The mode to apply now, or -1: a request (one for exclusive once it has rested a second, so
+    // stepping through a menu does not switch the monitor at every step), or the other of window and fullscreen (F11).
+    int takeScreenMode(bool isFullscreen, bool toggle);
+    // The window's size for renderLines(), at most workWidth x workHeight with its shape kept; false: any size.
+    bool resolutionWindowSize(int workWidth, int workHeight, int &width, int &height);
+    // The monitor mode for renderLines() out of a monitor's modes: that many lines, the shape nearest the desktop's; false:
+    // none.
+    struct ScreenSize { int width, height; };
+    bool pickMonitorMode(const ScreenSize *modes, int count, ScreenSize desktop, ScreenSize &mode);
+    // The window loop's frame cap, from any thread.
     void requestTargetFps(int fps);
     // RC: from any thread, ends the game as the window's close button does (Quit Game on the front end's main menu): the
     // window loop sees it at its next frame and stops the runtime.
@@ -50,6 +62,11 @@ namespace ps2_host_display
     enum AntiAliasing : int { AntiAliasingOff = 0, AntiAliasingFxaa, AntiAliasing2x, AntiAliasing4x, AntiAliasingCount };
     void setAntiAliasing(int mode);
     int antiAliasing();
+    // The resolution: the lines a picture filling the window is drawn with. 0 the window's own (the default), else that many,
+    // the picture's shape kept, and it is scaled up or down to the window. Below 0: the PS2's television picture, 640 across
+    // and that many lines (-480; -512 in Europe).
+    void setRenderLines(int lines);
+    int renderLines();
     // The size the composed GS picture should have: the picture's place in the window, in the window's pixels, plus the
     // overscan crop (setOverscanCrop) around it, so that the part shown lands one to one on the window's pixels. False
     // until the window loop has laid a picture out (no window: the renderer keeps its default scale). A test aid,
@@ -65,6 +82,7 @@ namespace ps2_host_display
     {
         float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // window units
         int cropX = 0, cropY = 0, showWidth = 0, showHeight = 0, fullWidth = 0, fullHeight = 0; // pixels
+        int screenWidth = 0, screenHeight = 0; // the window's, pixels
     };
     PictureLayout layoutPicture(float screenWidth, float screenHeight, float pixelsPerUnit);
     // Publishes a layout's full size as the render request (the raylib loop does it for its own window).
