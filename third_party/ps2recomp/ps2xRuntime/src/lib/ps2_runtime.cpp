@@ -65,6 +65,7 @@ namespace ps2_host_display
     std::atomic<float> windowAspect{4.0f / 3.0f};
     std::atomic<bool> fitWindow{false};
     std::atomic<bool> keepFourThree{false};
+    std::atomic<float> fourThreeBars{0.0f};
     bool startMaximized = false;
     bool headless = false;
 
@@ -73,8 +74,9 @@ namespace ps2_host_display
         displayAspect.store(aspect, std::memory_order_relaxed);
     }
 
-    void setKeepFourThree(bool enabled)
+    void setKeepFourThree(bool enabled, float bars)
     {
+        fourThreeBars.store(enabled ? bars : 0.0f, std::memory_order_relaxed);
         keepFourThree.store(enabled, std::memory_order_relaxed);
     }
 
@@ -340,6 +342,12 @@ namespace ps2_host_display
         return overscanCrop.load(std::memory_order_relaxed);
     }
 
+    float overscanCropFractionY()
+    {
+        const float bars = fourThreeBars.load(std::memory_order_relaxed);
+        return bars + overscanCropFraction() * (1.0f - 2.0f * bars);
+    }
+
     void publishLayout(const PictureLayout &layout)
     {
         windowPixels.store(static_cast<uint32_t>(layout.screenWidth) | static_cast<uint64_t>(static_cast<uint32_t>(layout.screenHeight)) << 32,
@@ -374,7 +382,8 @@ namespace ps2_host_display
         const float crop = std::clamp(overscanCrop.load(std::memory_order_relaxed), 0.0f, 0.25f);
         // rounded up: at least the fraction asked for, so no row or column of the unpainted border shows
         layout.cropX = static_cast<int>(std::ceil(layout.showWidth * crop / (1.0f - 2.0f * crop) - 0.001f));
-        layout.cropY = static_cast<int>(std::ceil(layout.showHeight * crop / (1.0f - 2.0f * crop) - 0.001f));
+        const float cropY = std::clamp(overscanCropFractionY(), 0.0f, 0.25f);
+        layout.cropY = static_cast<int>(std::ceil(layout.showHeight * cropY / (1.0f - 2.0f * cropY) - 0.001f));
         layout.screenWidth = static_cast<int>(std::lround(screenWidth * pixelsPerUnit));
         layout.screenHeight = static_cast<int>(std::lround(screenHeight * pixelsPerUnit));
         layout.fullWidth = layout.showWidth + 2 * layout.cropX;
@@ -3811,7 +3820,8 @@ void PS2Runtime::run()
                 // The game's unpainted border, cropped as the game asks (setOverscanCrop): the same fraction from each edge.
                 const float crop = ps2_host_display::overscanCrop.load(std::memory_order_relaxed);
                 const float w = static_cast<float>(presentWidth), h = static_cast<float>(presentHeight);
-                srcRect = Rectangle{w * crop, h * crop, w * (1.0f - 2.0f * crop), h * (1.0f - 2.0f * crop)};
+                const float cropY = ps2_host_display::overscanCropFractionY();
+                srcRect = Rectangle{w * crop, h * cropY, w * (1.0f - 2.0f * crop), h * (1.0f - 2.0f * cropY)};
             }
             const Rectangle dstRect{layout.x, layout.y, layout.width, layout.height};
             DrawTexturePro(displayTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);

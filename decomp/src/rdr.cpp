@@ -172,6 +172,8 @@ void Rdr_SetupCamera(ptr32<_sRdrCamera> pCamera, tAngle viewAngle)
     cam.dValY = halfD * aspect;
     cam.dValX = scaledD * half;
     cam.dVal = scaledD * half;
+    if (const float t = rc::pictureTall(); t != 1.0f) // Europe's shape (rc_decomp.h)
+        cam.dValY = cam.dValY * ee_float(t);
     // Widescreen (rc_settings): Hor+, the x projection scaled by (4/3)/aspect and the side planes widened.
     ee_float sideHalf = rc::settings::widescreen() ? ee_float(rc::widescreen::widenHalfAngle(static_cast<float>(x))) : x;
     ee_float topHalf = x;

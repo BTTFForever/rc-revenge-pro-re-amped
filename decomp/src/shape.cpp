@@ -715,6 +715,8 @@ void alphaCamera(_sRdrCamera &cam)
     const ee_float dValX = ee_float(1.0f) / (sine / cosine) * ee_itof(G(gGfxP2).wd) * ee_float(0.5f);
     cam.dValX = rc::settings::widescreen() ? dValX * ee_float(rc::settings::hscale()) : dValX; // widescreen: Hor+
     cam.dValY = dValX * *static_cast<ee_float *>(guest_host(sym::lit4_327bcc));
+    if (const float t = rc::pictureTall(); t != 1.0f) // Europe's shape (rc_decomp.h)
+        cam.dValY = cam.dValY * ee_float(t);
     const int32_t player = G(gRdrPolyPlayer);
     constexpr float offset = RC_VERSION_EU ? 64.0f : 56.0f;
     cam.vertDrawOffset = player == 1 ? -offset : player == 2 ? offset : 0.0f;

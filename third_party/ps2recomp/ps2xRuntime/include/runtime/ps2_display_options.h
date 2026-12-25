@@ -14,7 +14,8 @@ namespace ps2_host_display
     void setFitWindow(bool enabled);
     // RC: a 4:3 picture on screen (the startup screens, a movie): shown at 4:3 with black bars whatever the aspect
     // and the fit-to-window setting, until turned off. From any thread.
-    void setKeepFourThree(bool enabled);
+    // bars: the fraction of the picture's height above and below it that is empty (Europe's movies), cropped with the border.
+    void setKeepFourThree(bool enabled, float bars = 0.0f);
     // The fraction of the picture's width and of its height cropped from each edge when it is shown (0: none): the
     // game's unpainted border (decomp/rc_decomp.h, overscanZoom). The same fraction on all sides keeps the aspect.
     void setOverscanCrop(float fraction);
@@ -89,6 +90,8 @@ namespace ps2_host_display
     void publishLayout(const PictureLayout &layout);
     // The fraction set by setOverscanCrop.
     float overscanCropFraction();
+    // The same for the top and bottom: more while a picture with bars is shown (setKeepFourThree).
+    float overscanCropFractionY();
 
     // RC: texture filtering (NOTES "Texture filtering options"). The overlay (text, HUD, menus: draws whose vertices
     // carry kOverlayQ as Q, written by the game's 2D sprite code) and the rest (the 3D world) each have their own.

@@ -757,8 +757,9 @@ namespace
         const ps2_host_display::PictureLayout layout =
             ps2_host_display::layoutPicture(static_cast<float>(targetWidth), static_cast<float>(targetHeight), 1.0f);
         const float crop = std::clamp(ps2_host_display::overscanCropFraction(), 0.0f, 0.25f);
+        const float cropY = std::clamp(ps2_host_display::overscanCropFractionY(), 0.0f, 0.25f);
         const float pw = s.pictureWidth, ph = s.pictureHeight, k = s.supersample;
-        float src[4] = {pw * crop, ph * crop, pw * (1.0f - 2.0f * crop), ph * (1.0f - 2.0f * crop)};
+        float src[4] = {pw * crop, ph * cropY, pw * (1.0f - 2.0f * crop), ph * (1.0f - 2.0f * cropY)};
         int mode = 0;
         const bool sized = std::fabs(pw - static_cast<float>(layout.fullWidth) * k) < 0.75f && std::fabs(ph - static_cast<float>(layout.fullHeight) * k) < 0.75f;
         if (sized)

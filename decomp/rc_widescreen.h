@@ -96,5 +96,7 @@ struct RaceMenuScope
 // black bars whatever the aspect setting: they are fixed pictures, not a view the game widens.
 enum class Picture { StartupScreens, Movie };
 void fourThree(Picture which, bool on);
+// The game's own picture is now the one on screen (GfxP2_SwapBuffers).
+void pictureSwapped();
 
 } // namespace rc::widescreen

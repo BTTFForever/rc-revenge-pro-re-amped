@@ -418,6 +418,14 @@ inline float overscanZoom()
                                   : static_cast<float>(kScreenLines - 6) / static_cast<float>(kScreenLines);
     return zoom;
 }
+// Europe's picture has 256 lines where USA's has 240, in the same height on the screen, and the game's shapes were not
+// changed for it: everything was 6% too short. Enhanced: the 3D's y scale (Rdr_SetupCamera, the alpha camera) and the 2D's
+// (rc_widescreen.cpp) are 256/240 of the game's there. RC_EU_SHAPE=0: the game's own. USA: 1.
+inline float pictureTall()
+{
+    static const float tall = !RC_VERSION_EU || envIs("RC_EU_SHAPE", '0') ? 1.0f : static_cast<float>(kScreenLines) / 240.0f;
+    return tall;
+}
 inline int32_t scissorLeft() { return fullFrameScissor() ? 0 : 3; }
 inline int32_t scissorRight() { return fullFrameScissor() ? 0x27f : 0x27d; }
 inline int32_t scissorTop() { return fullFrameScissor() ? 0 : 3; }

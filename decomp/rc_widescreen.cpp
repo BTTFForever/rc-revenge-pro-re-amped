@@ -19,11 +19,28 @@ template <typename T>
 T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 } // namespace
 
+namespace {
+bool g_showing[2] = {};
+bool g_fourThree = false;
+void showFourThree(bool on)
+{
+    g_fourThree = on;
+    // Europe's 240 lines lie 8 down in its 256 (kMovieTop, backdrop.cpp's kTop): the bars go, as its shape does (pictureTall).
+    ps2_host_display::setKeepFourThree(on, pictureTall() == 1.0f ? 0.0f : 8.0f / static_cast<float>(kScreenLines));
+}
+} // namespace
+
 void fourThree(Picture which, bool on)
 {
-    static bool showing[2] = {};
-    showing[static_cast<int>(which)] = on;
-    ps2_host_display::setKeepFourThree(showing[0] || showing[1]);
+    g_showing[static_cast<int>(which)] = on;
+    if (on)
+        showFourThree(true); // off again in pictureSwapped: the last of them stays on screen until the game's own picture
+}
+
+void pictureSwapped()
+{
+    if (g_fourThree && !g_showing[0] && !g_showing[1])
+        showFourThree(false);
 }
 
 float widenHalfAngle(float half)
@@ -216,8 +233,8 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
     // x' = ax + (x + dx - ax) hs s, y' = ay + (y + dy - ay) s
     w.kx = hs * s;
     w.bx = ax * (1.0f - w.kx) + dx * w.kx;
-    w.ky = s;
-    w.by = ay * (1.0f - s) + dy * s;
+    w.ky = s * pictureTall();
+    w.by = ay * (1.0f - w.ky) + dy * w.ky;
 }
 
 // Test aid (RC_HUD_PLACE=1): a line when a HUD element's place (scale and offset, 1/16 pixels) is not the one it had.
@@ -272,7 +289,7 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
         m_sideBySide = sideBySide && race && kind == Ui;
         m_menuRow = race ? 0 : g_menuRow;
     }
-    if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide)
+    if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide && pictureTall() == 1.0f)
         return;
     if (anchorX(anchor) == 0)
         return;
@@ -343,7 +360,7 @@ void AnchorScope::apply()
         putInPlace();
         return;
     }
-    if (hs >= 1.0f && s >= 1.0f)
+    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f)
         return;
     int32_t wsAnchor = anchorX(m_anchor);
     if (m_split && m_anchor == kAuto)
@@ -385,7 +402,7 @@ void AnchorScope::apply()
         ay = row < 0 ? static_cast<float>(top) : row > 0 ? static_cast<float>(bottom) : static_cast<float>(top + bottom) * 0.5f;
     }
     compose(w.kx, w.bx, hs, static_cast<float>(wsAnchor), s, ax);
-    compose(w.ky, w.by, 1.0f, 0.0f, s, ay);
+    compose(w.ky, w.by, 1.0f, 0.0f, s * pictureTall(), ay); // Europe's shape (rc_decomp.h)
     putInPlace();
 }
 
@@ -425,19 +442,19 @@ bool menuScissor(int32_t &x1, int32_t &y1, int32_t &x2, int32_t &y2)
         return false;
     const float hs = settings::uiPillarbox() ? settings::hscale() : 1.0f;
     const float s = raceNonMenu() ? settings::hudScale() : settings::menuScale();
-    if (hs >= 1.0f && s >= 1.0f)
+    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f)
         return false;
     // The scissor is in pixels from the menus' 2D origin (0x6c0, 0x780).
     float kx, bx, ky, by;
     compose(kx, bx, hs, static_cast<float>(kCentreX), s, static_cast<float>(kCentreX));
     const float ay = g_menuRow < 0 ? static_cast<float>(kCentreY - kHalfLines) : g_menuRow > 0 ? static_cast<float>(kCentreY + kHalfLines) : static_cast<float>(kCentreY);
-    compose(ky, by, 1.0f, 0.0f, s, raceNonMenu() ? static_cast<float>(kCentreY) : ay);
+    compose(ky, by, 1.0f, 0.0f, s * pictureTall(), raceNonMenu() ? static_cast<float>(kCentreY) : ay);
     const auto mapX = [&](int32_t v) { return (kx * static_cast<float>((v + 0x6c0) << 4) + bx) / 16.0f - 0x6c0; };
     const auto mapY = [&](int32_t v) { return (ky * static_cast<float>((v + 0x780) << 4) + by) / 16.0f - 0x780; };
     x1 = static_cast<int32_t>(std::floor(mapX(x1)));
-    y1 = static_cast<int32_t>(std::floor(mapY(y1)));
+    y1 = std::max(0, static_cast<int32_t>(std::floor(mapY(y1))));
     x2 = static_cast<int32_t>(std::ceil(mapX(x2)));
-    y2 = static_cast<int32_t>(std::ceil(mapY(y2)));
+    y2 = std::min(kScreenLines, static_cast<int32_t>(std::ceil(mapY(y2))));
     return true;
 }
 

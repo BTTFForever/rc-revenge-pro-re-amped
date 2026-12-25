@@ -49,6 +49,7 @@ void GfxP2_SwapBuffers()
         const rc::gfx::SpanKicks flip(rc::gfx::KickLabel{rc::gfx::KickFlip, guest_addr(&dbuff), rdr.frameNumber, 0u});
         guest_call(kSceGsSwapDBuff, guest_addr(&dbuff), rdr.frameNumber);
     }
+    rc::widescreen::pictureSwapped();
 
     const uint32_t now = hw_read32(kT0Count);
     const uint32_t flipStart = G(swapTime1);

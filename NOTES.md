@@ -7790,3 +7790,20 @@ Issue 3 on GitHub: the mouse pointer stays on the screen, and there is no choice
   click (`restCursor`; the raylib loop has the same).
 - Checked by picture and log: every resolution on both renderers in a window, stepping through them in the menu, USA, and
   the PS2's in Europe. The black rain of the same issue was not reproduced: Vulkan and OpenGL, both blends, fake devices.
+
+## Europe's picture shape (2026-12-26)
+
+Everything in the Europe version was 6% shorter than in USA's: the PAL picture has 256 lines where the NTSC one has 240, shown
+in the same height, and the game's 3D aspect constant (0.47) and its 2D drawings were not changed for it.
+
+- **3D.** `pictureTall()` (`rc_decomp.h`, 256/240 in Europe, 1 in USA) multiplies the y projection scale in
+  `Rdr_SetupCamera` and in the alpha camera (`shape.cpp`). As much of the world is seen as in USA; the culling keeps Europe's
+  slightly taller cone.
+- **2D.** The anchor scopes (`rc_widescreen.cpp`) make the HUD and the menus taller by the same factor, toward the edge or
+  centre they are anchored to, as the HUD and menu scales do; the menus' scissors follow.
+- **Startup screens and movies.** Their 240 lines lie 8 lines down in the 256: the window crops the empty lines
+  (`setKeepFourThree`'s bars), so they fill the 4:3 picture as in USA.
+  Both versions: the 4:3 picture now ends with the game's first own picture (`pictureSwapped`), not when the movie is stopped;
+  its last picture was stretched to the window for a moment.
+- `RC_EU_SHAPE=0` gives the game's own shape.
+- The reference corpus for Europe was recorded again (all 41 entries): only the picture lists and native 2D positions changed.
