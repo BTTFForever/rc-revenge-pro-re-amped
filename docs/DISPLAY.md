@@ -10,7 +10,8 @@ The screen settings are in **Game Options > Display** (the game's Screen Adjust 
 
 | Setting | Choices | What it does |
 |---|---|---|
-| Screen mode | Window, Fullscreen | Fullscreen on the current monitor (F11 toggles too); on Windows borderless (no display mode switch, so the monitor does not re-sync) |
+| Screen mode | Window, Borderless, Exclusive | Window: the size of the Resolution. Borderless: the whole monitor (F11 toggles too), whose own mode stays, the picture scaled to it. Exclusive: the monitor switched to the Resolution, if it has it in its own shape; else as Borderless |
+| Resolution | Auto, 480p to 2160p, Original PS2 | The size the picture is drawn at, on both renderers. Auto: the window's or monitor's. Original PS2: 640 x 480 |
 | Aspect ratio | 4:3, 16:9, 16:10, 21:9, Auto | Hor+ widescreen: the 3D view widens, nothing is stretched. Auto follows the window (in fullscreen the monitor), live while it is resized, from 4:3 up to 32:9; a narrower or wider one gets black bars. Saved as `aspect` (4:3, 16:9, 16:10, 21:9, auto) |
 | HUD and menus | Corrected, Stretched | In widescreen: HUD pinned to the screen's corners (in split screen each half's, to the screen's sides), the Track Editor's panels at the screen's left and right edges and menus kept in shape (pillarboxed), or the original layout stretched |
 | HUD scale | 1.0x to 0.5x | The race HUD smaller, each part shrunk toward its own corner or edge (position and laps top right, speedometer bottom right, map bottom left, the weapon and the wrong-way sign toward the edge nearest them; in split screen toward its own half's corners). For big high-resolution screens. Saved as `hud_scale` (100 to 50) |
