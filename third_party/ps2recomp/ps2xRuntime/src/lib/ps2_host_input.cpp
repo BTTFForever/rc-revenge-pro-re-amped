@@ -337,6 +337,7 @@ namespace ps2_host_input
         std::mutex g_shotMutex;
         std::string g_shotName; // a "shot <name>" line: the window loop saves the next picture as <name>.png
         std::atomic<bool> g_liveQuit{false}; // a "quit" line
+        std::atomic<int> g_liveFocus{-1};    // "focus on" and "focus off" lines: what watchForPause takes the focus to be
 
         void runLiveInput()
         {
@@ -384,6 +385,11 @@ namespace ps2_host_input
                         if (line == "quit")
                         {
                             g_liveQuit.store(true);
+                            continue;
+                        }
+                        if (line == "focus on" || line == "focus off") // at once; the window's own focus is left alone
+                        {
+                            g_liveFocus.store(line == "focus on" ? 1 : 0);
                             continue;
                         }
                         if (line.rfind("shot ", 0) == 0) // in port 0's order
@@ -894,8 +900,12 @@ namespace ps2_host_input
             }();
             static bool hadFocus = false;
             static bool hadPad[ps2_host_gamepad::kSlots]{};
-            const bool focus = hostWindowFocused();
-            const char *why = hadFocus && !focus && onFocus && (isDriving(0u) || isDriving(1u)) ? "the window lost the focus" : nullptr;
+            const int live = g_liveFocus.load();
+            const bool focus = live >= 0 ? live == 1 : hostWindowFocused();
+            const bool racing = isDriving(0u) || isDriving(1u), left = hadFocus && !focus && onFocus;
+            const char *why = left && racing ? "the window lost the focus" : nullptr;
+            if (left && !racing)
+                std::cerr << "[controls] the window lost the focus: nobody is driving, nothing to pause" << std::endl;
             hadFocus = focus;
             {
                 std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);

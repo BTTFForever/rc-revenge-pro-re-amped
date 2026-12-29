@@ -75,7 +75,7 @@ trigger pulled or a stick pushed 40% of the way; `pad3 unplug` and `pad3 plug`
 disconnect and reconnect one; `key <name> <hold ms> <gap ms>`, a settings-file key name, holds a key inside the game
 only, nothing reaches the desktop), through the whole gamepad path (`PS2X_SDL_VIRTUAL_PAD_TYPE=ps4|xbox` gives them a DualShock 4's
 or an Xbox 360 controller's ids, so SDL labels their buttons that way; `steam` a 2026 Steam Controller's, and logs the feature
-reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logged, `[gamepad] virtual pad 0 LED ...`; `RC_PROMPTS_LOG=1` logs what each button prompt shows); a line `quit` ends the game as the window's close
+reports sent to it; `ps5` a DualSense's, with a light bar whose colours are logged, `[gamepad] virtual pad 0 LED ...`; `RC_PROMPTS_LOG=1` logs what each button prompt shows); `focus off` and `focus on` play the window losing and gaining the focus (with `PS2X_PAUSE_ON_FOCUS=1`); a line `quit` ends the game as the window's close
 button does; a line `shot <name>` saves the window's picture as
 `<name>.png` in `PS2X_SCREENSHOT_DIR` (in order with port 0's lines). `PS2X_WATCH_RECT=<x0>,<y0>,<x1>,<y1>` (fractions of the
 window) with `PS2X_WATCH_LOG=<file>` logs that rectangle's mean colour at every present, to count a brief flash without

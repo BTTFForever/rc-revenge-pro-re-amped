@@ -59,11 +59,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+extern "C" const char __ImageBase; // the program's own headers (the linker's)
 
 namespace
 {
@@ -391,6 +394,25 @@ namespace
         SDL_Quit();
     }
 
+    // The pipelines the driver made, kept for the next start (rhi_set_pipeline_cache_path; RC_VK_PIPELINE_CACHE=0: not).
+    // One file a build, named by its link time: the RHI drops those of other builds.
+    std::string pipelineCacheFile()
+    {
+        const char *on = std::getenv("RC_VK_PIPELINE_CACHE"), *folder = std::getenv("PS2X_GS_SHADER_CACHE_DIR");
+        if ((on && *on == '0') || !folder || !*folder)
+            return {};
+        const auto *image = reinterpret_cast<const unsigned char *>(&__ImageBase);
+        uint32_t header = 0, stamp = 0, size = 0;
+        std::memcpy(&header, image + 0x3C, 4);          // IMAGE_DOS_HEADER.e_lfanew
+        std::memcpy(&stamp, image + header + 8, 4);     // IMAGE_FILE_HEADER.TimeDateStamp
+        std::memcpy(&size, image + header + 0x50, 4);   // IMAGE_OPTIONAL_HEADER64.SizeOfImage
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        char name[64];
+        std::snprintf(name, sizeof name, "/pipelines-%08x%08x.vkcache", stamp, size);
+        return std::string(folder) + name;
+    }
+
     bool open(const char *title)
     {
         Host &h = g_host;
@@ -416,6 +438,8 @@ namespace
         device.vsync = h.vsync;
         device.debugLayers = false; // ICO_VK_VALIDATION=1 asks for the layer
         device.appName = "rc_revenge_pro";
+        const std::string cache = pipelineCacheFile();
+        rhi_set_pipeline_cache_path(cache.c_str());
         const bool fakeInitFailure = testFail("init");
         if (fakeInitFailure || !rhi_init(&device))
         {

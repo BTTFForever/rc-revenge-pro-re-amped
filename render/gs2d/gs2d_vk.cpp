@@ -297,7 +297,11 @@ namespace rc::rd
                         }
         }
         std::vector<RhiPipeline> made(descs.size());
+        const auto began = std::chrono::steady_clock::now();
         rhi_create_pipelines(descs.data(), static_cast<uint32_t>(descs.size()), made.data(), nullptr);
+        std::fprintf(stderr, "[vk-native] %zu pipelines made in %.0f ms (%s)\n", descs.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(),
+                     rhi_pipeline_cache_loaded() ? "kept from an earlier start" : "none kept from an earlier start");
         for (size_t i = 0; i < made.size(); ++i)
         {
             if (!made[i].id)

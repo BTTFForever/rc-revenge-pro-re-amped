@@ -1,4 +1,13 @@
 
+## Shader preparation (2026-12-29)
+
+Planned for the loading screens, not needed there: both renderers make what a race draws with at the start (`Gs2dVk::create`, every
+pipeline; `gs_hw_backend.cpp` `ensure`), and only OpenGL's palette-from-a-target program waits for its first use. The start itself:
+Vulkan's 176 pipelines took 136-170 ms on an RTX 2070 SUPER. They are now kept in the shader folder
+(`pipelines-<link time and size>.vkcache`, 1.2 MB, one file a build; `RC_VK_PIPELINE_CACHE=0`: not): 19 ms. Not measured on AMD or Intel.
+
+`focus off` / `focus on` (`PS2X_PAD_LIVE`) play the window losing the focus: the race pauses, Start resumes it.
+
 ## A check of everything before 1.0 (2026-12-26)
 
 Four independent read-throughs (renderer, game additions, saves and launcher, sound, input and window), the full corpus, and long
