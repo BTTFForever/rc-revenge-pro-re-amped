@@ -202,7 +202,8 @@ void onFatalSignal(int signal)
     setrlimit(RLIMIT_FSIZE, &size);
     std::signal(SIGXFSZ, SIG_IGN);
     for (const int signal : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGALRM, SIGTRAP})
-        std::signal(signal, onFatalSignal);
+        if (signal == SIGALRM || std::getenv("RC_ORACLE_SYSTEM_CRASH") == nullptr) // set: the system reports the crash (Android: adb logcat -b crash)
+            std::signal(signal, onFatalSignal);
     alarm(static_cast<unsigned>(options.timeout));
     std::atexit(onExit);
 #else
@@ -644,7 +645,7 @@ int main(int argc, char **argv)
 #else
     // Threads that each start a child on the next group of functions; after a crash the rest of the group gets a new one.
     (void)sizeof(Running);
-    constexpr size_t kGroup = 24;
+    constexpr size_t kGroup = 1; // each function in a fresh process, as fork gives it: some keep state on the host between inputs
     std::vector<std::vector<JobResult>> found(options.dumps.size(), std::vector<JobResult>(chosen.size()));
     std::atomic<size_t> nextGroup{0};
     const size_t groups = (chosen.size() + kGroup - 1) / kGroup;

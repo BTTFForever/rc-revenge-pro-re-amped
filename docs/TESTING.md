@@ -190,6 +190,13 @@ How it can be exact (NOTES "The reference corpus"):
   depends on the view"); `RC_SCENERY_ANIM=original` draws the levels' animated objects with the original's
   code, `steps` at whole key frames as with Smooth motion off.
 
+## Phone against PC (Android port)
+
+`tools/arm_check` runs the offline checks on this PC and on a phone connected with `adb`, and compares the results:
+`run.sh` (number helpers), `replay.sh` (`rc_replay` on the recordings) and `oracle.sh` (each decompiled function, on memory
+dumps). They need the ARM64 build and a few files on the phone; each script's first lines say which, and `ANDROID_DESIGN.md`
+section 12 has the build command and the results.
+
 ## Running from the source tree
 
 Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the internal resolution at a

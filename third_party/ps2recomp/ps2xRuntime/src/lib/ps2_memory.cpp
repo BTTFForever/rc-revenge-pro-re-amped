@@ -445,8 +445,10 @@ bool PS2Memory::initialize(size_t ramSize)
     try
     {
         // Allocate main RAM
-        m_rdram = new uint8_t[ramSize];
-        std::memset(m_rdram, 0, ramSize);
+        // Some spare bytes: an unaligned access at the last address (a wild pointer) runs past the end, where Android has a
+        // guard page.
+        m_rdram = new uint8_t[ramSize + 64u];
+        std::memset(m_rdram, 0, ramSize + 64u);
 
         // Allocate scratchpad
         m_scratchpad = new uint8_t[PS2_SCRATCHPAD_SIZE];

@@ -1,7 +1,8 @@
 # Android port: study and staged plan
 
-Status: the study and stage 0 are done (2026-12-30, study at commit 75b3d34). `adb` is installed and the phone has been
-read. Nothing is built yet. Stage 1 starts when the project's owner says so.
+Status: the study and stages 0 and 1 are done (2026-12-30, study at commit 75b3d34). All recompiled and native game code
+runs on the phone as command-line programs, and its results match the PC's (section 12). There is no app yet. Stage 2 starts
+when the project's owner says so.
 
 The aim is an Android app beside the Windows version, with a Pixel 9 as the first phone. Windows keeps working as it does
 now. As on Windows, the goal is the version the developers would make today, not PS2 accuracy. Both game versions (USA and
@@ -46,7 +47,7 @@ code is 128-bit SSE to SSE4.1, about 150 different instructions, none of them th
 | a few files in `decomp/src` (collision, rdr, vifpk, effects) | copies and small vector sums | sse2neon |
 | `ps2_runtime.cpp`, `ps2_memory.cpp`, VIF/VU interpreters, CPU rasteriser | runtime support | sse2neon |
 | `third_party/port_engine` | experimental renderer, has one AVX user | left out on Android |
-| `__rdtsc` (three places, timing only) | cheap clock | the ARM counter `cntvct_el0` |
+| `__rdtsc` (timing only) | cheap clock | the ARM counter `cntvct_el0`; it does not count processor cycles, so per-stage tick figures need its own scale |
 
 sse2neon is one MIT-licensed header. It must be built with `SSE2NEON_PRECISE_MINMAX=1`, or min/max treat NaN differently
 from Intel. Its add, multiply, divide and square root are the ARM instructions themselves, so they give the same bits.
@@ -64,15 +65,17 @@ register. ARM cannot separate flushing inputs from flushing outputs; our code al
 
 Things that differ quietly and need a check or fix:
 
-| Trap | Effect if missed | Remedy |
+| Trap | Effect if missed | After stage 1 |
 |---|---|---|
-| NaN made by an invalid sum is negative on Intel, positive on ARM | `PS2_VADD`/`PS2_VSUB` clamp could give the largest positive number instead of the largest negative | test it; a small fix in the clamp |
-| Out-of-range float to integer casts in plain C++ | other values; about 95 candidate lines outside the checked helpers | review each; use the helpers |
+| NaN made by an invalid sum is negative on Intel, positive on ARM | `PS2_VADD`/`PS2_VSUB` clamp could give the largest positive number instead of the largest negative | **Real, fixed** in `ps2_runtime_macros.h`, for ARM only |
+| The compiler moving sums across a rounding mode change | rare last-bit errors | **Real, fixed**: Clang did it (1.8 % of one kind of sum a last bit off). `-frounding-math`, and sse2neon's mode switch is a call |
+| A 2 or 4 byte access at the last byte of PS2 memory (a wild pointer) runs past its end | Android has a guard page there and ends the program; Windows lets it pass | **Real, fixed**: 64 spare bytes after the block. Found by the function checker, on made-up input |
+| Android's C++ library orders equal elements of `std::sort` differently | another order of results | Searched: only one test set-up depended on it |
+| Out-of-range float to integer casts in plain C++ | other values | The function checker covers the decompiled code. The rest is about 15 lines (screen positions, controller strength), read one by one: no race logic |
 | `char` is unsigned on ARM | wrong signs | `-fsigned-char` |
-| Clang instead of GCC: order of evaluating function arguments | random numbers drawn in another order | search for calls with two draws |
-| The compiler moving sums across a rounding mode change | rare last-bit errors | barriers or `-frounding-math` |
-| ARM lets other cores see writes in another order | rare freezes or corruption | review about 30 files that use explicit atomics; thread checker runs |
-| sin/cos/pow of the system library in presentation code (camera blending, HUD, sound table) | last-bit differences in pictures or sound, not in race logic | compare; bake the sound table if needed |
+| Clang instead of GCC: order of evaluating function arguments | random numbers drawn in another order | Searched: no statement in the game's code draws two in an open order |
+| ARM lets other cores see writes in another order | rare freezes or corruption | The hand-overs between the reader threads were read and use release and acquire; the threaded replay gives the same lists. A thread checker run waits for the app |
+| sin/cos/pow of the system library in presentation code (camera blending, HUD) | last-bit differences in pictures, not in race logic | Not compared yet: needs the running game (stage 3). The sound replays match bit for bit |
 
 NOTES.md records that an earlier Clang build on the PC was slower and froze once. The cause was not found, so a freeze on the
 phone should not be assumed to be an ARM problem.
@@ -189,24 +192,14 @@ the Windows quick corpus for USA and Europe.
 | Stage | Work | Done when |
 |---|---|---|
 | **0. Phone facts (done)** | Install `adb`. Ask the phone for its Vulkan features, driver, page size and refresh rates | Section 5.1 is confirmed or corrected from the real phone |
-| **1. ARM64 core, no app** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
+| **1. ARM64 core, no app (done)** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
 | **2. App, window, menus** | Gradle project, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
 | **3. A race** | Full races, pause and return, surface loss | The quick corpus on the phone gives the PC's race results; every difference in pictures is explained |
 | **4. Sound, saves, pads** | Sound, films, memory cards, settings, export and import, rumble, and touch controls if chosen | A PC save loads on the phone and goes back; ten switches away and back without loss |
 | **5. Speed and heat** | GPU path without doubles, passes, antialiasing, spin waits | The chosen frame rate holds on the heaviest levels for 30 minutes |
 | **6. Packaging** | Notices, icon, signing, build script, player guide | A test app installs on a clean phone. Releasing needs a separate OK |
 
-Tests for stage 1. Game data goes only to the owner's phone:
-
-- **Offline oracle** (`tools/oracle.sh`): compares recompiled and native code on memory dumps. It needs `fork`, so it does
-  not run on Windows today but can on the phone. It compares two versions on the *same* processor, so agreement does
-  not prove the phone matches the PC. It needs an added checksum of the results, and a way to run the same cases on the PC.
-- `rc_vumul_test`, `rc_tex_test`, `rc_record_test`, `rc_gs2d_test`: small tests.
-- `rc_replay` on recorded frames: compare the draw lists byte for byte.
-- `rc_audio_replay`, `rc_music_replay`, `rc_sdrdrv_replay`: compare the sound output.
-
-A first stage 1 step within reach is one small program that runs the float and vector helpers on fixed inputs, on both
-machines, and compares checksums. It tests most of 2.2 before the large build.
+The tests of stage 1 and their results are in section 12.
 
 ## 9. What must be installed
 
@@ -215,8 +208,8 @@ Nothing is installed or downloaded without an OK.
 | Item | Size | Needed from |
 |---|---|---|
 | Android platform-tools (`adb`) | 8.2 MB (37.0.3), installed | stage 0 |
-| Android NDK (r30, or r28c as ico-pc uses) | r30 is 728 MB | stage 1 |
-| `sse2neon.h` | one source file | stage 1 |
+| Android NDK r30 | 728 MB download, installed outside the repository | stage 1 |
+| `sse2neon.h` 1.9.1 | in `third_party/sse2neon` | stage 1 |
 | Android command-line tools, SDK platform, build tools | not looked up | stage 2 |
 | Gradle and the Android plugin | not looked up | stage 2 |
 | SDL3 source, same version as Windows | not looked up | stage 2 |
@@ -232,7 +225,7 @@ unlocked or erased. USB debugging can be switched off between sessions.
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Install the NDK and sse2neon, and start stage 1 | Yes | now |
+| Start stage 2 and its downloads (SDL3 source, Android SDK tools, Gradle) | Yes | now |
 | Gamepad only, or touch controls too | Gamepad first; touch before any public release | stage 4 |
 | Frame rate | A steady 60 first, 120 as an option if heat allows | stage 5 |
 | Tiny differences in 3D from the PC in return for speed | Try the exact rewrite first; show pictures if it is too slow | stage 5 |
@@ -243,10 +236,55 @@ unlocked or erased. USB debugging can be switched off between sessions.
 ## 11. Not known yet
 
 - The phone's present modes.
-- Speed, heat and sound delay. No number in this document was measured on a phone.
-- Whether the NaN sign, argument order or memory order traps actually occur in our code.
+- Speed, heat and sound delay. The stage 1 runs say nothing about speed: with the screen off the phone's processor runs at
+  0.4 to 1 GHz.
 - Why the earlier Clang build was slower and froze.
 - How well controller enhancements work through Android.
+
+## 12. Stage 1: what was built and compared
+
+Every check runs the same input on the PC and on the Pixel 9 and compares the results. The scripts are in `tools/arm_check`.
+
+| Check | What it covers | Result |
+|---|---|---|
+| `run.sh` (`num_check`) | the float, vector and integer helpers in three rounding modes | 253 checksums agree |
+| `rc_vu1_test`, `rc_vumul_test` | the vector unit's arithmetic | 125 million results, 0 differ |
+| `rc_tex_test`, `rc_record_test` | textures, frame records | pass |
+| `replay.sh lists` | the 86 recorded scenes (USA and Europe) turned into draw lists | 86 of 86 the same, byte for byte |
+| `replay.sh "lists --workers 3 --pipe"` | the same on several threads | @@THREADS@@ |
+| `replay.sh "vif --vu1 strict"`, `tex` | graphics data and textures | 86 of 86 the same each |
+| `replay.sh emu` | the recompiled vector unit programs | the same, but for level 8 (below) |
+| `rc_audio_replay` | the sound mix of 8 recordings | the same samples |
+| `rc_sdrdrv_replay`, `rc_music_replay` | sound driver and disc music | the same |
+| `oracle.sh usa`, `oracle.sh eu` | each decompiled function against its recompiled original on random input, then phone against PC | @@ORACLE@@ |
+
+`rc_gs2d_test` stops on the phone: the exact picture needs 64-bit floats in shaders, which its GPU lacks (section 5).
+
+Level 8's difference is the PC's, not the phone's: there GCC's build of the recompiled environment-map program is a last bit
+off our native version, on the phone the two agree. PC builds from 10 December do the same. The game draws with the native
+version, whose lists are the same on both.
+
+To build (paths are examples; `RC_SDL3_HEADERS` is a folder with SDL3's headers in `SDL3/` and `xxhash.h`):
+
+```
+cmake -S . -B build-android-usa -G Ninja -DCMAKE_BUILD_TYPE=Release -DRC_SDL3_HEADERS=<folder>
+      -DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+ninja -C build-android-usa rc_replay rc_oracle
+```
+
+`oracle.sh` compares with a PC build made by Clang, `PC_BUILD=build-pc-clang`. GCC works out function arguments in another
+order, so the checker's set-ups draw other random inputs. Clang for Windows works with MSYS2's libraries:
+
+```
+cmake -S . -B build-pc-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSROOT=<msys64>/mingw64
+      -DCMAKE_C_COMPILER=<LLVM>/bin/clang.exe -DCMAKE_CXX_COMPILER=<LLVM>/bin/clang++.exe
+      -DCMAKE_C_COMPILER_TARGET=x86_64-w64-mingw32 -DCMAKE_CXX_COMPILER_TARGET=x86_64-w64-mingw32
+      -DCMAKE_C_FLAGS=-frounding-math -DCMAKE_CXX_FLAGS=-frounding-math -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
+```
+
+SDL3 and raylib are stand-ins in this build (`tools/arm_check/sdl_tests.cpp`, `ps2_android_raylib.cpp`): the tests need only
+threads and clocks. Stage 2 replaces the first with the real SDL3.
 
 ## Sources
 

@@ -306,7 +306,7 @@ void writeSummary(const std::string &path)
 // oracle (decomp/oracle). ramBackup is RAM as the step began; a whole-RAM input puts it back afterwards. Detail lines go
 // to stderr while mismatchesSoFar < 4. On a cut-short original the scratch area and globals are put back and nothing
 // is compared.
-uint64_t *g_fuzzDigest = nullptr; // Set by the offline oracle only: a digest of every compared input's result, to compare machines.
+uint64_t *g_fuzzDigest = nullptr; // Set by the offline oracle only: a digest of every input's results, to compare machines.
 
 static void foldDigest(uint64_t &digest, const void *data, size_t size)
 {
@@ -470,6 +470,26 @@ FuzzCaseResult fuzzCase(Entry &entry, uint8_t *rdram, const R5900Context &live, 
             const uint32_t top = getRegU32(&inputs, 29) & PS2_RAM_MASK;
             foldDigest(*g_fuzzDigest, g_expected.get(), top > kStackScratch ? top - kStackScratch : 0u);
             foldDigest(*g_fuzzDigest, g_expected.get() + top, PS2_RAM_SIZE - top);
+        }
+        // The native version's results: where it differs from the original on purpose, the lines above say nothing about it.
+        foldDigest(*g_fuzzDigest, rdram, kLowPage);
+        foldDigest(*g_fuzzDigest, rdram + kScratch, kScratchSize);
+        for (uint32_t block = 0; block < kBlocks; ++block)
+        {
+            const uint32_t offset = block * kBlock, size = std::min(kBlock, kDataSize - offset);
+            if (std::memcmp(rdram + kDataStart + offset, globalsStart.get() + offset, size) != 0)
+                foldDigest(*g_fuzzDigest, rdram + kDataStart + offset, size);
+        }
+        if (entry.returns == ReturnKind::Gpr)
+            foldDigest(*g_fuzzDigest, &nativeCtx.r[2], 8u);
+        else if (entry.returns != ReturnKind::None)
+            foldDigest(*g_fuzzDigest, &nativeCtx.f[0], 4u);
+        foldDigest(*g_fuzzDigest, ps2GetScratchpadHostPtr(), PS2_SCRATCHPAD_SIZE);
+        if (entry.fuzzWholeRam)
+        {
+            const uint32_t top = getRegU32(&inputs, 29) & PS2_RAM_MASK;
+            foldDigest(*g_fuzzDigest, rdram, top > kStackScratch ? top - kStackScratch : 0u);
+            foldDigest(*g_fuzzDigest, rdram + top, PS2_RAM_SIZE - top);
         }
     }
     const bool regsSame = entry.returns == ReturnKind::None ||

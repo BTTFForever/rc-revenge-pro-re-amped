@@ -36,6 +36,10 @@ struct Vec
     float x, y, z;
 };
 
+// Rounded sine and cosine: the last digit differs between systems' libraries, and the inputs should not.
+float sine(float angle) { return static_cast<float>(std::round(std::sin(static_cast<double>(angle)) * 65536.0) / 65536.0); }
+float cosine(float angle) { return static_cast<float>(std::round(std::cos(static_cast<double>(angle)) * 65536.0) / 65536.0); }
+
 Vec cross(Vec a, Vec b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 
 Vec normalised(Vec v)
@@ -60,7 +64,7 @@ Vec makePoly(Rng &rng, _sColPolyPSX &poly, float spread = 900.0f)
     else
     {
         const float heading = rng.range(0.0f, 6.2831853f);
-        normal = normalised({std::cos(heading), rng.range(-0.4f, 0.4f), std::sin(heading)}); // Wall.
+        normal = normalised({cosine(heading), rng.range(-0.4f, 0.4f), sine(heading)}); // Wall.
     }
     if (rng.chance(10))
         normal = {-normal.x, -normal.y, -normal.z};
@@ -75,7 +79,7 @@ Vec makePoly(Rng &rng, _sColPolyPSX &poly, float spread = 900.0f)
     for (int i = 0; i < count; ++i)
     {
         const float angle = turn + (static_cast<float>(reversed ? count - i : i) + rng.range(-0.3f, 0.3f)) * 6.2831853f / static_cast<float>(count);
-        const float u = radius * std::cos(angle), w = radius * std::sin(angle);
+        const float u = radius * cosine(angle), w = radius * sine(angle);
         corners[i] = {centre.x + across.x * u + along.x * w, centre.y + across.y * u + along.y * w, centre.z + across.z * u + along.z * w};
         if (corners[i].y > corners[highest].y)
             highest = i;
@@ -171,7 +175,7 @@ World buildWorld(Rng &rng, uint32_t scratch)
                 const size_t limit = list == 0 ? kMaxInside : kMaxBorder;
                 while (chosen.size() > limit)
                     chosen.erase(chosen.begin() + rng.below(static_cast<int>(chosen.size())));
-                std::sort(chosen.begin(), chosen.end(), [&](uint32_t a, uint32_t b) { return world.polys[a].v[0].y.v > world.polys[b].v[0].y.v; });
+                std::stable_sort(chosen.begin(), chosen.end(), [&](uint32_t a, uint32_t b) { return world.polys[a].v[0].y.v > world.polys[b].v[0].y.v; });
                 cell.list.num[list] = static_cast<uint32>(chosen.size());
                 for (const uint32_t id : chosen)
                     ids[used++] = id;
