@@ -1,5 +1,6 @@
 #include "vr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -12,11 +13,16 @@ namespace rc::vr
     {
         std::atomic<bool> g_can{false}, g_race{false};
 
+        // A car's length in game units (the wheels of the player's cars are 77 to 80 apart, front to back).
+        constexpr float kCarLength = 125.0f;
+
         struct Fake
         {
             bool on = false, sway = true;
             float pose[6] = {};
-            float scale = 100.0f; // game units a metre
+            float car = 40.0f;    // how long a car seems, in centimetres
+            float scale = 0.0f;   // game units a metre, from it
+            float depth = 1.0f;
             uint32_t width = 1600u, height = 1728u;
             Fake()
             {
@@ -26,12 +32,16 @@ namespace rc::vr
                     return;
                 if (const char *p = std::getenv("RC_VR_POSE"); p && *p && std::strcmp(p, "sway") != 0)
                     sway = std::sscanf(p, "%f,%f,%f,%f,%f,%f", &pose[0], &pose[1], &pose[2], &pose[3], &pose[4], &pose[5]) < 1;
-                if (const char *s = std::getenv("RC_VR_SCALE"); s && std::atof(s) > 0.0)
-                    scale = static_cast<float>(std::atof(s));
+                if (const char *s = std::getenv("RC_VR_CAR"); s && std::atof(s) > 0.0)
+                    car = std::clamp(static_cast<float>(std::atof(s)), 5.0f, 1000.0f);
+                scale = kCarLength * 100.0f / car;
+                if (const char *s = std::getenv("RC_VR_DEPTH"); s && *s)
+                    depth = std::clamp(static_cast<float>(std::atof(s)) * 0.01f, 0.0f, 2.0f);
                 unsigned w = 0, h = 0;
                 if (const char *e = std::getenv("RC_VR_EYE"); e && std::sscanf(e, "%ux%u", &w, &h) == 2 && w >= 640u && h >= 480u && w <= 8192u && h <= 8192u)
                     width = w, height = h;
-                std::fprintf(stderr, "[vr] experimental: a pretend headset, %ux%u an eye, %.0f game units a metre, head %s\n", width, height, scale,
+                std::fprintf(stderr, "[vr] experimental: a pretend headset, %ux%u an eye, cars %.0f cm long (%.0f game units a metre), depth %.0f%%, head %s\n", width, height,
+                             car, scale, depth * 100.0f,
                              sway ? "swaying" : "held");
             }
         };
@@ -83,7 +93,7 @@ namespace rc::vr
         }
         rc::rd::Stereo s;
         s.lines = lines;
-        s.panelDistance = 2.0f * f.scale;
+        s.panelDistance = f.scale; // a metre: nearer than the player's car at a toy's scale
         s.panelHalfWidth = 0.62f;
         s.panelHalfHeight = s.panelHalfWidth / (aspect > 0.1f ? aspect : 4.0f / 3.0f);
         for (int e = 0; e < 2; ++e)
@@ -95,7 +105,7 @@ namespace rc::vr
                 v.m[1][i] = up[i];
                 v.m[2][i] = fw[i];
             }
-            const float half = (e ? 0.0315f : -0.0315f) * f.scale; // half of 63 mm
+            const float half = (e ? 0.0315f : -0.0315f) * f.scale * f.depth; // half of 63 mm
             for (int k = 0; k < 3; ++k)
                 v.t[k] = -(v.m[k][0] * p[3] + v.m[k][1] * p[4] + v.m[k][2] * p[5]) * 0.01f * f.scale - (k == 0 ? half : 0.0f);
             // A usual headset's field: wider to the outside and down.

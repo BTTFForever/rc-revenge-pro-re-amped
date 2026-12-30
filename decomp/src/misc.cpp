@@ -608,6 +608,7 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
     ee_float side = dx * camera.mat.Xx + dy * camera.mat.Xy + dz * camera.mat.Xz;
     dy = dx * camera.mat.Yx + dy * camera.mat.Yy + dz * camera.mat.Yz;
     const bool all = vr::seeAround(); // (VR_DESIGN.md) whatever is near enough, in any direction
+    const ee_float away = all && depth < 0.0_f ? ee_float(-depth) : depth; // (a car drops its wheels and shadow by it)
     if (!all && depth < -radius)
     {
         object.flags = static_cast<uint16>(flags & 0xfffe);
@@ -648,10 +649,10 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
     if (version == 2.0_f)
     {
         guest_call(kRdrVUShape, shapeAddress, cameraAddress, tint);
-        return static_cast<int16>(ee_ftoi(depth));
+        return static_cast<int16>(ee_ftoi(away));
     }
     if (version != 3.0_f)
-        return static_cast<int16>(ee_ftoi(depth));
+        return static_cast<int16>(ee_ftoi(away));
     const uint32_t partFlags = head.flags;
     if ((partFlags & 0x20) != 0)
     {
@@ -702,7 +703,7 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
     G(gEnvRamp) = 1.0_f;
     G(gEnvShield) = 0;
     G(gEnvFirstPassOnly) = 0;
-    return static_cast<int16>(ee_ftoi(depth));
+    return static_cast<int16>(ee_ftoi(away));
 }
 
 } // namespace rc
