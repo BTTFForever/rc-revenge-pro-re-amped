@@ -256,15 +256,15 @@ Every check runs the same input on the PC and on the Pixel 9 and compares the re
 | `replay.sh emu` | the recompiled vector unit programs | the same, but for level 8 (below) |
 | `rc_audio_replay` | the sound mix of 8 recordings | the same samples |
 | `rc_sdrdrv_replay`, `rc_music_replay` | sound driver and disc music | the same |
-| `oracle.sh usa`, `oracle.sh eu` | each decompiled function against its recompiled original on random input, then phone against PC | 6,516 of 6,528 results the same in each version; the other 12 are explained below |
+| `oracle.sh usa`, `oracle.sh eu` | each decompiled function against its recompiled original on random input, then phone against PC | Europe: 6,516 of 6,528 results the same. USA: 6,452, and the 16 collision functions behind 64 of the others agree since their set-ups were corrected (rerun on one dump). The last 12 are explained below |
 
 `rc_gs2d_test` stops on the phone: the exact picture needs 64-bit floats in shaders, which its GPU lacks (section 5).
 
 The function checker runs 1,632 functions on four memory dumps with 20 inputs each. The phone and the PC pass and fail the
 same ones: 1,560 match their original and 72 do not for USA, 1,533 and 99 for Europe. Those that do not are functions such as
-the HUD, the menus, the camera cone and the car and track counts, most of which were changed on purpose since the checker
-last ran in November. They were not gone through one by one: what counts here is that both machines give the same results. For
-USA the 17 functions of the collision set-ups were compared on one dump only after those set-ups were corrected.
+the HUD, the menus, the camera cone and the car and track counts. The checker last ran in November, and these areas were
+changed on purpose since, which is the likely reason. They were not gone through one by one: what this stage needed is that
+both machines give the same results.
 
 Three functions give other results on the phone, in both versions:
 
