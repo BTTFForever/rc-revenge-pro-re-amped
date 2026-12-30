@@ -306,8 +306,11 @@ namespace rc::xrpad
 
         const auto axis = [](float v) { return static_cast<Sint16>(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); };
         const auto pull = [](float v) { return static_cast<Sint16>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f - 32768.0f)); };
-        SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_LEFTX, axis(stick[0].x));
-        SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_LEFTY, axis(-stick[0].y)); // SDL: down is positive
+        // Outside driving the left stick is the d-pad below and not a stick as well: while a d-pad direction is held the game's
+        // menus take a pushed stick for a new push every frame (AMenuNewProcessInputSub), and race through their items.
+        const bool menus = !ps2_input_bindings::driving(0);
+        SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_LEFTX, menus ? Sint16{0} : axis(stick[0].x));
+        SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_LEFTY, menus ? Sint16{0} : axis(-stick[0].y)); // SDL: down is positive
         SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_RIGHTX, axis(stick[1].x));
         SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_RIGHTY, axis(-stick[1].y));
         SDL_SetJoystickVirtualAxis(g.pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, pull(amount[LeftTrigger]));
@@ -325,10 +328,10 @@ namespace rc::xrpad
         press(SDL_GAMEPAD_BUTTON_RIGHT_STICK, button[RightClick]);
         grip(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, amount[LeftGrip]);
         grip(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, amount[RightGrip]);
-        // The game's menus know only a d-pad, which these controllers do not have: outside driving either stick is one, one
-        // direction at a time, past the middle and let go below a third.
+        // These controllers have no d-pad: outside driving either stick is one, one direction at a time, past the middle and
+        // let go below a third.
         const XrVector2f &s = std::hypot(stick[0].x, stick[0].y) >= std::hypot(stick[1].x, stick[1].y) ? stick[0] : stick[1];
-        const bool menus = !ps2_input_bindings::driving(0), sideways = std::fabs(s.x) > std::fabs(s.y);
+        const bool sideways = std::fabs(s.x) > std::fabs(s.y);
         const auto towards = [&](SDL_GamepadButton b, bool axisHeld, float v) { press(b, menus && axisHeld && v > (SDL_GetJoystickButton(g.pad, b) ? 0.35f : 0.6f)); };
         towards(SDL_GAMEPAD_BUTTON_DPAD_UP, !sideways, s.y);
         towards(SDL_GAMEPAD_BUTTON_DPAD_DOWN, !sideways, -s.y);

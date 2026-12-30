@@ -69,7 +69,8 @@ OpenXR actions, with suggested places on the Touch, Index, Windows Mixed Reality
 SDL gamepad, "VR controllers", which is there while the player holds one (3 s after both are laid down it is unplugged, and a
 race driven with it pauses). Everything after that is the usual gamepad's: menus, bindings, prompts, rumble (both hands feel the
 stronger motor). On Touch: A, B, X, Y as named, triggers and sticks as on a gamepad, the grips LB and RB, Menu is Start; there is
-no Back, and outside driving either stick is also the d-pad, the only thing the game's menus move by. It is always player 1's.
+no Back, and outside driving either stick is the d-pad (and the left one not a stick
+as well: with both held the game's menus race through their items). It is always player 1's.
 
 ## Sound around the player (`decomp/rc_spatial.cpp`, `audio/binaural.cpp`)
 
