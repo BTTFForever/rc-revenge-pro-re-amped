@@ -371,8 +371,15 @@ inline __m128 ps2_vmul(__m128 a, __m128 b)
 }
 
 // PS2 VU (Vector Unit) operations
+#if defined(__aarch64__)
+// RC: the clamps below keep a NaN's sign, and ARM gives an invalid sum (infinity minus infinity) a positive NaN where
+// Intel gives a negative one. ps2FpuClampResult and ps2VuClampSum put Intel's sign back (ANDROID_DESIGN.md 2.2).
+#define PS2_VADD(a, b) ps2VuClampSum(_mm_add_ps((__m128)(a), (__m128)(b)), (__m128)(a), (__m128)(b))
+#define PS2_VSUB(a, b) ps2VuClampSum(_mm_sub_ps((__m128)(a), (__m128)(b)), (__m128)(a), (__m128)(b))
+#else
 #define PS2_VADD(a, b) ps2VuClampVector(_mm_add_ps((__m128)(a), (__m128)(b)))
 #define PS2_VSUB(a, b) ps2VuClampVector(_mm_sub_ps((__m128)(a), (__m128)(b)))
+#endif
 // RC: the VU has no infinities or NaNs: an operand whose exponent is 255 is an ordinary, very large number, so zero
 // times it is zero. Left as they are, such operands are IEEE infinities and NaNs, whose product with zero is a NaN
 // that the clamp then turns into the largest number (the game multiplies vectors' never-set lanes by a matrix's
@@ -402,6 +409,47 @@ PS2_FORCEINLINE float ps2FpuClamp(float value)
     }
     return value;
 }
+
+// ps2FpuClamp for the result of an operation on a and b.
+#if defined(__aarch64__)
+PS2_FLOAT_NOINLINE inline float ps2FpuClampSpecial(uint32_t result, uint32_t a, uint32_t b)
+{
+    const auto isNan = [](uint32_t v) { return (v & 0x7FFFFFFFu) > 0x7F800000u; };
+    uint32_t sign = result;
+    if (isNan(result)) // Intel: the first NaN operand's sign, or a negative NaN when neither operand is one.
+        sign = isNan(a) ? a : isNan(b) ? b : 0x80000000u;
+    return std::bit_cast<float>((sign & 0x80000000u) | 0x7F7FFFFFu);
+}
+
+PS2_FORCEINLINE float ps2FpuClampResult(float result, float a, float b)
+{
+    const uint32_t bits = std::bit_cast<uint32_t>(result);
+    if (__builtin_expect((bits & 0x7F800000u) == 0x7F800000u, 0))
+        return ps2FpuClampSpecial(bits, std::bit_cast<uint32_t>(a), std::bit_cast<uint32_t>(b));
+    return result;
+}
+
+PS2_FLOAT_NOINLINE inline __m128 ps2VuClampSumSpecial(__m128 result, __m128 a, __m128 b)
+{
+    alignas(16) float r[4], x[4], y[4];
+    _mm_store_ps(r, result);
+    _mm_store_ps(x, a);
+    _mm_store_ps(y, b);
+    for (int i = 0; i < 4; ++i)
+        r[i] = ps2FpuClampResult(r[i], x[i], y[i]);
+    return _mm_load_ps(r);
+}
+
+PS2_FORCEINLINE __m128 ps2VuClampSum(__m128 result, __m128 a, __m128 b)
+{
+    const uint32x4_t magnitude = vandq_u32(vreinterpretq_u32_f32(result), vdupq_n_u32(0x7FFFFFFFu));
+    if (__builtin_expect(vmaxvq_u32(magnitude) >= 0x7F800000u, 0))
+        return ps2VuClampSumSpecial(result, a, b);
+    return result;
+}
+#else
+#define ps2FpuClampResult(result, a, b) ps2FpuClamp(result) // the same code as before on Intel
+#endif
 
 inline float ps2SignedFloatMax(uint32_t signSource)
 {
@@ -461,13 +509,13 @@ PS2_FORCEINLINE void ps2FpuAlignOperands(float &a, float &b)
 PS2_FORCEINLINE float ps2FpuAdd(float a, float b)
 {
     ps2FpuAlignOperands(a, b);
-    return ps2FpuClamp(a + b);
+    return ps2FpuClampResult(a + b, a, b);
 }
 
 PS2_FORCEINLINE float ps2FpuSub(float a, float b)
 {
     ps2FpuAlignOperands(a, b);
-    return ps2FpuClamp(a - b);
+    return ps2FpuClampResult(a - b, a, b);
 }
 
 inline float ps2FpuDivideNearest(float dividend, float divisor)
@@ -478,6 +526,11 @@ inline float ps2FpuDivideNearest(float dividend, float divisor)
     _mm_setcsr(csr);
     return result;
 }
+
+#if defined(__aarch64__)
+PS2_FORCEINLINE float ps2FpuMul(float a, float b) { return ps2FpuClampResult(a * b, a, b); }
+inline float ps2FpuDiv(float a, float b) { return ps2FpuClampResult(ps2FpuDivideNearest(a, b), a, b); }
+#endif
 
 inline float ps2FpuSqrtNearest(float value)
 {
@@ -498,7 +551,7 @@ inline float ps2FpuDivide(uint32_t &fcr31, float dividend, float divisor)
             fcr31 |= PS2_FCR31_D | PS2_FCR31_SD;
         return ps2SignedFloatMax(ps2FloatBits(dividend) ^ ps2FloatBits(divisor));
     }
-    return ps2FpuClamp(ps2FpuDivideNearest(dividend, divisor));
+    return ps2FpuClampResult(ps2FpuDivideNearest(dividend, divisor), dividend, divisor);
 }
 
 inline float ps2FpuSqrt(uint32_t &fcr31, float value)
@@ -517,7 +570,8 @@ inline float ps2FpuRsqrt(uint32_t &fcr31, float numerator, float value)
     }
     if ((ps2FloatBits(value) & 0x80000000u) != 0u)
         fcr31 |= PS2_FCR31_I | PS2_FCR31_SI;
-    return ps2FpuClamp(ps2FpuDivideNearest(numerator, ps2FpuSqrtNearest(std::fabs(value))));
+    // (value is not zero, so the only invalid cases have an infinity or a NaN as numerator or value)
+    return ps2FpuClampResult(ps2FpuDivideNearest(numerator, ps2FpuSqrtNearest(std::fabs(value))), numerator, std::fabs(value));
 }
 
 // CVT.W.S truncates toward zero and saturates to the word extremes; exponent >= 2^127 always saturates.
@@ -545,7 +599,7 @@ inline float ps2VuDivide(uint16_t &status, float dividend, float divisor)
             status |= PS2_VU_STATUS_D | PS2_VU_STATUS_DS;
         return ps2SignedFloatMax(ps2FloatBits(dividend) ^ ps2FloatBits(divisor));
     }
-    return ps2FpuClamp(dividend / divisor);
+    return ps2FpuClampResult(dividend / divisor, dividend, divisor);
 }
 
 inline float ps2VuSqrt(uint16_t &status, float value)
@@ -569,7 +623,7 @@ inline float ps2VuRsqrt(uint16_t &status, float numerator, float value)
     }
     if ((ps2FloatBits(value) & 0x80000000u) != 0u)
         status |= PS2_VU_STATUS_I | PS2_VU_STATUS_IS;
-    return ps2FpuClamp(numerator / std::sqrt(std::fabs(value)));
+    return ps2FpuClampResult(numerator / std::sqrt(std::fabs(value)), numerator, std::fabs(value));
 }
 
 
@@ -1037,8 +1091,13 @@ inline __m128i ps2_u64_to_epi64_pair(uint64_t value)
 
 #define FPU_ADD_S(a, b) ps2FpuAdd((float)(a), (float)(b))
 #define FPU_SUB_S(a, b) ps2FpuSub((float)(a), (float)(b))
+#if defined(__aarch64__)
+#define FPU_MUL_S(a, b) ps2FpuMul((float)(a), (float)(b))
+#define FPU_DIV_S(a, b) ps2FpuDiv((float)(a), (float)(b))
+#else
 #define FPU_MUL_S(a, b) ps2FpuClamp((float)(a) * (float)(b))
 #define FPU_DIV_S(a, b) ps2FpuClamp(ps2FpuDivideNearest((float)(a), (float)(b)))
+#endif
 #define FPU_RSQRT_S(a, b) ps2_frsqrt((float)(a), (float)(b))
 #define FPU_SQRT_S(a) ps2FpuClamp(ps2FpuSqrtNearest(std::fabs((float)(a))))
 
