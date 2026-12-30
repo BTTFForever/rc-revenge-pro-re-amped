@@ -60,7 +60,7 @@ set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
 # only"). The frame record and rc_replay keep their own use of the same code either way.
 option(RC_SAVE_STATES "Build save states (F5 / F9; development only: a load freezes the game)" ON)
 set(PS2X_SAVE_STATES ${RC_SAVE_STATES} CACHE BOOL "" FORCE)
-# Android, until the app has its own SDL3 (stage 2): RC_SDL3_HEADERS names a folder with SDL3's headers, and the
+# Android, until the app has its own SDL3 (stage 2): RC_SDL3_HEADERS names a folder with SDL3's headers (SDL3/) and xxhash.h, and the
 # command-line tests link a stand-in (tools/arm_check/sdl_tests.cpp).
 if(ANDROID AND RC_SDL3_HEADERS)
     add_library(rc_sdl_tests STATIC EXCLUDE_FROM_ALL tools/arm_check/sdl_tests.cpp)
@@ -159,6 +159,9 @@ if(VU1_SOURCES)
 endif()
 
 add_subdirectory(third_party/port_engine EXCLUDE_FROM_ALL)
+if(ANDROID AND RC_SDL3_HEADERS)
+    target_include_directories(rc_port_engine SYSTEM PRIVATE "${RC_SDL3_HEADERS}") # xxhash.h
+endif()
 target_sources(rc_revenge_pro PRIVATE third_party/port_engine/rc_backend.cpp)
 set_source_files_properties(third_party/port_engine/rc_backend.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE COMPILE_OPTIONS "-w")
 target_link_libraries(rc_revenge_pro PRIVATE rc_port_engine)

@@ -170,6 +170,7 @@ namespace rc::replay
         std::vector<std::string> failures;
         uint64_t failuresDropped = 0;
         std::vector<uint8_t> encS, encF;
+        uint64_t digest = 0xCBF29CE484222325ull; // of every list of the fast reader: compared between machines (tools/arm_check)
         std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 
         explicit Impl(const ListsOptions &o) : opt(o), strict(readerOptions(o, false)), fast(readerOptions(o, true))
@@ -364,6 +365,8 @@ namespace rc::replay
                 }
             }
         }
+        for (const uint8_t byte : s.encF)
+            s.digest = (s.digest ^ byte) * 0x100000001B3ull;
         if (s.encS.size() == s.encF.size() && std::memcmp(s.encS.data(), s.encF.data(), s.encS.size()) == 0)
         {
             ++s.cyclesEqual;
@@ -386,6 +389,7 @@ namespace rc::replay
         std::printf("lists: %s, %" PRIu64 " cycles: %" PRIu64 " lists equal byte for byte, %" PRIu64 " differ; %" PRIu64 " commands, %.1f MB encoded\n",
                     s.opt.fromReset ? "from boot (both readers from reset)" : "seeded at the first keyframe", s.cycles, s.cyclesEqual, s.cyclesDiffer,
                     s.commands, s.listBytes / 1048576.0);
+        std::printf("lists: digest %016" PRIx64 "\n", s.digest);
         if (s.subpixTriVertices || s.subpixDiffer || s.subpixBadSpans)
         {
             const double n = s.subpixCoded ? static_cast<double>(s.subpixCoded) : 1.0;
