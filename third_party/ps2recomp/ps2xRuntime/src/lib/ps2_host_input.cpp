@@ -856,6 +856,7 @@ namespace ps2_host_input
         // ---- What each player reads now (resolved in the window loop: resolvePlayers) ----
         std::array<B::Active, kPadPorts> g_active;   // g_bindMutex held
         int g_lastPad[kPadPorts] = {-1, -1};          // the gamepad each player used last
+        uint32_t g_headsetPad = 0u;                    // setHeadsetGamepad
         int g_p2AutoPad = -1;                          // player 2's Auto gamepad, kept while connected
         bool g_fallback[kPadPorts] = {false, false};  // logged: a chosen gamepad not connected
         std::atomic<int64_t> g_drivingUntil[kPadPorts]{}; // each player drives until (steady clock, ns; 0: not)
@@ -966,13 +967,17 @@ namespace ps2_host_input
             const unsigned free = present & ~claimed;
             if (isAuto[1])
             {
-                unsigned others = free;
+                unsigned headset = 0u;
+                for (int i = 0; i < ps2_host_gamepad::kSlots; ++i)
+                    if (g_headsetPad != 0u && ps2_host_gamepad::joystickId(i) == g_headsetPad)
+                        headset = 1u << i;
+                unsigned others = free & ~headset;
                 if (isAuto[0])
                 {
                     // Player 1's own gamepad: the one it used last, else the first; player 2 takes another.
-                    int p1 = g_lastPad[0] >= 0 && (free & (1u << g_lastPad[0])) && g_lastPad[0] != g_p2AutoPad ? g_lastPad[0] : -1;
+                    int p1 = g_lastPad[0] >= 0 && (others & (1u << g_lastPad[0])) && g_lastPad[0] != g_p2AutoPad ? g_lastPad[0] : -1;
                     if (p1 < 0)
-                        p1 = lowestSlot(free & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
+                        p1 = lowestSlot(others & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
                     if (p1 >= 0)
                         others &= ~(1u << p1);
                 }
@@ -1886,6 +1891,7 @@ namespace ps2_input_bindings
             g_pauseRequest.store(false, std::memory_order_relaxed); // none is kept for a later race
     }
 
+    void setHeadsetGamepad(uint32_t joystickId) { ps2_host_input::g_headsetPad = joystickId; }
     void setOnePlayer(bool one) { ps2_host_input::g_onePlayer.store(one, std::memory_order_relaxed); }
 
     bool takePauseRequest()

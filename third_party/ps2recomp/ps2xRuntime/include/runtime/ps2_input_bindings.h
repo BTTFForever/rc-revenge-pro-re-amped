@@ -65,6 +65,9 @@ namespace ps2_input_bindings
     // Gamepads: how many slots are filled and each one's name (empty if none).
     int gamepadCount();
     std::string gamepadName(int slot);
+    // RC (platform/xr_pad.h): the headset's controllers are this gamepad (an SDL_JoystickID; 0: none). It is player 1's, who
+    // wears the headset: Auto never gives it to player 2, and another gamepad beside it stays player 1's too. Window loop.
+    void setHeadsetGamepad(uint32_t joystickId);
     bool gamepadPresent(int slot);
 
     // What a player reads now: its device resolved against the connected gamepads (Auto, or a chosen gamepad that is

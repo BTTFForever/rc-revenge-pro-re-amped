@@ -904,6 +904,7 @@ namespace ps2_host_gamepad
             n += s.pad ? 1 : 0;
         return n;
     }
+    uint32_t joystickId(int slot) { return present(slot) ? g_slots[slot].id : 0u; }
     std::string name(int slot) { return present(slot) ? g_slots[slot].name : std::string(); }
 
     std::string buttonLabel(int b)
@@ -1023,6 +1024,7 @@ namespace ps2_host_gamepad
     bool button(int, int) { return false; }
     float axis(int, int) { return 0.0f; }
     int count() { return 0; }
+    uint32_t joystickId(int) { return 0u; }
     std::string name(int) { return {}; }
     std::string buttonLabel(int) { return "?"; }
     int buttonLabelOf(int, int) { return 0; }

@@ -23,6 +23,7 @@ namespace rc::rd
         EyeView eye[2];
         // The panel: its distance from the game's camera (game units), half its width and height as tangents.
         float panelDistance = 400.0f, panelHalfWidth = 0.6f, panelHalfHeight = 0.34f;
+        float panelUp = 0.0f; // its middle above the camera's own height, as a tangent
         uint32_t lines = 240; // the PS2 picture's height, in which the projection and the 2D are given
     };
 

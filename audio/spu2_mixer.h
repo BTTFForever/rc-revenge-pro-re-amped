@@ -77,6 +77,14 @@ namespace rc::audio
         {
             return m_tapData.data() + (core * kVoices + voice) * m_tapFrames * 2u;
         }
+        // The voices (core * 24 + voice, a bit each) left out of the mix from the next render on, to be placed by the caller
+        // (audio/binaural.h): apart(voice) then holds the last render's samples of each, one channel, at the level its two
+        // would have had together in the output. nullptr: not one of them.
+        void setApart(uint64_t voices) { m_apart = voices; }
+        [[nodiscard]] const float *apart(uint32_t voice) const noexcept
+        {
+            return (m_apartRendered >> voice) & 1u ? m_apartData.data() + voice * m_apartFrames : nullptr;
+        }
         // Called with the IRQINFO value when a voice or transfer reaches an enabled IRQ address. Voices are tested
         // as they step (an idle voice when its walk is caught up), so the sample can be later than IopSpu2's.
         void setIrqSink(std::function<void(uint64_t sample, uint16_t irqInfo)> sink) { m_irqSink = std::move(sink); }
@@ -164,6 +172,9 @@ namespace rc::audio
         bool m_taps = false;
         std::vector<int32_t> m_tapData;
         size_t m_tapFrames = 0u;
+        uint64_t m_apart = 0u, m_apartRendered = 0u;
+        std::vector<float> m_apartData;
+        size_t m_apartFrames = 0u;
         std::function<void(uint64_t, uint16_t)> m_irqSink;
 #ifdef RC_AUDIO_FAULTS
         Fault m_fault = Fault::None;

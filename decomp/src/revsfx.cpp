@@ -17,6 +17,7 @@
 #include "../rc_speaker.h"
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
+#include "../rc_spatial.h"
 
 // Europe variant: RevSfxUpdateAmbient differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -37,6 +38,7 @@ void SfxEffectLRPan(int16 wPlayId, uint8 bLRPan);
 void SfxEffectFBPan(int16 wPlayId, uint8 bFBPan);
 void SfxEffectVol(int16 wPlayId, uint8 bVolume);
 void SfxEffectPitch(int16 wPlayId, int16 wPitch);
+void SfxEffectPlace(int16 wPlayId, uint32_t position);
 void SfxStoreAddress(int32 noVags, int32 type);
 void SfxClearSram(int32 no);
 // Elsewhere.
@@ -76,7 +78,7 @@ uint32_t ambientAt(int32_t i) { return kRev + static_cast<uint32_t>(i) * 0x24u; 
 sAmbientSound &ambient(int32_t i) { return at<sAmbientSound>(ambientAt(i)); }
 int16_t &handleOf(int32_t i, int32_t slot) { return at<int16_t>(ambientAt(i) + 0xcu + static_cast<uint32_t>(slot) * 2u); }
 EffectStruct &effect(int32_t e) { return at<EffectStruct>(kSfx + 0xe8u + static_cast<uint32_t>(e) * 0x20u); }
-int32_t sfxMode() { return at<int32_t>(kSfx + 8u); }
+int32_t sfxMode() { return spatial::on() ? 1 : at<int32_t>(kSfx + 8u); } // (rc_spatial.h)
 int32_t now() { return at<int32_t>(kTime); }
 
 int32_t mul(int32_t a, int32_t b) { return static_cast<int32_t>(static_cast<uint32_t>(a) * static_cast<uint32_t>(b)); }
@@ -168,7 +170,8 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
         delta->y = p.y;
         delta->z = p.z;
         ps2__Vec32Normalise(unit, delta);
-        lr = pan(dotAxis(*unit, camera, 0x24u), 4);
+        if (!spatial::on()) // (enhancement, rc_spatial.h: its direction is made later)
+            lr = pan(dotAxis(*unit, camera, 0x24u), 4);
         if (sfxMode() == 2 && (flags & 0x40) != 0 && at<uint8_t>(kSplitScreen) == 0)
             fb = pan(mul(p.x, at<int16_t>(camera + 0x30u)) + mul(p.y, at<int16_t>(camera + 0x32u)) +
                          mul(p.z, at<int16_t>(camera + 0x34u)),
@@ -177,12 +180,15 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
     if ((flags & 4) != 0)
     {
         speaker::placed(pos.address, flags & 1); // enhancement, read-only: whose sound it is (the Steam Controller speaker)
+        const spatial::Placed here(pos.address);
         const int16 id = SfxPlay(num, static_cast<uint8>(volume), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, flags, 0);
         speaker::placed(0);
         return id;
     }
     if ((flags & 8) == 0)
         return -1;
+    if (spatial::on())
+        SfxEffectPlace(num, pos.address);
     SfxEffectLRPan(num, static_cast<uint8>(lr));
     SfxEffectFBPan(num, static_cast<uint8>(fb));
     SfxEffectVol(num, static_cast<uint8>(volume));

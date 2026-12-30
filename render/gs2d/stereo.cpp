@@ -63,7 +63,7 @@ namespace rc::rd
         float nx[3], ny[3], q[3];
         for (int k = 0; k < 3; ++k)
         {
-            const float p[3] = {(x[k] / 320.0f - 1.0f) * s.panelHalfWidth * d, (1.0f - 2.0f * y[k] / lines) * s.panelHalfHeight * d, d};
+            const float p[3] = {(x[k] / 320.0f - 1.0f) * s.panelHalfWidth * d, ((1.0f - 2.0f * y[k] / lines) * s.panelHalfHeight + s.panelUp) * d, d};
             float v[3];
             for (int i = 0; i < 3; ++i)
                 v[i] = eye.m[i][0] * p[0] + eye.m[i][1] * p[1] + eye.m[i][2] * p[2] + eye.t[i];

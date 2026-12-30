@@ -209,8 +209,8 @@ set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
 set(BUILD_CONFORMANCE_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${openxr_SOURCE_DIR}" "${openxr_BINARY_DIR}" EXCLUDE_FROM_ALL)
 target_compile_options(openxr_loader PRIVATE "-ffile-prefix-map=${openxr_SOURCE_DIR}=openxr") # no local folders in the program
-target_sources(rc_revenge_pro PRIVATE platform/xr.cpp)
-set_source_files_properties(platform/xr.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
+target_sources(rc_revenge_pro PRIVATE platform/xr.cpp platform/xr_pad.cpp)
+set_source_files_properties(platform/xr.cpp platform/xr_pad.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
     INCLUDE_DIRECTORIES "${RC_VULKAN_INCLUDE_DIR};${openxr_SOURCE_DIR}/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/ico_rhi")
 target_link_libraries(rc_revenge_pro PRIVATE openxr_loader)
 target_link_libraries(rc_revenge_pro PRIVATE rc_ico_rhi)
@@ -514,7 +514,9 @@ target_link_libraries(rc_oracle PRIVATE rc_audio) # the overrides it shares with
 if(NOT TARGET SDL3::SDL3)
     find_package(SDL3 CONFIG REQUIRED COMPONENTS SDL3-shared)
 endif()
-add_library(rc_audio_native STATIC EXCLUDE_FROM_ALL audio/native_sound.cpp)
+add_library(rc_audio_native STATIC EXCLUDE_FROM_ALL audio/native_sound.cpp audio/binaural.cpp)
+set_source_files_properties(audio/binaural.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mavx2;-mfma;-ffast-math"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/audio/hrtf_kemar.inc")
 target_link_libraries(rc_audio_native PUBLIC SDL3::SDL3)
 if(RC_AUDIO_SHADOW_FAULTS)
     # The hosts' layout has the fault member then: everything that holds one by value is built the same way.

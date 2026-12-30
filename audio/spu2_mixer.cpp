@@ -483,6 +483,12 @@ namespace rc::audio
             m_tapFrames = frames;
             m_tapData.assign(kCores * kVoices * frames * 2u, 0);
         }
+        m_apartRendered = m_apart;
+        if (m_apart)
+        {
+            m_apartFrames = frames;
+            m_apartData.assign(kCores * kVoices * frames, 0.0f);
+        }
         size_t done = 0u;
         while (done < frames)
         {
@@ -537,6 +543,20 @@ namespace rc::audio
             }
         }
 
+        // What the masks, the masters and the way from core 0 through core 1 would make of a voice's two channels together.
+        std::array<float, kCores> apart{};
+        if (m_apart)
+            for (uint32_t channel = 0u; channel < 2u; ++channel)
+            {
+                const CoreMix &first = mix[0], &last = mix[1];
+                const float out1 = (last.attr & 0x4000u) ? static_cast<float>(last.master[channel]) / 32768.0f : 0.0f;
+                const float through = (last.mixer & (0x80u >> channel)) ? static_cast<float>(last.external[channel]) / 32768.0f : 0.0f;
+                if (last.mixer & (0x800u >> channel))
+                    apart[1] += 0.25f * out1;
+                if ((first.mixer & (0x800u >> channel)) && (first.attr & 0x4000u))
+                    apart[0] += 0.25f * static_cast<float>(first.master[channel]) / 32768.0f * through * out1;
+            }
+
         for (size_t frame = 0u; frame < frames; ++frame)
         {
             m_clock = m_position + frame;
@@ -553,8 +573,13 @@ namespace rc::audio
                         continue;
                     const int32_t left = scale(sample, m.left[index]);
                     const int32_t right = scale(sample, m.right[index]);
-                    output[0] += left;
-                    output[1] += right;
+                    if ((m_apart >> (core * kVoices + index)) & 1u)
+                        m_apartData[(core * kVoices + index) * m_apartFrames + tapBase + frame] = static_cast<float>(left + right) * apart[core];
+                    else
+                    {
+                        output[0] += left;
+                        output[1] += right;
+                    }
                     if (m_taps)
                     {
                         int32_t *tap = m_tapData.data() + ((core * kVoices + index) * m_tapFrames + tapBase + frame) * 2u;

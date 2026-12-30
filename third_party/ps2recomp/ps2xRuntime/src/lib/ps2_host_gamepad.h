@@ -16,6 +16,7 @@ namespace ps2_host_gamepad
     bool button(int slot, int sdlButton);
     float axis(int slot, int sdlAxis); // sticks -1..1, triggers 0..1
     int count();
+    uint32_t joystickId(int slot);  // SDL_JoystickID (0: none)
     std::string name(int slot);
     std::string buttonLabel(int sdlButton); // the first gamepad's label for a face button ("A", "Cross"), else positional
     int buttonLabelOf(int slot, int sdlButton); // SDL_GamepadButtonLabel of that gamepad's button (0 unknown)

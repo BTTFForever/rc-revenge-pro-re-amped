@@ -6,13 +6,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 namespace rc::vr
 {
     namespace
     {
         std::atomic<bool> g_can{false}, g_scene{false}, g_wanted{false}, g_headset{false};
-        std::atomic<int> g_hz{0}, g_car{40}, g_depth{100}; // a second, centimetres, percent
+        std::atomic<int> g_hz{0}, g_car{60}, g_depth{100}; // a second, centimetres, percent
+        std::atomic<int> g_panelAway{100}, g_panelSize{100}, g_panelUp{0}; // centimetres, percent, degrees
+        std::mutex g_headLock;
+        Head g_head;
 
         // A car's length in game units (the wheels of the player's cars are 77 to 80 apart, front to back).
         constexpr float kCarLength = 125.0f;
@@ -53,6 +57,24 @@ namespace rc::vr
         g_car.store(std::clamp(carCentimetres, 5, 1000), std::memory_order_relaxed);
         g_depth.store(std::clamp(depthPercent, 0, 200), std::memory_order_relaxed);
     }
+    void setPanel(int centimetres, int sizePercent, int degreesUp)
+    {
+        if (const char *s = std::getenv("RC_VR_PANEL"); s && *s)
+            std::sscanf(s, "%d,%d,%d", &centimetres, &sizePercent, &degreesUp);
+        g_panelAway.store(std::clamp(centimetres, 30, 1000), std::memory_order_relaxed);
+        g_panelSize.store(std::clamp(sizePercent, 30, 200), std::memory_order_relaxed);
+        g_panelUp.store(std::clamp(degreesUp, -40, 40), std::memory_order_relaxed);
+    }
+    void setHead(const Head &h)
+    {
+        const std::lock_guard<std::mutex> lock(g_headLock);
+        g_head = h;
+    }
+    Head head()
+    {
+        const std::lock_guard<std::mutex> lock(g_headLock);
+        return g_head;
+    }
     bool wanted()
     {
         if (const char *v = std::getenv("RC_VR"); v && *v)
@@ -83,8 +105,10 @@ namespace rc::vr
     rc::rd::Stereo panel(float aspect)
     {
         rc::rd::Stereo s;
-        s.panelDistance = unitsPerMetre(); // a metre: nearer than the player's car at a toy's scale
-        s.panelHalfWidth = 0.62f;
+        // Its size is an angle: farther away it looks as big. A metre is nearer than the player's car at a toy's scale.
+        s.panelDistance = unitsPerMetre() * static_cast<float>(g_panelAway.load(std::memory_order_relaxed)) * 0.01f;
+        s.panelHalfWidth = 0.62f * static_cast<float>(g_panelSize.load(std::memory_order_relaxed)) * 0.01f;
+        s.panelUp = std::tan(static_cast<float>(g_panelUp.load(std::memory_order_relaxed)) * 0.01745329252f);
         s.panelHalfHeight = s.panelHalfWidth / (aspect > 0.1f ? aspect : 4.0f / 3.0f);
         return s;
     }
@@ -119,6 +143,13 @@ namespace rc::vr
             up[i] = u0[i] * cr + r0[i] * sr;
         }
         const float scale = unitsPerMetre(), apart = depth();
+        Head h;
+        for (int i = 0; i < 3; ++i)
+        {
+            h.axis[0][i] = rt[i], h.axis[1][i] = up[i], h.axis[2][i] = fw[i];
+            h.at[i] = p[3 + i] * 0.01f * scale;
+        }
+        setHead(h);
         rc::rd::Stereo s = panel(aspect);
         s.lines = lines;
         for (int e = 0; e < 2; ++e)

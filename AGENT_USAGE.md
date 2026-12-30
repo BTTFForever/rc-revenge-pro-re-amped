@@ -209,3 +209,4 @@ eavy token use. |
 | 2026-12-26 | Opus 5.6 | Before 1.0: the 13 findings fixed (no subagents) | ~ | ~40 | ~2 h | Not tried: the focus pause, the new keys, track names in capitals, the launcher's message boxes, AMD and Intel cards |
 | 2026-12-30 | Opus 5.6 | Experimental VR, stage 1: both eyes from one picture, a pretend headset (no subagents) | ~ | ~25 | ~2 h | Not tried in a headset |
 | 2026-12-30 | Opus 5.6 | Experimental VR, stage 2: the picture in the headset, menus in 3D, the options (no subagents) | ~ | ~30 | ~1.5 h | Tried on a Quest 3 through Virtual Desktop only |
+| 2026-12-30 | Opus 5.6 | Experimental VR, stage 3: the headset's controllers as a gamepad, sounds around the player, panel options (no subagents) | ~ | ~20 | ~1.5 h | Tried on a Quest 3 through Virtual Desktop only |

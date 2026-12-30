@@ -71,6 +71,12 @@ lizard mode back on when it closes or the game ends (`... lizard mode on again`)
 Layout can turn the controller into a mouse and keyboard in any program that Steam didn't start. Steam does this
 itself, so the game can't turn it off. Exit Steam from its tray icon, then start the game again.
 
+## VR controllers (experimental)
+
+With the headset on (Display > Virtual reality), its controllers are a gamepad of their own, player 1's: A, B, X and Y as named,
+triggers, sticks and stick clicks as on any gamepad, the grips are LB and RB, the Menu button is Start; in the menus either stick moves. Both sticks pressed in for
+a second makes where you look straight ahead. Any other gamepad works beside them.
+
 ## Keyboard defaults
 
 Keyboard defaults for player 1: arrows, F cross, E circle, R square, Space triangle, Q L1, Left Shift R1, Left Ctrl L2,

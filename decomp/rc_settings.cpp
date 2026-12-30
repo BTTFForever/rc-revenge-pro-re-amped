@@ -357,6 +357,14 @@ void readFile(Settings &s)
             s.vrCar = nearestIndex(kVrCars, number);
         else if (key == "vr_depth")
             s.vrDepth = nearestIndex(kVrDepths, number);
+        else if (key == "vr_panel_distance")
+            s.vrPanelAway = nearestIndex(kVrPanelAways, number);
+        else if (key == "vr_panel_size")
+            s.vrPanelSize = nearestIndex(kVrPanelSizes, number);
+        else if (key == "vr_panel_height")
+            s.vrPanelUp = nearestIndex(kVrPanelUps, number);
+        else if (key == "vr_sound")
+            s.vrSound = value != "off" && value != "0";
         else if (key == "renderer")
         {
             s.renderer = rendererFromText(value);
@@ -468,6 +476,12 @@ void writeFile(const Settings &s)
         << "vr=" << (s.vr ? "on" : "off") << "\n"
         << "vr_car=" << kVrCars[s.vrCar] << "\n"
         << "vr_depth=" << kVrDepths[s.vrDepth] << "\n"
+        << "# The panel of the menus and race displays: centimetres away (50 to 300), size in percent (60 to 140), degrees up (-20\n"
+        << "# to 20); vr_sound on or off: the sounds of the world from where they are (for headphones)\n"
+        << "vr_panel_distance=" << kVrPanelAways[s.vrPanelAway] << "\n"
+        << "vr_panel_size=" << kVrPanelSizes[s.vrPanelSize] << "\n"
+        << "vr_panel_height=" << kVrPanelUps[s.vrPanelUp] << "\n"
+        << "vr_sound=" << (s.vrSound ? "on" : "off") << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, 2 to 8): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
@@ -526,6 +540,8 @@ void applyLive(const Settings &before, const Settings &s, bool first)
         rc::vr::setWanted(s.vr);
     if (first || before.vrCar != s.vrCar || before.vrDepth != s.vrDepth)
         rc::vr::setWorld(kVrCars[s.vrCar], kVrDepths[s.vrDepth]);
+    if (first || before.vrPanelAway != s.vrPanelAway || before.vrPanelSize != s.vrPanelSize || before.vrPanelUp != s.vrPanelUp)
+        rc::vr::setPanel(kVrPanelAways[s.vrPanelAway], kVrPanelSizes[s.vrPanelSize], kVrPanelUps[s.vrPanelUp]);
     if (first || before.lowLatencyAudio != s.lowLatencyAudio)
         PS2AudioBackend::setLowLatency(s.lowLatencyAudio);
 }

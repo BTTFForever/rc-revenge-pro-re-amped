@@ -35,6 +35,7 @@
 // a transfer flag or a pending interrupt) and talks to the mixer through a port of its own; as each RPC and each music
 // iteration runs whole under the lock, their register sequences (transfer address, data port, ATTR) never interleave.
 
+#include "binaural.h"
 #include "music_host.h"
 #include "sdrdrv_host.h"
 #include "spu2_mixer.h"
@@ -79,6 +80,8 @@ namespace rc::audio
         // 0.5 * x * (3 - x * x) at x = 0.5), and so did 0.3; native plays at that same level (NOTES "Native sound
         // batch 8"). After the mixer and the dump, which stay the SPU2's own level and comparable with emu's.
         float outputGain = kEmulatedPathGain;
+        // The player's head, asked before each 5 ms while sounds are placed (setSpatial).
+        std::function<SpatialHead()> head;
         // PS2X_TEST_CLOCK (a test aid, the reference corpus): the game's own time in ns. With it there is no device and
         // no worker: the EE thread renders up to that time before each RPC, so the sound is the same in every run.
         std::function<int64_t()> testNs;
@@ -123,6 +126,9 @@ namespace rc::audio
         // (Spu2Mixer::endFlags).
         void setTickLead(uint32_t samples) { m_tickLead.store(samples, std::memory_order_relaxed); }
 
+        // Any thread: the sounds with a place in the world, taken by the next render (audio/binaural.h).
+        void setSpatial(const SpatialScene &scene);
+
     private:
         // A driver's way into the mixer (one per driver: their own transfer path).
         class MixerPort final : public Spu2Port
@@ -163,6 +169,7 @@ namespace rc::audio
         // With the lock held: frames into out (interleaved S16 stereo). The mixer renders what the bound allows, the
         // rest is silence. Returns the frames the mixer rendered.
         size_t renderLocked(int16_t *out, size_t frames);
+        void mixLocked(int16_t *out, size_t frames); // the mixer, and the placed sounds; at most kChunkFrames
         void serviceMusicLocked();
         void renderTestLocked(); // up to config.testNs
         void silence(int16_t *out, size_t frames);
@@ -179,6 +186,9 @@ namespace rc::audio
         SdrdrvHost m_sdr;
         std::unique_ptr<MusicStreamCache> m_cache;
         std::unique_ptr<MusicHost> m_music;
+        std::mutex m_sceneLock; // m_sceneNew only
+        SpatialScene m_sceneNew, m_scene; // (m_scene: lock held)
+        Binaural m_binaural;
 
         // Render state (lock held).
         uint64_t m_lastTick = ~0ull;

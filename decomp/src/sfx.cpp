@@ -22,6 +22,7 @@
 #include "../rc_audio_mark.h"
 #include "../rc_speaker.h"
 #include "../rc_sound_pace.h"
+#include "../rc_spatial.h"
 
 // Europe variant: SfxDoSfx differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -61,6 +62,8 @@ template <typename T>
 T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 
 sfxClass &sfx() { return G(sfxVarG); }
+// The sound mode as played: stereo while the sounds are placed around the player (enhancement, rc_spatial.h), else the game's.
+int32_t soundMode() { return spatial::on() ? 1 : sfx().mode; }
 // Elements by index, as the original addresses them (an index of -1 reads the word before the array).
 VoiceStruct &voice(int32_t v) { return at<VoiceStruct>(kSfx + 0x1268u + static_cast<uint32_t>(v) * 0x18u); }
 PlayStruct &play(int32_t p) { return at<PlayStruct>(kSfx + 0x16e8u + static_cast<uint32_t>(p) * 0x14u); }
@@ -278,6 +281,7 @@ void SfxDoSfx()
     sfxClass &s = sfx();
     if (s.bInitOk == 0)
         return;
+    spatial::frame(); // enhancement: the camera and the placed sounds, before their key-ons
     audiomark::frameStart(); // a test aid (RC_AUDIO_MARK), nothing unless it is set
     GuestFrame frame(0x6b0);
     const uint32_t volBatch = frame.local<sceSdBatch>(0).address, pitchBatch = frame.local<sceSdBatch>(0x300).address;
@@ -317,7 +321,7 @@ void SfxDoSfx()
                         voice(chained.bVoice2).wFlags = static_cast<int16>(voice(chained.bVoice2).wFlags & ~4);
                 }
             }
-            else if (s.mode != 2)
+            else if (soundMode() != 2)
             {
                 p.bVoice1 = -1;
                 p.wControlFlags = 0;
@@ -471,7 +475,7 @@ int16 SfxPlay(int16 wSampleId, uint8 bVolume, uint8 bLRPan, uint8 bFBPan, int16 
     v1.wPlayId = id;
     sdRemote(kSetAddr, voiceEntry(first) | 0x2040u, ef.dwAddr);
     sdRemote(kSetParam, voiceEntry(first) | 0x200u, v1.wPitch);
-    if (s.mode == 2 && (wFlags & 0x40) != 0)
+    if (soundMode() == 2 && (wFlags & 0x40) != 0)
     {
         v1.wDelay = 1;
         const int16 second = GetFreeVoice();
@@ -494,6 +498,7 @@ int16 SfxPlay(int16 wSampleId, uint8 bVolume, uint8 bLRPan, uint8 bFBPan, int16 
     {
         p.bVoice2 = -1;
     }
+    spatial::started(first); // enhancement: where it is
     SetEffectVolume(id);
     if (soundpace::logOn()) // pacing B5 (a test aid): the play's time, for its key-on delay
         soundpace::log("play", first, p.bVoice2, id);
@@ -529,7 +534,7 @@ void SfxStop(int16 wPlayId)
             vc.wPlayId = -1;
         }
     }
-    if (s.mode == 2)
+    if (soundMode() == 2)
     {
         if ((p.wEffectFlags & 0x40) == 0 || (p.bVoice1 == -1 && p.bVoice2 == -1))
             p.wControlFlags = 0;
@@ -542,7 +547,7 @@ void SfxStop(int16 wPlayId)
 
 void SetEffectVolume(int16 wPlayId)
 {
-    const int32_t mode = sfx().mode;
+    const int32_t mode = soundMode();
     if (mode == 1)
         SetStereoVolume(wPlayId);
     else if (mode == 0)
@@ -877,6 +882,13 @@ void SfxEffectFBPan(int16 wPlayId, uint8 bFBPan)
         return;
     play(wPlayId).bFBPan = bFBPan;
     SetEffectVolume(wPlayId);
+}
+
+// Enhancement (rc_spatial.h): the guest position a playing sound is at.
+void SfxEffectPlace(int16 wPlayId, uint32_t position)
+{
+    if (playing(wPlayId) && play(wPlayId).bVoice1 >= 0 && voice(play(wPlayId).bVoice1).wPlayId == wPlayId)
+        spatial::moved(play(wPlayId).bVoice1, position);
 }
 
 void SfxEffectVol(int16 wPlayId, uint8 bVolume)

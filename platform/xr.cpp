@@ -7,6 +7,7 @@
 
 #include "xr.h"
 #include "vr.h"
+#include "xr_pad.h"
 
 extern "C"
 {
@@ -60,6 +61,8 @@ namespace rc::xr
             XrTime time = 0;
             XrDuration shortest = 0;
             uint64_t frames = 0u, eyePictures = 0u, flatPictures = 0u;
+            uint32_t span = 0u, spanAgain = 0u; // the last ten seconds' frames with the eyes shown; those with no new picture
+            bool fresh = false;                 // this frame has a new one
 
             bool located = false, haveBase = false, wantBase = false, worn = false;
             XrTime baseChange = 0; // the runtime recentred: the base is taken again from this time on
@@ -307,6 +310,7 @@ namespace rc::xr
         void destroySession()
         {
             setRunning(false);
+            rc::xrpad::destroy();
             rhi_wait_idle();
             for (Swapchain *s : {&g.eyes[0], &g.eyes[1], &g.flat})
             {
@@ -438,6 +442,7 @@ namespace rc::xr
             return failed();
         for (XrView &view : g.views)
             view = {XR_TYPE_VIEW};
+        rc::xrpad::create(g.instance, g.session);
         g.lost = false;
         rc::vr::setHeadset(true);
         return true;
@@ -481,6 +486,9 @@ namespace rc::xr
         if (!ok(xrWaitFrame(g.session, nullptr, &fs), "xrWaitFrame") || !ok(xrBeginFrame(g.session, nullptr), "xrBeginFrame"))
             return;
         g.begun = true;
+        g.fresh = false;
+        if (rc::xrpad::update(focused()))
+            recentre();
         g.render = fs.shouldRender == XR_TRUE;
         g.time = fs.predictedDisplayTime;
         noteRate(fs.predictedDisplayPeriod);
@@ -500,6 +508,23 @@ namespace rc::xr
             g.located = true;
             if (!g.haveBase || (g.wantBase && g.time >= g.baseChange))
                 takeBase();
+            // For the sound: the head in the game camera's axes (as in views()).
+            rc::vr::Head h;
+            const XrVector3f &a = now[0].pose.position, &b = now[1].pose.position;
+            const XrVector3f at = toBase({(a.x + b.x) * 0.5f - g.base.x, (a.y + b.y) * 0.5f - g.base.y, (a.z + b.z) * 0.5f - g.base.z});
+            const XrVector3f axes[3] = {toBase(turn(now[0].pose.orientation, {1.0f, 0.0f, 0.0f})), toBase(turn(now[0].pose.orientation, {0.0f, 1.0f, 0.0f})),
+                                        toBase(turn(now[0].pose.orientation, {0.0f, 0.0f, -1.0f}))};
+            for (int i = 0; i < 3; ++i)
+            {
+                h.axis[i][0] = axes[i].x;
+                h.axis[i][1] = axes[i].y;
+                h.axis[i][2] = -axes[i].z;
+            }
+            const float scale = rc::vr::unitsPerMetre();
+            h.at[0] = at.x * scale;
+            h.at[1] = at.y * scale;
+            h.at[2] = -at.z * scale;
+            rc::vr::setHead(h);
         }
     }
 
@@ -508,6 +533,17 @@ namespace rc::xr
         if (!g.begun)
             return;
         g.begun = false;
+        // Every ten seconds of 3D: how many of the headset's frames had to show the last picture again (loads and all).
+        if (g.render && g.shown == Shown::Eyes)
+        {
+            g.spanAgain += g.fresh ? 0u : 1u;
+            if (++g.span >= 10u * static_cast<uint32_t>(std::max(rc::vr::headsetHz(), 60)))
+            {
+                if (g.spanAgain)
+                    std::fprintf(stderr, "[xr] %u of the last %u headset frames showed a picture again\n", g.spanAgain, g.span);
+                g.span = g.spanAgain = 0u;
+            }
+        }
         XrCompositionLayerProjectionView pv[2]{};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -605,6 +641,7 @@ namespace rc::xr
         g.shownWidth = width;
         g.shownHeight = height;
         ++g.eyePictures;
+        g.fresh = true;
     }
 
     void showFlat(RhiCommandList cl, RhiTexture picture, uint32_t width, uint32_t height)

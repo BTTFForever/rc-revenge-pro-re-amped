@@ -103,6 +103,8 @@ LGPL-2.1-or-later, built unmodified from the signature-checked source release by
 The release zip includes `THIRD-PARTY-NOTICES.txt` (sources, build options, how to rebuild with a modified FFmpeg)
 and a `licenses` folder with the LGPL-2.1 text and the DLLs' licences.
 
+The sounds around the player in VR use the KEMAR head measurements of Bill Gardner and Keith Martin (MIT Media Lab, 1994).
+
 ## Credits
 
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and contributors: the static recompiler and runtime.

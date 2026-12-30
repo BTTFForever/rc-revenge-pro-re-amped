@@ -20,6 +20,8 @@
 #include "../decomp/rc_audio_mark.h"
 #include "../decomp/rc_sound_pace.h"
 #include "../decomp/rc_settings.h"
+#include "../decomp/rc_spatial.h"
+#include "../platform/vr.h"
 
 #include "ps2_runtime.h"
 #include "ps2x/iop/host_sound.h"
@@ -100,6 +102,18 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     config.disc = &disc;
     config.gameClock = [&runtime]() { return runtime.memory().gs().vsyncTick.load(std::memory_order_relaxed); };
     config.lowLatency = [] { return PS2AudioBackend::lowLatency(); };
+    config.head = []
+    {
+        const rc::vr::Head h = rc::vr::head();
+        rc::audio::SpatialHead s;
+        for (int i = 0; i < 3; ++i)
+        {
+            for (int k = 0; k < 3; ++k)
+                s.axis[i][k] = h.axis[i][k];
+            s.at[i] = h.at[i];
+        }
+        return s;
+    };
     if (ps2x::testclock::on())
     {
         config.testNs = [] { return ps2x::testclock::fieldNanoseconds(); };
@@ -150,6 +164,7 @@ void rcInstallNativeAudio(PS2Runtime &runtime)
     if (rc::audiomark::on())
         rc::audiomark::setNativeSink([](int number) { sound->armMark(number); });
     rc::soundpace::setLeadSink([](uint32_t samples) { sound->setTickLead(samples); });
+    rc::spatial::setSink([](const rc::audio::SpatialScene &scene) { sound->setSpatial(scene); });
     sound->start();
     std::fprintf(stderr, "[audio] native sound path: LIBSD, SDRDRV and MUSICIRX not run; SID 0x80000701 and 0x12345 on "
                          "the host, Spu2Mixer, SDL3 output%s\n",

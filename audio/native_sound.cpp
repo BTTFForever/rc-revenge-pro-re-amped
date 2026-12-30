@@ -224,7 +224,30 @@ namespace rc::audio
         RC_COUNT(rpcNs, static_cast<uint64_t>(nowNs() - started));
     }
 
+    void NativeSound::setSpatial(const SpatialScene &scene)
+    {
+        std::lock_guard<std::mutex> lock(m_sceneLock);
+        m_sceneNew = scene;
+    }
+
     // ---- rendering (lock held)
+
+    void NativeSound::mixLocked(int16_t *out, size_t frames)
+    {
+        static_assert(kChunkFrames <= Binaural::kMaxFrames);
+        {
+            std::lock_guard<std::mutex> lock(m_sceneLock);
+            m_scene = m_sceneNew;
+        }
+        uint64_t placed = 0u;
+        if (m_scene.on)
+            for (uint32_t v = 0u; v < SpatialScene::kVoices; ++v)
+                placed |= m_scene.source[v].placed ? 1ull << v : 0u;
+        m_mixer.setApart(placed);
+        m_mixer.render(out, frames);
+        if (placed)
+            m_binaural.mix(m_mixer, m_scene, m_config.head ? m_config.head() : SpatialHead{}, out, frames);
+    }
 
     void NativeSound::serviceMusicLocked()
     {
@@ -252,7 +275,7 @@ namespace rc::audio
             const uint64_t position = m_mixer.position();
             const size_t n = static_cast<size_t>(std::min<uint64_t>({target - position, kChunkFrames, kRate - position % kRate}));
             int16_t *const out = m_clockBuffer.data();
-            m_mixer.render(out, n);
+            mixLocked(out, n);
             serviceMusicLocked();
             for (size_t f = 0u; f < n; ++f)
             {
@@ -304,7 +327,7 @@ namespace rc::audio
         while (done < allowed)
         {
             const size_t n = std::min(allowed - done, kChunkFrames);
-            m_mixer.render(out + done * 2u, n);
+            mixLocked(out + done * 2u, n);
             if (m_config.marks && m_markFound < 0 && m_markArmed.load(std::memory_order_relaxed) >= 0)
             {
                 // The mark voice's first non-zero sample (its tap: the voice alone, whatever else plays).

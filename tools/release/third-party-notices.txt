@@ -35,6 +35,11 @@ OpenXR loader 1.1.67 (https://github.com/KhronosGroup/OpenXR-SDK), copyright The
   Licence: Apache License 2.0 (licenses\Apache-2.0.txt); it includes JsonCpp (public domain or MIT). Used for: finding
   the headset (experimental VR). Linked statically into rc_revenge_pro_usa.exe and rc_revenge_pro_eu.exe, unmodified.
 
+HRTF measurements of a KEMAR dummy head, by Bill Gardner and Keith Martin, MIT Media Lab, 1994
+  (https://sound.media.mit.edu/resources/KEMAR.html). Copyright 1994 by the MIT Media Laboratory; provided free with no
+  restrictions on use, provided the authors are cited. Used for: the sounds around the player (experimental VR), as a table
+  made from them in rc_revenge_pro_usa.exe and rc_revenge_pro_eu.exe.
+
 mingw-w64 winpthreads - libwinpthread-1.dll
   Licence: MIT and BSD 3-clause (licenses\winpthreads-COPYING.txt).
 

@@ -202,6 +202,7 @@ split-screen one, `RC_BOOT_SPLIT=2` a split race player 2 can pause (as the menu
 
 `RC_VR=fake` (Vulkan) shows a race's two eyes side by side with a pretend moving head. Its other switches are in
 `VR_DESIGN.md`. `RC_VR=on` uses the headset whatever the setting says; the log's `[xr]` lines tell what it did.
+`RC_SPATIAL_LOG=1` logs where each placed sound is from the camera, in metres.
 
 ## Vulkan validation layer
 

@@ -96,7 +96,7 @@ struct Choice
 enum Setting
 {
     SetAspect, SetHud, SetScreenMode, SetAntiAlias, SetHudFilter, SetTextureFilter, SetFrameRate, SetSmoothMotion, SetVsync,
-    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, SetVr, SetVrCar, SetVrDepth, kEnhanceCount
+    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, SetVr, SetVrCar, SetVrDepth, SetVrPanelAway, SetVrPanelSize, SetVrPanelUp, SetVrSound, kEnhanceCount
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
@@ -119,14 +119,19 @@ constexpr Choice kChoices[] = {
     {"Resolution: %s", "Auto*2160p*1440p*1080p*720p*480p*Original PS2", 7}, // Auto: the window's; with Screen mode, whose window or monitor takes it
     // Virtual reality (experimental): settings::kVrCars and kVrDepths. The font is not known to have a percent sign.
     {"Headset (next start): %s", "Off*On", 2},
-    {"Car size: %s", "25 cm*40 cm (RC car)*60 cm*1 m*2 m*Full size", 6},
+    {"Car size: %s", "25 cm*40 cm*60 cm (RC car)*1 m*2 m*Full size", 6},
     {"Depth: %s", "None*Half*Less*Natural*More*Most", 6},
+    {"Panel distance: %s", "0.5 m*0.75 m*1 m*1.5 m*2 m*3 m", 6}, // the menus' and race displays' (kVrPanelAways and the next two)
+    {"Panel size: %s", "Smallest*Small*Medium*Large*Largest", 5},
+    {"Panel height: %s", "Lowest*Low*Middle*High*Highest", 5},
+    {"3D sound (headphones): %s", "Off*On", 2}, // rc_spatial.h
 };
 static_assert(sizeof(kChoices) / sizeof(kChoices[0]) == kEnhanceCount);
 constexpr Setting kDisplayRows[] = {SetScreenMode, SetResolution, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
 constexpr Setting kGraphicsRows[] = {SetRenderer, SetFrameRate, SetSmoothMotion, SetVsync, SetVrr, SetAntiAlias, SetTextureFilter, SetHudFilter};
-constexpr Setting kVrRows[] = {SetVr, SetVrCar, SetVrDepth}; // a page of their own, at the end of Display (which is full)
-static_assert(std::size(settings::kVrCars) == 6 && std::size(settings::kVrDepths) == 6);
+constexpr Setting kVrRows[] = {SetVr, SetVrCar, SetVrDepth, SetVrPanelAway, SetVrPanelSize, SetVrPanelUp, SetVrSound}; // a page of their own, at the end of Display (which is full)
+static_assert(std::size(settings::kVrCars) == 6 && std::size(settings::kVrDepths) == 6 && std::size(settings::kVrPanelAways) == 6 && std::size(settings::kVrPanelSizes) == 5 &&
+              std::size(settings::kVrPanelUps) == 5);
 static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) + std::size(kVrRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
 
 int value(const settings::Settings &s, int i)
@@ -152,6 +157,10 @@ int value(const settings::Settings &s, int i)
     case SetVr: return s.vr ? 1 : 0;
     case SetVrCar: return s.vrCar;
     case SetVrDepth: return s.vrDepth;
+    case SetVrPanelAway: return s.vrPanelAway;
+    case SetVrPanelSize: return s.vrPanelSize;
+    case SetVrPanelUp: return s.vrPanelUp;
+    case SetVrSound: return s.vrSound ? 1 : 0;
     default: return s.renderer; // SetRenderer
     }
 }
@@ -179,6 +188,10 @@ void apply(settings::Settings &s, int i, int v)
     case SetVr: s.vr = v != 0; break;
     case SetVrCar: s.vrCar = v; break;
     case SetVrDepth: s.vrDepth = v; break;
+    case SetVrPanelAway: s.vrPanelAway = v; break;
+    case SetVrPanelSize: s.vrPanelSize = v; break;
+    case SetVrPanelUp: s.vrPanelUp = v; break;
+    case SetVrSound: s.vrSound = v != 0; break;
     default: s.renderer = v; break; // SetRenderer
     }
 }
