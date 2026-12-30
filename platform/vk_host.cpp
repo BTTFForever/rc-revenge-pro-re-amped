@@ -36,6 +36,7 @@
 // open() takes everything down and withdraws the hooks: the runtime opens its raylib window and the emulated GS on
 // OpenGL instead, settings.ini unchanged. RC_VK_TEST_FAIL=init|native fakes those failures (a test). The enhanced
 // picture has the slow-GPU guard (platform/gpu_guard.h; RC_VK_GPU_GUARD=0 off).
+#include "vr.h"
 #include "ps2_host_platform.h"
 #include "runtime/ps2_display_options.h"
 
@@ -781,6 +782,8 @@ namespace
     struct Shown
     {
         RhiTexture texture{};
+        RhiTexture right{}; // (VR_DESIGN.md) the right eye's picture, shown beside texture, the left one's
+        float texWidth = 0.0f;
         bool native = false;
         uint32_t height = 0u, texHeight = 0u;
         float aspect = 0.0f;
@@ -862,6 +865,37 @@ namespace
         rhi_cmd_draw(cl, 3u, 0u, 1u);
     }
 
+    // (VR_DESIGN.md) The two eyes' pictures side by side, each in its half of the window at its own shape.
+    void drawEyes(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
+    {
+        Host &h = g_host;
+        const float half = static_cast<float>(targetWidth) * 0.5f, tall = static_cast<float>(targetHeight);
+        const float k = std::min(half / s.pictureWidth, tall / s.pictureHeight);
+        const float w = s.pictureWidth * k, ht = s.pictureHeight * k;
+        for (int e = 0; e < 2; ++e)
+        {
+            const float x = half * static_cast<float>(e) + (half - w) * 0.5f, y = (tall - ht) * 0.5f;
+            const RhiViewport viewport{x, y, w * s.texWidth / s.pictureWidth, ht * static_cast<float>(s.texHeight) / s.pictureHeight, 0.0f, 1.0f};
+            const RhiRect scissor{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<uint32_t>(w), static_cast<uint32_t>(ht)};
+            RhiBinding b[2]{};
+            b[0].slot = 1u;
+            b[0].type = RHI_BIND_SAMPLED_TEXTURE;
+            b[0].texture = e ? s.right : s.texture;
+            b[0].aspect = RHI_ASPECT_COLOR;
+            b[1].slot = 1u;
+            b[1].type = RHI_BIND_SAMPLER;
+            b[1].sampler = h.sampler;
+            const RhiBindGroupDesc group0{h.layouts[0], nullptr, 0u}, group1{h.layouts[1], nullptr, 0u}, group2{h.layouts[2], b, 2u};
+            rhi_cmd_set_viewport(cl, &viewport);
+            rhi_cmd_set_scissor(cl, &scissor);
+            rhi_cmd_set_pipeline(cl, h.pipeline);
+            rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&group0));
+            rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&group1));
+            rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&group2));
+            rhi_cmd_draw(cl, 3u, 0u, 1u);
+        }
+    }
+
     // Clears target (in RENDER_TARGET) to black and draws the picture letterboxed at its aspect: the raylib loop's
     // window. Used for the swapchain's image and for a screenshot of it.
     void drawPicture(RhiCommandList cl, RhiTexture target, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
@@ -876,7 +910,9 @@ namespace
         pass.width = targetWidth;
         pass.height = targetHeight;
         rhi_cmd_begin_render_pass(cl, &pass);
-        if (s.texture.id && s.native && h.nativePipeline.id)
+        if (s.texture.id && s.right.id)
+            drawEyes(cl, targetWidth, targetHeight, s);
+        else if (s.texture.id && s.native && h.nativePipeline.id)
             drawNative(cl, targetWidth, targetHeight, s);
         else if (s.texture.id)
         {
@@ -977,6 +1013,14 @@ namespace
             request.supersample = antiAliasing == ps2_host_display::AntiAliasing2x ? 1.41421f : antiAliasing == ps2_host_display::AntiAliasing4x ? 2.0f : 1.0f;
             request.overlayFilter = ps2_host_display::overlayFilter();
             request.worldFilter = ps2_host_display::worldFilter();
+            rc::rd::Stereo stereo; // (VR_DESIGN.md)
+            if (rc::vr::on())
+            {
+                rc::vr::eyeSize(request.width, request.height);
+                request.supersample = 1.0f;
+                stereo = rc::vr::views(0u, aspect);
+                request.stereo = rc::vr::inRace() ? &stereo : nullptr;
+            }
             RhiCommandList cl = rhi_begin_commands();
             ps2_host_display::notePictureTaken();
             native = rc::live::recordFrame(cl, rc::live::enhanced() ? &request : nullptr);
@@ -1059,6 +1103,11 @@ namespace
         {
             shown.texture = showNative ? native.texture : h.picture;
             shown.native = showNative;
+            if (showNative)
+            {
+                shown.right = native.right;
+                shown.texWidth = static_cast<float>(native.texWidth);
+            }
             shown.height = native.height;
             shown.texHeight = native.texHeight;
             shown.pictureWidth = native.pictureWidth;

@@ -198,6 +198,11 @@ multiple of the PS2's instead of the window's size (a test aid);
 split-screen one, `RC_BOOT_SPLIT=2` a split race player 2 can pause (as the menus set it up); `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
 
+## Experimental VR without a headset
+
+`RC_VR=fake` (Vulkan) shows a race's two eyes side by side with a pretend moving head. Its other switches are in
+`VR_DESIGN.md`.
+
 ## Vulkan validation layer
 
 The Khronos validation layer checks every Vulkan call the renderer makes. On Windows it comes from MSYS2

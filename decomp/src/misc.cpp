@@ -2,8 +2,10 @@
 // GFX, LOADERR, MESH, NODE, RCMENU, RENDOBJ, TOB, VIS, LSGEN and WHEEL. Most are set-up and tear-down functions that
 // register a resource type's construct daemon or store a constant; the rest are small lookups.
 
+#include "../../platform/vr.h"
 #include "ee_math.h"
 
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -605,7 +607,8 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
     const ee_float depth = dx * camera.mat.Zx + dy * camera.mat.Zy + dz * camera.mat.Zz;
     ee_float side = dx * camera.mat.Xx + dy * camera.mat.Xy + dz * camera.mat.Xz;
     dy = dx * camera.mat.Yx + dy * camera.mat.Yy + dz * camera.mat.Yz;
-    if (depth < -radius)
+    const bool all = vr::seeAround(); // (VR_DESIGN.md) whatever is near enough, in any direction
+    if (!all && depth < -radius)
     {
         object.flags = static_cast<uint16>(flags & 0xfffe);
         return 0x7fff;
@@ -619,11 +622,11 @@ int16 RendObjRender(ptr32<_sRendObj> pRendObj, ptr32<SVECTOR> pPOI__unused, ptr3
         object.flags = static_cast<uint16>(object.flags & 0xfffe);
         return static_cast<int16>(0x7fff);
     };
-    if (radius < side * camera.normLeft.x + dy * camera.normLeft.y + depth * camera.normLeft.z)
+    if (!all && radius < side * camera.normLeft.x + dy * camera.normLeft.y + depth * camera.normLeft.z)
         return outOfSight();
-    if (radius < side * camera.normBottom.x + dy * camera.normBottom.y + depth * camera.normBottom.z)
+    if (!all && radius < side * camera.normBottom.x + dy * camera.normBottom.y + depth * camera.normBottom.z)
         return outOfSight();
-    if (constantAt(sym::distanceThreshold_438) * constantAt(sym::lit4_32799c) * radius * camera.normDVal < depth)
+    if (constantAt(sym::distanceThreshold_438) * constantAt(sym::lit4_32799c) * radius * camera.normDVal < (all ? std::max({depth, ee_float(-depth), ee_float(-side), ee_float(-dy)}) : depth))
         return outOfSight();
     const ee_float scale = float_from_bits(0x39800000u); // 1/4096
     const auto turn = [&](int16_t value) { return ee_itof(value) * scale; };

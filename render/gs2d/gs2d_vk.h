@@ -45,6 +45,7 @@
 #include "gs_plan.h"
 #include "gs_state.h"
 #include "shape_gpu.h"
+#include "stereo.h"
 
 #include "rhi.h"
 
@@ -220,6 +221,12 @@ namespace rc::rd
         // (batch 5, live) The colour target `target` put in SHADER_READ for the presenter to sample (the next record()
         // takes it back); its id, or 0.
         RhiTexture sampleTarget(RhiCommandList cl, uint32_t target);
+        // (VR_DESIGN.md) The next record() draws a list with 3D blocks once an eye: the left eye into the targets, the right
+        // one into a second set, made at its first use. Null: one picture, as ever. drewStereo(): the last record() did.
+        void setStereo(const Stereo *s) { m_wantStereo = s && m_scaled && gpuShape(); if (m_wantStereo) m_stereo = *s; }
+        bool drewStereo() const { return m_drewStereo; }
+        RhiTexture sampleRight(RhiCommandList cl, uint32_t target);
+        bool readRight(uint32_t target, std::vector<uint32_t> &rgba);
         // Read-back: the colour target as RGBA words (targetWidth() x targetHeight(): 640 x 256 unless scaled), the depth
         // as Z values (false if a depth is not an integer Z).
         bool readColour(uint32_t target, std::vector<uint32_t> &rgba);
@@ -315,6 +322,16 @@ namespace rc::rd
         RhiBuffer m_texStage[RHI_FRAMES_IN_FLIGHT]{};
         uint64_t m_texStageBytes[RHI_FRAMES_IN_FLIGHT] = {};
         std::vector<Gs2dPrim> m_scratch;
+        // (VR_DESIGN.md) The right eye's targets, in the ordinary ones' place while its picture is drawn or read.
+        bool m_wantStereo = false, m_stereoList = false, m_drewStereo = false;
+        Stereo m_stereo;
+        RhiTexture m_rightTargets[2]{}, m_rightDepth{};
+        RhiState m_rightState[2]{RHI_STATE_UNDEFINED, RHI_STATE_UNDEFINED}, m_rightDepthState = RHI_STATE_UNDEFINED;
+        uint32_t m_rightW = 0, m_rightH = 0;
+        uint32_t m_eyeRecords = 0, m_eyeBatches = 0;  // the first record and draw command of the right eye's copies
+        std::vector<uint32_t> m_meshConstEntries;     // the first word of each entry in m_meshConsts
+        bool rightTargets(RhiCommandList cl);
+        void swapEyes();
         // (Way B) The list's SHAPE_BATCH and SHAPE_MESH commands: the compute shader's input, made by build() (shape.comp:
         // batches, constants, streamed triangles), its output records and its draw commands, a buffer of each per frame
         // slot.

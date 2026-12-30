@@ -316,7 +316,7 @@ add_custom_command(OUTPUT "${_out}"
     COMMAND ${RC_GLSLANG} -V --target-env vulkan1.1 --vn spv_shape_comp -o "${_out}" "${RC_GS2D_DIR}/shape.comp"
     DEPENDS "${RC_GS2D_DIR}/shape.comp" COMMENT "glslangValidator shape.comp" VERBATIM)
 list(APPEND RC_GS2D_SHADER_HEADERS "${_out}")
-add_library(rc_gs2d_vk STATIC EXCLUDE_FROM_ALL "${RC_GS2D_DIR}/gs2d_vk.cpp" "${RC_GS2D_DIR}/shape_gpu.cpp" ${RC_GS2D_SHADER_HEADERS})
+add_library(rc_gs2d_vk STATIC EXCLUDE_FROM_ALL "${RC_GS2D_DIR}/gs2d_vk.cpp" "${RC_GS2D_DIR}/shape_gpu.cpp" "${RC_GS2D_DIR}/stereo.cpp" ${RC_GS2D_SHADER_HEADERS})
 target_include_directories(rc_gs2d_vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" "$<TARGET_PROPERTY:rc_ico_rhi_vulkan,INCLUDE_DIRECTORIES>")
 target_compile_options(rc_gs2d_vk PRIVATE -O2 -ffp-contract=off -fno-fast-math)
 target_link_libraries(rc_gs2d_vk PUBLIC rc_ico_rhi PRIVATE rc_gs2d rc_tex)
@@ -383,7 +383,7 @@ set_property(SOURCE tools/rc_replay/shape_lean.cpp APPEND PROPERTY INCLUDE_DIREC
 # through Gs2dVk (render/live). The game links it (and through it rc_frame, rc_vif, rc_gs2d, rc_gs2d_vk, rc_blit, rc_tex)
 # with no usage requirements reaching the game's other sources; platform/vk_host.cpp calls it only when RC_VK_PICTURE=native.
 # The oracle links none of it. rc_replay's live2d consumer runs the same reader and presenter on a dump.
-add_library(rc_live STATIC EXCLUDE_FROM_ALL render/live/live2d.cpp render/live/live_host.cpp render/live/kick_queue.cpp)
+add_library(rc_live STATIC EXCLUDE_FROM_ALL platform/vr.cpp render/live/live2d.cpp render/live/live_host.cpp render/live/kick_queue.cpp)
 target_compile_options(rc_live PRIVATE -O2)
 target_link_libraries(rc_live PRIVATE rc_frame rc_vif rc_blit rc_gs2d_vk rc_gs2d rc_tex rc_record rc_ico_rhi ZLIB::ZLIB)
 target_include_directories(rc_live PRIVATE third_party/ps2recomp/ps2xRuntime/include) # runtime/ps2_check_log.h (header only)

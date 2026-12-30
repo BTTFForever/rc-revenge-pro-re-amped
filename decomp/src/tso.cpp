@@ -4,6 +4,7 @@
 //
 // Written from the instructions. The sound helpers call back through TSOCallBack (RevSfxTSO in the game).
 
+#include "../../platform/vr.h"
 #include "anim_fuzz.h"
 
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
@@ -95,21 +96,22 @@ ee_float IsInViewCone(ptr32<_sVec3> pPos, f32 radius)
     ee_float x = row(cam + 0x98u);
     ee_float y = row(cam + 0xa4u);
     const ee_float z = row(cam + 0xb0u);
-    if (z < -r)
+    const bool all = vr::seeAround(); // (VR_DESIGN.md) as misc.cpp's objects
+    if (!all && z < -r)
         return -1.0f;
     if (ee_float(0.0f) < x)
         x = -x;
     if (ee_float(0.0f) < y)
         y = -y;
     const auto plane = [&](uint32_t at) { return x * mem<ee_float>(at) + y * mem<ee_float>(at + 4u) + z * mem<ee_float>(at + 8u); };
-    if (r < plane(cam + 0x28u))
+    if (!all && r < plane(cam + 0x28u))
         return -1.0f;
-    if (r < plane(cam + 0x34u))
+    if (!all && r < plane(cam + 0x34u))
         return -1.0f;
     const ee_float limit = mem<ee_float>(kDistanceThreshold) * mem<ee_float>(cam + 4u) * r * mem<ee_float>(kViewConeScale);
-    if (limit < z)
+    if (limit < (all ? std::max({z, ee_float(-z), ee_float(-x), ee_float(-y)}) : z))
         return -1.0f;
-    return z;
+    return all && z.v < 0.0f ? ee_float(0.0f) : z; // (-1 means out of view)
 }
 
 // Puts the animated scenery back to its first frame: a vertex-animated object's vertices to frame 0 and its shape to

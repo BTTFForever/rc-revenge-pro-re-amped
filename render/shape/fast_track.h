@@ -605,7 +605,9 @@ namespace rc::shape::detail
                     // leaves VF26-VF28 as the program does). Under the map the constants carry the block's VF31.w (the
                     // intensity's factor) in quadword 13, which the Env program does not otherwise use.
                     int m = n;
-                    if (envMap && !fLast && lastTri >= reader && lastTri < reader + 10 * n)
+                    const bool hasLast = envMap && !fLast && lastTri >= reader && lastTri < reader + 10 * n;
+                    const bool mute = hasLast && g_everyTriangleOnGpu.load(std::memory_order_relaxed);
+                    if (hasLast && !mute)
                         m = (lastTri - reader) / 10;
                     if (m > 0)
                     {
@@ -628,6 +630,11 @@ namespace rc::shape::detail
                             reader += 10 * m;
                             ordinal += static_cast<uint32_t>(m);
                             n -= m;
+                            if (mute)
+                            {
+                                const MuteKicks quiet(p);
+                                step(lastTri);
+                            }
                         }
                     }
                 }

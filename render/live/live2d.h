@@ -161,6 +161,7 @@ namespace rc::live
             uint32_t width = 0, height = 0;
             float supersample = 1.0f;
             uint8_t overlayFilter = 0, worldFilter = 0;
+            const rc::rd::Stereo *stereo = nullptr; // (VR_DESIGN.md) lists with 3D drawn once an eye
         };
         // The picture to present: rows [0, height) of `texture` (texHeight rows), width 640. Scaled: the texture is
         // texWidth x texHeight host pixels and the picture its top left pictureWidth x pictureHeight (width * scaleX by
@@ -171,6 +172,7 @@ namespace rc::live
             uint32_t width = 0, height = 0, texHeight = 0;
             uint64_t cycle = 0;
             bool valid = false;
+            RhiTexture right{}; // (VR_DESIGN.md) the right eye's picture (texture is the left one's), or none
             uint32_t texWidth = 0;
             float pictureWidth = 0.0f, pictureHeight = 0.0f, scaleX = 1.0f, scaleY = 1.0f;
         };
@@ -232,7 +234,7 @@ namespace rc::live
         const View &view() const { return m_view; }
         // The shown picture read back as RGBA8 (width x height). Waits for the GPU; outside a frame (it starts its own).
         // (Vulkan R4) scaled: the picture's host pixels; *width and *height say how many (640 x height when not scaled).
-        bool readShown(std::vector<uint8_t> &rgba, uint32_t *width = nullptr, uint32_t *height = nullptr);
+        bool readShown(std::vector<uint8_t> &rgba, uint32_t *width = nullptr, uint32_t *height = nullptr, bool right = false);
         const Stats &stats() const { return m_stats; }
         // A window of the stats (reset by takeWindow): the periodic report's figures.
         Stats takeWindow()

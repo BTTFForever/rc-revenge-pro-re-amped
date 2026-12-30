@@ -1,4 +1,7 @@
 #include "live_host.h"
+
+#include "../../platform/vr.h"
+#include "../shape/fast_run.h"
 #include "runtime/ps2_check_log.h"
 
 #include "kick_queue.h"
@@ -277,6 +280,8 @@ namespace rc::live
                                (std::strstr(only, "skin") ? 8u : 0u) | (std::strstr(only, "terdr") ? 16u : 0u);
                 g_host->reader->frame().setGpuPrograms(programs);
             }
+            rc::vr::setAvailable(programs == 31u);
+            rc::shape::g_everyTriangleOnGpu.store(rc::vr::on(), std::memory_order_relaxed);
             std::fprintf(stderr, "[vk-native] 3D triangles: %s\n",
                          programs ? "on the GPU (way B)"
                          : want   ? "on the CPU: the renderer cannot on the GPU (the exact picture, the exact blend, or no round-toward-zero or 64-bit floats)"
@@ -318,6 +323,7 @@ namespace rc::live
             want.supersample = request->supersample;
             want.overlayFilter = static_cast<uint8_t>(std::clamp(request->overlayFilter, 0, 2));
             want.worldFilter = static_cast<uint8_t>(std::clamp(request->worldFilter, 0, 5));
+            want.stereo = request->stereo;
         }
         const Presenter::View v = g_host->presenter->record(cl, lists, request && g_host->enhanced ? &want : nullptr);
         if (!g_host->shotDir.empty() && !g_host->shotAt.empty() && v.valid && v.cycle >= g_host->shotAt.front() && !lists.empty())
@@ -342,6 +348,7 @@ namespace rc::live
             g_host->windowFirstCycle = v.cycle + 1u;
         }
         out.texture = v.texture;
+        out.right = v.right;
         out.width = v.width;
         out.height = v.height;
         out.texHeight = v.texHeight;
@@ -391,6 +398,9 @@ namespace rc::live
         }
         else
             ok = false;
+        std::vector<uint8_t> right;
+        if (v.right.id && p.readShown(right, &shotWidth, &shotHeight, true))
+            ok = rc::replay::writePng(base + "_right.png", right.data(), shotWidth, shotHeight) && ok;
         ++g_host->shots;
         std::fprintf(stderr, "[vk-native] screenshot: cycle %llu (%ux%u) -> %s.png%s\n", static_cast<unsigned long long>(v.cycle), shotWidth,
                      shotHeight, base.c_str(), ok ? "" : " (write failed)");

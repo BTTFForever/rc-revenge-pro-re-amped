@@ -27,6 +27,7 @@
 //                          size in the window (the GL path's render request; PS2X_GS_HW_TARGET=<w>x<h> asks for another
 //                          size), with the Anti-aliasing and the texture filter settings as on the GL path.
 
+#include "../gs2d/stereo.h"
 #include "rhi.h"
 
 #include <cstdint>
@@ -52,6 +53,7 @@ namespace rc::live
     struct HostView
     {
         RhiTexture texture{};
+        RhiTexture right{}; // (VR_DESIGN.md) the right eye's picture (texture is the left one's), or none
         uint32_t width = 0, height = 0, texHeight = 0; // rows [0, height) of a texHeight-row texture, 640 wide
         uint64_t cycle = 0; // the display cycle of the picture (Vulkan R1: the host loop's repeated-picture count)
         bool valid = false;
@@ -73,6 +75,7 @@ namespace rc::live
         uint32_t width = 0, height = 0;
         float supersample = 1.0f;
         int overlayFilter = 0, worldFilter = 0;
+        const rc::rd::Stereo *stereo = nullptr; // (VR_DESIGN.md) lists with 3D drawn once an eye
     };
     // The enhanced picture is on (RC_VK_RESOLUTION is not native).
     bool enhanced();

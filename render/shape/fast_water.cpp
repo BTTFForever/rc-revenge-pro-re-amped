@@ -253,10 +253,11 @@ namespace rc::shape
             for (bool first = true; n > 0; first = false)
             {
                 int m = 0;
-                if (reader != lastTri)
+                const bool every = g_everyTriangleOnGpu.load(std::memory_order_relaxed);
+                if (reader != lastTri || every)
                 {
                     m = first && alone ? 1 : n;
-                    if (lastTri >= reader && lastTri < reader + 10 * m)
+                    if (!every && lastTri >= reader && lastTri < reader + 10 * m)
                         m = (lastTri - reader) / 10;
                     m = m < kMaxGroup ? m : kMaxGroup;
                 }
@@ -264,6 +265,11 @@ namespace rc::shape
                 {
                     st.in += static_cast<uint32_t>(m);
                     st.gpu += static_cast<uint32_t>(m);
+                    if (every && lastTri >= reader && lastTri < reader + 10 * m)
+                    {
+                        const MuteKicks quiet(p);
+                        step(lastTri);
+                    }
                     reader += 10 * m;
                     n -= m;
                     continue;

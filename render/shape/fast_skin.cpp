@@ -287,7 +287,9 @@ namespace rc::shape
             if (toGpu)
             {
                 // (Way B5) The block's triangles to the GPU, but the run's last (its step leaves the registers).
-                const int m = lastTri >= reader && lastTri < reader + 16 * n ? n - 1 : n;
+                const bool hasLast = lastTri >= reader && lastTri < reader + 16 * n;
+                const bool mute = hasLast && !fLast && g_everyTriangleOnGpu.load(std::memory_order_relaxed);
+                const int m = hasLast && !mute ? n - 1 : n;
                 const bool named = block < placeCount && places[block].owner;
                 const uint8_t *tris = named ? places[block].tris : mem + reader * 16;
                 if (m > 0 && sink.batch(v::kSkin, skinConsts.bytes, skinConsts.size, tris, static_cast<uint32_t>(m), named ? places[block].owner : nullptr))
@@ -296,6 +298,11 @@ namespace rc::shape
                     st.gpu += static_cast<uint32_t>(m);
                     reader += 16 * m;
                     n -= m;
+                    if (mute)
+                    {
+                        const MuteKicks quiet(p);
+                        v::skinStep(p, lastTri);
+                    }
                 }
             }
             for (; n != 0; --n, reader += 16)

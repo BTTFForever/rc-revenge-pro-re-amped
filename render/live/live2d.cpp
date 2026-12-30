@@ -777,6 +777,13 @@ namespace rc::live
                 m_haveDeferred = true;
             }
         }
+        rc::rd::Stereo stereo;
+        if (request && request->stereo)
+        {
+            stereo = *request->stereo;
+            stereo.lines = lists.back().height ? lists.back().height : m_lines;
+        }
+        m_vk.setStereo(request && request->stereo ? &stereo : nullptr);
         if (m_vk.record(*one, cl, m_opt.timestamps, ranges, m_opt.positions && !side->empty() ? side : nullptr))
         {
             m_stamped[slot] = m_opt.timestamps && rhi_timestamps_supported();
@@ -811,15 +818,17 @@ namespace rc::live
         }
         m_viewTarget = last.fbp == 0x50u ? 1u : 0u;
         v.texture = m_vk.sampleTarget(cl, m_viewTarget);
+        if (m_vk.drewStereo())
+            v.right = m_vk.sampleRight(cl, m_viewTarget);
         fillView(v);
         v.valid = v.texture.id != 0u;
         m_view = v;
         return m_view;
     }
 
-    bool Presenter::readShown(std::vector<uint8_t> &rgba, uint32_t *width, uint32_t *height)
+    bool Presenter::readShown(std::vector<uint8_t> &rgba, uint32_t *width, uint32_t *height, bool right)
     {
-        if (!m_view.valid)
+        if (!m_view.valid || (right && !m_view.right.id))
             return false;
         // The picture's part of the target: 640 x height, or scaled its host pixels.
         const uint32_t tw = m_vk.targetWidth(), th = m_vk.targetHeight();
@@ -827,7 +836,7 @@ namespace rc::live
         const uint32_t h = std::min(th, static_cast<uint32_t>(std::lround(m_view.pictureHeight)));
         const size_t bytes = static_cast<size_t>(w) * h * 4u;
         std::vector<uint32_t> words;
-        if (!w || !h || !m_vk.readColour(m_viewTarget, words) || words.size() < static_cast<size_t>(tw) * h)
+        if (!w || !h || !(right ? m_vk.readRight(m_viewTarget, words) : m_vk.readColour(m_viewTarget, words)) || words.size() < static_cast<size_t>(tw) * h)
             return false;
         rgba.resize(bytes);
         for (uint32_t y = 0; y < h; ++y)
@@ -839,6 +848,8 @@ namespace rc::live
         // readColour left the target in COPY_SRC: back to SHADER_READ for the next present.
         RhiCommandList cl = rhi_begin_commands();
         m_vk.sampleTarget(cl, m_viewTarget);
+        if (right)
+            m_vk.sampleRight(cl, m_viewTarget);
         rhi_submit(cl);
         rhi_wait_idle();
         return true;

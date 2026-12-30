@@ -7,6 +7,7 @@
 // as blocking (checked by the whole game only); SetFrameWindow and MainScreenGameInit have random inputs. The
 // overrides' MainFrontProcess (RC_BOOT_LEVEL) and MainGameLevelInit wrappers reach these through decompOr.
 
+#include "../../platform/vr.h"
 #include "main.h"
 #include "runtime/ps2_check_log.h"
 #include "main_fuzz.h"
@@ -548,6 +549,11 @@ void MainGameLevelInit()
 
 void MainGameProcess()
 {
+    struct VrRace // (VR_DESIGN.md) a race's pictures are drawn once an eye, split screen's flat
+    {
+        VrRace() { vr::setRace(splitScreen() == 0); }
+        ~VrRace() { vr::setRace(false); }
+    } vrRace;
     GuestFrame frame(0xf0);
     const uint32_t temp = frame.local<uint8_t>(0x40).address;
     frames() = 0;

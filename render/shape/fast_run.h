@@ -16,11 +16,16 @@
 //
 // No runtime header, no GIF reader: what the path makes goes to a FastSink (the VIF1 reader's adapter of its Path1Sink).
 
+#include <atomic>
 #include <cstdint>
 
 namespace rc::shape
 {
     // Where a fast run sends what it makes, in the program's order.
+    // (VR_DESIGN.md) Every triangle of a run with a GPU bit goes to the GPU, the run's last too: its step still runs for the
+    // registers it leaves, but draws nothing. (A picture drawn once an eye has no place for a triangle placed by the CPU.)
+    inline std::atomic<bool> g_everyTriangleOnGpu{false};
+
     struct FastSink
     {
         // One XGKICK exactly as the program would send it (the header, texture and register blocks, the flush packets,

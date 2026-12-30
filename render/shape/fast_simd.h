@@ -216,6 +216,21 @@ namespace rc::shape::detail
     constexpr uint64_t kFlushFields = 0x7FFFull | (1ull << 15);
     constexpr uint64_t kFlushTag = 1ull << 15;
 
+    // (VR_DESIGN.md) While it lives the program's packets go nowhere.
+    struct MuteKicks
+    {
+        v::ShapeProgram &p;
+        const v::PacketFn fn;
+        const v::PacketSubFn sub;
+        explicit MuteKicks(v::ShapeProgram &program) : p(program), fn(program.packetFn), sub(program.packetSubFn)
+        {
+            p.packetFn = [](void *, const uint8_t *, uint32_t) {};
+            p.packetSubFn = [](void *, const uint8_t *, uint32_t, const uint32_t *) {};
+        }
+        ~MuteKicks() { p.packetFn = fn, p.packetSubFn = sub; }
+        MuteKicks(const MuteKicks &) = delete;
+        MuteKicks &operator=(const MuteKicks &) = delete;
+    };
     inline void onKick(void *user, const uint8_t *data, uint32_t bytes) { static_cast<FastSink *>(user)->packet(data, bytes); }
     inline void onKickSub(void *user, const uint8_t *data, uint32_t bytes, const uint32_t *codes)
     {

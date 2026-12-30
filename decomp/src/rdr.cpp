@@ -5,6 +5,7 @@
 // such as a block of graphics chip register writes or a microprogram upload. gRdr.pDmaTag holds two chains of 1000
 // tags, one per frame, swapped each frame.
 
+#include "../../platform/vr.h"
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "rc_decomp.h"
 
@@ -286,6 +287,12 @@ void Rdr_Init()
     std::memset(guest_host(rdr.pDmaTag.address), 0, 32000);
     rdr.currDmaTag = 0;
     RdrState_Init();
+}
+
+bool vr::seeAround()
+{
+    const sRdr &rdr = G(gRdr);
+    return on() && inRace() && rdr.currDmaTag - ((rdr.frameNumber & 1u) == 0 ? 0 : 1000) < 700;
 }
 
 int32_t g_mostListCalls = 0; // the longest chain so far, of its 1000 (RC_HEAP_CHECK reports it)

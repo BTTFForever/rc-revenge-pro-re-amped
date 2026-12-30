@@ -460,7 +460,7 @@ namespace rc::rd
             m_texStage[i] = RhiBuffer{};
             m_texStageBytes[i] = 0;
         }
-        for (RhiTexture *t : {&m_targets[0], &m_targets[1], &m_depth, &m_probeTarget, &m_dummy})
+        for (RhiTexture *t : {&m_targets[0], &m_targets[1], &m_depth, &m_rightTargets[0], &m_rightTargets[1], &m_rightDepth, &m_probeTarget, &m_dummy})
             if (t->id)
             {
                 rhi_destroy_texture(*t);
@@ -687,8 +687,11 @@ namespace rc::rd
     uint32_t Gs2dVk::meshConsts(const uint8_t *consts, uint32_t bytes)
     {
         const size_t n = m_meshConsts.size();
+        if (!n)
+            m_meshConstEntries.clear();
         if (n && m_meshConstsLastBytes == bytes && std::memcmp(m_meshConsts.data() + m_meshConstsLast, consts, bytes) == 0)
             return m_meshConstsLast;
+        m_meshConstEntries.push_back(static_cast<uint32_t>(n));
         m_meshConsts.resize(n + bytes / 4u);
         std::memcpy(m_meshConsts.data() + n, consts, bytes);
         m_meshConstsLast = static_cast<uint32_t>(n);
@@ -834,6 +837,26 @@ namespace rc::rd
         m_storeStats.storeUsed = m_storeUsed;
         m_storeStats.resident = m_resident.size();
 
+        // (VR_DESIGN.md) The right eye's batches after the left one's: the same triangles, their constants and records its own.
+        uint32_t records = m_meshRecords;
+        if (m_stereoList)
+        {
+            const size_t consts = m_meshConsts.size(), words = m_meshBatches.size();
+            m_meshConsts.resize(consts * 2u);
+            std::memcpy(m_meshConsts.data() + consts, m_meshConsts.data(), consts * 4u);
+            for (uint32_t at : m_meshConstEntries)
+                for (uint32_t e = 0; e < 2u; ++e)
+                    stereoConstants(m_meshConsts.data() + at + e * consts, m_stereo.eye[e], m_stereo.lines);
+            m_meshBatches.resize(words * 2u);
+            std::memcpy(m_meshBatches.data() + words, m_meshBatches.data(), words * 4u);
+            for (size_t b = words; b < m_meshBatches.size(); b += kShapeBatchWords)
+            {
+                m_meshBatches[b] += m_meshRecords;
+                m_meshBatches[b + 6u] += static_cast<uint32_t>(consts);
+            }
+            m_eyeBatches = static_cast<uint32_t>(words / kShapeBatchWords);
+            records *= 2u;
+        }
         const uint32_t batches = static_cast<uint32_t>(m_meshBatches.size() / kShapeBatchWords);
         const uint32_t batchesWord = 4u, constsWord = batchesWord + static_cast<uint32_t>(m_meshBatches.size());
         const uint32_t dataWord = constsWord + static_cast<uint32_t>(m_meshConsts.size());
@@ -841,7 +864,7 @@ namespace rc::rd
             if (!(m_meshBatches[b + 7u] & 1u))
                 m_meshBatches[b + 2u] += dataWord;
         const uint64_t inBytes = (static_cast<uint64_t>(dataWord) + m_meshData.size()) * 4u;
-        const uint64_t outBytes = static_cast<uint64_t>(m_meshRecords) * sizeof(Gs2dPrim);
+        const uint64_t outBytes = static_cast<uint64_t>(records) * sizeof(Gs2dPrim);
         if (!grow(m_meshIn[slot], m_meshInBytes[slot], inBytes, RHI_BUF_STORAGE_READ, RHI_MEM_UPLOAD, "shape batches") ||
             !grow(m_meshOut[slot], m_meshOutBytes[slot], outBytes, RHI_BUF_STORAGE_READ, RHI_MEM_DEVICE, "shape records") ||
             !grow(m_meshCommands[slot], m_meshCommandBytes[slot], batches * 16ull, RHI_BUF_STORAGE_READ | RHI_BUF_INDIRECT, RHI_MEM_DEVICE, "shape draws"))
@@ -1912,6 +1935,19 @@ namespace rc::rd
         m_stats.coverPixels += m_last.coverPixels;
         m_last.coverMs = std::chrono::duration<double, std::milli>(coverTime).count();
         m_last.buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count();
+        m_stereoList = m_wantStereo && m_meshRecords != 0u;
+        if (m_stereoList)
+        {
+            const size_t one = rec.size();
+            m_eyeRecords = static_cast<uint32_t>(one);
+            rec.resize(one * 2u);
+            for (size_t i = 0; i < one; ++i)
+            {
+                rec[one + i] = rec[i];
+                stereoPanel(rec[i], m_stereo, m_stereo.eye[0]);
+                stereoPanel(rec[one + i], m_stereo, m_stereo.eye[1]);
+            }
+        }
         if (!upload(rec))
             return false;
         m_stats.records += rec.size();
@@ -2069,8 +2105,8 @@ namespace rc::rd
             }
             std::stable_sort(stampAt.begin(), stampAt.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
         }
+        m_drewStereo = m_stereoList && rightTargets(cl);
         size_t nextStamp = 0;
-        uint32_t drawIndex = 0;
         RhiBinding rb{};
         rb.slot = 0u;
         rb.type = RHI_BIND_STORAGE_BUFFER;
@@ -2108,9 +2144,21 @@ namespace rc::rd
         uint64_t boundPipeline = 0, boundGroup0 = 0, boundGroup2 = 0;
         RhiRect boundScissor{0, 0, 0u, 0u};
         bool haveScissor = false;
+        const RhiRect whole{0, 0, m_tw, m_th};
+        for (uint32_t eye = 0; eye < (m_drewStereo ? 2u : 1u); ++eye)
+        {
+        uint32_t drawIndex = 0;
+        if (eye == 1u)
+        {
+            if (open >= 0)
+                rhi_cmd_end_render_pass(cl);
+            open = -1;
+            swapEyes();
+        }
         for (const Draw &d : draws)
         {
-            while (nextStamp < stampAt.size() && stampAt[nextStamp].first <= drawIndex)
+            const RhiRect &clip = m_drewStereo ? whole : d.scissor; // (the panel moves what the 2D's scissors held)
+            while (eye == 0u && nextStamp < stampAt.size() && stampAt[nextStamp].first <= drawIndex)
                 rhi_cmd_write_timestamp(cl, stampAt[nextStamp++].second | RHI_TIMESTAMP_KEEP_BARRIERS);
             ++drawIndex;
             if (d.blit >= 0)
@@ -2245,30 +2293,32 @@ namespace rc::rd
                 boundGroup2 = it->second.id;
                 ++m_last.binds;
             }
-            if (!haveScissor || d.scissor.x != boundScissor.x || d.scissor.y != boundScissor.y || d.scissor.w != boundScissor.w ||
-                d.scissor.h != boundScissor.h)
+            if (!haveScissor || clip.x != boundScissor.x || clip.y != boundScissor.y || clip.w != boundScissor.w || clip.h != boundScissor.h)
             {
                 // Options::measureNoFill: one pixel of the scissor, so the list's GPU time is its draws, binds and
                 // barriers without the fragments (RENDERER_3D_DESIGN.md 18.5); the picture is wrong.
-                const RhiRect one{d.scissor.x, d.scissor.y, 1u, 1u};
-                rhi_cmd_set_scissor(cl, m_opt.measureNoFill ? &one : &d.scissor);
-                boundScissor = d.scissor;
+                const RhiRect one{clip.x, clip.y, 1u, 1u};
+                rhi_cmd_set_scissor(cl, m_opt.measureNoFill ? &one : &clip);
+                boundScissor = clip;
                 haveScissor = true;
                 ++m_last.binds;
             }
             if (d.points)
-                rhi_cmd_draw(cl, d.count, d.first, 1u);
+                rhi_cmd_draw(cl, d.count, d.first + eye * m_eyeRecords, 1u);
             else if (d.mesh)
-                rhi_cmd_draw_indirect(cl, m_meshCommands[rhi_frame_slot()], static_cast<uint64_t>(d.indirect) * 16u, d.indirectCount); // (way B2) the counts from the shader
+                rhi_cmd_draw_indirect(cl, m_meshCommands[rhi_frame_slot()], static_cast<uint64_t>(d.indirect + eye * m_eyeBatches) * 16u, d.indirectCount); // (way B2) the counts from the shader
             else
-                rhi_cmd_draw(cl, d.count * 3u, d.first * 3u, 1u);
+                rhi_cmd_draw(cl, d.count * 3u, (d.first + eye * m_eyeRecords) * 3u, 1u);
             drawnSinceBarrier = true;
             ++m_last.draws;
+        }
         }
         while (nextStamp < stampAt.size())
             rhi_cmd_write_timestamp(cl, stampAt[nextStamp++].second | RHI_TIMESTAMP_KEEP_BARRIERS);
         if (open >= 0)
             rhi_cmd_end_render_pass(cl);
+        if (m_drewStereo)
+            swapEyes();
         if (stamps)
             rhi_cmd_write_timestamp(cl, 1u);
         if (m_blitStage.id)
@@ -2284,6 +2334,74 @@ namespace rc::rd
             return RhiTexture{};
         transition(cl, m_targets[target], m_targetState[target], RHI_STATE_SHADER_READ);
         return m_targets[target];
+    }
+
+    void Gs2dVk::swapEyes()
+    {
+        for (uint32_t t = 0; t < 2u; ++t)
+        {
+            std::swap(m_targets[t], m_rightTargets[t]);
+            std::swap(m_targetState[t], m_rightState[t]);
+        }
+        std::swap(m_depth, m_rightDepth);
+        std::swap(m_depthState, m_rightDepthState);
+    }
+
+    // The right eye's targets at the ordinary ones' size, black and with the depth at 0 when made.
+    bool Gs2dVk::rightTargets(RhiCommandList cl)
+    {
+        if (m_rightTargets[0].id && m_rightW == m_tw && m_rightH == m_th)
+            return true;
+        for (RhiTexture *t : {&m_rightTargets[0], &m_rightTargets[1], &m_rightDepth})
+        {
+            if (t->id)
+                rhi_destroy_texture(*t); // deferred by the RHI until the frame's work is done
+            *t = RhiTexture{};
+        }
+        m_rightState[0] = m_rightState[1] = m_rightDepthState = RHI_STATE_UNDEFINED;
+        if (!makeTargets(m_tw, m_th, m_rightTargets, m_rightDepth))
+            return false;
+        m_rightW = m_tw;
+        m_rightH = m_th;
+        for (uint32_t t = 0; t < 2u; ++t)
+        {
+            transition(cl, m_rightTargets[t], m_rightState[t], RHI_STATE_RENDER_TARGET);
+            transition(cl, m_rightDepth, m_rightDepthState, RHI_STATE_DEPTH_WRITE);
+            RhiRenderPassDesc pass{};
+            pass.color[0].texture = m_rightTargets[t];
+            pass.color[0].load = RHI_LOAD_CLEAR;
+            pass.color[0].store = RHI_STORE_STORE;
+            pass.colorCount = 1u;
+            pass.depth.texture = m_rightDepth;
+            pass.depth.depthLoad = RHI_LOAD_CLEAR;
+            pass.depth.clearDepth = 0.0f;
+            pass.depth.stencilLoad = RHI_LOAD_DONT_CARE;
+            pass.depth.store = RHI_STORE_STORE;
+            pass.depth.stencilStore = RHI_STORE_DONT_CARE;
+            pass.width = m_tw;
+            pass.height = m_th;
+            rhi_cmd_begin_render_pass(cl, &pass);
+            rhi_cmd_end_render_pass(cl);
+        }
+        return true;
+    }
+
+    RhiTexture Gs2dVk::sampleRight(RhiCommandList cl, uint32_t target)
+    {
+        if (!m_created || target > 1u || !m_rightTargets[target].id)
+            return RhiTexture{};
+        transition(cl, m_rightTargets[target], m_rightState[target], RHI_STATE_SHADER_READ);
+        return m_rightTargets[target];
+    }
+
+    bool Gs2dVk::readRight(uint32_t target, std::vector<uint32_t> &rgba)
+    {
+        if (!m_created || target > 1u || !m_rightTargets[target].id || m_rightW != m_tw || m_rightH != m_th)
+            return false;
+        swapEyes();
+        const bool ok = readColour(target, rgba);
+        swapEyes();
+        return ok;
     }
 
     bool Gs2dVk::readColour(uint32_t target, std::vector<uint32_t> &rgba)
