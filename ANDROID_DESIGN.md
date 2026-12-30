@@ -1,7 +1,7 @@
 # Android port: study and staged plan
 
-Status: a study only (2026-12-30, at commit 75b3d34). Nothing is built yet, and no Android tools are installed. Stage 1
-starts when the project's owner says so.
+Status: the study and stage 0 are done (2026-12-30, study at commit 75b3d34). `adb` is installed and the phone has been
+read. Nothing is built yet. Stage 1 starts when the project's owner says so.
 
 The aim is an Android app beside the Windows version, with a Pixel 9 as the first phone. Windows keeps working as it does
 now. As on Windows, the goal is the version the developers would make today, not PS2 accuracy. Both game versions (USA and
@@ -13,7 +13,9 @@ How each fact was found:
 - **ico-pc**: read in the ico-pc project (MIT), which this project already takes its renderer and fibers from and which
   ships an Android app. It is a working example of most of section 5.
 - **Report**: a public Vulkan report for a Pixel 9 (gpuinfo.org report 51222: Android 17, API 1.4.343, Mali-G715, driver
-  r54p3). The owner's own phone may differ; stage 0 asks it.
+  r54p3).
+- **Phone**: read from the test phone itself with `adb` in stage 0. It has the same Vulkan version and driver as the
+  report, and every value in 5.1 agrees.
 - **Expected**: judgement, not measured.
 
 ## 1. Summary
@@ -105,9 +107,9 @@ Most of it already has a non-Windows branch from the time of the Linux builds.
 
 ## 5. The renderer on the phone
 
-### 5.1 What it needs and what a Pixel 9 reports
+### 5.1 What it needs and what the Pixel 9 has
 
-| Needed by Vulkan (Native) | Pixel 9 (report) |
+| Needed by Vulkan (Native) | Pixel 9 (phone and report) |
 |---|---|
 | Dynamic rendering, synchronization2, timeline semaphores (older phones have a fallback in `ico_rhi`) | yes |
 | Two-output blending (`dualSrcBlend`), required by `gs2d_vk.cpp` | yes. Only about 65% of Android reports have it |
@@ -116,7 +118,10 @@ Most of it already has a non-Windows branch from the time of the Linux builds.
 | Shader rounding toward zero, flush to zero, 64-bit integers | yes |
 | **64-bit floats in shaders**, required by `shape_gpu.cpp` | **no**. About 4% of Android reports have it |
 | GPU timestamps, for the quality guard | yes |
-| Refresh rates, present modes | not read; ask the phone |
+| Colour, integer and depth picture formats we use | yes |
+| Multisampling | 4x, 8x and 16x; **no 2x** |
+| Refresh rates | 60 and 120 Hz, 1080 x 2424 |
+| Present modes | not read: they need a window, so stage 2 |
 
 Without 64-bit floats the game already falls back by itself to doing the 3D vertex work on the CPU. That path is
 good enough for the first pictures. On the PC (level 18 at 120 fps) it cost about 2.4 CPU-seconds per second against about
@@ -126,6 +131,10 @@ good enough for the first pictures. On the PC (level 18 at 120 fps) it cost abou
 with 64-bit integers for the same bits, or with plain floats if tiny differences on screen are acceptable. The exact
 640x256 PS2 picture in `gs2d.frag` also needs doubles. It is a testing picture and would not be offered on the phone.
 
+Other facts from the phone: Android 17, 64-bit apps only, 12 GB of memory, 4 KB memory pages, one 3.1 GHz core, three at
+2.6 GHz and four at 1.95 GHz. The slow cores matter: our worker threads should not wait on one. During the reading Android
+held the screen at 60 Hz, so 120 Hz also depends on the phone's own settings.
+
 ### 5.2 Why the same passes cost more on a phone
 
 A phone GPU draws the picture in small tiles in fast memory of its own. It is quick inside a pass; loading and storing the
@@ -134,7 +143,7 @@ whole picture between passes is slow and hot. Expected, in likely order of gain:
 1. **Passes.** `gs2d_vk.cpp` loads and stores both colour and depth in every pass, and ends the pass at each change of
    target or copy. Clear instead of load where possible, never store depth that is not read, join passes.
 2. **Antialiasing.** 2x and 4x draw a picture of two or four times the pixels. Phone GPUs do real multisampling inside the
-   tile at low cost. It would be a new antialiasing path and may look slightly different, so it would be shown for approval.
+   tile at low cost, here from 4x up. It would be a new antialiasing path and may look slightly different, so it would be shown for approval.
 3. **Blending.** The Pixel 9 can read the current pixel inside the tile. ico-pc uses this on this GPU family. It would also
    help phones without two-output blending.
 4. **Shaders.** Every pixel reads a 44-word record from memory; pass the needed values from the vertex step instead. The
@@ -179,7 +188,7 @@ the Windows quick corpus for USA and Europe.
 
 | Stage | Work | Done when |
 |---|---|---|
-| **0. Tools and phone facts** | Install the tools in section 9. Ask the phone for its Vulkan features, driver, page size, refresh rates and present modes | Section 5.1 is confirmed or corrected from the real phone |
+| **0. Phone facts (done)** | Install `adb`. Ask the phone for its Vulkan features, driver, page size and refresh rates | Section 5.1 is confirmed or corrected from the real phone |
 | **1. ARM64 core, no app** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
 | **2. App, window, menus** | Gradle project, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
 | **3. A race** | Full races, pause and return, surface loss | The quick corpus on the phone gives the PC's race results; every difference in pictures is explained |
@@ -205,7 +214,7 @@ Nothing is installed or downloaded without an OK.
 
 | Item | Size | Needed from |
 |---|---|---|
-| Android platform-tools (`adb`) | 155.7 MB listed on Google's page as summarised by a search; to confirm | stage 0 |
+| Android platform-tools (`adb`) | 8.2 MB (37.0.3), installed | stage 0 |
 | Android NDK (r30, or r28c as ico-pc uses) | r30 is 728 MB | stage 1 |
 | `sse2neon.h` | one source file | stage 1 |
 | Android command-line tools, SDK platform, build tools | not looked up | stage 2 |
@@ -215,7 +224,7 @@ Nothing is installed or downloaded without an OK.
 
 Already present on the build PC: CMake, Ninja, Python, Java 21, a shader compiler.
 
-**The phone** is needed at stage 0. In Settings, About phone, tap Build number seven times. Then in System, Developer
+**The phone** connects by USB or Wi-Fi (wireless debugging, paired once). In Settings, About phone, tap Build number seven times. Then in System, Developer
 options, switch on USB debugging, connect a USB data cable, and accept the question on the phone. Nothing on it is
 unlocked or erased. USB debugging can be switched off between sessions.
 
@@ -223,7 +232,7 @@ unlocked or erased. USB debugging can be switched off between sessions.
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Install the tools | Yes, stage by stage: `adb` first, then the NDK | now |
+| Install the NDK and sse2neon, and start stage 1 | Yes | now |
 | Gamepad only, or touch controls too | Gamepad first; touch before any public release | stage 4 |
 | Frame rate | A steady 60 first, 120 as an option if heat allows | stage 5 |
 | Tiny differences in 3D from the PC in return for speed | Try the exact rewrite first; show pictures if it is too slow | stage 5 |
@@ -233,7 +242,7 @@ unlocked or erased. USB debugging can be switched off between sessions.
 
 ## 11. Not known yet
 
-- The owner's phone: driver, page size, refresh rates, present modes.
+- The phone's present modes.
 - Speed, heat and sound delay. No number in this document was measured on a phone.
 - Whether the NaN sign, argument order or memory order traps actually occur in our code.
 - Why the earlier Clang build was slower and froze.
