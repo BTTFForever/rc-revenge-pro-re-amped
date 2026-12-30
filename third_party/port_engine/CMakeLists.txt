@@ -40,6 +40,6 @@ add_library(rc_port_engine STATIC
 add_dependencies(rc_port_engine rc_vk_shaders)
 target_include_directories(rc_port_engine PUBLIC gpu/include host/include PRIVATE ${OUT} gpu/third_party/smaa)
 target_compile_definitions(rc_port_engine PUBLIC PS2HOST_VULKAN=1)
-target_compile_options(rc_port_engine PRIVATE -O2 -w -mno-fma)
+target_compile_options(rc_port_engine PRIVATE -O2 -w $<$<NOT:$<BOOL:${ANDROID}>>:-mno-fma>)
 set_target_properties(rc_port_engine PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(rc_port_engine PRIVATE volk::volk Vulkan::Headers)

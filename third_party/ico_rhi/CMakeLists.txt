@@ -62,6 +62,9 @@ set(_rc_rhi_vk_sources
     rhi_adapter.c rhi_bind_cache.c rhi_driver_version.c
     vk/vk_cmd.c vk/vk_device.c vk/vk_memory.c vk/vk_native.c vk/vk_pipeline.c vk/vk_present_mode.c
     vk/vk_renderpass.c vk/vk_resource.c vk/vk_swapchain.c vk/vk_sync.c)
+if(ANDROID)
+    list(APPEND _rc_rhi_vk_sources vk/vk_surface_android.c)
+endif()
 if(RC_VOLK_TARGET)
     add_library(rc_ico_rhi_vulkan STATIC ${_rc_rhi_vk_sources})
     target_link_libraries(rc_ico_rhi_vulkan PRIVATE ${RC_VOLK_TARGET})

@@ -4,6 +4,10 @@
 #include <cstring>
 #include <set>
 
+#ifndef _WIN32
+#define _fseeki64 fseeko // off_t has 64 bits on ARM64
+#endif
+
 namespace rc::audio
 {
     namespace

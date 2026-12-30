@@ -415,7 +415,7 @@ namespace ps2_host_display
 #if !defined(PLATFORM_VITA)
 extern "C" void glfwSwapInterval(int interval);       // raylib's GLFW (desktop)
 extern "C" int glfwExtensionSupported(const char *extension);
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 // GLX directly (the window's context is current on the window thread, but the shared-present code makes it current
 // with GLX itself, so GLFW's own idea of the current context can't be relied on here).
 extern "C" void *glXGetCurrentDisplay();
@@ -498,7 +498,7 @@ static int setRaylibScreenMode(int current, int want, bool &restoreMaximized)
 // Sets the window's swap interval; returns the interval applied (-1 falls back to 1 without late-swap tearing).
 static int applySwapInterval(int interval)
 {
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     if (std::getenv("PS2X_VSYNC_DEBUG"))
         std::fprintf(stderr, "[present] glx current display %p drawable %lu\n", glXGetCurrentDisplay(), glXGetCurrentDrawable());
     if (void *display = glXGetCurrentDisplay(); display && glXGetCurrentDrawable() != 0ul)

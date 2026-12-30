@@ -2548,12 +2548,14 @@ FORCE_INLINE uint64_t _sse2neon_get_fpcr(void)
     return value;
 }
 
-FORCE_INLINE void _sse2neon_set_fpcr(uint64_t value)
+/* RC: a call, not inlined: with -frounding-math the compiler then moves no
+ * floating-point operation across it (VENDORED.md). */
+static __attribute__((noinline, unused)) void _sse2neon_set_fpcr(uint64_t value)
 {
 #if SSE2NEON_COMPILER_MSVC && !SSE2NEON_COMPILER_CLANG
     _WriteStatusReg(ARM64_FPCR, value);
 #else
-    __asm__ __volatile__("msr FPCR, %0" ::"r"(value)); /* write */
+    __asm__ __volatile__("msr FPCR, %0" ::"r"(value) : "memory"); /* write */
 #endif
 }
 

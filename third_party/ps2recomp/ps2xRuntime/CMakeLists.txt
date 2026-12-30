@@ -72,17 +72,24 @@ else()
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
 
+    # RC: Android takes raylib's header only (its types and key codes; SOURCE_SUBDIR names a folder that does not
+    # exist, so its own build is not added): the window is SDL3's (src/lib/ps2_android_raylib.cpp).
+    set(PS2X_RAYLIB_HEADER_ONLY "")
     if(PS2X_IS_ANDROID)
-        set(PLATFORM "Android" CACHE STRING "" FORCE)
+        set(PS2X_RAYLIB_HEADER_ONLY SOURCE_SUBDIR rc-sources-only)
     endif()
-
     FetchContent_Declare(
         raylib
         GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
         GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
         GIT_PROGRESS TRUE
+        ${PS2X_RAYLIB_HEADER_ONLY}
     )
     FetchContent_MakeAvailable(raylib)
+    if(PS2X_IS_ANDROID)
+        add_library(raylib STATIC src/lib/ps2_android_raylib.cpp)
+        target_include_directories(raylib PUBLIC "${raylib_SOURCE_DIR}/src")
+    endif()
 
     if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
         FetchContent_Declare(
@@ -480,11 +487,10 @@ elseif(EXISTS "${ROOT_MAIN_CPP}")
 endif()
 
 if(PS2X_IS_ANDROID)
+    # RC: not used (the game has its own targets); a shared library as upstream has it.
     add_library(ps2EntryRunner SHARED
         ${RUNNER_SRC_FILES}
     )
-
-    target_link_options(ps2EntryRunner PRIVATE "-Wl,--undefined=ANativeActivity_onCreate")
 else()
     add_executable(ps2EntryRunner
         ${RUNNER_SRC_FILES}
@@ -649,10 +655,6 @@ if(PS2X_IS_VITA)
         SKIP_UNITY_BUILD_INCLUSION TRUE
         COMPILE_OPTIONS "-fno-lto"
     )
-endif()
-
-if(PS2X_IS_ANDROID)
-    target_sources(ps2EntryRunner PRIVATE src/lib/ps2_android_runtime.cpp)
 endif()
 
 install(TARGETS ps2_runtime ps2EntryRunner

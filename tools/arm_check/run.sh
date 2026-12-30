@@ -7,10 +7,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$root"
 tools="${ANDROID_TOOLS:-$root/../android-tools}"
 adb="$tools/platform-tools/adb"
 clang="$(ls -d "$tools"/android-ndk-*/toolchains/llvm/prebuilt/*/bin | tail -1)/clang++"
-out="$root/build-arm-check"; mkdir -p "$out"
+out="build-arm-check"; mkdir -p "$out"
 flags="-std=c++20 -ffp-contract=off -fwrapv -fno-strict-aliasing -Ithird_party/ps2recomp/ps2xRuntime/include -Ithird_party/ps2recomp/ps2xIOP/include -Idecomp/vu1"
 g++ $flags -O1 -mavx2 -msse4.2 -static tools/arm_check/num_check.cpp -o "$out/num_check_pc" &
-"$clang" --target=aarch64-linux-android29 $flags -O2 -fsigned-char -DUSE_SSE2NEON -DSSE2NEON_PRECISE_MINMAX=1 -Ithird_party/sse2neon/include \
+"$clang" --target=aarch64-linux-android29 $flags -O2 -fsigned-char -frounding-math -DUSE_SSE2NEON -DSSE2NEON_PRECISE_MINMAX=1 -Ithird_party/sse2neon/include \
     -static-libstdc++ tools/arm_check/num_check.cpp -o "$out/num_check_arm64"
 wait
 export MSYS_NO_PATHCONV=1 # (Git Bash) leave the phone's paths alone

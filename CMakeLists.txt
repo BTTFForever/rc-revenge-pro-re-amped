@@ -30,7 +30,16 @@ set(PS2X_ENABLE_SCCACHE OFF CACHE BOOL "")
 
 # The fork targets AVX2. FMA stays off and contraction is disabled because the PS2's
 # float results depend on each operation being rounded separately.
-add_compile_options(-mavx2 -msse4.2 -ffp-contract=off)
+# ARM64 (Android, ANDROID_DESIGN.md): the Intel instructions come from sse2neon, whose folder stands in for Intel's
+# headers; char is signed as on Intel.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    # -frounding-math: the VU code changes the rounding mode as it runs, and Clang must not move sums across that.
+    add_compile_options(-ffp-contract=off -fsigned-char -frounding-math)
+    add_compile_definitions(USE_SSE2NEON=1 SSE2NEON_PRECISE_MINMAX=1)
+    include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sse2neon/include")
+else()
+    add_compile_options(-mavx2 -msse4.2 -ffp-contract=off)
+endif()
 # MinGW defaults to the MSVC bitfield layout; the PS2 structs (rc_types.h, rc_layout_check.cpp) need GCC's.
 if(MINGW)
     add_compile_options(-mno-ms-bitfields)
@@ -51,6 +60,13 @@ set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
 # only"). The frame record and rc_replay keep their own use of the same code either way.
 option(RC_SAVE_STATES "Build save states (F5 / F9; development only: a load freezes the game)" ON)
 set(PS2X_SAVE_STATES ${RC_SAVE_STATES} CACHE BOOL "" FORCE)
+# Android, until the app has its own SDL3 (stage 2): RC_SDL3_HEADERS names a folder with SDL3's headers, and the
+# command-line tests link a stand-in (tools/arm_check/sdl_tests.cpp).
+if(ANDROID AND RC_SDL3_HEADERS)
+    add_library(rc_sdl_tests STATIC EXCLUDE_FROM_ALL tools/arm_check/sdl_tests.cpp)
+    target_include_directories(rc_sdl_tests SYSTEM PUBLIC "${RC_SDL3_HEADERS}")
+    add_library(SDL3::SDL3 ALIAS rc_sdl_tests)
+endif()
 add_subdirectory("${PS2RECOMP_DIR}/ps2xIOP" ps2xIOP EXCLUDE_FROM_ALL)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xRuntime" ps2xRuntime EXCLUDE_FROM_ALL)
 

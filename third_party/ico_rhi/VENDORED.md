@@ -18,8 +18,11 @@ style includes resolve unchanged):
 | `rhi_pipeline_pool.h`, `rhi_bind_cache.c/.h`, `rhi_adapter.c/.h`, `rhi_driver_version.c/.h` | helpers the Vulkan backend links |
 | `vk/` (12 files) | the Vulkan backend: `rhi_vk.h`, `vk_cmd.c`, `vk_device.c`, `vk_enums.h`, `vk_internal.h`, `vk_memory.c`, `vk_native.c`, `vk_pipeline.c`, `vk_present_mode.c`, `vk_renderpass.c`, `vk_resource.c`, `vk_swapchain.c`, `vk_sync.c` |
 
+`vk/vk_surface_android.c` (the window's surface on Android) was added on 2026-12-30 from the same commit, unchanged;
+only the Android build compiles it.
+
 Left out: the D3D12 (`d3d12/`), Direct3D 11 (`d3d11/`) and OpenGL (`gl/`) backends, AMD FidelityFX glue (`ffx/`),
-the Android surface (`vk/vk_surface_android.c`), upstream's tests (`test/`, which need ico-pc's DXC-built shader
+upstream's tests (`test/`, which need ico-pc's DXC-built shader
 headers and its thread library) and upstream's `CMakeLists.txt` (it builds every backend and finds its dependencies
 under ico-pc's `tools/toolchain/deps`).
 
