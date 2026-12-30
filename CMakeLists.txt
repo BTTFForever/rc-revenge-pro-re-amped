@@ -198,6 +198,21 @@ endif()
 set_source_files_properties(platform/vk_host.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set_source_files_properties(platform/gs_off.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE)
+# Experimental VR (VR_DESIGN.md): the headset through OpenXR. The loader (Apache-2.0) is linked in; it finds the player's VR
+# software when the VR setting is on, and is not called otherwise.
+FetchContent_Declare(openxr URL https://github.com/KhronosGroup/OpenXR-SDK/archive/refs/tags/release-1.1.67.tar.gz
+    URL_HASH SHA256=5c12aa576ca484eea11cc2b3b7b76f33d6e61289e31e933ba674ace882ee4534 SOURCE_SUBDIR rc-sources-only)
+FetchContent_MakeAvailable(openxr)
+set(DYNAMIC_LOADER OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
+set(BUILD_CONFORMANCE_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory("${openxr_SOURCE_DIR}" "${openxr_BINARY_DIR}" EXCLUDE_FROM_ALL)
+target_compile_options(openxr_loader PRIVATE "-ffile-prefix-map=${openxr_SOURCE_DIR}=openxr") # no local folders in the program
+target_sources(rc_revenge_pro PRIVATE platform/xr.cpp)
+set_source_files_properties(platform/xr.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
+    INCLUDE_DIRECTORIES "${RC_VULKAN_INCLUDE_DIR};${openxr_SOURCE_DIR}/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/ico_rhi")
+target_link_libraries(rc_revenge_pro PRIVATE openxr_loader)
 target_link_libraries(rc_revenge_pro PRIVATE rc_ico_rhi)
 
 # The frame record (renderer plan P1 step 4, RENDERER_FRAME_RECORD.md; NOTES.md "Frame record"). rc_record: the format,

@@ -59,6 +59,9 @@ namespace ps2_host_platform
         // takeCapture after it gives the window's pixels (RGBA8, width * height * 4 bytes, rows top down).
         void (*requestCapture)();
         bool (*takeCapture)(std::vector<uint8_t> &rgba, int &width, int &height);
+        // RC (experimental VR): present waits for a clock of its own (a headset's), monitorRefreshHz is that clock's rate: the
+        // loop then keeps no time itself, and the game's fields follow it as they follow a V-Sync.
+        bool (*ownClock)();
     };
 
     inline const Hooks *g_hooks = nullptr;

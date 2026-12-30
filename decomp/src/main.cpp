@@ -333,7 +333,18 @@ void MainFrontInit()
     }
 }
 
-void MainFrontProcess() { call(kFrontEndProcess); }
+// (VR_DESIGN.md) While it lives the pictures are drawn once an eye.
+struct VrScene
+{
+    explicit VrScene(bool drawn) { vr::setScene(drawn); }
+    ~VrScene() { vr::setScene(false); }
+};
+
+void MainFrontProcess()
+{
+    const VrScene scene(true);
+    call(kFrontEndProcess);
+}
 
 void MainFrontTerm()
 {
@@ -549,11 +560,7 @@ void MainGameLevelInit()
 
 void MainGameProcess()
 {
-    struct VrRace // (VR_DESIGN.md) a race's pictures are drawn once an eye, split screen's flat
-    {
-        VrRace() { vr::setRace(splitScreen() == 0); }
-        ~VrRace() { vr::setRace(false); }
-    } vrRace;
+    const VrScene scene(splitScreen() == 0); // split screen stays flat
     GuestFrame frame(0xf0);
     const uint32_t temp = frame.local<uint8_t>(0x40).address;
     frames() = 0;

@@ -96,7 +96,7 @@ struct Choice
 enum Setting
 {
     SetAspect, SetHud, SetScreenMode, SetAntiAlias, SetHudFilter, SetTextureFilter, SetFrameRate, SetSmoothMotion, SetVsync,
-    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, kEnhanceCount
+    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, SetVr, SetVrCar, SetVrDepth, kEnhanceCount
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
@@ -117,11 +117,17 @@ constexpr Choice kChoices[] = {
     // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
     {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2},
     {"Resolution: %s", "Auto*2160p*1440p*1080p*720p*480p*Original PS2", 7}, // Auto: the window's; with Screen mode, whose window or monitor takes it
+    // Virtual reality (experimental): settings::kVrCars and kVrDepths. The font is not known to have a percent sign.
+    {"Headset (next start): %s", "Off*On", 2},
+    {"Car size: %s", "25 cm*40 cm (RC car)*60 cm*1 m*2 m*Full size", 6},
+    {"Depth: %s", "None*Half*Less*Natural*More*Most", 6},
 };
 static_assert(sizeof(kChoices) / sizeof(kChoices[0]) == kEnhanceCount);
 constexpr Setting kDisplayRows[] = {SetScreenMode, SetResolution, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
 constexpr Setting kGraphicsRows[] = {SetRenderer, SetFrameRate, SetSmoothMotion, SetVsync, SetVrr, SetAntiAlias, SetTextureFilter, SetHudFilter};
-static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
+constexpr Setting kVrRows[] = {SetVr, SetVrCar, SetVrDepth}; // a page of their own, at the end of Display (which is full)
+static_assert(std::size(settings::kVrCars) == 6 && std::size(settings::kVrDepths) == 6);
+static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) + std::size(kVrRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
 
 int value(const settings::Settings &s, int i)
 {
@@ -143,6 +149,9 @@ int value(const settings::Settings &s, int i)
     case SetPrompts: return s.prompts;
     case SetSplit: return s.split;
     case SetLoading: return s.loadingHold ? 1 : 0;
+    case SetVr: return s.vr ? 1 : 0;
+    case SetVrCar: return s.vrCar;
+    case SetVrDepth: return s.vrDepth;
     default: return s.renderer; // SetRenderer
     }
 }
@@ -167,6 +176,9 @@ void apply(settings::Settings &s, int i, int v)
     case SetPrompts: s.prompts = v; break;
     case SetSplit: s.split = v; break;
     case SetLoading: s.loadingHold = v != 0; break;
+    case SetVr: s.vr = v != 0; break;
+    case SetVrCar: s.vrCar = v; break;
+    case SetVrDepth: s.vrDepth = v; break;
     default: s.renderer = v; break; // SetRenderer
     }
 }
@@ -232,7 +244,7 @@ bool &cheatOf(settings::Settings &s, int i)
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageVr, PageQuit, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 // RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer };
 // The pause menu's items that move into its Game Options pages.
@@ -533,6 +545,10 @@ bool makeDefs()
         addRow(PageDisplay, i);
     for (const Setting i : kGraphicsRows)
         addRow(PageGraphics, i);
+    g.defs[PageVr].title = textGroup("Virtual reality (experimental)");
+    for (const Setting i : kVrRows)
+        addRow(PageVr, i);
+    g.defs[PageDisplay].items.push_back({textGroup("Virtual reality..."), 0, 0, PageVr});
     if (std::find(std::begin(placed), std::end(placed), false) != std::end(placed))
         return false; // a setting on no page
     PageDef &o = g.defs[PageOptions];
@@ -1115,6 +1131,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         std::fill(std::begin(g.moved), std::end(g.moved), 0u);
         fill(set, PageDisplay, model, choiceItem, linkItem, menu);
         fill(set, PageGraphics, model, choiceItem, linkItem, menu);
+        fill(set, PageVr, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
         fill(set, PageControls, model, choiceItem, linkItem, menu);
         for (int player = 0; player < 2; ++player)
         {
@@ -1252,6 +1269,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     fill(set, PageSound, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageDisplay, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
+    fill(set, PageVr, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageDisplay].header));
     fill(set, PageControls, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     for (int player = 0; player < 2; ++player)
     {

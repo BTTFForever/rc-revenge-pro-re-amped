@@ -89,7 +89,7 @@ Third-party code in this repository keeps its own licence:
 - `third_party/port_engine/`: from ps2-port-engine, MIT; `gpu/third_party/smaa/`, SMAA, MIT.
 
 Dependencies fetched at build time (raylib, imgui, rlImGui, ELFIO, toml11, fmt, libdwarf, rabbitizer, Vulkan-Headers,
-volk; SDL3 and glslang when no system copy is found) are under their own licences.
+volk, the OpenXR loader; SDL3 and glslang when no system copy is found) are under their own licences.
 
 The Windows release zip also ships these DLLs, unmodified, from MSYS2:
 

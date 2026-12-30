@@ -37,6 +37,7 @@
 // OpenGL instead, settings.ini unchanged. RC_VK_TEST_FAIL=init|native fakes those failures (a test). The enhanced
 // picture has the slow-GPU guard (platform/gpu_guard.h; RC_VK_GPU_GUARD=0 off).
 #include "vr.h"
+#include "xr.h"
 #include "ps2_host_platform.h"
 #include "runtime/ps2_display_options.h"
 
@@ -219,8 +220,15 @@ namespace
         RhiBindGroupLayout nativeLayouts[3]{};
         RhiShader nativeFragment{};
         RhiPipeline nativePipeline{};
-        std::array<RhiBuffer, RHI_FRAMES_IN_FLIGHT> nativeParams{};
-        int lastMode = -1;
+        std::array<RhiBuffer, RHI_FRAMES_IN_FLIGHT> nativeParams{}; // two blocks: the window's, the headset's flat screen's
+        uint32_t paramStride = 256u;
+        int lastMode[2] = {-1, -1};
+
+        // (VR_DESIGN.md) The headset's flat screen, drawn here and copied into it (xr.h), and what it was last given.
+        RhiPipeline flatPipeline{};
+        RhiTexture flat{};
+        bool flatDrawn = false, headsetRunning = false, headsetEyes = false;
+        uint64_t headsetCycle = 0;
 
         // (Vulkan R1) The settings' V-Sync and variable refresh as a present mode (setPresentMode).
         int swapInterval = 1;
@@ -298,11 +306,26 @@ namespace
             desc.layouts = h.nativeLayouts;
             desc.debugName = "present native";
             h.nativePipeline = rhi_create_pipeline(&desc);
+            if (rc::xr::attached())
+            {
+                desc.colorFormats[0] = RHI_FMT_RGBA8_UNORM;
+                desc.debugName = "present headset";
+                h.flatPipeline = rhi_create_pipeline(&desc);
+                RhiTextureDesc td{};
+                rc::xr::flatSize(td.width, td.height);
+                td.mipLevels = 1u;
+                td.format = RHI_FMT_RGBA8_UNORM;
+                td.usage = RHI_TEX_RENDER_TARGET | RHI_TEX_COPY_SRC | RHI_TEX_SAMPLED;
+                td.debugName = "headset flat screen";
+                h.flat = rhi_create_texture(&td);
+                if (!h.flatPipeline.id || !h.flat.id)
+                    return false;
+            }
             const RhiLimits *lim = rhi_limits();
-            const uint64_t size = std::max<uint64_t>(256u, lim ? lim->uniformAlign : 256u);
+            h.paramStride = static_cast<uint32_t>(std::max<uint64_t>(256u, lim ? lim->uniformAlign : 256u));
             for (RhiBuffer &b : h.nativeParams)
             {
-                const RhiBufferDesc bd{size, RHI_BUF_UNIFORM, RHI_MEM_UPLOAD, "present native parameters"};
+                const RhiBufferDesc bd{h.paramStride * 2u, RHI_BUF_UNIFORM, RHI_MEM_UPLOAD, "present native parameters"};
                 b = rhi_create_buffer(&bd);
             }
             if (!h.nativeLayouts[0].id || !h.nativeFragment.id || !h.nativePipeline.id || !h.nativeParams[0].id || !h.nativeParams[RHI_FRAMES_IN_FLIGHT - 1].id)
@@ -332,6 +355,10 @@ namespace
                 rhi_destroy_buffer(buffer);
         if (h.nativePipeline.id)
             rhi_destroy_pipeline(h.nativePipeline);
+        if (h.flatPipeline.id)
+            rhi_destroy_pipeline(h.flatPipeline);
+        if (h.flat.id)
+            rhi_destroy_texture(h.flat);
         if (h.nativeFragment.id)
             rhi_destroy_shader(h.nativeFragment);
         if (h.nativeLayouts[0].id)
@@ -386,8 +413,10 @@ namespace
         Host &h = g_host;
         if (rc::live::nativeEnabled())
             rc::live::destroyGpu();
+        rc::xr::detach();
         destroyGpuObjects();
         rhi_shutdown();
+        rc::xr::stop();
         if (h.window)
             SDL_DestroyWindow(h.window);
         h.window = nullptr;
@@ -442,7 +471,18 @@ namespace
         const std::string cache = pipelineCacheFile();
         rhi_set_pipeline_cache_path(cache.c_str());
         const bool fakeInitFailure = testFail("init");
-        if (fakeInitFailure || !rhi_init(&device))
+        // (VR_DESIGN.md) The headset's runtime makes the device; should that fail, the game's own way.
+        const bool headset = !fakeInitFailure && rc::vr::wanted() && rc::live::nativeEnabled() && rc::xr::start();
+        bool made = !fakeInitFailure && rhi_init(&device);
+        if (!made && headset)
+        {
+            std::fprintf(stderr, "[vk-host] no device through the headset: without it\n");
+            rc::xr::stop();
+            made = rhi_init(&device);
+        }
+        else if (headset)
+            rc::xr::attach();
+        if (!made)
         {
             std::fprintf(stderr, "[vk-host] rhi_init failed%s\n", fakeInitFailure ? " (RC_VK_TEST_FAIL=init: not tried)" : "");
             SDL_DestroyWindow(h.window);
@@ -519,11 +559,13 @@ namespace
             h.guard.report();
             rc::live::destroyGpu();
         }
+        rc::xr::detach();
         destroyGpuObjects();
         const uint32_t errors = rhi_vk_validation_error_count();
         const uint32_t warnings = rhi_vk_validation_warning_count();
         const bool layer = rhi_vk_validation_layer_loaded();
         rhi_shutdown();
+        rc::xr::stop();
         for (SDL_Gamepad *&pad : h.gamepads)
         {
             if (pad)
@@ -621,6 +663,8 @@ namespace
                     const char *kb = SDL_GetKeyboardNameForID(event.key.which);
                     std::fprintf(stderr, "[vk-host] F7 key down (keyboard %u \"%s\")\n", static_cast<unsigned>(event.key.which), kb ? kb : "?");
                 }
+                if (event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat)
+                    rc::xr::recentre();
                 break;
             case SDL_EVENT_GAMEPAD_ADDED:
                 addGamepad(event.gdevice.which);
@@ -663,8 +707,11 @@ namespace
         return !h.closeRequested;
     }
 
-    bool minimized() { return g_host.window && (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_MINIMIZED) != 0; }
-    bool focused() { return g_host.window && SDL_GetKeyboardFocus() == g_host.window; }
+    bool windowMinimized() { return g_host.window && (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_MINIMIZED) != 0; }
+    // (VR_DESIGN.md) The headset shows the game whatever its window does.
+    bool minimized() { return !rc::xr::running() && windowMinimized(); }
+    bool focused() { return rc::xr::focused() || (g_host.window && SDL_GetKeyboardFocus() == g_host.window); }
+    bool ownClock() { return rc::xr::running(); }
 
     void windowSize(int *width, int *height)
     {
@@ -734,8 +781,9 @@ namespace
     void setPresentMode(int swapInterval, bool variableRefresh)
     {
         Host &h = g_host;
-        const bool vsync = swapInterval > 0 || (swapInterval < 0 && !variableRefresh);
-        const bool relaxed = swapInterval < 0 && !variableRefresh;
+        const bool free = rc::xr::running(); // the headset's clock paces the pictures: the window waits for nothing
+        const bool vsync = !free && (swapInterval > 0 || (swapInterval < 0 && !variableRefresh));
+        const bool relaxed = !free && swapInterval < 0 && !variableRefresh;
         const bool changed = vsync != h.vsync || relaxed != h.fifoRelaxed;
         h.swapInterval = swapInterval;
         h.variableRefresh = variableRefresh;
@@ -754,7 +802,7 @@ namespace
 
     const char *presentModeName() { return rhi_present_mode_name(); }
 
-    int monitorRefreshHz() { return g_host.window ? refreshHzOf(SDL_GetDisplayForWindow(g_host.window)) : 0; }
+    int monitorRefreshHz() { return rc::vr::headsetHz() > 0 ? rc::vr::headsetHz() : g_host.window ? refreshHzOf(SDL_GetDisplayForWindow(g_host.window)) : 0; }
 
     uint64_t pictureSequence() { return g_host.nativeCycle; }
 
@@ -797,9 +845,11 @@ namespace
     // layout asks for (the enhanced picture; FXAA runs there), the supersampling resolve when it was drawn larger by
     // the anti-aliasing factor, else bilinear with the crop as a fraction of the picture (the exact picture, a picture
     // from before a resize, a PS2X_GS_HW_TARGET size, a lower Resolution setting; with FXAA when that is on).
-    void drawNative(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
+    // `headset`: into the headset's flat screen instead.
+    void drawNative(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s, bool headset)
     {
         Host &h = g_host;
+        const uint32_t block = headset ? h.paramStride : 0u;
         const ps2_host_display::PictureLayout layout =
             ps2_host_display::layoutPicture(static_cast<float>(targetWidth), static_cast<float>(targetHeight), 1.0f);
         const float crop = std::clamp(ps2_host_display::overscanCropFraction(), 0.0f, 0.25f);
@@ -820,19 +870,19 @@ namespace
             mode = 3; // drawn larger than shown: anti-aliasing, or a Resolution above the window's
         else if (s.fxaa)
             mode = 4;
-        if (mode != h.lastMode)
+        if (mode != h.lastMode[headset])
         {
             static const char *const kModes[5] = {"scaled (bilinear)", "one to one", "one to one with FXAA", "supersampling resolve", "scaled with FXAA"};
-            std::fprintf(stderr, "[vk-host] native picture %.1fx%.1f shown %s: source %.1f,%.1f %.1fx%.1f at %.0f,%.0f %.0fx%.0f in %ux%u\n", pw, ph,
-                         kModes[mode], src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, targetWidth, targetHeight);
-            h.lastMode = mode;
+            std::fprintf(stderr, "[vk-host] native picture %.1fx%.1f shown %s: source %.1f,%.1f %.1fx%.1f at %.0f,%.0f %.0fx%.0f in %s%ux%u\n", pw, ph,
+                         kModes[mode], src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, headset ? "the headset's " : "", targetWidth, targetHeight);
+            h.lastMode[headset] = mode;
         }
         const uint32_t slot = rhi_frame_slot();
         float *params = static_cast<float *>(rhi_map_buffer(h.nativeParams[slot]));
         if (!params)
             return;
         const float values[12] = {src[0], src[1], src[2], src[3], layout.x, layout.y, layout.width, layout.height, static_cast<float>(mode), 0.0f, 0.0f, 0.0f};
-        std::memcpy(params, values, sizeof values);
+        std::memcpy(params + block / sizeof(float), values, sizeof values);
         rhi_unmap_buffer(h.nativeParams[slot]);
         const RhiViewport viewport{0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f};
         rhi_cmd_set_viewport(cl, &viewport);
@@ -845,7 +895,7 @@ namespace
         uniform.slot = 0u;
         uniform.type = RHI_BIND_UNIFORM_BUFFER;
         uniform.buffer = h.nativeParams[slot];
-        uniform.offset = 0u;
+        uniform.offset = block;
         uniform.size = sizeof values;
         RhiBinding bindings[2]{};
         bindings[0].slot = 1u;
@@ -858,25 +908,28 @@ namespace
         const RhiBindGroupDesc group0{h.nativeLayouts[0], &uniform, 1u};
         const RhiBindGroupDesc group1{h.nativeLayouts[1], nullptr, 0u};
         const RhiBindGroupDesc group2{h.nativeLayouts[2], bindings, 2u};
-        rhi_cmd_set_pipeline(cl, h.nativePipeline);
+        rhi_cmd_set_pipeline(cl, headset ? h.flatPipeline : h.nativePipeline);
         rhi_cmd_set_bind_group(cl, 0u, rhi_create_bind_group(&group0));
         rhi_cmd_set_bind_group(cl, 1u, rhi_create_bind_group(&group1));
         rhi_cmd_set_bind_group(cl, 2u, rhi_create_bind_group(&group2));
         rhi_cmd_draw(cl, 3u, 0u, 1u);
     }
 
-    // (VR_DESIGN.md) The two eyes' pictures side by side, each in its half of the window at its own shape.
+    // (VR_DESIGN.md) The two eyes' pictures side by side, each in its half of the window at its own shape. With a headset the
+    // window is only for those watching: the left eye's, its middle filling the window.
     void drawEyes(RhiCommandList cl, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
     {
         Host &h = g_host;
-        const float half = static_cast<float>(targetWidth) * 0.5f, tall = static_cast<float>(targetHeight);
-        const float k = std::min(half / s.pictureWidth, tall / s.pictureHeight);
+        const bool one = rc::xr::attached();
+        const float half = static_cast<float>(targetWidth) * (one ? 1.0f : 0.5f), tall = static_cast<float>(targetHeight);
+        const float kx = half / s.pictureWidth, ky = tall / s.pictureHeight, k = one ? std::max(kx, ky) : std::min(kx, ky);
         const float w = s.pictureWidth * k, ht = s.pictureHeight * k;
-        for (int e = 0; e < 2; ++e)
+        for (int e = 0; e < (one ? 1 : 2); ++e)
         {
             const float x = half * static_cast<float>(e) + (half - w) * 0.5f, y = (tall - ht) * 0.5f;
             const RhiViewport viewport{x, y, w * s.texWidth / s.pictureWidth, ht * static_cast<float>(s.texHeight) / s.pictureHeight, 0.0f, 1.0f};
-            const RhiRect scissor{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<uint32_t>(w), static_cast<uint32_t>(ht)};
+            const RhiRect scissor = one ? RhiRect{0, 0, targetWidth, targetHeight}
+                                        : RhiRect{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<uint32_t>(w), static_cast<uint32_t>(ht)};
             RhiBinding b[2]{};
             b[0].slot = 1u;
             b[0].type = RHI_BIND_SAMPLED_TEXTURE;
@@ -898,7 +951,7 @@ namespace
 
     // Clears target (in RENDER_TARGET) to black and draws the picture letterboxed at its aspect: the raylib loop's
     // window. Used for the swapchain's image and for a screenshot of it.
-    void drawPicture(RhiCommandList cl, RhiTexture target, uint32_t targetWidth, uint32_t targetHeight, const Shown &s)
+    void drawPicture(RhiCommandList cl, RhiTexture target, uint32_t targetWidth, uint32_t targetHeight, const Shown &s, bool headset = false)
     {
         Host &h = g_host;
         RhiRenderPassDesc pass{};
@@ -913,7 +966,7 @@ namespace
         if (s.texture.id && s.right.id)
             drawEyes(cl, targetWidth, targetHeight, s);
         else if (s.texture.id && s.native && h.nativePipeline.id)
-            drawNative(cl, targetWidth, targetHeight, s);
+            drawNative(cl, targetWidth, targetHeight, s, headset);
         else if (s.texture.id)
         {
             // The raylib loop's letterbox: the widest rectangle of the display's aspect, centred.
@@ -956,7 +1009,35 @@ namespace
         rhi_cmd_end_render_pass(cl);
     }
 
-    void present(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect)
+    // (VR_DESIGN.md) A new picture into the headset: the eyes', or the flat screen's. Without a new one it keeps the last.
+    void showInHeadset(const Shown &s, uint64_t cycle)
+    {
+        Host &h = g_host;
+        const bool eyes = s.right.id != 0u;
+        if (!s.native || !s.texture.id || (cycle == h.headsetCycle && eyes == h.headsetEyes))
+            return;
+        h.headsetCycle = cycle;
+        h.headsetEyes = eyes;
+        RhiCommandList cl = rhi_begin_commands();
+        if (eyes)
+            rc::xr::showEyes(cl, s.texture, s.right, static_cast<uint32_t>(s.pictureWidth), static_cast<uint32_t>(s.pictureHeight));
+        else
+        {
+            uint32_t w = 0u, ht = 0u;
+            rc::xr::flatSize(w, ht);
+            const RhiTextureBarrier toDraw{h.flat, h.flatDrawn ? RHI_STATE_SHADER_READ : RHI_STATE_UNDEFINED, RHI_STATE_RENDER_TARGET};
+            rhi_cmd_barrier(cl, &toDraw, 1u);
+            drawPicture(cl, h.flat, w, ht, s, true);
+            const RhiTextureBarrier toRead{h.flat, RHI_STATE_RENDER_TARGET, RHI_STATE_SHADER_READ};
+            rhi_cmd_barrier(cl, &toRead, 1u);
+            h.flatDrawn = true;
+            rc::xr::showFlat(cl, h.flat, w, ht);
+        }
+        rhi_submit(cl);
+        rc::xr::released();
+    }
+
+    void presentPicture(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect)
     {
         Host &h = g_host;
         if (!h.window)
@@ -1002,6 +1083,13 @@ namespace
             // follows (PS2X_GS_HW_TARGET asks for another size), with the Anti-aliasing and texture filter settings.
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(h.window, &pw, &ph);
+            if (rc::xr::running()) // (VR_DESIGN.md) the flat screen's size
+            {
+                uint32_t fw = 0u, fh = 0u;
+                rc::xr::flatSize(fw, fh);
+                pw = static_cast<int>(fw);
+                ph = static_cast<int>(fh);
+            }
             if (pw > 0 && ph > 0)
                 ps2_host_display::publishLayout(ps2_host_display::layoutPicture(static_cast<float>(pw), static_cast<float>(ph), 1.0f));
             ps2_host_display::renderRequest(request.width, request.height);
@@ -1014,18 +1102,21 @@ namespace
             request.overlayFilter = ps2_host_display::overlayFilter();
             request.worldFilter = ps2_host_display::worldFilter();
             rc::rd::Stereo stereo; // (VR_DESIGN.md)
-            if (rc::vr::on())
+            if (rc::vr::on() && rc::vr::inScene() && (rc::vr::pretend() || rc::xr::running()))
             {
-                rc::vr::eyeSize(request.width, request.height);
+                if (rc::vr::pretend())
+                    rc::vr::eyeSize(request.width, request.height);
+                else
+                    rc::xr::eyeSize(request.width, request.height);
                 request.supersample = 1.0f;
-                stereo = rc::vr::views(0u, aspect);
-                request.stereo = rc::vr::inRace() ? &stereo : nullptr;
+                stereo = rc::vr::pretend() ? rc::vr::views(0u, aspect) : rc::xr::views(aspect);
+                request.stereo = &stereo;
             }
             RhiCommandList cl = rhi_begin_commands();
             ps2_host_display::notePictureTaken();
             native = rc::live::recordFrame(cl, rc::live::enhanced() ? &request : nullptr);
             rhi_submit(cl);
-            if (h.guard.enabled())
+            if (h.guard.enabled() && !rc::vr::on()) // (an eye has the headset's size)
             {
                 const int fps = ps2_host_display::targetFrameRate();
                 const double wait = h.guard.sample(native.gpuFresh, native.gpuListsMs, native.gpuLists, native.gpuPresentMs,
@@ -1035,10 +1126,6 @@ namespace
                     std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(wait * 1000.0)));
             }
         }
-        // Minimised: nothing to show, but the lists were taken. Left waiting they were merged again and again, which slowed
-        // the game to a crawl and grew without end.
-        if (minimized())
-            return;
         const bool showNative = h.native && h.showNative && native.valid && native.height;
         h.nativeShown = showNative;
         if (h.gpuReady && pixels && width && height && !showNative)
@@ -1087,17 +1174,6 @@ namespace
             }
         }
 
-        RhiTexture backbuffer = rhi_acquire_backbuffer();
-        uint32_t targetWidth = 0u, targetHeight = 0u;
-        if (!backbuffer.id || !rhi_swapchain_size(&targetWidth, &targetHeight) || !targetWidth || !targetHeight)
-        {
-            int pw = 0, ph = 0;
-            SDL_GetWindowSizeInPixels(h.window, &pw, &ph);
-            if (pw > 0 && ph > 0)
-                rhi_resize_swapchain(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph), h.vsync);
-            ++h.skipped;
-            return;
-        }
         Shown shown;
         if (h.gpuReady && (showNative ? native.texture.id != 0u : h.picture.id != 0u && h.pictureFilled && width && height))
         {
@@ -1119,6 +1195,23 @@ namespace
             }
         }
         shown.aspect = aspect;
+        if (rc::xr::running())
+            showInHeadset(shown, native.cycle);
+        // Minimised: nothing to show, but the lists were taken. Left waiting they were merged again and again, which slowed
+        // the game to a crawl and grew without end.
+        if (windowMinimized())
+            return;
+        RhiTexture backbuffer = rhi_acquire_backbuffer();
+        uint32_t targetWidth = 0u, targetHeight = 0u;
+        if (!backbuffer.id || !rhi_swapchain_size(&targetWidth, &targetHeight) || !targetWidth || !targetHeight)
+        {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(h.window, &pw, &ph);
+            if (pw > 0 && ph > 0)
+                rhi_resize_swapchain(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph), h.vsync);
+            ++h.skipped;
+            return;
+        }
         RhiCommandList cl = rhi_begin_commands();
         const RhiTextureBarrier toTarget{backbuffer, RHI_STATE_UNDEFINED, RHI_STATE_RENDER_TARGET};
         rhi_cmd_barrier(cl, &toTarget, 1u);
@@ -1182,6 +1275,20 @@ namespace
         }
         if (h.native)
             rc::live::afterPresent(pixels, width, height);
+    }
+
+    void present(const uint8_t *pixels, uint32_t width, uint32_t height, float aspect)
+    {
+        Host &h = g_host;
+        rc::xr::beginFrame(); // (VR_DESIGN.md) waits for the headset, if there is one
+        if (rc::xr::running() != h.headsetRunning)
+        {
+            h.headsetRunning = rc::xr::running();
+            h.headsetCycle = 0u;
+            setPresentMode(h.swapInterval, h.variableRefresh);
+        }
+        presentPicture(pixels, width, height, aspect);
+        rc::xr::endFrame();
     }
 
     // The emulated GS picture is read back only while it can be shown: the GS picture is on, F7 was pressed, the native
@@ -1320,6 +1427,7 @@ namespace
         pictureSequence,
         requestCapture,
         takeCapture,
+        ownClock,
     };
 
     // Installed before main, so before the runtime is made, and after the settings (read by a constructor of priority 101,

@@ -11,7 +11,8 @@ namespace rc::vr
 {
     namespace
     {
-        std::atomic<bool> g_can{false}, g_race{false};
+        std::atomic<bool> g_can{false}, g_scene{false}, g_wanted{false}, g_headset{false};
+        std::atomic<int> g_hz{0}, g_car{40}, g_depth{100}; // a second, centimetres, percent
 
         // A car's length in game units (the wheels of the player's cars are 77 to 80 apart, front to back).
         constexpr float kCarLength = 125.0f;
@@ -20,9 +21,6 @@ namespace rc::vr
         {
             bool on = false, sway = true;
             float pose[6] = {};
-            float car = 40.0f;    // how long a car seems, in centimetres
-            float scale = 0.0f;   // game units a metre, from it
-            float depth = 1.0f;
             uint32_t width = 1600u, height = 1728u;
             Fake()
             {
@@ -32,17 +30,10 @@ namespace rc::vr
                     return;
                 if (const char *p = std::getenv("RC_VR_POSE"); p && *p && std::strcmp(p, "sway") != 0)
                     sway = std::sscanf(p, "%f,%f,%f,%f,%f,%f", &pose[0], &pose[1], &pose[2], &pose[3], &pose[4], &pose[5]) < 1;
-                if (const char *s = std::getenv("RC_VR_CAR"); s && std::atof(s) > 0.0)
-                    car = std::clamp(static_cast<float>(std::atof(s)), 5.0f, 1000.0f);
-                scale = kCarLength * 100.0f / car;
-                if (const char *s = std::getenv("RC_VR_DEPTH"); s && *s)
-                    depth = std::clamp(static_cast<float>(std::atof(s)) * 0.01f, 0.0f, 2.0f);
                 unsigned w = 0, h = 0;
                 if (const char *e = std::getenv("RC_VR_EYE"); e && std::sscanf(e, "%ux%u", &w, &h) == 2 && w >= 640u && h >= 480u && w <= 8192u && h <= 8192u)
                     width = w, height = h;
-                std::fprintf(stderr, "[vr] experimental: a pretend headset, %ux%u an eye, cars %.0f cm long (%.0f game units a metre), depth %.0f%%, head %s\n", width, height,
-                             car, scale, depth * 100.0f,
-                             sway ? "swaying" : "held");
+                std::fprintf(stderr, "[vr] experimental: a pretend headset, %ux%u an eye, head %s\n", width, height, sway ? "swaying" : "held");
             }
         };
         const Fake &fake()
@@ -52,15 +43,51 @@ namespace rc::vr
         }
     }
 
-    bool on() { return fake().on && g_can.load(std::memory_order_relaxed); }
+    void setWanted(bool headset) { g_wanted.store(headset, std::memory_order_relaxed); }
+    void setWorld(int carCentimetres, int depthPercent)
+    {
+        if (const char *s = std::getenv("RC_VR_CAR"); s && std::atoi(s) > 0)
+            carCentimetres = std::atoi(s);
+        if (const char *s = std::getenv("RC_VR_DEPTH"); s && *s)
+            depthPercent = std::atoi(s);
+        g_car.store(std::clamp(carCentimetres, 5, 1000), std::memory_order_relaxed);
+        g_depth.store(std::clamp(depthPercent, 0, 200), std::memory_order_relaxed);
+    }
+    bool wanted()
+    {
+        if (const char *v = std::getenv("RC_VR"); v && *v)
+            return std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0;
+        return g_wanted.load(std::memory_order_relaxed);
+    }
+    void setHeadset(bool there) { g_headset.store(there, std::memory_order_relaxed); }
+    void setHeadsetHz(int hz) { g_hz.store(hz, std::memory_order_relaxed); }
+    int headsetHz() { return g_hz.load(std::memory_order_relaxed); }
+    bool pretend() { return fake().on; }
+    bool on() { return (g_headset.load(std::memory_order_relaxed) || fake().on) && g_can.load(std::memory_order_relaxed); }
     void setAvailable(bool can)
     {
         g_can.store(can, std::memory_order_relaxed);
-        if (fake().on && !can)
+        if (!fake().on && !g_headset.load(std::memory_order_relaxed))
+            return;
+        if (can)
+            std::fprintf(stderr, "[vr] cars %d cm long (%.0f game units a metre), depth %d%%\n", g_car.load(), unitsPerMetre(), g_depth.load());
+        else
             std::fprintf(stderr, "[vr] off: it needs Vulkan (Native) with the 3D on the graphics card\n");
     }
-    void setRace(bool running) { g_race.store(running, std::memory_order_relaxed); }
-    bool inRace() { return g_race.load(std::memory_order_relaxed); }
+    void setScene(bool drawn) { g_scene.store(drawn, std::memory_order_relaxed); }
+    bool inScene() { return g_scene.load(std::memory_order_relaxed); }
+
+    float unitsPerMetre() { return kCarLength * 100.0f / static_cast<float>(g_car.load(std::memory_order_relaxed)); }
+    float depth() { return static_cast<float>(g_depth.load(std::memory_order_relaxed)) * 0.01f; }
+
+    rc::rd::Stereo panel(float aspect)
+    {
+        rc::rd::Stereo s;
+        s.panelDistance = unitsPerMetre(); // a metre: nearer than the player's car at a toy's scale
+        s.panelHalfWidth = 0.62f;
+        s.panelHalfHeight = s.panelHalfWidth / (aspect > 0.1f ? aspect : 4.0f / 3.0f);
+        return s;
+    }
 
     void eyeSize(uint32_t &width, uint32_t &height)
     {
@@ -91,11 +118,9 @@ namespace rc::vr
             rt[i] = r0[i] * cr - u0[i] * sr;
             up[i] = u0[i] * cr + r0[i] * sr;
         }
-        rc::rd::Stereo s;
+        const float scale = unitsPerMetre(), apart = depth();
+        rc::rd::Stereo s = panel(aspect);
         s.lines = lines;
-        s.panelDistance = f.scale; // a metre: nearer than the player's car at a toy's scale
-        s.panelHalfWidth = 0.62f;
-        s.panelHalfHeight = s.panelHalfWidth / (aspect > 0.1f ? aspect : 4.0f / 3.0f);
         for (int e = 0; e < 2; ++e)
         {
             rc::rd::EyeView &v = s.eye[e];
@@ -105,9 +130,9 @@ namespace rc::vr
                 v.m[1][i] = up[i];
                 v.m[2][i] = fw[i];
             }
-            const float half = (e ? 0.0315f : -0.0315f) * f.scale * f.depth; // half of 63 mm
+            const float half = (e ? 0.0315f : -0.0315f) * scale * apart; // half of 63 mm
             for (int k = 0; k < 3; ++k)
-                v.t[k] = -(v.m[k][0] * p[3] + v.m[k][1] * p[4] + v.m[k][2] * p[5]) * 0.01f * f.scale - (k == 0 ? half : 0.0f);
+                v.t[k] = -(v.m[k][0] * p[3] + v.m[k][1] * p[4] + v.m[k][2] * p[5]) * 0.01f * scale - (k == 0 ? half : 0.0f);
             // A usual headset's field: wider to the outside and down.
             v.left = e ? -0.87f : -1.28f;
             v.right = e ? 1.28f : 0.87f;

@@ -585,6 +585,17 @@ const char *rhi_overlay_name(void)
     return s_vkrOverlay;
 }
 
+/* RC: rhi_vk.h, rhi_vk_set_makers */
+static RhiVkMakers s_makers;
+
+void rhi_vk_set_makers(const RhiVkMakers *makers)
+{
+    memset(&s_makers, 0, sizeof(s_makers));
+    if (makers) {
+        s_makers = *makers;
+    }
+}
+
 static bool vkr_has_instance_ext(const char *name)
 {
     uint32_t n = 0;
@@ -953,7 +964,10 @@ static bool vkr_create_instance(const RhiDeviceDesc *desc)
         .enabledExtensionCount = extCount,
         .ppEnabledExtensionNames = exts,
     };
-    if (!VKR_CHECK(vkCreateInstance(&ci, NULL, &g_vkr.instance))) {
+    /* RC: or the headset's runtime (rhi_vk_set_makers) */
+    if (!VKR_CHECK(s_makers.createInstance
+                       ? (VkResult)s_makers.createInstance((void *)vkGetInstanceProcAddr, &ci, &g_vkr.instance)
+                       : vkCreateInstance(&ci, NULL, &g_vkr.instance))) {
         return false;
     }
 #ifndef ICO_RHI_MOLTENVK
@@ -1505,6 +1519,18 @@ static bool vkr_pick_device(void)
             VKR_LOG("[video] adapter \"%s\" is not among the devices; automatic pick",
                     s_adapterWanted);
         }
+    }
+    if (s_makers.physicalDevice) {
+        /* RC: the headset is on this one, whatever was asked for */
+        const VkPhysicalDevice wanted = (VkPhysicalDevice)s_makers.physicalDevice(g_vkr.instance);
+        pick = -1;
+        for (uint32_t i = 0; i < n && wanted; i++) {
+            const char *why = "";
+            if (pds[i] == wanted && vkr_rate_device(pds[i], &queues[i], &why) >= 0) {
+                pick = (int)i;
+            }
+        }
+        snprintf(source, sizeof(source), "the headset's");
     }
     if (autoPick >= 0 && autoPick < RHI_MAX_ADAPTERS) {
         s_adapters[autoPick].automatic = true;
@@ -2651,7 +2677,10 @@ static bool vkr_create_device(void)
         ci.pNext = f2.pNext;
         ci.pEnabledFeatures = &f2.features;
     }
-    if (!VKR_CHECK(vkCreateDevice(g_vkr.phys, &ci, NULL, &g_vkr.device))) {
+    /* RC: or the headset's runtime (rhi_vk_set_makers) */
+    if (!VKR_CHECK(s_makers.createDevice
+                       ? (VkResult)s_makers.createDevice((void *)vkGetInstanceProcAddr, g_vkr.phys, &ci, &g_vkr.device)
+                       : vkCreateDevice(g_vkr.phys, &ci, NULL, &g_vkr.device))) {
         return false;
     }
 #ifndef ICO_RHI_MOLTENVK

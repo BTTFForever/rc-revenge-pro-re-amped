@@ -104,6 +104,7 @@ Copy-Item (Join-Path $PSScriptRoot 'third-party-notices.txt') (Join-Path $dist '
 $licenses = Join-Path $dist 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'LGPL-2.1.txt') (Join-Path $licenses 'LGPL-2.1.txt')
+Copy-Item "build-release-win-$($Versions[0])\_deps\openxr-src\LICENSES\Apache-2.0.txt" $licenses
 $msysLicenses = Join-Path $msys 'mingw64\share\licenses'
 foreach ($l in @(@('SDL3\LICENSE.txt', 'SDL3-LICENSE.txt'), @('zlib\LICENSE', 'zlib-LICENSE.txt'), @('libwinpthread\COPYING', 'winpthreads-COPYING.txt'))) {
     $src = Join-Path $msysLicenses $l[0]

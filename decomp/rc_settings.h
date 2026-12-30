@@ -36,6 +36,9 @@
 //   renderer=vulkan|opengl (the picture: the native Vulkan renderer, the default since 2026-12-10, or the emulated GS on
 //   OpenGL, the fallback and reference; Graphics page; applies at the next start; RC_RENDERER=vk|gs wins over it, and
 //   when Vulkan cannot start the run falls back to OpenGL without changing the file: platform/vk_host.cpp)
+//   vr=on|off (experimental: a headset through OpenXR; Vulkan only; applies at the next start), vr_car=25..450 (the
+//   length a car looks to have, cm), vr_depth=0..150 (percent): Display > Virtual reality; RC_VR, RC_VR_CAR, RC_VR_DEPTH
+//   win (platform/vr.h)
 //   cheat_cars, cheat_tracks, cheat_reversed, cheat_mirror, cheat_cups =0|1: the game's own cheats as switches
 //   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
 //   the first four.
@@ -72,6 +75,10 @@ inline constexpr int kUiScaleCount = 6;
 enum Prompts : int { PromptsPs2 = 0, PromptsMatch, PromptsOff, PromptsCount };
 // Two-player split screen: the PS2's halves one above the other, or side by side.
 enum Split : int { SplitHorizontal = 0, SplitVertical, SplitCount };
+// The headset: the world's scale as the length a car seems to have, in centimetres (a small toy to a real car), and the
+// strength of the depth, in percent of the player's own.
+inline constexpr int kVrCars[] = {25, 40, 60, 100, 200, 450};
+inline constexpr int kVrDepths[] = {0, 50, 75, 100, 125, 150};
 // The renderer (read once, before main: applies at the next start).
 enum Renderer : int { RendererVulkan = 0, RendererOpenGL, RendererCount };
 
@@ -99,6 +106,9 @@ struct Settings
     bool teditWholeView = true; // tedit_view=whole: the Track Editor draws the whole grid and track (rc::tedit::wholeView)
     int carsSingle = 0;       // cars in a single-player race, 2..8 (rc_cars.h); 0: the game's own (memory card) count
     int carsMulti = 0;        // cars in a two-player race, 2..8; 0: the game's own
+    bool vr = false;          // vr=on: the headset (experimental, VR_DESIGN.md); at the next start
+    int vrCar = 1;            // index into kVrCars: how long the cars look in it
+    int vrDepth = 3;          // index into kVrDepths
     int renderer = RendererVulkan; // renderer=: the file's value (RC_RENDERER does not change it); at the next start
     // Controller effects (CONTROLLER_FX_DESIGN.md). The light bar and menu haptics act; the others are kept for the
     // next batches. The races' rumble is the game's own, unchanged (its Vibration item per player).

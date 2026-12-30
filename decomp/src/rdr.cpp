@@ -292,7 +292,7 @@ void Rdr_Init()
 bool vr::seeAround()
 {
     const sRdr &rdr = G(gRdr);
-    return on() && inRace() && rdr.currDmaTag - ((rdr.frameNumber & 1u) == 0 ? 0 : 1000) < 700;
+    return on() && inScene() && rdr.currDmaTag - ((rdr.frameNumber & 1u) == 0 ? 0 : 1000) < 700;
 }
 
 int32_t g_mostListCalls = 0; // the longest chain so far, of its 1000 (RC_HEAP_CHECK reports it)

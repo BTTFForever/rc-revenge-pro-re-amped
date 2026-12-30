@@ -7,6 +7,7 @@
 #include "runtime/ps2_audio.h"
 #include "ps2_host_platform.h"
 #include "ps2x/iop/iop_subsystem.h"
+#include "../platform/vr.h"
 #include "runtime/ps2_crash_info.h"
 
 #include <algorithm>
@@ -136,6 +137,17 @@ int uiScaleIndex(int percent)
     int best = 0;
     for (int i = 1; i < kUiScaleCount; ++i)
         if (std::abs(kUiScales[i] - percent) < std::abs(kUiScales[best] - percent))
+            best = i;
+    return best;
+}
+
+// The nearest of a row of numbers.
+template <int N>
+int nearestIndex(const int (&values)[N], int number)
+{
+    int best = 0;
+    for (int i = 1; i < N; ++i)
+        if (std::abs(values[i] - number) < std::abs(values[best] - number))
             best = i;
     return best;
 }
@@ -339,6 +351,12 @@ void readFile(Settings &s)
             s.teditWholeView = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
+        else if (key == "vr")
+            s.vr = value == "on" || value == "1";
+        else if (key == "vr_car")
+            s.vrCar = nearestIndex(kVrCars, number);
+        else if (key == "vr_depth")
+            s.vrDepth = nearestIndex(kVrDepths, number);
         else if (key == "renderer")
         {
             s.renderer = rendererFromText(value);
@@ -445,6 +463,11 @@ void writeFile(const Settings &s)
         << "# Renderer: vulkan (the native renderer, the default) or opengl (the emulated PS2 graphics chip on OpenGL, the\n"
         << "# fallback). Applies at the next start; when Vulkan cannot start, that run uses OpenGL and this line is kept\n"
         << "renderer=" << kRendererNames[s.renderer] << "\n"
+        << "# Virtual reality (experimental, needs renderer=vulkan): vr on or off, at the next start; vr_car the length a car\n"
+        << "# looks to have in centimetres (25 to 450); vr_depth the strength of the depth in percent (0 to 150)\n"
+        << "vr=" << (s.vr ? "on" : "off") << "\n"
+        << "vr_car=" << kVrCars[s.vrCar] << "\n"
+        << "vr_depth=" << kVrDepths[s.vrDepth] << "\n"
         << "# Cars in a race (Game Setup > Number of Cars, 2 to 8): single player, two players; 0 = the memory card's\n"
         << "cars_single=" << s.carsSingle << "\n"
         << "cars_multi=" << s.carsMulti << "\n"
@@ -475,10 +498,10 @@ void writeFile(const Settings &s)
 void describe(const Settings &s)
 {
     char text[sizeof ps2x::crashinfo::g_settings];
-    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, resolution %s, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
+    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, resolution %s, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s, vr %s",
                  kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.screen, kResolutionNames[s.resolution], kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
-                 s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker, s.nativeAudio ? "native" : "emu", kRendererNames[s.renderer]);
+                 s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker, s.nativeAudio ? "native" : "emu", kRendererNames[s.renderer], s.vr ? "on" : "off");
     ps2x::crashinfo::set(ps2x::crashinfo::g_settings, text);
 }
 
@@ -499,6 +522,10 @@ void applyLive(const Settings &before, const Settings &s, bool first)
         ps2_host_display::requestSwapInterval(swapInterval(s.vsync));
     if (first || before.vrr != s.vrr)
         ps2_host_display::setVariableRefresh(s.vrr);
+    if (first)
+        rc::vr::setWanted(s.vr);
+    if (first || before.vrCar != s.vrCar || before.vrDepth != s.vrDepth)
+        rc::vr::setWorld(kVrCars[s.vrCar], kVrDepths[s.vrDepth]);
     if (first || before.lowLatencyAudio != s.lowLatencyAudio)
         PS2AudioBackend::setLowLatency(s.lowLatencyAudio);
 }
@@ -691,6 +718,8 @@ void latchAspect()
 float hscale() { return (4.0f / 3.0f) / aspectRatio(); }
 int raceRefreshHz()
 {
+    if (const int hz = rc::vr::headsetHz(); hz >= 60) // (VR_DESIGN.md) a picture for each of the headset's
+        return hz;
     int hz = kRaceFps[get().raceFps];
     // VRR: kept a few frames below the screen's top rate, so the screen follows each picture instead of waiting a
     // whole refresh (the usual cap: 141 on a 144 Hz screen).

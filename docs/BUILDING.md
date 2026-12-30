@@ -30,7 +30,7 @@ yourself and for working on it. The project is Windows only.
   `pacman -S --needed mingw-w64-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,ffmpeg,glslang,xxhash,zlib}`.
 - Python 3 for Windows (python.org or the Microsoft Store), as `python`.
 - Network access the first time you configure: CMake downloads raylib, imgui, rlImGui, ELFIO, toml11, fmt, libdwarf,
-  rabbitizer, Vulkan-Headers and volk.
+  rabbitizer, Vulkan-Headers, volk and the OpenXR loader.
 - About 2-3 GB of disk space per version (extracted disc, recompiled code and build), and a few GB of RAM to compile.
 - **Your own RC Revenge Pro disc image**: USA (SLUS-20153) or Europe (SLES-50077), as a `.iso` or a raw `.bin`/`.cue`
   dumped from your disc. The setup checks that the executable on it is the expected one.

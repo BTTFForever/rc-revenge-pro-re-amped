@@ -3464,7 +3464,7 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
     auto lastPresent = previous;
     uint64_t presentedSequence = 0u, presentCount = 0u;
     int swapInterval = 0, appliedCap = -1;
-    bool appliedVrr = false, modeKnown = false;
+    bool appliedVrr = false, modeKnown = false, appliedOwnClock = false;
     while (!runtime.isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
     {
         keepDisplayAwake(!platform.minimized()); // RC (GitHub issue 1)
@@ -3483,7 +3483,8 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         }
         ps2_host_display::updateWindowAspect();
         // V-Sync, variable refresh and the frame cap (Game Options > Display, PS2X_VSYNC, PS2X_VRR, the frame rate).
-        const bool vrr = ps2_host_display::variableRefresh.load(std::memory_order_acquire);
+        const bool ownClock = platform.ownClock && platform.ownClock(); // RC (experimental VR)
+        const bool wantVrr = ps2_host_display::variableRefresh.load(std::memory_order_acquire), vrr = wantVrr && !ownClock;
         {
             const int interval = ps2_host_display::swapIntervalRequest.exchange(0x7fff, std::memory_order_acq_rel);
             if (interval != 0x7fff)
@@ -3500,17 +3501,19 @@ static void runHostPlatformLoop(PS2Runtime &runtime, const ps2_host_platform::Ho
         }
         if (const int fps = ps2_host_display::targetFpsRequest.exchange(0, std::memory_order_acq_rel); fps > 0)
             ps2_host_display::hostTargetFps = fps;
-        const int cap = pacing.cap(vrr, swapInterval, ps2_host_display::hostTargetFps);
-        if (cap != appliedCap)
+        const int paceInterval = ownClock ? 1 : swapInterval;
+        const int cap = ownClock ? 0 : pacing.cap(vrr, swapInterval, ps2_host_display::hostTargetFps);
+        if (cap != appliedCap || ownClock != appliedOwnClock)
         {
             appliedCap = cap;
-            std::cerr << "[present] " << (vrr ? "variable refresh: each new picture presented as it comes" : cap ? "fixed rate, cap " : "field grid")
-                      << (vrr || !cap ? "" : std::to_string(cap)) << std::endl;
+            appliedOwnClock = ownClock;
+            std::cerr << "[present] " << (ownClock ? "the headset's clock" : vrr ? "variable refresh: each new picture presented as it comes" : cap ? "fixed rate, cap " : "field grid")
+                      << (ownClock || vrr || !cap ? "" : std::to_string(cap)) << std::endl;
         }
         if ((presentCount++ & 63u) == 0u && platform.monitorRefreshHz)
             ps2_host_display::monitorHz.store(platform.monitorRefreshHz(), std::memory_order_release);
-        pacing.wait(runtime, vrr, swapInterval);
-        pacing.steer(runtime, vrr, swapInterval);
+        pacing.wait(runtime, vrr, paceInterval);
+        pacing.steer(runtime, vrr, paceInterval);
         presentLog.frame(Clock::now(), swapInterval, vrr, runtime.eeScheduler().currentVSyncTick());
 
         const auto submitStart = Clock::now();

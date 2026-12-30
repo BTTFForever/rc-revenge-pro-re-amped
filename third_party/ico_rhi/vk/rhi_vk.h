@@ -12,6 +12,20 @@
 extern "C" {
 #endif
 
+/* RC: who makes the instance and the device, and which physical device it is
+ * (platform/xr.cpp: a headset's runtime makes them, XR_KHR_vulkan_enable2).
+ * The next rhi_init uses these in place of vkCreateInstance, its own pick
+ * and vkCreateDevice; NULL (at first) is the backend's own.  The pointers
+ * are Vulkan's: PFN_vkGetInstanceProcAddr, const VkInstanceCreateInfo *,
+ * VkInstance *, VkInstance, VkPhysicalDevice, const VkDeviceCreateInfo *,
+ * VkDevice *; the results VkResult, physicalDevice's NULL for none. */
+typedef struct RhiVkMakers {
+    int32_t (*createInstance)(void *getProc, const void *info, void *instance);
+    void *(*physicalDevice)(void *instance);
+    int32_t (*createDevice)(void *getProc, void *physicalDevice, const void *info, void *device);
+} RhiVkMakers;
+void rhi_vk_set_makers(const RhiVkMakers *makers);
+
 /* Number of validation-layer errors reported since rhi_init (still readable
  * after rhi_shutdown).  Always 0 when the layer is not installed. */
 uint32_t rhi_vk_validation_error_count(void);

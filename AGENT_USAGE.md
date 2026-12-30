@@ -208,3 +208,4 @@ eavy token use. |
 | 2026-12-26 | Opus 5.6 | Before 1.0: four read-only reviews (renderer; game additions; saves, settings and launcher; sound, input and window) | ~1.17 M (4 agents) | 240 | ~7 min each, at once | 13 open findings in NOTES, two fixed at once (split-screen rain, more than 16 tracks); the main ones checked again in the code or by a test |
 | 2026-12-26 | Opus 5.6 | Before 1.0: the 13 findings fixed (no subagents) | ~ | ~40 | ~2 h | Not tried: the focus pause, the new keys, track names in capitals, the launcher's message boxes, AMD and Intel cards |
 | 2026-12-30 | Opus 5.6 | Experimental VR, stage 1: both eyes from one picture, a pretend headset (no subagents) | ~ | ~25 | ~2 h | Not tried in a headset |
+| 2026-12-30 | Opus 5.6 | Experimental VR, stage 2: the picture in the headset, menus in 3D, the options (no subagents) | ~ | ~30 | ~1.5 h | Tried on a Quest 3 through Virtual Desktop only |

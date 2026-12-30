@@ -31,6 +31,10 @@ GNU libiconv (https://www.gnu.org/software/libiconv/) - libiconv-2.dll
   separate DLL from MSYS2 (https://packages.msys2.org/base/mingw-w64-libiconv); its source is available there and
   at https://ftp.gnu.org/pub/gnu/libiconv/.
 
+OpenXR loader 1.1.67 (https://github.com/KhronosGroup/OpenXR-SDK), copyright The Khronos Group Inc.
+  Licence: Apache License 2.0 (licenses\Apache-2.0.txt); it includes JsonCpp (public domain or MIT). Used for: finding
+  the headset (experimental VR). Linked statically into rc_revenge_pro_usa.exe and rc_revenge_pro_eu.exe, unmodified.
+
 mingw-w64 winpthreads - libwinpthread-1.dll
   Licence: MIT and BSD 3-clause (licenses\winpthreads-COPYING.txt).
 
