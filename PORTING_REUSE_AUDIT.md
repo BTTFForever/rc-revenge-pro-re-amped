@@ -430,6 +430,9 @@ Copy the vendored `third_party/ps2recomp` (with all `RC:` changes) and patch the
 
 ## 15. Licensing
 
+(2026-12-30: which files are also offered under MIT, and why others are not, is now in `LICENSE-MIT-PARTS.md`; where this
+section differs, that file holds.)
+
 | Piece | Licence | Effect on reuse |
 |---|---|---|
 | `third_party/ps2recomp` (PS2Recomp, SotC fork, GoW renderer parts) | GPL-3.0 | Anything linked with the runtime is distributed as GPL-3.0; the reason the whole repo is GPL-3.0 |

@@ -81,6 +81,8 @@ The game writes that file itself; nothing is sent anywhere.
 
 GPL-3.0 (see [`LICENSE`](LICENSE)), because the PS2Recomp runtime this links against is GPL-3.0.
 
+Some of the project's own files may also be used under the MIT licence: [`LICENSE-MIT-PARTS.md`](LICENSE-MIT-PARTS.md) lists them.
+
 Third-party code in this repository keeps its own licence:
 
 - `third_party/ps2recomp/`: PS2Recomp, GPL-3.0.
