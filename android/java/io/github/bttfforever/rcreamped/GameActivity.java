@@ -71,9 +71,10 @@ public class GameActivity extends SDLActivity {
         for (String[] d : defaults) {
             set(d[0], d[1]);
         }
-        if (!StartActivity.mayUseBluetooth(this) && !StartActivity.valveController()) {
-            set("SDL_JOYSTICK_HIDAPI_STEAM", "0"); // or SDL asks every player for the Bluetooth permission
-        }
+        // Steam Controllers: SDL looks once, when its first gamepad part starts, so before the game sets the same hint. "0"
+        // without one, or SDL asks every player for the Bluetooth permission.
+        boolean steam = StartActivity.mayUseBluetooth(this) || StartActivity.valveController();
+        set("SDL_JOYSTICK_HIDAPI_STEAM", steam ? "1" : "0");
         // Tests: NAME=value lines in the app's folder, the switches a Windows run gets from its environment.
         File extra = new File(app, "env.txt");
         if (extra.isFile()) {

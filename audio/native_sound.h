@@ -26,7 +26,7 @@
 // The mixer, SdrdrvHost, MusicHost and the dump file are touched only with the audio lock held; the counters are
 // atomics; the SDL stream pointer is the worker's (the callback gets it as its argument).
 //
-// The bound: the mixer may not run more than kBoundFrames (120 ms) past where it was when the game last stepped a
+// The bound: the mixer may not run more than kBoundFrames (120 ms; Android 500) past where it was when the game last stepped a
 // vertical blank (gameClock() changed), so a stalled game (a load, a hitch) does not let its sounds play on ahead of
 // it; the device then gets silence (counted) until the game steps again. In steady play the mixer runs about one
 // period plus the lead ahead of what is heard, far inside the bound.
@@ -92,7 +92,12 @@ namespace rc::audio
     public:
         static constexpr uint32_t kRate = 48000u;
         static constexpr size_t kChunkFrames = 240u;    // 5 ms: the music is serviced between chunks
+#if defined(__ANDROID__)
+        // A phone needs about 330 ms for a step of loading a level (a PC under 120): the sound goes on through it.
+        static constexpr uint64_t kBoundFrames = 24000u; // 500 ms
+#else
         static constexpr uint64_t kBoundFrames = 5760u; // 120 ms
+#endif
         static constexpr uint32_t kStallMs = 250u;      // no pull for this long: the worker's clock takes over
         static constexpr int64_t kBurstGapNs = 200000;  // RPCs closer than this belong to one burst (one sound frame)
 

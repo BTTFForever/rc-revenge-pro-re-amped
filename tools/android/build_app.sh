@@ -3,7 +3,7 @@
 #
 #   ANDROID_TOOLS=<folder> tools/android/build_app.sh usa|eu [sdl3]
 #
-# <folder>: see package.sh; also xxhash/xxhash.h. "sdl3" first builds SDL3 (sdl3-src/SDL3-*) with the NDK into sdl3-android.
+# <folder>: see package.sh; also xxhash/xxhash.h and, for the movies, ffmpeg-android (ffmpeg.sh). "sdl3" first builds SDL3 (sdl3-src/SDL3-*) with the NDK into sdl3-android.
 # RC_FETCH_CACHE=<folder> (optional): another build's _deps, whose checkouts are used instead of fetching them again.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,6 +17,7 @@ if [ "${2:-}" = sdl3 ]; then
     ninja -C "$A/sdl3-build" -j 6 install
 fi
 fetch=()
+[ -d "$A/ffmpeg-android" ] && fetch+=("-DPS2X_FFMPEG_ANDROID=$A/ffmpeg-android" -DPS2X_ENABLE_FFMPEG=ON)
 if [ -n "$DEPS" ]; then
     fetch+=(-DFETCHCONTENT_FULLY_DISCONNECTED=ON)
     for d in raylib vulkan_headers volk imgui rlimgui; do

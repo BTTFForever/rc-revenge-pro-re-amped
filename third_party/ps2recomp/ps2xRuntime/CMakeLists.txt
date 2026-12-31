@@ -251,7 +251,13 @@ else()
 endif()
 
 if(PS2X_IS_ANDROID)
-    set(PS2X_ENABLE_FFMPEG_DEFAULT OFF)
+    # PS2X_FFMPEG_ANDROID: the folder of an arm64 FFmpeg (include, lib), tools/android/ffmpeg.sh's. Empty: no movies.
+    set(PS2X_FFMPEG_ANDROID "" CACHE PATH "Static FFmpeg for Android")
+    if(PS2X_FFMPEG_ANDROID)
+        set(PS2X_ENABLE_FFMPEG_DEFAULT ON)
+    else()
+        set(PS2X_ENABLE_FFMPEG_DEFAULT OFF)
+    endif()
 else()
     set(PS2X_ENABLE_FFMPEG_DEFAULT ON)
 endif()
@@ -261,6 +267,16 @@ option(PS2X_ENABLE_FFMPEG "Enable FFmpeg-backed MPEG video decoding" ${PS2X_ENAB
 if(NOT PS2X_ENABLE_FFMPEG)
     message(STATUS "FFmpeg disabled; MPEG video decode falls back to stub frames")
     add_library(ffmpeg INTERFACE)
+elseif(PS2X_IS_ANDROID)
+    add_library(ffmpeg INTERFACE)
+    target_include_directories(ffmpeg INTERFACE "${PS2X_FFMPEG_ANDROID}/include")
+    target_link_libraries(ffmpeg INTERFACE
+        "${PS2X_FFMPEG_ANDROID}/lib/libswscale.a"
+        "${PS2X_FFMPEG_ANDROID}/lib/libavcodec.a"
+        "${PS2X_FFMPEG_ANDROID}/lib/libavutil.a"
+        m
+    )
+    target_link_options(ffmpeg INTERFACE "LINKER:-Bsymbolic") # FFmpeg's ARM assembly in a shared library
 elseif(WIN32 AND NOT MINGW) # MinGW (MSYS2) uses its own FFmpeg through pkg-config below
     include(ExternalProject)
 

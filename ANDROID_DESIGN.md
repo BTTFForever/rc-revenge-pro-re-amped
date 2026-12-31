@@ -1,7 +1,7 @@
 # Android port: study and staged plan
 
 Status: the study and stages 0, 1 and 2 are done (2026-12-31; the study was made at commit 75b3d34). An app with both game
-versions starts on the phone and shows their menus (section 13); a real gamepad has not been tried with it yet. Stage 3, races,
+versions starts on the phone and shows their menus (section 13), with a real gamepad and the films. Stage 3, races,
 starts when the project's owner says so.
 
 The aim is an Android app beside the Windows version, with a Pixel 9 as the first phone. Windows keeps working as it does
@@ -193,7 +193,7 @@ the Windows quick corpus for USA and Europe.
 |---|---|---|
 | **0. Phone facts (done)** | Install `adb`. Ask the phone for its Vulkan features, driver, page size and refresh rates | Section 5.1 is confirmed or corrected from the real phone |
 | **1. ARM64 core, no app (done)** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
-| **2. App, window, menus (done, but for a real gamepad)** | App package, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
+| **2. App, window, menus (done)** | App package, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
 | **3. A race** | Full races, pause and return, surface loss | The quick corpus on the phone gives the PC's race results; every difference in pictures is explained |
 | **4. Sound, saves, pads** | Sound, films, memory cards, settings, export and import, rumble, and touch controls if chosen | A PC save loads on the phone and goes back; ten switches away and back without loss |
 | **5. Speed and heat** | GPU path without doubles, passes, antialiasing, spin waits | The chosen frame rate holds on the heaviest levels for 30 minutes |
@@ -317,6 +317,7 @@ run at 60 new pictures a second at the screen's full height, 3D scene included, 
 
 **Build it.** `ANDROID_TOOLS` names a folder with Google's tools and SDL3 (listed in `tools/android/package.sh`):
 
+    tools/android/ffmpeg.sh                 # FFmpeg 7.1.1 once, the films' decoder only (on Windows in MSYS2's bash)
     tools/android/build_app.sh usa sdl3     # SDL3 once, then the USA library (build-app-usa/librc_usa.so)
     tools/android/build_app.sh eu
     tools/android/package.sh                # build-apk/rc-reamped-test.apk (71 MB), signed with a test key
@@ -340,9 +341,20 @@ and per version `usa` or `eu`: `game` (the game file, the memory cards `mc0` and
 removes them; Android asks first whether to keep the data. For tests, `env.txt` there holds `NAME=value` lines, the switches a
 Windows run gets from its environment.
 
+**Found with the first real gamepad and the sound on.**
+
+- A Steam Controller on Bluetooth is a keyboard and a mouse to Android (the d-pad and a few keys). SDL reads the rest itself, for
+  which it needs the "Nearby devices" permission (`BLUETOOTH_CONNECT`). The start screen asks for it only with such a
+  controller connected. SDL looks at its Steam hint once, when `platform/vk_host.cpp` starts it and before the game's gamepad
+  code sets the hint, so `GameActivity` sets it in the environment.
+- The films play with the decoder the Windows release uses; the intro film runs at its 30 pictures a second (brought
+  forward from stage 4).
+- Loading the menu's scene keeps the game's thread busy for about 330 ms, and the sound is held once it is 120 ms past the
+  game's last vertical blank: 210 ms of silence. The bound is 500 ms on Android (`audio/native_sound.h`).
+
 **Left for later stages.**
 
-- Films are skipped (stage 4, FFmpeg). `.bin` images are refused with a message (stage 4).
+- `.bin` images are refused with a message (stage 4).
 - The system turns the picture to landscape (`ICO_VK_PREROTATE=0`). Drawing it turned saves the phone that work (stage 5).
 - The slow-GPU guard lowered the resolution once while the app was hidden, before hidden drawing stopped. A phone's GPU clocks
   itself down when idle, so its time per picture alone is a poor measure there (stage 5).
