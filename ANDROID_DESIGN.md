@@ -193,13 +193,27 @@ the Windows quick corpus for USA and Europe.
 |---|---|---|
 | **0. Phone facts (done)** | Install `adb`. Ask the phone for its Vulkan features, driver, page size and refresh rates | Section 5.1 is confirmed or corrected from the real phone |
 | **1. ARM64 core, no app (done)** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
-| **2. App, window, menus** | Gradle project, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
+| **2. App, window, menus** | App package, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
 | **3. A race** | Full races, pause and return, surface loss | The quick corpus on the phone gives the PC's race results; every difference in pictures is explained |
 | **4. Sound, saves, pads** | Sound, films, memory cards, settings, export and import, rumble, and touch controls if chosen | A PC save loads on the phone and goes back; ten switches away and back without loss |
 | **5. Speed and heat** | GPU path without doubles, passes, antialiasing, spin waits | The chosen frame rate holds on the heaviest levels for 30 minutes |
 | **6. Packaging** | Notices, icon, signing, build script, player guide | A test app installs on a clean phone. Releasing needs a separate OK |
 
 The tests of stage 1 and their results are in section 12.
+
+### Stage 2 in steps
+
+1. **Packaging without Gradle.** A script compiles SDL's few Java files and one activity of ours with the installed Java,
+   and packs them with Google's `aapt2`, `d8`, `zipalign` and `apksigner`. That avoids Gradle, its Android plugin and the
+   libraries it fetches by itself. A test key made on the PC signs it; it is not a release key.
+2. **Native side.** The game becomes a shared library beside the real `libSDL3.so`. As in ico-pc, SDL starts it on Android's thread
+   and the game's `main` runs on a thread of its own with a large stack. One library per game version.
+3. **Window.** `platform/vk_host.cpp` already uses SDL3 and Vulkan only. The raylib fallback does not exist on Android, so
+   a phone without the needed Vulkan features gets a message instead.
+4. **Disc image.** The first start opens Android's file picker, checks the image as the launcher does, and picks USA or
+   Europe. Reading in place is tried first and measured.
+5. **Check.** Menus of both versions on the phone with a gamepad, 3D work on the CPU, films skipped (FFmpeg is stage 4). Then
+   the Windows quick corpus for both versions.
 
 ## 9. What must be installed
 
@@ -210,9 +224,9 @@ Nothing is installed or downloaded without an OK.
 | Android platform-tools (`adb`) | 8.2 MB (37.0.3), installed | stage 0 |
 | Android NDK r30 | 728 MB download, installed outside the repository | stage 1 |
 | `sse2neon.h` 1.9.1 | in `third_party/sse2neon` | stage 1 |
-| Android command-line tools, SDK platform, build tools | not looked up | stage 2 |
-| Gradle and the Android plugin | not looked up | stage 2 |
-| SDL3 source, same version as Windows | not looked up | stage 2 |
+| Android build tools 37.0.0 (packaging and signing) | 61 MB | stage 2 |
+| Android platform 37.0 (the system's Java interface) | 67 MB | stage 2 |
+| SDL3 3.4.22 source, same version as Windows | 16 MB | stage 2 |
 | FFmpeg 7.1.1 source | already used for Windows | stage 4 |
 
 Already present on the build PC: CMake, Ninja, Python, Java 21, a shader compiler.
@@ -225,7 +239,7 @@ unlocked or erased. USB debugging can be switched off between sessions.
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Start stage 2 and its downloads (SDL3 source, Android SDK tools, Gradle) | Yes | now |
+| Start stage 2 and its downloads (SDL3 source, Android build tools and platform) | Yes | now |
 | Gamepad only, or touch controls too | Gamepad first; touch before any public release | stage 4 |
 | Frame rate | A steady 60 first, 120 as an option if heat allows | stage 5 |
 | Tiny differences in 3D from the PC in return for speed | Try the exact rewrite first; show pictures if it is too slow | stage 5 |
