@@ -42,6 +42,9 @@
 #include "../render/live/live_host.h"
 #include "gs_off.h"
 #include "gpu_guard.h"
+#if defined(__ANDROID__)
+#include "android_main.h"
+#endif
 
 #include "rhi.h"
 #include "vk/rhi_vk.h"
@@ -66,7 +69,9 @@
 #include <utility>
 #include <vector>
 
+#if !defined(__ANDROID__)
 extern "C" const char __ImageBase; // the program's own headers (the linker's)
+#endif
 
 namespace
 {
@@ -181,6 +186,7 @@ namespace
         SDL_Window *window = nullptr;
         bool vsync = true;
         bool closeRequested = false;
+        bool background = false; // Android: the app is not shown
         std::array<bool, SDL_SCANCODE_COUNT> keys{};
         std::array<bool, SDL_SCANCODE_COUNT> previousKeys{};
         uint32_t mouseButtons = 0u;
@@ -369,14 +375,23 @@ namespace
     // (Vulkan as the default) Vulkan could not start: the hooks are withdrawn so the runtime opens its raylib window and
     // the emulated GS on OpenGL (ps2_runtime.cpp, initialize). The native reader leaves the capture, the emulated GS and
     // VU1 come back. settings.ini is not touched: the next start tries Vulkan again.
+    // Android has no other renderer: a message, and the game ends.
     bool fallBackToOpenGl(const char *why)
     {
+#if defined(__ANDROID__)
+        std::fprintf(stderr, "[vk-host] Vulkan could not start (%s)\n", why);
+        const std::string text = std::string("The game could not use this phone's graphics (Vulkan):\n") + why;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "RC Revenge Pro: Re-Amped", text.c_str(), nullptr);
+        std::fflush(nullptr);
+        std::_Exit(3); // ps2_host_display::ExitStatus
+#else
         std::fprintf(stderr, "[vk-host] Vulkan could not start (%s): this run falls back to OpenGL (the emulated GS); settings.ini is "
                              "unchanged, so the next start tries Vulkan again (Graphics > Renderer: OpenGL stays on OpenGL)\n", why);
         rc::live::uninstall();
         rc::gsoff::revert();
         ps2_host_platform::install(nullptr);
         return false;
+#endif
     }
 
     // Takes down what open() made after rhi_init (the presentation objects, the device, the window), before a fallback.
@@ -401,17 +416,46 @@ namespace
         const char *on = std::getenv("RC_VK_PIPELINE_CACHE"), *folder = std::getenv("PS2X_GS_SHADER_CACHE_DIR");
         if ((on && *on == '0') || !folder || !*folder)
             return {};
+#if defined(__ANDROID__)
+        uint32_t stamp = 0, size = 0; // the library's build id (rc_android::buildId)
+        rc_android::buildId(stamp, size);
+#else
         const auto *image = reinterpret_cast<const unsigned char *>(&__ImageBase);
         uint32_t header = 0, stamp = 0, size = 0;
         std::memcpy(&header, image + 0x3C, 4);          // IMAGE_DOS_HEADER.e_lfanew
         std::memcpy(&stamp, image + header + 8, 4);     // IMAGE_FILE_HEADER.TimeDateStamp
         std::memcpy(&size, image + header + 0x50, 4);   // IMAGE_OPTIONAL_HEADER64.SizeOfImage
+#endif
         std::error_code ec;
         std::filesystem::create_directories(folder, ec);
         char name[64];
         std::snprintf(name, sizeof name, "/pipelines-%08x%08x.vkcache", stamp, size);
         return std::string(folder) + name;
     }
+
+#if defined(__ANDROID__)
+    // The system takes the window's surface away while the app is not shown: let go of it first (the device and everything
+    // on it stay), and make it again on return. Between the two the window counts as minimised and the sound is silent.
+    // SDL gives these events to watchers only, on the thread that polls (pumpEvents'), never through SDL_PollEvent.
+    bool SDLCALL onAppEvent(void *, SDL_Event *event)
+    {
+        Host &h = g_host;
+        if (event->type == SDL_EVENT_DID_ENTER_BACKGROUND && h.window && !h.background)
+        {
+            h.background = true;
+            ps2_host_platform::g_hidden.store(true, std::memory_order_relaxed);
+            rhi_release_surface();
+            std::fprintf(stderr, "[vk-host] in the background: nothing drawn, no sound\n");
+        }
+        else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND && h.window && h.background)
+        {
+            h.background = false;
+            ps2_host_platform::g_hidden.store(false, std::memory_order_relaxed);
+            std::fprintf(stderr, "[vk-host] shown again: surface %s\n", rhi_recreate_surface(h.window) ? "made" : "not ready yet");
+        }
+        return true;
+    }
+#endif
 
     bool open(const char *title)
     {
@@ -421,10 +465,17 @@ namespace
             std::fprintf(stderr, "[vk-host] SDL_Init: %s\n", SDL_GetError());
             return fallBackToOpenGl("SDL could not start its video");
         }
+#if defined(__ANDROID__)
+        SDL_AddEventWatch(onAppEvent, nullptr);
+#endif
         // (Vulkan R1) The raylib window's first size (the settings' aspect at 720 lines, PS2X_WINDOW_SIZE, else 640x480).
         const int width = ps2_host_platform::g_initialWidth > 0 ? ps2_host_platform::g_initialWidth : 640;
         const int height = ps2_host_platform::g_initialHeight > 0 ? ps2_host_platform::g_initialHeight : 480;
-        h.window = SDL_CreateWindow(title ? title : "PS2", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+        h.window = SDL_CreateWindow(title ? title : "PS2", width, height,
+#if defined(__ANDROID__)
+                                    SDL_WINDOW_FULLSCREEN | // the whole screen, the system's bars hidden
+#endif
+                                    SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
         if (!h.window)
         {
             std::fprintf(stderr, "[vk-host] SDL_CreateWindow: %s\n", SDL_GetError());
@@ -662,7 +713,11 @@ namespace
         return !h.closeRequested;
     }
 
+#if defined(__ANDROID__)
+    bool minimized() { return g_host.background; }
+#else
     bool minimized() { return g_host.window && (SDL_GetWindowFlags(g_host.window) & SDL_WINDOW_MINIMIZED) != 0; }
+#endif
     bool focused() { return g_host.window && SDL_GetKeyboardFocus() == g_host.window; }
 
     void windowSize(int *width, int *height)
@@ -680,6 +735,9 @@ namespace
         SDL_Window *window = g_host.window;
         if (!window)
             return;
+#if defined(__ANDROID__)
+        return; // always the whole screen
+#endif
         const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
         SDL_DisplayMode exclusive{};
         if (mode == D::ScreenExclusive)

@@ -9,6 +9,7 @@
 #include "ps2x/iop/iop_subsystem.h"
 #include "../decomp/rc_widescreen.h"
 #include "runtime/ps2_check_log.h"
+#include "runtime/ps2_disc_file.h"
 #include "../decomp/rc_frame_tick.h"
 #include "../decomp/rc_front_interp.h"
 #include "../decomp/rc_settings.h"
@@ -147,7 +148,27 @@ namespace
         return path;
     }
 
-    void walkDirectory(std::ifstream &iso, uint32_t lsn, uint32_t size, const std::string &prefix, int depth)
+    // The disc image while it is indexed (Android: runtime/ps2_disc_file.h).
+    struct IsoReader
+    {
+#if defined(__ANDROID__)
+        std::filesystem::path path;
+        explicit IsoReader(const std::filesystem::path &image) : path(image) {}
+        bool read(uint64_t offset, void *out, size_t size) { return ps2_disc_file::readAt(path, offset, out, size); }
+#else
+        std::ifstream file;
+        explicit IsoReader(const std::filesystem::path &image) : file(image, std::ios::binary) {}
+        bool read(uint64_t offset, void *out, size_t size)
+        {
+            file.clear();
+            file.seekg(static_cast<std::streamoff>(offset));
+            file.read(static_cast<char *>(out), static_cast<std::streamsize>(size));
+            return static_cast<bool>(file);
+        }
+#endif
+    };
+
+    void walkDirectory(IsoReader &iso, uint32_t lsn, uint32_t size, const std::string &prefix, int depth)
     {
         if (depth > 16)
         {
@@ -155,9 +176,7 @@ namespace
         }
 
         std::vector<uint8_t> dir(size);
-        iso.clear();
-        iso.seekg(static_cast<std::streamoff>(lsn) * kSectorSize);
-        iso.read(reinterpret_cast<char *>(dir.data()), static_cast<std::streamsize>(size));
+        iso.read(uint64_t(lsn) * kSectorSize, dir.data(), size);
 
         for (uint32_t pos = 0; pos + 33 < size;)
         {
@@ -195,16 +214,9 @@ namespace
 
     bool indexIso(const std::filesystem::path &isoPath)
     {
-        std::ifstream iso(isoPath, std::ios::binary);
-        if (!iso)
-        {
-            return false;
-        }
-
+        IsoReader iso(isoPath);
         std::array<uint8_t, kSectorSize> pvd{};
-        iso.seekg(16 * kSectorSize);
-        iso.read(reinterpret_cast<char *>(pvd.data()), pvd.size());
-        if (!iso || pvd[0] != 1 || std::memcmp(pvd.data() + 1, "CD001", 5) != 0)
+        if (!iso.read(16 * kSectorSize, pvd.data(), pvd.size()) || pvd[0] != 1 || std::memcmp(pvd.data() + 1, "CD001", 5) != 0)
         {
             return false;
         }

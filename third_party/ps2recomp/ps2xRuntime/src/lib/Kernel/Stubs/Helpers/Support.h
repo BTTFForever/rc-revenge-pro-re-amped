@@ -1,4 +1,5 @@
 #include "runtime/ps2_cd_image.h"
+#include "runtime/ps2_disc_file.h" // RC (Android)
 #include <algorithm>
 #include <cctype>
 
@@ -192,10 +193,17 @@ namespace
 
         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
         {
+#if defined(__ANDROID__) // RC: runtime/ps2_disc_file.h
+            const int64_t imageSize = ps2_disc_file::size(imagePath);
+            g_cdImageSizeBytes = imageSize > 0 ? static_cast<uint64_t>(imageSize) : 0u;
+            g_cdImageSizePath = imagePath;
+            g_cdImageSizeValid = imageSize >= 0;
+#else
             std::error_code ec;
             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
             g_cdImageSizePath = imagePath;
             g_cdImageSizeValid = !ec;
+#endif
         }
         if (!g_cdImageSizeValid)
         {
@@ -425,6 +433,14 @@ namespace
         }
 
         std::memset(dst, 0, byteCount);
+#if defined(__ANDROID__) // RC: the disc image (runtime/ps2_disc_file.h)
+        if (path == getCdImagePath())
+        {
+            const bool read = ps2_disc_file::readAt(path, offsetBytes, dst, byteCount);
+            g_lastCdError = read ? 0 : -1;
+            return read;
+        }
+#endif
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open())
         {

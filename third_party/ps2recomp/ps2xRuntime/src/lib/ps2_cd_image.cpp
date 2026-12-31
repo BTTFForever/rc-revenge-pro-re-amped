@@ -1,5 +1,6 @@
 #include "runtime/ps2_cd_image.h"
 #include "ps2_runtime.h"
+#include "runtime/ps2_disc_file.h" // RC (Android)
 
 #include <algorithm>
 #include <cctype>
@@ -80,6 +81,8 @@ bool PS2CdImage::open(const std::filesystem::path &imagePath)
     m_entries.clear();
 #if defined(_WIN32)
     m_file = ::_wfopen(imagePath.c_str(), L"rb");
+#elif defined(__ANDROID__)
+    m_file = ps2_disc_file::stream(imagePath);
 #else
     m_file = std::fopen(imagePath.string().c_str(), "rb");
 #endif
@@ -88,8 +91,12 @@ bool PS2CdImage::open(const std::filesystem::path &imagePath)
         std::cerr << "[CDIMAGE] cannot open " << imagePath.string() << std::endl;
         return false;
     }
+#if defined(__ANDROID__)
+    m_size = static_cast<uint64_t>(std::max<int64_t>(0, ps2_disc_file::size(imagePath)));
+#else
     std::error_code error;
     m_size = std::filesystem::file_size(imagePath, error);
+#endif
     m_path = imagePath;
 
     std::vector<uint8_t> sector(kSectorSize);

@@ -88,6 +88,7 @@ bool WindowShouldClose(void) { return true; }
 // raylib's GLFW, as ps2_runtime.cpp declares it.
 struct GLFWmonitor;
 struct GLFWvidmode;
+void rlDrawRenderBatchActive(void) {}
 void glfwSwapInterval(int) {}
 int glfwExtensionSupported(const char *) { return 0; }
 GLFWmonitor **glfwGetMonitors(int *count) { *count = 0; return nullptr; }

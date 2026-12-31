@@ -64,6 +64,8 @@ namespace ps2_host_platform
     inline const Hooks *g_hooks = nullptr;
     // The host loop's last frame time in seconds (raylib's GetFrameTime while hooks are installed).
     inline std::atomic<float> g_frameSeconds{1.0f / 60.0f};
+    // RC (Android): the app is not shown (another app or the home screen is): the sound plays silence until it is.
+    inline std::atomic<bool> g_hidden{false};
     // The window's first size (ps2_host_display::setInitialWindowSize; 0: the host's default), set before open.
     inline int g_initialWidth = 0, g_initialHeight = 0;
 

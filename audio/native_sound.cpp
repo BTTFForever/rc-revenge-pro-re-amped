@@ -1,6 +1,7 @@
 #include "native_sound.h"
 
 #include "music_disc.h"
+#include "../third_party/ps2recomp/ps2xRuntime/include/ps2_host_platform.h" // g_hidden
 
 #include <SDL3/SDL.h>
 
@@ -449,7 +450,7 @@ namespace rc::audio
             m_lastOut.store(static_cast<uint16_t>(out[(frames - 1u) * 2u]) |
                                 (static_cast<uint32_t>(static_cast<uint16_t>(out[(frames - 1u) * 2u + 1u])) << 16),
                             std::memory_order_relaxed);
-        if (m_config.mute)
+        if (m_config.mute || ps2_host_platform::g_hidden.load(std::memory_order_relaxed))
             std::memset(out, 0, frames * 4u);
         SDL_PutAudioStreamData(stream, out, static_cast<int>(frames * 4u));
         RC_COUNT(put, frames);

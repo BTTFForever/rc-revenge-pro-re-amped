@@ -60,12 +60,15 @@ set(PS2X_IOP_EMULATOR ${RC_IOP_EMULATOR} CACHE BOOL "" FORCE)
 # only"). The frame record and rc_replay keep their own use of the same code either way.
 option(RC_SAVE_STATES "Build save states (F5 / F9; development only: a load freezes the game)" ON)
 set(PS2X_SAVE_STATES ${RC_SAVE_STATES} CACHE BOOL "" FORCE)
-# Android, until the app has its own SDL3 (stage 2): RC_SDL3_HEADERS names a folder with SDL3's headers (SDL3/) and xxhash.h, and the
+# Android has two kinds of build folder (ANDROID_DESIGN.md). The app's (tools/android/build_app.sh): SDL3_DIR names an SDL3
+# built for Android, RC_XXHASH_INCLUDE a folder with xxhash.h, and rc_revenge_pro is the app's library. The command-line
+# tests': RC_SDL3_HEADERS names a folder with SDL3's headers (SDL3/) and xxhash.h, and the
 # command-line tests link a stand-in (tools/arm_check/sdl_tests.cpp).
 if(ANDROID AND RC_SDL3_HEADERS)
     add_library(rc_sdl_tests STATIC EXCLUDE_FROM_ALL tools/arm_check/sdl_tests.cpp)
     target_include_directories(rc_sdl_tests SYSTEM PUBLIC "${RC_SDL3_HEADERS}")
     add_library(SDL3::SDL3 ALIAS rc_sdl_tests)
+    set(RC_XXHASH_INCLUDE "${RC_SDL3_HEADERS}")
 endif()
 add_subdirectory("${PS2RECOMP_DIR}/ps2xIOP" ps2xIOP EXCLUDE_FROM_ALL)
 add_subdirectory("${PS2RECOMP_DIR}/ps2xRuntime" ps2xRuntime EXCLUDE_FROM_ALL)
@@ -100,14 +103,29 @@ endforeach()
 
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS "${RC_OUTPUT_DIR}/*.cpp")
 
-add_executable(rc_revenge_pro
-    ${GAME_SOURCES}
-    "${PS2RECOMP_DIR}/ps2xRuntime/src/main.cpp"
-    "${PS2RECOMP_DIR}/ps2xRuntime/src/lib/ps2_debug_panel.cpp"
-)
+if(ANDROID)
+    # A library the app loads (platform/android_main.cpp, the first source: its constructor opens the log), without the debug panel.
+    add_library(rc_revenge_pro SHARED
+        platform/android_main.cpp
+        ${GAME_SOURCES}
+        "${PS2RECOMP_DIR}/ps2xRuntime/src/main.cpp"
+    )
+    set_target_properties(rc_revenge_pro PROPERTIES OUTPUT_NAME "rc_${RC_VERSION}")
+    set_source_files_properties(platform/android_main.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE)
+    set_source_files_properties("${PS2RECOMP_DIR}/ps2xRuntime/src/main.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
+        COMPILE_DEFINITIONS "main=rc_game_main;RC_ANDROID_APP=1")
+    target_link_libraries(rc_revenge_pro PRIVATE ps2_runtime SDL3::SDL3 log android)
+    target_link_options(rc_revenge_pro PRIVATE -Wl,--wrap=pthread_create -Wl,--build-id=sha1 -Wl,--no-undefined)
+else()
+    add_executable(rc_revenge_pro
+        ${GAME_SOURCES}
+        "${PS2RECOMP_DIR}/ps2xRuntime/src/main.cpp"
+        "${PS2RECOMP_DIR}/ps2xRuntime/src/lib/ps2_debug_panel.cpp"
+    )
+    target_link_libraries(rc_revenge_pro PRIVATE ps2_runtime rlImGui imgui)
+    target_compile_definitions(rc_revenge_pro PRIVATE PS2X_ENABLE_DEBUG_UI=1)
+endif()
 target_include_directories(rc_revenge_pro PRIVATE "${RC_OUTPUT_DIR}")
-target_link_libraries(rc_revenge_pro PRIVATE ps2_runtime rlImGui imgui)
-target_compile_definitions(rc_revenge_pro PRIVATE PS2X_ENABLE_DEBUG_UI=1)
 set_target_properties(rc_revenge_pro PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 32)
 # Set on the target: per-source options would exclude the files from unity builds.
 set(RC_GAME_OPT "-O1" CACHE STRING "Optimization flags for the recompiled game code")
@@ -159,8 +177,8 @@ if(VU1_SOURCES)
 endif()
 
 add_subdirectory(third_party/port_engine EXCLUDE_FROM_ALL)
-if(ANDROID AND RC_SDL3_HEADERS)
-    target_include_directories(rc_port_engine SYSTEM PRIVATE "${RC_SDL3_HEADERS}") # xxhash.h
+if(ANDROID AND RC_XXHASH_INCLUDE)
+    target_include_directories(rc_port_engine SYSTEM PRIVATE "${RC_XXHASH_INCLUDE}") # xxhash.h
 endif()
 target_sources(rc_revenge_pro PRIVATE third_party/port_engine/rc_backend.cpp)
 set_source_files_properties(third_party/port_engine/rc_backend.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE COMPILE_OPTIONS "-w")

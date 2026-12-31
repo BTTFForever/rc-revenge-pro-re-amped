@@ -1,8 +1,8 @@
 # Android port: study and staged plan
 
-Status: the study and stages 0 and 1 are done (2026-12-30, study at commit 75b3d34). All recompiled and native game code
-runs on the phone as command-line programs, and its results match the PC's (section 12). There is no app yet. Stage 2 starts
-when the project's owner says so.
+Status: the study and stages 0, 1 and 2 are done (2026-12-31; the study was made at commit 75b3d34). An app with both game
+versions starts on the phone and shows their menus (section 13); a real gamepad has not been tried with it yet. Stage 3, races,
+starts when the project's owner says so.
 
 The aim is an Android app beside the Windows version, with a Pixel 9 as the first phone. Windows keeps working as it does
 now. As on Windows, the goal is the version the developers would make today, not PS2 accuracy. Both game versions (USA and
@@ -193,7 +193,7 @@ the Windows quick corpus for USA and Europe.
 |---|---|---|
 | **0. Phone facts (done)** | Install `adb`. Ask the phone for its Vulkan features, driver, page size and refresh rates | Section 5.1 is confirmed or corrected from the real phone |
 | **1. ARM64 core, no app (done)** | Build runtime, recompiled and native code for ARM64 as command-line programs. Fix the traps in 2.2 | The tests below agree between PC and phone |
-| **2. App, window, menus** | App package, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
+| **2. App, window, menus (done, but for a real gamepad)** | App package, SDL3, Vulkan surface, disc picker, start screen. 3D work on the CPU | USA and Europe menus run on the phone with a gamepad |
 | **3. A race** | Full races, pause and return, surface loss | The quick corpus on the phone gives the PC's race results; every difference in pictures is explained |
 | **4. Sound, saves, pads** | Sound, films, memory cards, settings, export and import, rumble, and touch controls if chosen | A PC save loads on the phone and goes back; ten switches away and back without loss |
 | **5. Speed and heat** | GPU path without doubles, passes, antialiasing, spin waits | The chosen frame rate holds on the heaviest levels for 30 minutes |
@@ -239,18 +239,16 @@ unlocked or erased. USB debugging can be switched off between sessions.
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Start stage 2 and its downloads (SDL3 source, Android build tools and platform) | Yes | now |
+| Start stage 3 (races on the phone, compared with the PC) | Yes | now |
 | Gamepad only, or touch controls too | Gamepad first; touch before any public release | stage 4 |
 | Frame rate | A steady 60 first, 120 as an option if heat allows | stage 5 |
 | Tiny differences in 3D from the PC in return for speed | Try the exact rewrite first; show pictures if it is too slow | stage 5 |
-| Disc image read in place or copied | In place if it is fast enough, else copy with a progress bar | stage 2 |
 | Which phones | Pixel 9 only until it runs well. Many others lack features we use | stage 6 |
 | Signing key and Google's verification | Decide only if it will be shared | stage 6 |
 
 ## 11. Not known yet
 
-- The phone's present modes.
-- Speed, heat and sound delay. The stage 1 runs say nothing about speed: with the screen off the phone's processor runs at
+- Speed and heat in races, and sound delay. The stage 1 runs say nothing about speed: with the screen off the phone's processor runs at
   0.4 to 1 GHz.
 - Why the earlier Clang build was slower and froze.
 - How well controller enhancements work through Android.
@@ -311,6 +309,44 @@ cmake -S . -B build-pc-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSROOT
 
 SDL3 and raylib are stand-ins in this build (`tools/arm_check/sdl_tests.cpp`, `ps2_android_raylib.cpp`): the tests need only
 threads and clocks. Stage 2 replaces the first with the real SDL3.
+
+## 13. Stage 2: the app
+
+Built on 2026-12-31. One app holds both game versions. On the Pixel 9 (Android 17) the menus of the USA and Europe versions
+run at 60 new pictures a second at the screen's full height, 3D scene included, with the 3D vertex work on the CPU.
+
+**Build it.** `ANDROID_TOOLS` names a folder with Google's tools and SDL3 (listed in `tools/android/package.sh`):
+
+    tools/android/build_app.sh usa sdl3     # SDL3 once, then the USA library (build-app-usa/librc_usa.so)
+    tools/android/build_app.sh eu
+    tools/android/package.sh                # build-apk/rc-reamped-test.apk (71 MB), signed with a test key
+
+**Parts.**
+
+- `android/java`, `StartActivity`: the start screen. It opens Android's file picker at Downloads, makes the launcher's checks
+  (an ISO file system, complete, the right boot file with the right SHA-1), saves the game file and offers "Play USA" and
+  "Play Europe". An `.iso` lying in the app's own folder is found too. After a crash it says so.
+- `GameActivity`: SDL's activity, in a process of its own, so that each start is a fresh one and the game's end returns to the
+  start screen. It sets the environment the Windows launcher sets, before the game's library loads and reads it.
+- `platform/android_main.cpp`: SDL's entry. The game's `main` runs on a thread with a 32 MB stack; the other threads get 4 MB
+  (Android's default is 1).
+- `runtime/ps2_disc_file.h`: the picker grants an open file, not a path, so the readers of the image share its descriptor.
+  Reading in place is enough: nothing is copied but the 8 MB game file.
+- `platform/vk_host.cpp`: always the whole screen. In the background the surface is given back, nothing is drawn and the
+  sound is silent. Without usable Vulkan the game says so and ends.
+
+**Folders.** `Android/data/io.github.bttfforever.rcreamped/files` holds `rc-revenge-pro/settings.ini` (shared, as on Windows)
+and per version `usa` or `eu`: `game` (the game file, the memory cards `mc0` and `mc1`) and `logs/session.log`. Removing the app
+removes them; Android asks first whether to keep the data. For tests, `env.txt` there holds `NAME=value` lines, the switches a
+Windows run gets from its environment.
+
+**Left for later stages.**
+
+- Films are skipped (stage 4, FFmpeg). `.bin` images are refused with a message (stage 4).
+- The system turns the picture to landscape (`ICO_VK_PREROTATE=0`). Drawing it turned saves the phone that work (stage 5).
+- The slow-GPU guard lowered the resolution once while the app was hidden, before hidden drawing stopped. A phone's GPU clocks
+  itself down when idle, so its time per picture alone is a poor measure there (stage 5).
+- One picture's reading takes about 10 ms on its thread in the menus, of 16.7 available. Races need measuring (stage 3).
 
 ## Sources
 

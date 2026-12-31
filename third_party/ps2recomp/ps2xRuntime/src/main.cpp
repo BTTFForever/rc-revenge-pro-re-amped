@@ -27,7 +27,7 @@
 
 namespace
 {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(RC_ANDROID_APP)
     int g_logcatPipeFds[2]{-1, -1};
     std::thread g_logcatThread;
 
@@ -168,7 +168,7 @@ namespace
 
 int main(int argc, char *argv[])
 {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) && !defined(RC_ANDROID_APP) // RC: the app's output goes to a file (platform/android_main.cpp)
     redirectStdioToLogcat();
 #endif
     setupTerminateLogger();

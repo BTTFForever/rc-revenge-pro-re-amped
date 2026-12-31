@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Our own drawing (no game art): a radio-controlled buggy from the side, with its aerial. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#ffffff" android:strokeWidth="1.6" android:strokeLineCap="round" android:pathData="M39,49 L33,28" />
+    <path android:fillColor="#ffb52e" android:pathData="M33,28 L45,31 L34.5,35 Z" />
+    <path android:fillColor="#ffffff" android:pathData="M27,62 L29,51 L42,49 L49,41 L63,41 L71,51 L82,55 L83,62 Z" />
+    <path android:fillColor="#1f6f8b" android:pathData="M48,49 L52,44 L61,44 L66,50 Z" />
+    <path android:fillColor="#ffb52e" android:pathData="M25,46 L35,46 L35,49 L25,49 Z" />
+    <path android:fillColor="#14181f" android:pathData="M29,64 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z M62,64 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+    <path android:fillColor="#ffffff" android:pathData="M34.5,64 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 Z M67.5,64 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 Z" />
+</vector>
