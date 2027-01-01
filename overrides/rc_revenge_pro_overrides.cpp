@@ -304,7 +304,9 @@ namespace
         // the demo, the player (two with RC_BOOT_SPLIT=1) in the first car type, RC_BOOT_CARS cars in all.
         if (const char *race = std::getenv("RC_BOOT_RACE"); race && *race == '1')
         {
-            const uint8_t humans = rdram[kMain + 0x368u] != 0 ? 2u : 1u;
+            // RC_BOOT_PLAYERS=<n> (3 or 4, with RC_BOOT_SPLIT): that many people in the race.
+            const char *players = std::getenv("RC_BOOT_PLAYERS");
+            const uint8_t humans = rdram[kMain + 0x368u] == 0 ? 1u : players ? static_cast<uint8_t>(std::clamp(std::atoi(players), 2, 4)) : 2u;
             word(kMain + 0x4u, 3u); // toDo: a race
             rdram[kMain + 0x369u] = humans;
             if (const char *split = std::getenv("RC_BOOT_SPLIT"); split && *split == '2')

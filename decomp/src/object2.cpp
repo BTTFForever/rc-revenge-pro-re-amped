@@ -6,6 +6,7 @@
 #include <algorithm>
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
+#include "../rc_players.h"
 
 namespace rc {
 
@@ -116,7 +117,7 @@ void ObjectEngineSFXParms(ptr32<_sObject> pObject, int32 flags)
         s.engine[1].volume = static_cast<int16>(volume);
         s.engine[1].pitch = s.engine[0].pitch;
     }
-    if (pObject->playerType >= 2 || isUfoOrRocket(static_cast<uint32_t>(def->type)))
+    if (!players::isHuman(pObject->playerType) || isUfoOrRocket(static_cast<uint32_t>(def->type)))
         return;
     if (static_cast<uint32_t>(def->type) >= 0x14u)
     {
@@ -165,7 +166,7 @@ void ObjectUpdateEngine(ptr32<_sObject> pObject, int32 flags)
 {
     GuestFrame frame(0x60);
     ObjectEngineSFXParms(pObject, flags);
-    if (pObject->playerType < 2)
+    if (players::isHuman(pObject->playerType))
     {
         for (int32_t i = 0; i <= flags; ++i)
         {
@@ -206,7 +207,7 @@ void ObjectUpdateEngine(ptr32<_sObject> pObject, int32 flags)
         {
             if (m.sample == 0xff)
                 return;
-            pObject->pSounds->material.handle = sfx3D(m.sample, m.volume, m.pitch, rendPos(pObject), pObject->playerType + 0x44, 5000);
+            pObject->pSounds->material.handle = sfx3D(m.sample, m.volume, m.pitch, rendPos(pObject), players::soundFlags(pObject->playerType, 0x44), 5000);
         }
         else if (m.sample == 0xff)
         {
@@ -215,7 +216,7 @@ void ObjectUpdateEngine(ptr32<_sObject> pObject, int32 flags)
         }
         else
             pObject->pSounds->material.handle =
-                sfx3D(static_cast<int16_t>(m.handle), m.volume, m.pitch, rendPos(pObject), pObject->playerType + 0x58, 5000);
+                sfx3D(static_cast<int16_t>(m.handle), m.volume, m.pitch, rendPos(pObject), players::soundFlags(pObject->playerType, 0x58), 5000);
         return;
     }
     const _sObjSound &e = pObject->pSounds->engine[0];
@@ -286,9 +287,9 @@ void ObjectUpdateSkid(ptr32<_sObject> pObject, int32, tTime time)
         const int32_t handle = pObject->pSounds->skid[0].handle;
         int32_t number, kind;
         if (handle != -1)
-            number = static_cast<int16_t>(handle), kind = pObject->playerType + 0x18;
+            number = static_cast<int16_t>(handle), kind = players::soundFlags(pObject->playerType, 0x18);
         else
-            number = 0x27, kind = pObject->playerType + 4;
+            number = 0x27, kind = players::soundFlags(pObject->playerType, 4);
         const int32_t played = sfx3D(number, 0x30, 0x100, rendPos(pObject), kind, 5000);
         pObject->pSounds->skid[0].handle = played;
     }
@@ -332,12 +333,12 @@ void ObjectUpdateSkid(ptr32<_sObject> pObject, int32, tTime time)
     const int32_t handle = pObject->pSounds->skid[1].handle;
     int32_t number, kind;
     if (handle != -1)
-        number = static_cast<int16_t>(handle), kind = pObject->playerType + 0x18;
+        number = static_cast<int16_t>(handle), kind = players::soundFlags(pObject->playerType, 0x18);
     else
     {
         if (static_cast<uint16_t>(pObject->pPhysics->inputSteerAngle + 0x40) < 0x81u)
             return;
-        number = 0x27, kind = pObject->playerType + 4;
+        number = 0x27, kind = players::soundFlags(pObject->playerType, 4);
     }
     const int32_t played = sfx3D(number, 0x80, 0x100, rendPos(pObject), kind, 5000);
     pObject->pSounds->skid[1].handle = played;
@@ -392,18 +393,18 @@ void ObjectUpdateScrape(ptr32<_sObject> pObject, int32)
                 _sObjSound &scrape = pObject->pSounds->scrape[0];
                 int32_t number, kind;
                 if (scrape.handle != -1)
-                    number = static_cast<int16_t>(scrape.handle), kind = pObject->playerType + 0x18;
+                    number = static_cast<int16_t>(scrape.handle), kind = players::soundFlags(pObject->playerType, 0x18);
                 else
-                    number = static_cast<int16_t>(first), kind = pObject->playerType + 4;
+                    number = static_cast<int16_t>(first), kind = players::soundFlags(pObject->playerType, 4);
                 const int32_t played = sfx3D(number, volume, 0xff, rendPos(pObject), kind, 5000);
                 pObject->pSounds->scrape[0].handle = played;
                 if (second != -1)
                 {
                     const _sObjSound &material = pObject->pSounds->scrape[1];
                     if (material.handle != -1)
-                        number = static_cast<int16_t>(material.handle), kind = pObject->playerType + 0x18;
+                        number = static_cast<int16_t>(material.handle), kind = players::soundFlags(pObject->playerType, 0x18);
                     else
-                        number = static_cast<int16_t>(second), kind = pObject->playerType + 4;
+                        number = static_cast<int16_t>(second), kind = players::soundFlags(pObject->playerType, 4);
                     const int32_t also = sfx3D(number, volume, 0xff, rendPos(pObject), kind, 5000);
                     pObject->pSounds->scrape[1].handle = also;
                 }
@@ -500,11 +501,11 @@ void ObjectUpdateOvertaking(ptr32<_sObject> pObject, int32, tTime time)
         return;
     GuestFrame frame(0x40);
     _sObject &o = *pObject;
-    const auto place = [&]() { return o.playerType < 2 ? o.iRacePosAverage : o.iRacePos; };
+    const auto place = [&]() { return players::isHuman(o.playerType) ? o.iRacePosAverage : o.iRacePos; };
     if (place() < o.overtakingPrev && o.overtakingTimerStart < time)
     {
         bool close = true;
-        if (o.playerType < 2)
+        if (players::isHuman(o.playerType))
         {
             // The car now at our old place (the last one looked at if none is; with no cars, whatever $a3 held).
             uint32_t other = incomingA3;
@@ -535,9 +536,9 @@ void ObjectUpdateOvertaking(ptr32<_sObject> pObject, int32, tTime time)
     if (o.overtakingMisc == 0)
         return;
     const ptr32<_sObjectDef> def = o.pDef;
-    const int32_t volume = o.playerType < 2 ? 0xdc : 0xb4;
+    const int32_t volume = players::isHuman(o.playerType) ? 0xdc : 0xb4;
     const auto play = [&](int32_t pitch)
-    { return sfx3D(at<int16_t>(def.address + 0x38u), volume, pitch, rendPos(pObject), o.playerType + 4, 2000); };
+    { return sfx3D(at<int16_t>(def.address + 0x38u), volume, pitch, rendPos(pObject), players::soundFlags(o.playerType, 4), 2000); };
     const auto stopNow = [&]()
     {
         guest_call(kSfxStopNow, static_cast<int32_t>(o.overtakingSfx));

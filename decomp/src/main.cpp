@@ -13,12 +13,14 @@
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
 #include "../rc_split.h"
+#include "../rc_players.h"
 #include "../rc_padfx.h"
 #include "../rc_sound_pace.h"
 #include "../rc_ui_pace.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
 #include "runtime/ps2_crash_info.h"
+#include "runtime/ps2_input_bindings.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -312,8 +314,8 @@ void MainFrontInit()
         if (status() == 0x40)
         {
             // Back from a race's results: the winner's or loser's tune.
-            if (noHuman() == 2)
-                tune = at<uint16_t>(kAi + 0x64u) == 1 || at<uint16_t>(kAi + 0x66u) == 1 ? 0x65 : 0x64;
+            if (noHuman() >= 2)
+                tune = at<uint16_t>(kAi + 0x64u) == 1 || at<uint16_t>(kAi + 0x66u) == 1 || players::anExtraWon() ? 0x65 : 0x64;
             else
                 tune = at<uint16_t>(kAi + 0x64u) == 1 ? 0x65 : 0x64;
         }
@@ -802,6 +804,7 @@ void MainGameProcess()
     call(kInputClearVibrationVals);
     guest_call(kPlayerSetVibrate, 0, 0, 0);
     guest_call(kPlayerSetVibrate, 0, 0, 1);
+    ps2_input_bindings::setPlayers(2);
     fadeMusicOut();
     guest_call(kRevSfxStopAll, status() == 2 ? 0 : 1);
     // Up to 30 frames for both pads to report in.
@@ -901,7 +904,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
         {
             at<uint32_t>(kFrameMode) = 0;
             at<uint32_t>(kFrameSplit) = 0;
-            at<uint32_t>(kCurrentCamera) = kCamera + static_cast<uint32_t>(windowId) * 0x5b8u;
+            at<uint32_t>(kCurrentCamera) = players::cameraAddr(windowId); // windows 0 and 1; 2 is the whole screen
         }
         const auto send = [&](uint32_t mode)
         {

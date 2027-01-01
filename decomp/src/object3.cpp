@@ -3,6 +3,7 @@
 
 #include "object.h"
 #include "../rc_frame_tick.h"
+#include "../rc_players.h"
 #include "object_fuzz.h"
 #include "visfx.h"
 
@@ -119,7 +120,8 @@ void ObjectRender(ptr32<_sObject> pObject)
         rend2 = pObject->pRendObj2.address;
     }
     const uint32_t head = rend->pRendObjHead.address;
-    if (pObject->playerType < 2 && at<int32_t>(kCameraVars + pObject->playerType * 0x5b8u) == 0)
+    if (const int view = players::isHuman(pObject->playerType) ? players::viewOf(players::indexOf(pObject->playerType)) : -1;
+        view >= 0 && at<int32_t>(players::cameraAddr(view)) == 0) // the view that follows it: its mode
         at<uint16_t>(head + 0x58) |= 0x400;
     at<uint32_t>(head + 0x64) = at<uint32_t>(obj + 4); // tint and brightness
     const uint32_t inv = at<uint8_t>(obj + 0x19cu) & 3u;

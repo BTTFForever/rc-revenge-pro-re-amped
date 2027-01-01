@@ -14,6 +14,7 @@
 #include "../rc_realtime.h"
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_vfx_pace.h"
+#include "../rc_players.h"
 
 #include <algorithm>
 #include <cmath>
@@ -214,8 +215,8 @@ constexpr std::pair<uint32_t, uint32_t> kCarFields[] = {
     {0x1ecu + 4u, 12u}, {0x1ecu + 0x10u, 12u}, {0x1ecu + 0x28u, 18u}, {0x1ecu + 0x3cu, 18u}, // the integer copy
 };
 Car interpCars[kMaxObjects];
-Cam cams[2];
-bool blended[kMaxObjects]{}, camBlended[2]{};
+Cam cams[players::kMaxViews];
+bool blended[kMaxObjects]{}, camBlended[players::kMaxViews]{};
 // cars whose ground and shadow pass (GameTaskShadowCalc) ran during a blended draw: it is run again on the real state
 // afterwards, since the physics reads the wheels' ground material from it (grip)
 std::vector<uint32_t> shadowRedo;
@@ -274,9 +275,9 @@ void stepBegin()
     for (uint32_t i = count; i < carCount; ++i)
         interpCars[i] = Car{};
     carCount = count;
-    for (uint32_t k = 0; k < 2; ++k)
+    for (uint32_t k = 0, n = static_cast<uint32_t>(players::cameraSlots()); k < n; ++k)
     {
-        std::memcpy(cams[k].prev, guest_host(kCameras + k * kCameraBytes + 0xcu), sizeof(cams[k].prev));
+        std::memcpy(cams[k].prev, guest_host(players::cameraAddr(static_cast<int32_t>(k)) + 0xcu), sizeof(cams[k].prev));
         cams[k].havePrev = true;
     }
 }
@@ -686,14 +687,14 @@ void RcCameraFrame(int32_t time)
         uint32_t phys;
         uint8_t block[kPhysBytes];
     };
-    static Held held[2];
+    static Held held[players::kMaxViews];
     uint32_t heldCount = 0;
     if (enabled() && stepped)
     {
         const float t = blendFactor(time);
-        for (uint32_t k = 0; k <= split && k < 2; ++k)
+        for (uint32_t k = 0, n = static_cast<uint32_t>(players::viewCount(static_cast<int32_t>(split))); k < n; ++k)
         {
-            const uint32_t target = at<uint32_t>(kCameras + k * kCameraBytes + 0xacu);
+            const uint32_t target = at<uint32_t>(players::cameraAddr(static_cast<int32_t>(k)) + 0xacu);
             for (uint32_t i = 0; i < carCount; ++i)
             {
                 Car &c = interpCars[i];
@@ -728,18 +729,18 @@ void RcInterpBeginCamera(int32_t time)
 {
     using namespace interp;
     camApplied = false;
-    for (uint32_t k = 0; k < 2; ++k)
-        exactpos::noteBlended(kCameras + k * kCameraBytes, {}, false);
+    for (uint32_t k = 0, n = static_cast<uint32_t>(players::cameraSlots()); k < n; ++k)
+        exactpos::noteBlended(players::cameraAddr(static_cast<int32_t>(k)), {}, false);
     if (!enabled() || !stepped)
         return;
     const float t = blendFactor(time);
     static const bool log = std::getenv("RC_INTERP_LOG") != nullptr;
-    for (uint32_t k = 0; k < 2; ++k)
+    for (uint32_t k = 0, n = static_cast<uint32_t>(players::cameraSlots()); k < n; ++k)
     {
         Cam &cam = cams[k];
-        const uint32_t base = kCameras + k * kCameraBytes + 0xcu;
+        const uint32_t base = players::cameraAddr(static_cast<int32_t>(k)) + 0xcu;
         camBlended[k] = false;
-        if (realtime() && CameraRunsPerFrame(at<int32_t>(kCameras + k * kCameraBytes)))
+        if (realtime() && CameraRunsPerFrame(at<int32_t>(players::cameraAddr(static_cast<int32_t>(k)))))
             continue; // pacing B1: this camera ran for this frame (RcCameraFrame) and is drawn as it is
         std::memcpy(cam.cur, guest_host(base), sizeof(cam.cur));
         const float camMoved = distanceInts(cam.prev, cam.cur, 0x24u - 0xcu + 0x14u);
@@ -760,7 +761,7 @@ void RcInterpBeginCamera(int32_t time)
                 const double before = get<int32_t>(cam.prev, 4u * a) / 256.0 + shake(cam.prev), now = get<int32_t>(cam.cur, 4u * a) / 256.0 + shake(cam.cur);
                 rest[a] = static_cast<float>(before + (now - before) * t - at<int32_t>(base + trans));
             }
-            exactpos::noteBlended(kCameras + k * kCameraBytes, {rest[0], rest[1], rest[2]});
+            exactpos::noteBlended(players::cameraAddr(static_cast<int32_t>(k)), {rest[0], rest[1], rest[2]});
         }
         std::memcpy(cam.drawn, guest_host(base), sizeof(cam.drawn));
         camBlended[k] = true;
@@ -929,10 +930,10 @@ static void endDraw()
     for (const uint32_t phys : wheelRedo)
         FPhysLibUpdateCarSpheres(ptr32<_sFPhysLibCar>(phys), 0);
     wheelRedo.clear();
-    for (uint32_t k = 0; k < 2; ++k)
+    for (uint32_t k = 0, n = static_cast<uint32_t>(players::cameraSlots()); k < n; ++k)
         if (camBlended[k])
         {
-            uint8_t *base = static_cast<uint8_t *>(guest_host(kCameras + k * kCameraBytes + 0xcu));
+            uint8_t *base = static_cast<uint8_t *>(guest_host(players::cameraAddr(static_cast<int32_t>(k)) + 0xcu));
             // A trigger box's camera (TBoxCamCallback, run by TBoxProcess between the blend and here) moves the camera
             // to its own point: that cut is real state and stays. Putting the step's position back over it left the
             // post-race and trackside cameras where they were, turning to follow the car into walls.
@@ -948,7 +949,7 @@ static void endDraw()
                 static const bool log = std::getenv("RC_INTERP_LOG") != nullptr;
                 if (log)
                     std::fprintf(stderr, "[interp] camera %u cut during a blended frame (pos %d, matrix %d), mode %d\n", k,
-                                 posCut ? 1 : 0, matCut ? 1 : 0, at<int32_t>(kCameras + k * kCameraBytes));
+                                 posCut ? 1 : 0, matCut ? 1 : 0, at<int32_t>(players::cameraAddr(static_cast<int32_t>(k))));
             }
             camBlended[k] = false;
         }

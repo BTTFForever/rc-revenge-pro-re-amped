@@ -326,7 +326,7 @@ namespace ps2_host_input
 
         // PS2X_PAD_LIVE=<file>: presses appended to the file while the game runs (a test driving a running game; no
         // window focus or key injection needed), run in order. A line "<buttons hex> <hold ms> <gap ms> [port]" holds
-        // those buttons on pad port 0 (or the port given: 1 is player 2) on top of the host's own input; buttons as in
+        // those buttons on pad port 0 (or the port given: 1 is player 2, up to 3) on top of the host's own input; buttons as in
         // the pad record (0x4000 cross, 0x1000 triangle, 0x0008 start, 0x0010 up, 0x0040 down, 0x0080 left, 0x0020
         // right). A line "pad<n> <button or +/-axis> <hold ms> <gap ms>" presses a virtual SDL gamepad
         // (PS2X_SDL_VIRTUAL_PADS; SDL's names: a, b, x, y, dpup, start, +righttrigger, -leftx, ...), through the whole
@@ -408,7 +408,7 @@ namespace ps2_host_input
                         else if (std::sscanf(line.c_str(), "pad%d %63s %d %d", &pad, control, &hold, &gap) >= 2 && pad >= 1)
                             queues[100 + pad - 1].presses.push_back({100 + pad - 1, 0, control, hold, gap});
                         else if (std::sscanf(line.c_str(), "%x %d %d %d", &buttons, &hold, &gap, &port) >= 1)
-                            queues[port == 1 ? 1 : 0].presses.push_back({port == 1 ? 1 : 0, static_cast<uint16_t>(buttons), {}, hold, gap});
+                            queues[port > 0 && port < static_cast<int>(kPadPorts) ? port : 0].presses.push_back({port > 0 && port < static_cast<int>(kPadPorts) ? port : 0, static_cast<uint16_t>(buttons), {}, hold, gap});
                     }
                 }
             }
@@ -609,7 +609,8 @@ namespace ps2_host_input
                 return;
             static std::mutex mutex;
             static uint16_t lastButtons[kPadPorts] = {};
-            static std::array<uint8_t, 4> lastAxes[kPadPorts] = {{0x80u, 0x80u, 0x80u, 0x80u}, {0x80u, 0x80u, 0x80u, 0x80u}};
+            static std::array<uint8_t, 4> lastAxes[kPadPorts] = {
+                {0x80u, 0x80u, 0x80u, 0x80u}, {0x80u, 0x80u, 0x80u, 0x80u}, {0x80u, 0x80u, 0x80u, 0x80u}, {0x80u, 0x80u, 0x80u, 0x80u}};
             static std::array<uint8_t, 2> lastThrottle[kPadPorts] = {};
             std::lock_guard<std::mutex> lock(mutex);
             if (buttons == lastButtons[port] && axes == lastAxes[port] && throttle == lastThrottle[port])
@@ -855,9 +856,11 @@ namespace ps2_host_input
 
         // ---- What each player reads now (resolved in the window loop: resolvePlayers) ----
         std::array<B::Active, kPadPorts> g_active;   // g_bindMutex held
-        int g_lastPad[kPadPorts] = {-1, -1};          // the gamepad each player used last
+        int g_lastPad[kPadPorts] = {-1, -1, -1, -1};  // the gamepad each player used last
         int g_p2AutoPad = -1;                          // player 2's Auto gamepad, kept while connected
-        bool g_fallback[kPadPorts] = {false, false};  // logged: a chosen gamepad not connected
+        int g_moreAutoPad[kPadPorts] = {-1, -1, -1, -1}; // players 3 and 4's
+        std::atomic<uint32_t> g_playerCount{2u};      // setPlayers
+        bool g_fallback[kPadPorts] = {};  // logged: a chosen gamepad not connected
         std::atomic<int64_t> g_drivingUntil[kPadPorts]{}; // each player drives until (steady clock, ns; 0: not)
         std::atomic<bool> g_onePlayer{false};         // the race has one human player
         std::atomic<bool> g_pauseRequest{false};      // takePauseRequest
@@ -888,6 +891,13 @@ namespace ps2_host_input
         // The player drives, or did when the game last said so: 0 is the game's own "no" (paused, finished, no race). The half
         // second is not counted: switching windows can hold the picture, and the game with it, for longer than that.
         bool inRace(uint32_t port) { return g_drivingUntil[port].load(std::memory_order_relaxed) != 0; }
+        bool anyInRace()
+        {
+            for (uint32_t port = 0; port < kPadPorts; ++port)
+                if (inRace(port))
+                    return true;
+            return false;
+        }
 
         // The window loop, before resolvePlayers: the reasons for a pause (takePauseRequest).
         void watchForPause()
@@ -905,7 +915,7 @@ namespace ps2_host_input
             static bool hadPad[ps2_host_gamepad::kSlots]{};
             const int live = g_liveFocus.load();
             const bool focus = live >= 0 ? live == 1 : hostWindowFocused();
-            const bool racing = inRace(0u) || inRace(1u), left = hadFocus && !focus && onFocus;
+            const bool racing = anyInRace(), left = hadFocus && !focus && onFocus;
             const char *why = left && racing ? "the window lost the focus" : nullptr;
             if (left && !racing)
                 std::cerr << "[controls] the window lost the focus: no race, or paused or finished already: nothing to pause" << std::endl;
@@ -917,7 +927,11 @@ namespace ps2_host_input
                     const int slot = g_lastPad[i];
                     if (slot >= 0 && hadPad[slot] && !ps2_host_gamepad::present(slot) && inRace(i) &&
                         !(g_active[i].keyboard && g_keyboardPressed > g_padPressed[slot])) // (not one laid aside for the keyboard)
-                        why = i == 0u ? "player 1's gamepad is gone" : "player 2's gamepad is gone";
+                        {
+                        static constexpr const char *kGone[] = {"player 1's gamepad is gone", "player 2's gamepad is gone",
+                                                                "player 3's gamepad is gone", "player 4's gamepad is gone"};
+                        why = kGone[i];
+                    }
                 }
             }
             for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
@@ -943,7 +957,12 @@ namespace ps2_host_input
             std::array<B::Active, kPadPorts> r{};
             bool isAuto[kPadPorts]{};
             unsigned claimed = 0;
-            for (uint32_t i = 0; i < kPadPorts; ++i)
+            const uint32_t count = g_playerCount.load(std::memory_order_relaxed);
+            unsigned moreKept = 0; // what players 3 and 4 on Auto hold
+            for (uint32_t i = 2; i < count; ++i)
+                if (g_moreAutoPad[i] >= 0)
+                    moreKept |= 1u << g_moreAutoPad[i];
+            for (uint32_t i = 0; i < count; ++i)
             {
                 const int d = g_players[i].device;
                 const int slot = B::deviceGamepad(d);
@@ -966,13 +985,13 @@ namespace ps2_host_input
             const unsigned free = present & ~claimed;
             if (isAuto[1])
             {
-                unsigned others = free;
+                unsigned others = free & ~moreKept;
                 if (isAuto[0])
                 {
                     // Player 1's own gamepad: the one it used last, else the first; player 2 takes another.
                     int p1 = g_lastPad[0] >= 0 && (free & (1u << g_lastPad[0])) && g_lastPad[0] != g_p2AutoPad ? g_lastPad[0] : -1;
                     if (p1 < 0)
-                        p1 = lowestSlot(free & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
+                        p1 = lowestSlot(free & ~moreKept & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
                     if (p1 >= 0)
                         others &= ~(1u << p1);
                 }
@@ -989,10 +1008,40 @@ namespace ps2_host_input
             }
             else
                 g_p2AutoPad = -1;
+            // Players 3 and 4 on Auto: the next gamepads, kept while connected, player 1 left with one of its own.
+            unsigned more = 0;
+            for (uint32_t i = 2; i < kPadPorts; ++i)
+            {
+                if (i >= count || !isAuto[i])
+                {
+                    g_moreAutoPad[i] = -1;
+                    continue;
+                }
+                unsigned others = free & ~r[1].pads & ~more;
+                int &mine = g_moreAutoPad[i];
+                if (isAuto[0] && !(mine >= 0 && (others & (1u << mine))))
+                {
+                    const unsigned unheld = others & ~moreKept;
+                    const int own = g_lastPad[0] >= 0 && (unheld & (1u << g_lastPad[0])) ? g_lastPad[0] : lowestSlot(unheld);
+                    if (own >= 0)
+                        others &= ~(1u << own);
+                }
+                if (mine < 0 || !(others & (1u << mine)))
+                {
+                    const int was = mine;
+                    mine = lowestSlot(others);
+                    if (mine != was && mine >= 0)
+                        std::cerr << "[controls] player " << (i + 1) << " (Auto): gamepad " << (mine + 1) << " ("
+                                  << ps2_host_gamepad::name(mine) << ")" << std::endl;
+                }
+                if (mine >= 0)
+                    r[i].pads = 1u << mine;
+                more |= r[i].pads;
+            }
             if (isAuto[0])
             {
                 r[0].keyboard = true;
-                r[0].pads = g_onePlayer.load(std::memory_order_relaxed) && isDriving(0u) ? free : free & ~r[1].pads;
+                r[0].pads = g_onePlayer.load(std::memory_order_relaxed) && isDriving(0u) ? free : free & ~r[1].pads & ~more;
             }
             static const bool logKeys = [] { const char *v = std::getenv("PS2X_GAMEPAD_LOG"); return v && *v && *v != '0'; }();
             for (int k = 32; k <= 348; ++k)
@@ -1164,8 +1213,12 @@ namespace ps2_host_input
                 ensurePlayers();
                 pl = g_players[port];
                 act = g_active[port];
-                otherPads = g_active[port ^ 1u].pads;
-                otherKeyboard = g_active[port ^ 1u].keyboard;
+                for (uint32_t i = 0; i < kPadPorts; ++i)
+                    if (i != port)
+                    {
+                        otherPads |= g_active[i].pads;
+                        otherKeyboard = otherKeyboard || g_active[i].keyboard;
+                    }
             }
             bool keyboard = act.keyboard;
             unsigned pads = act.pads;
@@ -1882,16 +1935,41 @@ namespace ps2_input_bindings
             return;
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         g_drivingUntil[player].store(driving ? until.time_since_epoch().count() : 0, std::memory_order_relaxed);
-        if (!inRace(0u) && !inRace(1u))
+        if (!anyInRace())
             g_pauseRequest.store(false, std::memory_order_relaxed); // none is kept for a later race
     }
 
     void setOnePlayer(bool one) { ps2_host_input::g_onePlayer.store(one, std::memory_order_relaxed); }
 
+    void setPlayers(int count)
+    {
+        using namespace ps2_host_input;
+        g_playerCount.store(static_cast<uint32_t>(std::clamp(count, 2, static_cast<int>(kPadPorts))), std::memory_order_relaxed);
+    }
+
+    void pad(int player, Pad &out)
+    {
+        out = Pad{};
+        if (player < 0 || player >= static_cast<int>(ps2_host_input::kPadPorts))
+            return;
+        const ps2x::iop::PadInputState state = ps2_host_input::framePadState(static_cast<uint32_t>(player));
+        out.connected = state.connected;
+        out.buttons = static_cast<uint16_t>(state.buttons);
+        const uint8_t axes[4] = {state.leftX, state.leftY, state.rightX, state.rightY};
+        for (int a = 0; a < 4; ++a)
+            out.sticks[a] = static_cast<int8_t>(axes[a] + 0x80); // as InputHandler
+    }
+
+    void setMotors(int player, uint8_t small, uint8_t large)
+    {
+        if (player >= 0)
+            ps2_host_input::setPadVibration(static_cast<uint32_t>(player), small, large);
+    }
+
     bool takePauseRequest()
     {
         using namespace ps2_host_input;
-        return g_pauseRequest.load(std::memory_order_relaxed) && g_pauseRequest.exchange(false) && (inRace(0u) || inRace(1u));
+        return g_pauseRequest.load(std::memory_order_relaxed) && g_pauseRequest.exchange(false) && anyInRace();
     }
 
     bool driving(int player)

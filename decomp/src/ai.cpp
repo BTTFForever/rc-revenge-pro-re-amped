@@ -15,6 +15,7 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_input_bindings.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
 #include "../rc_realtime.h"
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 
@@ -134,11 +135,15 @@ void InputSetVibrationFlags(eInputPad ePad, uint8 padFlags)
 
 bool_ InputHeld(uint8 key)
 {
+    if (players::isExtraKey(key)) // players 3 and up (rc_players.h)
+        return static_cast<bool_>(players::extra(key >> 4).held[key & 15] & 1);
     return static_cast<bool_>(G(inputVarG).inactiveBuffer[key] & 1);
 }
 
 uint8 InputPressureHit(uint8 key)
 {
+    if (players::isExtraKey(key))
+        return 0;
     return G(inputVarG).pressureBuffer[key];
 }
 
@@ -948,7 +953,7 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
             const int16 laps = static_cast<int16>(carAI.iLapsCompleted + 1);
             carAI.iHalfLapDone = 0;
             carAI.iLapsCompleted = laps;
-            if (playerType < 2)
+            if (players::isHuman(playerType))
             {
                 if (playerType == 0)
                     G(pickupVarG).ultimatesGiven = laps;
@@ -985,11 +990,14 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
                     carAI.iSlowSpeedAccum = 0;
                     carAI.pStuckOnNode = nullptr;
                     const uint8 player = obj.playerType;
-                    if (player < 2)
+                    if (players::isHuman(player))
                     {
                         if (main.raceType != kTimeTrialRace)
                             VfxAddNew(pObj, obj.iRacePos, 0, 0x2b);
-                        InputSetVibrationFlags(player == 0 ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2, 0);
+                        if (players::isExtra(player))
+                            players::extra(players::indexOf(player)).vibrationFlag = 0;
+                        else
+                            InputSetVibrationFlags(player == 0 ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2, 0);
                     }
                 }
             }
@@ -998,7 +1006,7 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
     else if (total - 0x1194 < jump)
         carAI.iLineClockOver = -1; // Crossed the line backwards.
     previous = carAI.iFinishDist;
-    if (obj.playerType < 2 && previous != 0)
+    if (players::isHuman(obj.playerType) && previous != 0)
     {
         const MATRIX &m = *VfxCarMatrixPoi(pObj);
         SVECTOR &facing = *frame.local<SVECTOR>(0);
@@ -1331,6 +1339,7 @@ void AISetupCars()
     }
     ai.player2CameIn = 0;
     ai.player1CameIn = 0;
+    players::clearPlaces();
 }
 
 // Steering correction from the track's edges: positive towards the right edge when the car is near the left one,
@@ -1408,6 +1417,14 @@ namespace {
 // the neighbouring fields, and the compiler must not assume they don't overlap.
 void raiseVibration(uint32_t player, uint8 left, uint8 right)
 {
+    if (players::isExtraNo(static_cast<int32_t>(player)))
+    {
+        sMotors &shock = players::extra(static_cast<int>(player)).shock;
+        shock.motor0 = std::max(shock.motor0, right);
+        if (shock.motor1 < left)
+            shock.motor1 = std::min<uint8>(left, 0x20);
+        return;
+    }
     const uint32_t input = guest_addr(&G(inputVarG));
     uint8 *motors = static_cast<uint8 *>(guest_host(input + offsetof(inputClass, userShockVals) + player * sizeof(sMotors)));
     const uint32_t signal = input + offsetof(inputClass, signalSent) + player * 4u;
@@ -1437,8 +1454,11 @@ void PlayerPhysicsVibrations(ptr32<_sObject> pObject)
     const _sFPhysLibCar &car = *pObject->pPhysics;
     // Per-player counters, addressed as the original does (see raiseVibration).
     const auto counter = [player](int32_t (&array)[2]) -> int32_t & { return *static_cast<int32_t *>(guest_host(guest_addr(&array) + player * 4u)); };
-    int32_t &left = counter(G(vibLeft));
-    int32_t &right = counter(G(vibRight));
+    players::Extra *const extra = players::isExtraNo(static_cast<int32_t>(player)) ? &players::extra(static_cast<int>(player)) : nullptr;
+    int32_t &left = extra ? extra->vibLeft : counter(G(vibLeft));
+    int32_t &right = extra ? extra->vibRight : counter(G(vibRight));
+    int32_t &shaking = extra ? extra->vibCount : counter(G(vibCount));
+    int32_t &still = extra ? extra->noVibCount : counter(G(noVibCount));
     left = left < 3 ? 0 : left - 3;
     right = right < 1 ? 0 : right - 1;
     const ee_float x = car.impulse.x, y = car.impulse.y, z = car.impulse.z;
@@ -1466,15 +1486,15 @@ void PlayerPhysicsVibrations(ptr32<_sObject> pObject)
         right = 0xe;
     if (level == 0 && right == 0)
     {
-        if (0x19 < ++counter(G(noVibCount)))
-            counter(G(vibCount)) = 0;
+        if (0x19 < ++still)
+            shaking = 0;
     }
     else
     {
-        ++counter(G(vibCount));
-        counter(G(noVibCount)) = 0;
+        ++shaking;
+        still = 0;
     }
-    if (counter(G(vibCount)) < 0x96)
+    if (shaking < 0x96)
         raiseVibration(player, static_cast<uint8>(left), static_cast<uint8>(right));
 }
 
@@ -1545,6 +1565,8 @@ void PlayerTerm()
 {
     InputSetVibrationFlags(INPUT_MULTITAP_1, 0);
     InputSetVibrationFlags(INPUT_MULTITAP_2, 0);
+    for (int p = 2; p < players::kMaxPlayers; ++p)
+        players::extra(p) = players::Extra{};
 }
 
 // The pad buttons for each control, by the controller layout chosen in the front end (0xff: not used).
@@ -1562,19 +1584,33 @@ void PlayerInit(int32 noPlayers)
         {0x17, 0x15, 0x1e, 0x1f, 0x1b, 0x19, 0x1c, 0x1a, 0x10, 0x14, 0x16, 0x18},
         {0xff, 0xff, 0xff, 0xff, 0x1c, 0x1e, 0x1f, 0x1a, 0x10, 0x14, 0x16, 0x1b},
     };
-    sPlayerClass &players = G(playerVarG);
+    sPlayerClass &pair = G(playerVarG);
     const sFrontEndClass &frontEnd = G(frontEndVarG);
     for (int p = 0; p < 2; ++p)
     {
         // Layout 4 is the same as layout 0; any other value leaves the keys alone.
         const uint32_t layout = static_cast<uint32_t>(frontEnd.gameStateData.playerConfig[p].controllerConfig);
         if (layout < 5)
-            std::memcpy(players.player[p].keys, (p == 0 ? kPlayer1 : kPlayer2)[layout == 4 ? 0 : layout], 12);
+            std::memcpy(pair.player[p].keys, (p == 0 ? kPlayer1 : kPlayer2)[layout == 4 ? 0 : layout], 12);
     }
-    players.noPlayers = noPlayers;
+    pair.noPlayers = noPlayers;
     InputSetVibrationFlags(INPUT_MULTITAP_1, frontEnd.gameStateData.playerConfig[0].vibrationOnOff == 0 ? 1 : 0);
     if (noPlayers == 2)
         InputSetVibrationFlags(INPUT_MULTITAP_2, frontEnd.gameStateData.playerConfig[1].vibrationOnOff == 0 ? 1 : 0);
+    // Players 3 and up: player 1's controller layout and vibration, on their own pads.
+    for (int p = 2; p < players::kMaxPlayers; ++p)
+    {
+        players::extra(p) = players::Extra{};
+        players::extra(p).vibrationFlag = p < noPlayers ? G(inputVarG).vibrationFlags[0] : 0;
+        for (int k = 0; k < 12; ++k)
+        {
+            const uint8 key = pair.player[0].keys[k];
+            players::player(p).keys[k] = key == 0xff ? key : static_cast<uint8>(key + 16 * p);
+        }
+    }
+    if (noPlayers > 2)
+        InputSetVibrationFlags(INPUT_MULTITAP_2, frontEnd.gameStateData.playerConfig[1].vibrationOnOff == 0 ? 1 : 0);
+    ps2_input_bindings::setPlayers(noPlayers);
 }
 
 // The AI driving loop and the systems it calls that are not native yet, through guest_call.
@@ -1747,10 +1783,10 @@ void PlayerSpawnWeapon(ptr32<_sObject> pObject, tTime time, int32 owner)
     def.target = target ? static_cast<int16>(target->playerNo) : 0x7f;
     def.specialFire = 0;
     const uint8 weapon = obj.weaponType;
-    const ePlayerInput response = G(playerVarG).player[obj.playerNo].input.response;
+    const ePlayerInput response = players::playerOf(obj).input.response;
     if (weapon == 1 && (response & PLAYER_INPUT_DOWN) != 0)
         def.specialFire = 1;
-    if (weapon == 0xb && (G(playerVarG).player[obj.playerNo].input.response & PLAYER_INPUT_UP) != 0)
+    if (weapon == 0xb && (players::playerOf(obj).input.response & PLAYER_INPUT_UP) != 0)
         def.specialFire = 1;
     def.no = obj.weaponType;
     int16_t *built = frame.local<int16_t>(0x60).get();
@@ -1768,16 +1804,16 @@ void PlayerTestWeapon(ptr32<_sObject> pObject, tTime time)
 {
     GuestFrame frame(0x60); // PlayerSpawnWeapon's frame (and its stale definition fields) sits below it.
     _sObject &obj = *pObject;
-    const sPlayer &player = G(playerVarG).player[obj.playerNo];
+    const sPlayer &player = players::playerOf(obj);
     guest_call(kObjectGiveNextWeapon, pObject);
     if (obj.weaponType == 1)
         guest_call(kWeaponRocketTestLockon, pObject);
     const uint8 playerType = obj.playerType;
-    if (playerType > 1)
+    if (!players::isHuman(playerType))
         return;
     if ((player.input.response & PLAYER_INPUT_FIRE) == 0 || (player.input.lastResponse & PLAYER_INPUT_FIRE) != 0)
         return;
-    PlayerSpawnWeapon(pObject, time, playerType);
+    PlayerSpawnWeapon(pObject, time, players::indexOf(playerType));
     guest_call(kObjectTestWaterEscape, pObject);
 }
 
@@ -1787,8 +1823,8 @@ namespace {
 void throttleLog(const _sObject &obj, const sPlayerInput &input, int32_t throttle, int32_t hard)
 {
     static const bool on = [] { const char *v = std::getenv("RC_THROTTLE_LOG"); return v && *v && *v != '0'; }();
-    static int32_t last[2] = {0x7fff, 0x7fff};
-    const int player = obj.playerType & 1;
+    static int32_t last[players::kMaxPlayers] = {0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff};
+    const int player = players::indexOf(obj.playerType) & 7;
     const int32_t key = throttle | hard << 8 | (obj.pPhysics->powerUpCounter > 0 ? 0x10000 : 0);
     if (!on || key == last[player])
         return;
@@ -1809,9 +1845,10 @@ void throttleLog(const _sObject &obj, const sPlayerInput &input, int32_t throttl
 // flips the stick.
 ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
 {
-    sPlayerClass &players = G(playerVarG);
-    sPlayer &p = players.player[player];
-    const int32 layout = G(frontEndVarG).gameStateData.playerConfig[player].controllerConfig;
+    sPlayerClass &pair = G(playerVarG);
+    const bool isExtra = player >= 2 && player < static_cast<uint32_t>(players::kMaxPlayers);
+    sPlayer &p = isExtra ? players::player(static_cast<int>(player)) : pair.player[player];
+    const int32 layout = G(frontEndVarG).gameStateData.playerConfig[isExtra ? 0 : player].controllerConfig;
     const bool_ mirrored = G(mirrorVarG).bMirrored;
     sPlayerInput &input = p.input;
     p.prevInput = input;
@@ -1832,7 +1869,7 @@ ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
         else if ((r & PLAYER_INPUT_RIGHT) != 0)
             input.response = static_cast<ePlayerInput>((r & 0xfffffffdu) | PLAYER_INPUT_LEFT);
     }
-    const eInputPad pad = player == 0 ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2;
+    const eInputPad pad = player == 0 || isExtra ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2;
     if (keys[2] != 0xff && InputHeld(keys[2]))
     {
         add(PLAYER_INPUT_ACCELERATE);
@@ -1863,6 +1900,8 @@ ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
         std::memcpy(&input.x0, &in.analog1A, 4);
     else if (player == 1)
         std::memcpy(&input.x0, &in.analog2A, 4);
+    else if (isExtra)
+        std::memcpy(&input.x0, players::extra(static_cast<int>(player)).sticks, 4);
     if ((layout & ~2) == 0) // Layouts 0 and 2 do not use the right stick.
     {
         input.x1 = 0;
@@ -1916,24 +1955,24 @@ void PlayerControl(ptr32<void> pData, tTime time)
     AIUpdateObjectNode(pObj);
     if (obj.carAI.iTimeFinishedRace == 0)
     {
-        const ptr32<sPlayerInput> pInput = PlayerGetInput(obj.playerType, time);
+        const ptr32<sPlayerInput> pInput = PlayerGetInput(static_cast<uint32>(players::indexOf(obj.playerType)), time);
         const sPlayerInput &input = *pInput;
-        uint8_t *boost = &G(mainVarG).startBoostOn[0];
+        uint8_t &boost = players::startBoost(obj.playerType);
         int32_t digital = (input.response & PLAYER_INPUT_LEFT) != 0 ? -1 : (input.response & PLAYER_INPUT_RIGHT) != 0 ? 1 : 0;
         ProcessControlInput(inputs, input.x0, digital, ptr32<int8>(pInput.address + offsetof(sPlayerInput, dataX)));
         digital = (input.response & PLAYER_INPUT_REVERSE) != 0 ? -1 : (input.response & PLAYER_INPUT_ACCELERATE) != 0 ? 1 : 0;
-        if (((input.response & PLAYER_INPUT_ACCELERATE) != 0 || input.y1 < -0x27) && boost[obj.playerType] == 2)
+        if (((input.response & PLAYER_INPUT_ACCELERATE) != 0 || input.y1 < -0x27) && boost == 2)
         {
             obj.pPhysics->powerUpCounter = 0x3c;
             inputs[1] = 0x7f;
             VfxAddNew(pObj, 1, 0, 0x2d);
-            boost[obj.playerType] = 0;
+            boost = 0;
         }
         if ((input.response & PLAYER_INPUT_ACCELERATE) == 0)
         {
             const int32_t pull = input.y1 < 0 ? -input.y1 : input.y1;
-            if (pull < 0x28 && boost[obj.playerType] == 1)
-                boost[obj.playerType] = 2;
+            if (pull < 0x28 && boost == 1)
+                boost = 2;
         }
         ProcessControlInput(ptr32<int16>(inputs.address + 2), -static_cast<int32_t>(input.y1), digital,
                             ptr32<int8>(pInput.address + offsetof(sPlayerInput, dataY)));
@@ -1970,13 +2009,17 @@ void PlayerControl(ptr32<void> pData, tTime time)
         if ((response & PLAYER_INPUT_CAMERA_MODE) != 0 && (input.lastResponse & PLAYER_INPUT_CAMERA_MODE) == 0)
         {
             sCameraClass &cameras = G(cameraVarG);
-            cameras.pCamera = ptr32<_sCamera>(guest_addr(&cameras.camera[obj.playerType]));
-            guest_call(kCameraNextMode, cameras.pCamera);
+            if (const int view = players::viewOf(players::indexOf(obj.playerType)); view >= 0)
+            {
+                cameras.pCamera = ptr32<_sCamera>(players::cameraAddr(view));
+                guest_call(kCameraNextMode, cameras.pCamera);
+            }
         }
         guest_call(kObjectWeaponAffect, pObj, time);
         PlayerTestWeapon(pObj, time);
         PlayerDetectBraking(pObj);
-        G(cameraVarG).camera[obj.playerType].lookBackwards = static_cast<bool_>(input.response & PLAYER_INPUT_LOOK_BACKWARDS);
+        if (const int view = players::viewOf(players::indexOf(obj.playerType)); view >= 0)
+            ptr32<_sCamera>(players::cameraAddr(view))->lookBackwards = static_cast<bool_>(input.response & PLAYER_INPUT_LOOK_BACKWARDS);
     }
     const ptr32<_sTask> task = obj.pTask;
     task->time = time + 0x14;
@@ -2141,7 +2184,7 @@ void AIDoRaceOrder()
     {
         uint32_t finished = 0;
         for (int32_t k = 0; k < main.noHuman; ++k)
-            if (G(playerVarG).player[k].pObject->carAI.iTimeFinishedRace != 0)
+            if (players::player(k).pObject->carAI.iTimeFinishedRace != 0)
                 ++finished;
         if (finished == main.noHuman)
         {
@@ -2152,10 +2195,12 @@ void AIDoRaceOrder()
                     ai.player1CameIn = static_cast<uint16>(u + 1);
                 else if (type == 1)
                     ai.player2CameIn = static_cast<uint16>(u + 1);
+                else if (players::isExtra(type))
+                    players::extra(players::indexOf(type)).cameIn = static_cast<uint16>(u + 1);
             }
             if (main.status != MAIN_RACE_OVER)
             {
-                guest_call(kRCMusicChain, (ai.player1CameIn == 1 || ai.player2CameIn == 1) ? 0x67 : 0x66, 5);
+                guest_call(kRCMusicChain, (ai.player1CameIn == 1 || ai.player2CameIn == 1 || players::anExtraWon()) ? 0x67 : 0x66, 5);
                 guest_call(kObjectAllRemoveWeapons);
             }
             main.status = MAIN_RACE_OVER;
@@ -2304,13 +2349,14 @@ void AIRespawnFurther(ptr32<_sObject> pObj, int32 times)
         else if (!inCar && pObj->metamorphosis == 0)
             guest_call<uint32_t>(kVfxAddNew, pObj, 0, 0, 0x1b);
     }
-    guest_call<int32_t>(kRevSfxPlay3D, 0x3a, 0xc4, 0x100, ptr32<void>(guest_addr(&pObj->pRendObj->pos)), pObj->playerType + 4, 5000);
+    guest_call<int32_t>(kRevSfxPlay3D, 0x3a, 0xc4, 0x100, ptr32<void>(guest_addr(&pObj->pRendObj->pos)), players::soundFlags(pObj->playerType, 4), 5000);
     physics.pos.x = ee_itof(node->centre.vx << 8);
     physics.pos.y = ee_itof(node->centre.vy << 8);
     physics.pos.z = ee_itof(node->centre.vz << 8);
     const uint8 player = pObj->playerType;
-    if (player < 2 && G(cameraVarG).camera[player].mode == CAMERA_MODE_GAME_FOLLOW_PLAYER)
-        guest_call(kCameraPlaceAtAINode, ptr32<void>(guest_addr(&G(cameraVarG).camera[player])), node->prev[0], 0x50);
+    if (const int view = players::isHuman(player) ? players::viewOf(players::indexOf(player)) : -1; view >= 0)
+        if (const ptr32<_sCamera> camera(players::cameraAddr(view)); camera->mode == CAMERA_MODE_GAME_FOLLOW_PLAYER)
+            guest_call(kCameraPlaceAtAINode, camera.cast<void>(), node->prev[0], 0x50);
     guest_call<int32_t>(kPhysicsRightCar, pObj);
     carAI.bAIState = 0;
     carAI.sStuckOnNodeCount = 100;

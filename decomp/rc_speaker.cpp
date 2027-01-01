@@ -20,6 +20,7 @@
 // each upload, for checking the decoder by ear and by eye.
 #include "rc_speaker.h"
 #include "rc_decomp.h"
+#include "rc_players.h"
 #include "rc_padfx.h"
 #include "rc_settings.h"
 
@@ -189,7 +190,7 @@ g_clips.erase(static_cast<uint32_t>(ef.dwAddr)); // decoded again below, for its
 unsigned humanPorts()
 {
     const int humans = G(mainVarG).noHuman;
-    return humans >= 2 ? 3u : humans == 1 ? 1u : 0u;
+    return humans <= 0 ? 0u : (1u << std::min(humans, ps2_padfx::kPorts)) - 1u;
 }
 int carPortAt(uint32_t position)
 {
@@ -198,7 +199,7 @@ int carPortAt(uint32_t position)
     for (int port = 0; port < ps2_padfx::kPorts && port < m.noHuman; ++port)
     {
         const ptr32<_sObject> car = objects.list[port];
-        if (!car || car->playerType != port)
+        if (!car || car->playerType != players::typeOf(port))
             continue;
         // The car's own position, or one inside its render object (its pos, the usual one).
         const uint32_t object = car.address, rend = car->pRendObj.address;
@@ -253,13 +254,15 @@ void played(int playId, int sample)
     }
     const bool log = logOn();
     const int volume = settings::get().speaker;
-    if (!log && (volume <= 0 || !ps2_steamhap::listening(3u)))
+    if (!log && (volume <= 0 || !ps2_steamhap::listening(0xfu)))
         return;
     const PlayStruct &p = play(playId);
     const EffectStruct &ef = effect(sample);
     const bool looping = ef.dwLoop != 0, race = inRace();
     unsigned ports = 0;
     const char *why;
+    static constexpr const char *kCar[ps2_padfx::kPorts] = {"player 1's car", "player 2's car", "player 3's car", "player 4's car"};
+    static constexpr const char *kEngine[ps2_padfx::kPorts] = {"player 1's engine", "player 2's engine", "player 3's engine", "player 4's engine"};
     float gain = kGain;
     if (g_position == 0)
     {
@@ -271,10 +274,10 @@ void played(int playId, int sample)
             why = "no position: not played";
     }
     else if (const int port = carPortAt(g_position); port >= 0 && g_camera >= 0 && g_camera != port)
-        why = port ? "player 2's car from player 1's camera: not played" : "player 1's car from player 2's camera: not played";
+        why = "a player's car from another player's camera: not played";
     else if (port >= 0)
     {
-        ports = 1u << port, why = port ? "player 2's car" : "player 1's car";
+        ports = 1u << port, why = kCar[port];
         if (looping)
         {
             const ptr32<_sObject> car = G(objectVarG).list[port];
@@ -282,7 +285,7 @@ void played(int playId, int sample)
             gain = engine ? kEngineGain : kLoopGain;
             if (engine)
             {
-                why = port ? "player 2's engine" : "player 1's engine";
+                why = kEngine[port];
                 if (!engineOn())
                     ports = 0, why = "the engine: off (RC_SPEAKER_ENGINE=0)";
             }

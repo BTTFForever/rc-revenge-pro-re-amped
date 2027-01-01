@@ -257,7 +257,7 @@ void WeaponDumptugUpdate(ptr32<_sWeapon> pWeapon, tTime time)
             flags = carSfxFlags(objectAt(w.owner));
         }
         else
-            flags = objectAt(w.owner)->playerType + 0x58;
+            flags = players::soundFlags(objectAt(w.owner)->playerType, 0x58);
         w.sfxHandle1 = sfx3D(id, 0xff, 0x100, carPos(objectAt(w.owner)), flags, 2000);
     }
     else if (w.status == 1)
@@ -271,7 +271,7 @@ void WeaponDumptugUpdate(ptr32<_sWeapon> pWeapon, tTime time)
             flags = carSfxFlags(pCar);
         }
         else
-            flags = pCar->playerType + 0x58;
+            flags = players::soundFlags(pCar->playerType, 0x58);
         w.sfxHandle1 = sfx3D(id, 0xff, 0xfb, carPos(pCar), flags, 2000);
         if (objectAt(w.owner)->tipAngle < 0)
         {
@@ -342,9 +342,9 @@ void WeaponArmouredUpdate(ptr32<_sWeapon> pWeapon, tTime time)
             car.shockWaved = 2;
             VfxAddNew(objectAt(static_cast<int32_t>(i)), 0, 0, 0);
             int32_t status = w.status;
-            if (car.playerType < 2)
+            if (players::isHuman(car.playerType))
             {
-                sfx3D(0x38, 0xff, 0x100, car.pRendObj.address + 4u, car.playerType + 4, 5000);
+                sfx3D(0x38, 0xff, 0x100, car.pRendObj.address + 4u, players::soundFlags(car.playerType, 4), 5000);
                 status = w.status;
             }
             else if (status < 3)
@@ -417,7 +417,7 @@ void WeaponHeatrayUpdate(ptr32<_sWeapon> pWeapon, tTime)
         flags = carSfxFlags(pFirer);
     }
     else
-        flags = firer.playerType + 0x58;
+        flags = players::soundFlags(firer.playerType, 0x58);
     w.sfxHandle1 = sfx3D(id, 0xff, 0x100, carPos(objectAt(w.owner)), flags, 2000);
     if (firer.heatrayStore < 0)
     {
@@ -502,8 +502,8 @@ void WeaponRocketUpdate(ptr32<_sWeapon> pWeapon)
     {
         const ptr32<_sObject> owner = objectAt(w.owner);
         const int32_t handle = w.sfxHandle1;
-        w.sfxHandle1 = handle == -1 ? sfx3D(0x1c, 0xff, 0x100, rendPos, (owner->playerType + 0x10) | 0x44, 2000)
-                                    : sfx3D(handle, 0xff, 0x100, rendPos, (owner->playerType + 8) | 0x240, 2000);
+        w.sfxHandle1 = handle == -1 ? sfx3D(0x1c, 0xff, 0x100, rendPos, players::soundFlags(owner->playerType, 0x10) | 0x44, 2000)
+                                    : sfx3D(handle, 0xff, 0x100, rendPos, players::soundFlags(owner->playerType, 8) | 0x240, 2000);
     }
     w.oldPos16 = w.pos16;
     _sVec16 &n = *frame.local<_sVec16>(0x20);

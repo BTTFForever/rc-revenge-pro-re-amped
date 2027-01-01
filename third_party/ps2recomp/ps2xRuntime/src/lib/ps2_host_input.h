@@ -8,7 +8,7 @@
 
 namespace ps2_host_input
 {
-    constexpr uint32_t kPadPorts = 2u;
+    constexpr uint32_t kPadPorts = 4u; // the game's own two, and players 3 and 4 (ps2_input_bindings::setPlayers)
 
     void setInputFrameCounter(const std::atomic<uint64_t> *counter); // The clock PS2X_PAD_RECORD and PS2X_PAD_REPLAY use.
 

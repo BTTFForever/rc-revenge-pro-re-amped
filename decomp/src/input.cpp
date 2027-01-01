@@ -13,7 +13,9 @@
 #include "runtime/ps2_input_bindings.h"
 #include "runtime/ps2_io_trace.h"
 #include "../rc_sound_pace.h"
+#include "../rc_players.h"
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 
@@ -216,6 +218,17 @@ void InputHandler()
     InputSetPadMainMode(0);
     InputSetPadMainMode(1);
 
+    // Players 3 and up (rc_players.h): their pads straight from the host's snapshot of this frame.
+    const int humans = std::min(players::humans(), players::kMaxPlayers);
+    for (int p = 2; p < humans; ++p)
+    {
+        players::Extra &e = players::extra(p);
+        ps2_input_bindings::Pad pad;
+        ps2_input_bindings::pad(p, pad); // released and centred when there is none
+        readButtons(e.active, static_cast<uint16_t>(~pad.buttons));
+        std::memcpy(e.sticks, pad.sticks, 4);
+    }
+
     // The motors: the small one follows vState through the user's count, the large one fades from the user's level.
     // Pacing B5 (rc_sound_pace.h): the counts step once per 59.94 Hz tick of real time this call stands for (1 at 60
     // fps and above), so a rumble lasts as long at any frame rate; the pad is still sent the motors once a call.
@@ -255,6 +268,20 @@ void InputHandler()
                 v.signalSent[pad] = 1;
             }
         }
+    }
+    for (int p = 2; p < humans; ++p) // the same for players 3 and up
+    {
+        players::Extra &e = players::extra(p);
+        for (uint32_t k = 0; k < rumbleTicks; ++k)
+        {
+            if (e.vibrationFlag != 1)
+                e.shock = sMotors{};
+            e.motors.motor0 = e.shock.motor0 != 0 ? *static_cast<uint8 *>(guest_host(inAddr(offsetof(inputClass, vState)) + e.shock.motor0)) : 0;
+            e.motors.motor1 = e.shock.motor1 != 0 ? static_cast<uint8>(e.shock.motor1 * 3 + 0x50) : 0;
+            e.shock.motor0 = static_cast<uint8>(e.shock.motor0 - (e.shock.motor0 != 0 ? 1 : 0));
+            e.shock.motor1 = static_cast<uint8>(e.shock.motor1 - (e.shock.motor1 != 0 ? 1 : 0));
+        }
+        ps2_input_bindings::setMotors(p, e.motors.motor0, e.motors.motor1);
     }
 }
 
@@ -384,6 +411,11 @@ void InputReset()
         v.activeBuffer[i] = 0;
         v.inactiveBuffer[i] = 0;
     }
+    for (int p = 2; p < players::kMaxPlayers; ++p)
+    {
+        std::memset(players::extra(p).active, 0, 16);
+        std::memset(players::extra(p).held, 0, 16);
+    }
 }
 
 void InputResetAllHit()
@@ -441,6 +473,13 @@ void InputSnapshot()
     std::memcpy(v.inactiveBuffer, v.activeBuffer, 32);
     for (uint8 &key : v.activeBuffer)
         key = static_cast<uint8>(key & 0xfd);
+    for (int p = 2; p < players::kMaxPlayers && p < players::humans(); ++p)
+    {
+        players::Extra &e = players::extra(p);
+        std::memcpy(e.held, e.active, 16);
+        for (uint8_t &key : e.active)
+            key = static_cast<uint8_t>(key & 0xfd);
+    }
     if (ps2_io_trace::padOn())
     {
         const uint8_t analog[8] = {static_cast<uint8_t>(v.analog1A), static_cast<uint8_t>(v.analog1B), static_cast<uint8_t>(v.analog1C),

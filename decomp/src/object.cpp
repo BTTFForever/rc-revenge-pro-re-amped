@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "../rc_players.h"
 
 // Europe variant: ObjectInitRendObj differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -273,7 +274,7 @@ void ObjectInitTBoxMask(ptr32<_sObject> pObject, ptr32<_sObjectDef>)
     uint32_t mask;
     if (pObject->playerType == 0 && main.noHuman != 0)
         mask = 0x4000004u;
-    else if (pObject->playerType == 1 && main.noHuman == 2)
+    else if ((pObject->playerType == 1 && main.noHuman >= 2) || players::isExtra(pObject->playerType))
         mask = 0x4000008u;
     else
         mask = (0x100u << ((G(objectVarG).noObjects - 1u) & 31u)) | 0x4000000u;
@@ -356,7 +357,7 @@ void ObjectInitSounds(ptr32<_sObject> pObject, ptr32<_sObjectDef>, tTime)
     s.material.sample = 0xff;
     s.material.oldMaterial = 0;
     if (pObject->playerType != 2)
-        at<int16_t>(pObject->pSounds.address + pObject->playerType * 8u + 6u) = 0x80;
+        at<int16_t>(pObject->pSounds.address + (players::isExtra(pObject->playerType) ? 0u : pObject->playerType) * 8u + 6u) = 0x80;
 }
 
 void ObjectClearSfx(ptr32<_sObject> pObject)
@@ -506,8 +507,8 @@ void ObjectCreateCars(tTime time)
             // RC_TEST_AUTOPILOT=1 (a test aid, NOTES.md "Car limits"): the players' cars drive themselves, as the computer's do.
             static const bool autopilot = [] { const char *v = std::getenv("RC_TEST_AUTOPILOT"); return v && *v == '1'; }();
             at<uint32_t>(o->pTask.address + 8u) = autopilot ? kAIControl : kPlayerControl;
-            at<ptr32<_sObject>>(sym::playerVarG + 8u + static_cast<uint32_t>(i) * 0x38u) = o; // playerVarG.player[i].pObject
-            o->playerType = static_cast<uint8>(i);
+            at<ptr32<_sObject>>(players::playerAddr(i)) = o; // the player's pObject
+            o->playerType = players::typeOf(i);
         }
         else
         {
@@ -799,9 +800,9 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
     {
         int32_t number, kind;
         if (o.weaponsHeldSfx != -1)
-            number = o.weaponsHeldSfx, kind = o.playerType + 0x18;
+            number = o.weaponsHeldSfx, kind = players::soundFlags(o.playerType, 0x18);
         else
-            number = 0x15, kind = o.playerType + 4;
+            number = 0x15, kind = players::soundFlags(o.playerType, 4);
         o.weaponsHeldSfx = static_cast<int16>(sfx3D(number, 0xff, 0x100, rendPos(pObject), kind, 2000));
     }
     if (o.weaponAffect == 0)
@@ -822,14 +823,14 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
         offset->z = 0x1194;
         offset->x = 0;
         offset->y = 0;
-        force->x = static_cast<int16>(o.playerType < 2 ? 0x96 : 0x258);
+        force->x = static_cast<int16>(players::isHuman(o.playerType) ? 0x96 : 0x258);
         force->y = 0;
         force->z = 0;
         guest_call(kPhysicsApplyIntForce, o.pPhysics, force, offset, 3);
         if (prandNDRange(1, 0x19) == 1) // enhancement: the presentation random source (rc_realtime.h, pacing B0b)
         {
             const int32_t pitch = static_cast<int16_t>(prandNDRange(0, 100) + 0xc4);
-            sfx3D(0x1f, 0xc4, pitch, rendPos(pObject), o.playerType + 4, 2000);
+            sfx3D(0x1f, 0xc4, pitch, rendPos(pObject), players::soundFlags(o.playerType, 4), 2000);
         }
         o.carAI.iSlowSpeedAccum = 0;
     }
@@ -838,9 +839,9 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
         quarterThrottle();
         int32_t number, kind;
         if (o.lightningSfx != -1)
-            number = o.lightningSfx, kind = o.playerType + 0x18;
+            number = o.lightningSfx, kind = players::soundFlags(o.playerType, 0x18);
         else
-            number = 0x13, kind = o.playerType + 4;
+            number = 0x13, kind = players::soundFlags(o.playerType, 4);
         o.lightningSfx = static_cast<int8>(sfx3D(number, 0x80, 0x100, rendPos(pObject), kind, 0x5dc));
     }
     if (o.weaponAffect == 9)
@@ -880,7 +881,7 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
     offset->z = 0x1194;
     offset->x = 0;
     offset->y = 0;
-    force->x = static_cast<int16>(o.playerType < 2 ? 0xf : 0x3c);
+    force->x = static_cast<int16>(players::isHuman(o.playerType) ? 0xf : 0x3c);
     force->y = 0;
     force->z = 0;
     guest_call(kPhysicsApplyIntForce, o.pPhysics, force, offset, 3);
@@ -990,7 +991,7 @@ void ObjectCarChangeOver(ptr32<_sObject> pObj, int32 iToWhat)
     if (main.toDo == 1)
         guest_call(kSfxPlay, 0x3a, 0xff, 0xf, 0xf, 0x100, 0, 0);
     else if (pObj->playerType != 2)
-        sfx3D(0x3a, 0xc4, 0x100, rendPos(pObj), pObj->playerType + 4, 5000);
+        sfx3D(0x3a, 0xc4, 0x100, rendPos(pObj), players::soundFlags(pObj->playerType, 4), 5000);
     const ptr32<_sObjectDef> oldDef = pObj->pDef;
     const ptr32<_sNode> oldAerial = pObj->pAerialNode;
     const ptr32<_sRendObjHead> oldHead = pObj->pRendObj->pRendObjHead;

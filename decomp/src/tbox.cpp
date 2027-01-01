@@ -9,6 +9,7 @@
 #include "physics_fuzz.h"
 #include "weapon.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
 #include "../rc_frame_tick.h"
 
 #include <cstdio>
@@ -37,7 +38,19 @@ constexpr uint32_t kSfxSetReverbDepth = sym::SfxSetReverbDepth, kRevSfxTrigger =
 uint32_t boxData(uint32_t box) { return box + 0x16u + at<uint16_t>(box + 0x16u); }
 
 // The camera an object's trigger moves: player 2's if bit 3 of its first word is set.
-uint32_t cameraFor(ptr32<void> pData) { return (at<uint32_t>(pData.address) & 8u) ? kCameras + kCameraSize : kCameras; }
+// The camera a box acts on: a car's player's (0: nobody watches that car here), or the camera that met the box.
+uint32_t cameraFor(ptr32<void> pData)
+{
+    const int camera = players::cameraIndex(pData.address);
+    if (camera >= 2)
+        return pData.address;
+    if (const uint8_t type = camera < 0 ? at<uint8_t>(pData.address + 0x44u) : 0; players::isExtra(type))
+    {
+        const int view = players::viewOf(players::indexOf(type));
+        return view < 0 ? 0u : players::cameraAddr(view);
+    }
+    return (at<uint32_t>(pData.address) & 8u) ? kCameras + kCameraSize : kCameras;
+}
 
 int32_t absWord(int32_t v) { return v < 0 ? static_cast<int32_t>(0u - static_cast<uint32_t>(v)) : v; }
 
@@ -84,6 +97,8 @@ void TBoxCamCallback(ptr32<_sTBox> pTBox, ptr32<void> pData)
 {
     const uint32_t data = boxData(pTBox.address);
     const uint32_t cam = cameraFor(pData);
+    if (cam == 0)
+        return;
     const ptr32<_sCamera> camera(cam);
     const uint16_t flags = at<uint16_t>(data + 6u);
     const bool split = at<uint8_t>(kMainVars + 0x368u) != 0;
@@ -192,7 +207,8 @@ void TBoxAnimCallback(ptr32<_sTBox> pTBox, ptr32<void>)
 
 void TBoxTunnelCallback(ptr32<_sTBox>, ptr32<void> pData)
 {
-    CameraSetTunnelMode(ptr32<_sCamera>(cameraFor(pData))); // a tail call
+    if (const uint32_t cam = cameraFor(pData); cam != 0)
+        CameraSetTunnelMode(ptr32<_sCamera>(cam)); // a tail call
 }
 
 void TBoxInit()
@@ -272,8 +288,8 @@ void TBoxPreProcess()
 {
     int32_t i = 0;
     do
-        at<uint32_t>(kCameras + static_cast<uint32_t>(i) * kCameraSize + 0x57cu) = 0; // inTunnel
-    while (!(static_cast<int32_t>(at<uint8_t>(kMainVars + 0x368u)) < ++i));
+        at<uint32_t>(players::cameraAddr(i) + 0x57cu) = 0; // inTunnel
+    while (++i < players::views());
 }
 
 // The cameras (masks 0xff000001 and 0xff000002), then every car in race order (its mask and bit 16 + its place), its
@@ -284,8 +300,8 @@ void TBoxProcess()
     const uint32_t sp = frame.local<uint8_t>(0).address;
     TBoxPreProcess();
     TBoxUpdate(ptr32<vec32>(kCameras + 0xcu), 0xff000001u, ptr32<void>(kCameras));
-    if (at<uint8_t>(kMainVars + 0x368u) != 0)
-        TBoxUpdate(ptr32<vec32>(kCameras + kCameraSize + 0xcu), 0xff000002u, ptr32<void>(kCameras + kCameraSize));
+    for (int32_t view = 1; view < players::views(); ++view)
+        TBoxUpdate(ptr32<vec32>(players::cameraAddr(view) + 0xcu), 0xff000002u, ptr32<void>(players::cameraAddr(view)));
     for (uint32_t i = 0; i < at<uint32_t>(kObjectList + 0x170u); ++i)
     {
         const uint32_t obj = at<uint32_t>(kRaceOrder + i * 12u);

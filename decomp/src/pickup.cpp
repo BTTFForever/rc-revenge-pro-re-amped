@@ -13,6 +13,7 @@
 #include "../rc_speaker.h"
 #include "weapon.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
 #include <cstdlib>
 #include <vector>
 
@@ -317,7 +318,7 @@ int32 PickupGiveWeapon(ptr32<_sPickup> pPickup, int32 playerType, int32 position
     const int32_t special = rollSpecial(objectType);
     if (special != 0)
         return special;
-    if (static_cast<uint32_t>(playerType) < 2u)
+    if (players::isHuman(static_cast<uint32_t>(playerType)))
     {
         if (RandomGetRange(0, 100) < 0x50)
         {

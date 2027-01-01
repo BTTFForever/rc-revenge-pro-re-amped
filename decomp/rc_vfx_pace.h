@@ -36,7 +36,7 @@ float between(uint32_t key, uint32_t slot = 0);
 // Pacing B3: the slots of the items keyed by an object, a pickup or a weapon (plus the view, 0 or 1, where the original
 // stepped them once per view's draw).
 constexpr uint32_t kSlotTint = 0xb300, kSlotLights = 0xb310, kSlotPickupFlicker = 0xb320, kSlotFakeFlicker = 0xb330;
-uint32_t view(); // the view being drawn (mainVarG's whichSplit: 0, or 1 for split screen's second)
+uint32_t view(); // the view being drawn (mainVarG's whichSplit: 0, or 1 to 3 for split screen's others)
 
 // dt (seconds) of this frame for the item's first call in the frame, else 0 (RC_REALTIME=0: 1/60 on a logic pass).
 float frameDt(uint32_t key, uint32_t slot = 0);

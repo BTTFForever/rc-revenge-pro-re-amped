@@ -9,6 +9,7 @@
 #include "ai_fuzz.h"
 #include "collision_fuzz.h"
 #include "ee_math.h"
+#include "../rc_players.h"
 
 #include <algorithm>
 
@@ -911,7 +912,7 @@ void sinkCar(ptr32<_sObject> pObj, int32 iY, int32 iType)
 {
     VfxAddNew(pObj, iY, 0, iType);
     _sObject &obj = *pObj;
-    guest_call(kRevSfxPlay3D, 0x42, 0xc4, 0x100, ptr32<vec32>(obj.pRendObj.address + offsetof(_sRendObj, pos)), obj.playerType + 4, 5000);
+    guest_call(kRevSfxPlay3D, 0x42, 0xc4, 0x100, ptr32<vec32>(obj.pRendObj.address + offsetof(_sRendObj, pos)), players::soundFlags(obj.playerType, 4), 5000);
     VfxAddNew(pObj, 0, 0, 0x24);
     obj.sDontRenderMe = 1;
 }
@@ -1037,7 +1038,7 @@ void CarColPostDetectProcess()
                     type = 3;
                     break;
                 case 0x1e: // Rumble strip.
-                    if (obj.playerNo < 2)
+                    if (obj.playerNo < 2 || players::isExtraNo(obj.playerNo))
                         PlayerSetVibrate(0x28, 0xe, obj.playerNo);
                     break;
                 case 0x1f:

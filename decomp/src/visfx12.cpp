@@ -8,6 +8,7 @@
 // call (`j`) in the original runs after its frame is popped, so it is made outside the GuestFrame's scope here.
 
 #include "ee_math.h"
+#include "../rc_players.h"
 #include <cstdio>
 #include "rc_decomp.h"
 
@@ -1379,21 +1380,19 @@ void Vfx3Rain()
     // they fall at single player's pace; the original's second view made them fall again (twice per tick). Each view
     // still starts drops ahead of its own camera on its own clock. In single player both clocks give the same ticks;
     // RC_REALTIME=0 gives 1 to every view's call on a logic pass, as before.
-    const uint32_t screenNow = static_cast<uint32_t>(at<int32_t>(kWhichSplitScreen)) & 1u;
-    const uint32_t n = vfxpace::ticks(kParts, 1 + screenNow);
+    const uint32_t screenNow = static_cast<uint32_t>(at<int32_t>(kWhichSplitScreen)) & 3u;
+    const uint32_t n = vfxpace::ticks(kParts, screenNow < 2 ? 1 + screenNow : 0x10 + screenNow);
     const uint32_t fallN = vfxpace::ticks(kParts, 3);
     const float part = vfxpace::between(kParts, 3);
     const bool step = n != 0;
     const int32_t startCap = 2 * static_cast<int32_t>(n > 1 ? n : 1);
-    static uint8_t tickMotion[2][16];
+    static uint8_t tickMotion[players::kMaxViews][16];
     static std::minstd_rand jitter(1u);
     if (step)
         at<int32_t>(kRaining) = 0;
     if (at<uint32_t>(kTobs) == 0)
         return;
-    const int32_t screen = at<int32_t>(kWhichSplitScreen);
-    const uint32_t oldCam = kVisFx + static_cast<uint32_t>(screen * 0x10 + 0xdc0);
-    const uint32_t oldMat = kVisFx + static_cast<uint32_t>((screen << 6) + 0xde0);
+    const uint32_t oldCam = players::rainCamera(screenNow), oldMat = players::rainMatrix(screenNow);
 
     // Inside a rain area? (an octagonal distance from the camera, in whole units, against the area's radius)
     int32_t starts = startCap; // the drops that may still start this frame: none outside the rain
@@ -1428,12 +1427,12 @@ void Vfx3Rain()
     {
         if (n > 1)
             sceVu0ScaleVector(ptr32<ee_float>(vu2), ptr32<ee_float>(vu2), ee_float(1.0f / static_cast<float>(n)));
-        std::memcpy(tickMotion[screen & 1], guest_host(vu2), 16);
+        std::memcpy(tickMotion[screenNow], guest_host(vu2), 16);
         frametick::countRainStep();
     }
     else
     {
-        std::memcpy(guest_host(vu2), tickMotion[screen & 1], 16);
+        std::memcpy(guest_host(vu2), tickMotion[screenNow], 16);
         starts = startCap;
     }
     if (fallN != 0)

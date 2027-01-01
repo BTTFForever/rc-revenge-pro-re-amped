@@ -14,7 +14,7 @@
 
 namespace ps2_padfx
 {
-    constexpr int kPorts = 2;
+    constexpr int kPorts = 4;
 
     // setLight's modes (bits).
     constexpr unsigned kDim = 1u;   // the base at a third of its brightness (paused)

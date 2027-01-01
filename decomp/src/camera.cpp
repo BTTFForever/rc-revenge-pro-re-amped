@@ -13,6 +13,7 @@
 #include "rc_decomp.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "../rc_players.h"
 
 // Europe variant: CameraFree differs only in register use and instruction order (the same body;
 // tools/asm_listing.py NAME --diff).
@@ -55,7 +56,7 @@ void tagToPathNode(ptr32<sCameraPath> pPath, int32 pathPos, ptr32<_sCameraPathNo
 const uint32_t kMat3nBuild = sym::Mat3nBuild, kMat3nBuildXYZ = sym::Mat3nBuildXYZ, kVec32Normalise = sym::_Vec32Normalise, kVec32Length = sym::_Vec32Length;
 const uint32_t kInputHit = sym::InputHit, kGetCameraFromTag = sym::GetCameraFromTag, kFpToUi = sym::fptoui;
 const uint32_t kEndOfStartGridPathCallBack = sym::CameraEndOfStartGridPathCallBack, kStartGridHitFirstNodeCallBack = sym::CameraStartGridHitFirstNodeCallBack;
-const uint32_t kObjectList = sym::objectVarG, kCopyCam = sym::copyCamG, kCameras = sym::cameraVarG, kOrbitAngles = (sym::sec_sdata + 0x108u);
+const uint32_t kObjectList = sym::objectVarG, kCameras = sym::cameraVarG, kOrbitAngles = (sym::sec_sdata + 0x108u);
 const uint32_t kCameraSize = 0x5b8u;
 
 // Enhancement (pacing B1, REALTIME_PACING_DESIGN.md sections 5 and 8): the race camera once a drawn frame. Its filters
@@ -77,7 +78,7 @@ struct State
     int32_t weaponShake = 0;                   // the shock wave's last shake (y and z), drawn for its 25 ms run
     int32_t weaponShakeTime = INT32_MIN;       // the game time of that run
 };
-State states[2];
+State states[players::kMaxViews];
 float g_dt = -1.0f; // the frame's seconds while CameraProcessFrame runs, else < 0 (the step code)
 
 // The camera modes run once a drawn frame: the follow camera and the trackside cameras the trigger boxes choose (3, 8,
@@ -88,10 +89,8 @@ bool frameMode(int32_t mode) { return mode == 0 || mode == 3 || mode == 4 || mod
 // The real-time state of a race camera while CameraProcessFrame runs, else null (the original step code).
 State *stateFor(uint32_t cameraAddress)
 {
-    if (g_dt < 0.0f || cameraAddress < kCameras || cameraAddress >= kCameras + 2u * kCameraSize ||
-        (cameraAddress - kCameras) % kCameraSize != 0u)
-        return nullptr;
-    return &states[(cameraAddress - kCameras) / kCameraSize];
+    const int view = g_dt < 0.0f ? -1 : players::cameraIndex(cameraAddress);
+    return view < 0 ? nullptr : &states[view];
 }
 double steps() { return static_cast<double>(g_dt) / kStep; } // the frame in physics steps
 // The share of the way an approach by `perStep` of the remaining distance each step covers in this frame.
@@ -113,7 +112,7 @@ T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 
 // objectVarG.list[n] and copyCamG[n] for any n, as the original indexes them (a guest address, wrapped into RAM).
 ptr32<_sObject> objectAt(int32_t n) { return at<ptr32<_sObject>>(kObjectList + static_cast<uint32_t>(n) * 4u); }
-ptr32<_sCamera> copyCamAt(int32_t n) { return ptr32<_sCamera>(kCopyCam + static_cast<uint32_t>(n) * kCameraSize); }
+ptr32<_sCamera> copyCamAt(int32_t n) { return ptr32<_sCamera>(players::copyCamAddr(n)); }
 
 void copyVec(vec32_ &dst, const vec32_ &src)
 {
@@ -683,9 +682,9 @@ void CameraLvlInit(int32 num)
     GuestFrame frame(0x70);
     sCameraClass &cameras = G(cameraVarG);
     cameras.readySteadyGo = 0;
-    for (int32_t i = 0; i <= num; ++i)
+    for (int32_t i = 0; i < players::viewCount(num); ++i)
     {
-        const ptr32<_sCamera> pCamera(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+        const ptr32<_sCamera> pCamera(players::cameraAddr(i));
         cameras.pCamera = pCamera;
         CameraLvlInitCamera(pCamera, num, i);
         const mainClass &main = G(mainVarG);
@@ -1156,12 +1155,15 @@ void processCamera(const GuestFrame &frame, ptr32<_sCamera> pCamera, int32 split
         if (skip && camera.path.curNodeOnPath >= 2)
         {
             if (G(mainVarG).splitScreen == 1)
-            {
-                const ptr32<_sCamera> other(camera.cameraNo == 0 ? kCameras + kCameraSize : kCameras);
-                CameraSetMode(other, 0);
-                copyVec(other->oldPos, other->pos);
-                CameraFollowPlayer(other, 1, 0);
-            }
+                for (int32_t view = 0; view < players::views(); ++view) // every other picture's camera too
+                {
+                    if (view == static_cast<int32_t>(camera.cameraNo))
+                        continue;
+                    const ptr32<_sCamera> other(players::cameraAddr(view));
+                    CameraSetMode(other, 0);
+                    copyVec(other->oldPos, other->pos);
+                    CameraFollowPlayer(other, 1, 0);
+                }
             CameraSetMode(pCamera, 0);
             copyVec(camera.oldPos, camera.pos);
             CameraFollowPlayer(pCamera, 1, 0);
@@ -1228,9 +1230,9 @@ void CameraProcess(int32 time, int32 split)
     {
         GuestFrame frame(0xc0);
         sCameraClass &cameras = G(cameraVarG);
-        for (int32_t i = 0; i <= split; ++i)
+        for (int32_t i = 0; i < players::viewCount(split); ++i)
         {
-            pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+            pCamera = ptr32<_sCamera>(players::cameraAddr(i));
             cameras.pCamera = pCamera;
             processCamera(frame, pCamera, split);
         }
@@ -1249,9 +1251,9 @@ void CameraProcessStep(int32 time, int32 split)
     GuestFrame frame(0xc0);
     sCameraClass &cameras = G(cameraVarG);
     ptr32<_sCamera> pCamera(kCameras);
-    for (int32_t i = 0; i <= split; ++i)
+    for (int32_t i = 0; i < players::viewCount(split); ++i)
     {
-        pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+        pCamera = ptr32<_sCamera>(players::cameraAddr(i));
         cameras.pCamera = pCamera;
         if (!rtcam::frameMode(static_cast<int32_t>(pCamera->mode)))
             processCamera(frame, pCamera, split);
@@ -1267,9 +1269,9 @@ void CameraProcessFrame(int32 time, int32 split, float dt)
     sCameraClass &cameras = G(cameraVarG);
     ptr32<_sCamera> pCamera(kCameras);
     rtcam::g_dt = dt;
-    for (int32_t i = 0; i <= split; ++i)
+    for (int32_t i = 0; i < players::viewCount(split); ++i)
     {
-        pCamera = ptr32<_sCamera>(kCameras + static_cast<uint32_t>(i) * kCameraSize);
+        pCamera = ptr32<_sCamera>(players::cameraAddr(i));
         cameras.pCamera = pCamera;
         _sCamera &camera = *pCamera;
         if (!rtcam::frameMode(static_cast<int32_t>(camera.mode)))
@@ -1306,7 +1308,7 @@ bool CameraRunsPerFrame(int32 mode) { return rtcam::frameMode(mode); }
 
 void CameraWeaponShake(int32 cameraNo, int32 shake, int32 time)
 {
-    if (cameraNo < 0 || cameraNo > 1)
+    if (cameraNo < 0 || cameraNo >= players::kMaxViews)
         return;
     rtcam::states[cameraNo].weaponShake = shake;
     rtcam::states[cameraNo].weaponShakeTime = time;

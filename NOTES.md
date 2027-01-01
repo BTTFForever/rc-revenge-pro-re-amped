@@ -7832,3 +7832,24 @@ in the same height, and the game's 3D aspect constant (0.47) and its 2D drawings
   its last picture was stretched to the window for a moment.
 - `RC_EU_SHAPE=0` gives the game's own shape.
 - The reference corpus for Europe was recorded again (all 41 entries): only the picture lists and native 2D positions changed.
+
+## More than two players, stage 1 (2027-01-01)
+
+`MULTIPLAYER_DESIGN.md`, stage 1: the game's pairs of everything widened, with nothing changed for one and two players.
+`decomp/rc_players.h` is the one place that knows where a player's or a view's state is.
+
+- **Players** (0 to 7) and **views** (0 to 3, the pictures on this PC) are separate things: online, a player need not have a
+  view here. The first two of each stay in the game's own tables; the rest are in the extension block (`rc_cars.h`) or native.
+- `_sObject.playerType`: 0, 1 and 2 (the computer) as before; players 3 to 8 are 0x12 to 0x17, so that no `== 2` test takes
+  one for a computer car. Write `players::isHuman(type)`, never `type < 2`, and `players::soundFlags(type, base)`, never
+  `type + base`: the type's low bit chose the listening camera.
+- **Pads.** `kPadPorts` is 4. Ports 3 and 4 do not go through libpad; `InputHandler` takes the same frame's snapshot from
+  `ps2_input_bindings::pad`. They take gamepads only while `setPlayers` says the race has such players, so a third gamepad
+  still drives the menus otherwise. Players 3 and up use player 1's button layout and vibration setting until they have their own.
+- `RC_BOOT_PLAYERS=3|4` (with `RC_BOOT_SPLIT`) starts such a race.
+- **Still for two** (stage 2): the drawing of pictures 3 and 4, the HUD's state per picture, the engine and ambient sounds' two
+  listeners, the missing-pad and pause menus, car choice.
+
+Checked: the quick corpus unchanged in both versions (races, pictures, sound, cards); a level 11 race with three and with four
+people and six cars, each person on their own recorded pad, where players 3 and 4 drive, pick up weapons and get their controller
+effects, and the race repeats exactly. Not checked: real third and fourth gamepads.

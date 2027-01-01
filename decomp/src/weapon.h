@@ -4,6 +4,7 @@
 
 #include "ee_math.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
 
 namespace rc {
 
@@ -122,7 +123,7 @@ inline int16 sfx3D(int32_t sound, int32_t volume, int32_t pitch, uint32_t pos, i
     return static_cast<int16>(guest_call<int32_t>(kRevSfxPlay3D, sound, volume, pitch, ptr32<uint8>(pos), flags, distance));
 }
 inline uint32_t carPos(ptr32<_sObject> car) { return car->pRendObj.address + 4u; } // &pRendObj->pos
-inline int32_t carSfxFlags(ptr32<_sObject> car) { return (car->playerType + 4) | 0x40; }
+inline int32_t carSfxFlags(ptr32<_sObject> car) { return players::soundFlags(car->playerType, 4) | 0x40; }
 
 inline uint32_t timerGet() { return guest_call<uint32_t>(kTimerGet, ptr32<uint8>(kGameTimer)); }
 

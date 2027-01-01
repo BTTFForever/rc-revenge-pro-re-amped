@@ -1,6 +1,6 @@
 # Multiplayer: up to 4 players on one screen, then online
 
-Status: study and plan (2027-01-01). Nothing here is built yet. The study read the code and the notes of earlier checks; no
+Status: study and plan (2027-01-01); stage 1 built the same day (NOTES.md "More than two players, stage 1"). The study read the code and the notes of earlier checks; no
 game was run for it. Points marked **(check)** are expectations to be tested, not findings.
 
 Asked for by the user: split screen for up to 4 players, then online play "done properly so each player only sees their
@@ -47,6 +47,13 @@ player tables are widened to 8 once, so online does not widen them again.
 readable size, never above your own car in your own view. Online always; in split screen an option. The option belongs on
 Display (it is layout on the screen). Names use the game's own font, so they are limited to the letters it has.
 
+**The map's markers.** Today one dot picture per car (`HudBottomLeft`, `hud.cpp`): every computer car green, every player
+flashing yellow and grey. The user wants the cars told apart. Each marker's colour is a number in the code, so colours are
+cheap; anything with a shape or letters needs a new picture or the font. Proposed: people get a larger round badge in their
+player colour with their first letter, the same colour as the name above their car; computer cars stay small dots, each in its
+own car's colour (the paint colours `rc_padfx.cpp` has for the light bar, all 19 cars and their second paints; the game's own
+`uiRibbonColour` is the aerial tip's, and its last four cars only repeat the first one's). Small car pictures were considered: a marker is only a few pixels wide, and two players may choose the same car.
+
 **Files.** Saves, tracks and settings.ini keep loading: the save's two player settings stay as they are, and players 3 and up
 keep theirs in settings.ini.
 
@@ -89,8 +96,8 @@ Two steps:
   version. (The Android work met the same problem in the pictures.)
 - A checksum of the cars goes along every second or so. If two PCs disagree, the game says so and keeps a log, rather than
   letting two different races run on.
-- Nothing may stop the race's clock on one PC only: no pause online (the menu opens over the running race), a lost focus does
-  not pause, a slow PC falls behind and catches up, or the others wait briefly.
+- Nothing may stop the race's clock on one PC only. Pausing online opens the pause menu over the running race, to change options
+  or quit, and the race goes on behind it (user, 2027-01-01); a lost focus does not pause, a slow PC falls behind and catches up, or the others wait briefly.
 
 **Who can play together.** The same build and the same disc version: USA with USA, Europe with Europe (their data differ). This is
 checked on joining, with a plain message. The game sends no disc data.
@@ -99,10 +106,11 @@ checked on joining, with a plain message. The game sends no disc data.
 ready starts the race. A player who leaves is driven by the computer to the end. After the race, back to the lobby.
 
 **Reaching each other.** Most home routers do not let strangers in. In order:
-1. Same home network, and by address (or through a VPN such as players already use). Needs no server.
-2. An invite code. Needs a small always-on server that introduces the PCs to each other; for some connections (many mobile ones
+1. Same home network, and by address (or through a virtual LAN such as players already use). Needs no server. **Enough for now**
+   (user, 2027-01-01).
+2. Later, if wanted: an invite code. Needs a small always-on server that introduces the PCs to each other; for some connections (many mobile ones
    and some home ones) the race must also pass through a server. That costs a little money and upkeep and is the user's
-   decision, when stage 5 comes. Library candidates are looked at then, with their licences.
+   decision then. Library candidates are looked at then, with their licences.
 
 **Safety.** Everything from the network is treated as hostile: fixed sizes, checked ranges, no files accepted, names cut to length
 and to the font's letters. Track Editor tracks are left out at first, because they would mean loading a stranger's file. The host sees
@@ -116,11 +124,11 @@ Each ends with the corpus passing in both versions (one and two players unchange
    tests replaced by "is it a person", the sound numbers mapped. Done when the corpus is unchanged.
 2. **3 and 4 player split screen, playable.** Quarters, race end and results for everyone, car choice, gamepads. Then the speed is
    measured.
-3. **Split screen finished.** HUD in quarters, the fourth quarter for 3 players, names above cars, rumble and lights, Track Editor
-   races, documents.
+3. **Split screen finished.** HUD in quarters, the fourth quarter for 3 players, names above cars, the map's markers, rumble and
+   lights, Track Editor races, documents.
 4. **Online on a home network.** Ticks from the count, seeds, the lockstep, a lobby, names, checksums. Tested first as two to four
    games on one PC with planned delay and loss.
-5. **Online over the internet.** Invite codes (the server decision), and not waiting (rollback) if the measurements allow.
+5. **Online over longer distances.** By address or a virtual LAN; not waiting (rollback) if the measurements allow.
 6. **Polish.** Leaving and rejoining the lobby, cups online, Track Editor tracks if wanted.
 
 Online needs two real PCs, in two homes, before it is called done; one PC cannot show that.
@@ -128,6 +136,8 @@ Online needs two real PCs, in two homes, before it is called done; one PC cannot
 ## 6. Decisions for the user
 
 - Before stage 3: what fills the fourth quarter with 3 players (planned: the map and the race order).
-- Before stage 5: the server for invite codes (who runs it, the cost), or addresses only.
-- Before stage 5: whether online is up to 4 or up to 8 people (planned: 8, as many as there are cars).
+- Before stage 3: the map's markers (section 2).
+- Before stage 4: whether online is up to 4 or up to 8 people (planned: 8, as many as there are cars).
 - Which release each part goes into.
+
+Decided 2027-01-01: pausing online does not stop the race; home network and addresses only, no server for invite codes for now.

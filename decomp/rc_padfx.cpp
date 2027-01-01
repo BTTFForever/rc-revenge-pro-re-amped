@@ -17,6 +17,7 @@
 // gamepad that plays that port's rumble, the ticks merged with the game's own vibration (ps2_host_gamepad.cpp).
 #include "rc_padfx.h"
 #include "rc_decomp.h"
+#include "rc_players.h"
 #include "rc_settings.h"
 #include "rc_speaker.h"
 #include "rc_sound_pace.h"
@@ -143,7 +144,7 @@ void kick(int port, int strength, int ms, const char *reason);
 // a change.
 void setDriving(int port, bool driving)
 {
-    static int last[ps2_padfx::kPorts] = {-1, -1};
+    static int last[ps2_padfx::kPorts] = {-1, -1, -1, -1};
     ps2_input_bindings::setDriving(port, driving);
     if (logOn() && last[port] != (driving ? 1 : 0))
         std::fprintf(stderr, "[padfx] port %d controls: %s\n", port + 1,
@@ -255,7 +256,7 @@ void race()
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
     {
         const ptr32<_sObject> p = objects.list[port];
-        if (p && ((port < m.noHuman && p->playerType == port) || (demo && port == 0)))
+        if (p && ((port < m.noHuman && p->playerType == players::typeOf(port)) || (demo && port == 0)))
             cars[port] = &*p;
     }
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
@@ -266,9 +267,10 @@ void race()
             ps2_padfx::clearLight(port);
             continue;
         }
-        // Player 2 in the same car as player 1 drives it in the alternative paint.
-        const bool alt = port == 1 && cars[0] && cars[0]->pDef && cars[1]->pDef
-                         && cars[0]->pDef->type == cars[1]->pDef->type;
+        // Player 2 in the same car as player 1 drives it in the alternative paint (and so a later player in an earlier one's).
+        bool alt = false;
+        for (int k = 0; k < port; ++k)
+            alt = alt || (cars[k] && cars[k]->pDef && cars[port]->pDef && cars[k]->pDef->type == cars[port]->pDef->type);
         racePort(port, *cars[port], alt);
     }
     // The ground under each player's car while it races (not paused, not in the countdown, not after its finish):
@@ -358,7 +360,7 @@ void haptic(int port, float lo, float hi, uint32_t ms, const char *reason)
     const int strength = settings::get().menuHaptics;
     if (strength <= 0 || port < 0 || port >= ps2_padfx::kPorts)
         return;
-    if (G(frontEndVarG).gameStateData.playerConfig[port].vibrationOnOff != 0)
+    if (G(frontEndVarG).gameStateData.playerConfig[port < 2 ? port : 0].vibrationOnOff != 0)
         return; // the player's Vibration is Off
     ps2_padfx::setRumbleStrength(strength);
     ps2_padfx::rumble(port, lo, hi, ms, reason);
@@ -659,13 +661,13 @@ constexpr uint32_t kTriggerRelease = 180; // 59.94 Hz ticks: 3 s
 bool drivenOtherwise(int port)
 {
     const inputClass &in = G(inputVarG);
-    const uint8_t *keys = G(playerVarG).player[port].keys;
+    const uint8_t *keys = players::player(port).keys;
     for (int k : {2, 3})
-        if (keys[k] != 0xff && (in.inactiveBuffer[keys[k] & 31] & 1) != 0)
+        if (keys[k] != 0xff && ((port < 2 ? in.inactiveBuffer[keys[k] & 31] : players::extra(port).held[keys[k] & 15]) & 1) != 0)
             return true;
     if (keys[2] != 0xff)
         return false;
-    const int y = (port == 0 ? &in.analog1A : &in.analog2A)[3];
+    const int y = (port == 0 ? &in.analog1A : port == 1 ? &in.analog2A : players::extra(port).sticks)[3];
     return y <= -0x28 || y >= 0x28;
 }
 
@@ -847,7 +849,7 @@ void triggers(int port, const _sObject *car, bool demo)
         const ps2_padfx::TriggerEffect knock{ps2_padfx::kTriggerVibrate, 25, static_cast<uint8_t>(seen.kickStrength), 0};
         pair = {knock, knock, seen.kickReason};
     }
-    const uint8_t *keys = G(playerVarG).player[port].keys;
+    const uint8_t *keys = players::player(port).keys;
     const ps2_input_bindings::Player bindings = ps2_input_bindings::player(port);
     // Accelerate, then the brake: the analog throttle's triggers first (the default: right accelerates, left
     // brakes) while the player drives with them (triggersInUse()); else the trigger the layout's Accelerate button

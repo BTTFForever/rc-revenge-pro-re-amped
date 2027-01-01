@@ -9,6 +9,7 @@
 
 #include "ai_fuzz.h"
 #include "ee_math.h"
+#include "../rc_players.h"
 #include "vifpk.h"
 #include "visfx.h"
 
@@ -635,8 +636,8 @@ void VfxHandler_BoatWake(ptr32<_sVfx_Object> mem)
                 if ((playerState(car, 2) & 0x10) == 0 && sh16(state + 0x1e) < -0xdac)
                 {
                     guest_call(kVfxAddNew, ptr32<_sObject>(car), 3, 0, 0x27);
-                    if (at<uint8_t>(car + 0x44) < 2)
-                        guest_call<int32_t>(kRevSfxPlay3D, 0x42, 0xc4, 0x100, ptr32<void>(at<uint32_t>(car + 0x18) + 4), at<uint8_t>(car + 0x44) + 4, 0x1388);
+                    if (players::isHuman(at<uint8_t>(car + 0x44)))
+                        guest_call<int32_t>(kRevSfxPlay3D, 0x42, 0xc4, 0x100, ptr32<void>(at<uint32_t>(car + 0x18) + 4), players::soundFlags(at<uint8_t>(car + 0x44), 4), 0x1388);
                 }
                 at<uint8_t>(m + 0x209) = 1;
             }
@@ -869,7 +870,7 @@ void VfxHandler_SpinPickup(ptr32<_sVfx_Object> mem)
         if (kind == 5)
         {
             at<uint8_t>(car + 0x194) = 3;
-            guest_call<int32_t>(kRevSfxPlay3D, 0x1f, 0xff, 0x100, where, at<uint8_t>(car + 0x44) + 4, 0x1388);
+            guest_call<int32_t>(kRevSfxPlay3D, 0x1f, 0xff, 0x100, where, players::soundFlags(at<uint8_t>(car + 0x44), 4), 0x1388);
             guest_call(kVfxAddNew, ptr32<_sObject>(car), 0, 0, 0xb);
         }
         else if (kind == 8)
@@ -878,7 +879,7 @@ void VfxHandler_SpinPickup(ptr32<_sVfx_Object> mem)
             at<uint8_t>(car + 0x194) = 1;
             at<uint16_t>(car + 0x198) = 0x1388;
             at<uint16_t>(car + 0x19e) =
-                static_cast<uint16_t>(guest_call<int32_t>(kRevSfxPlay3D, 0x15, 0xff, 0x100, where, at<uint8_t>(car + 0x44) + 4, 0x1388));
+                static_cast<uint16_t>(guest_call<int32_t>(kRevSfxPlay3D, 0x15, 0xff, 0x100, where, players::soundFlags(at<uint8_t>(car + 0x44), 4), 0x1388));
             guest_call(kVfxAddNew, ptr32<_sObject>(car), 0, 0, 4);
         }
         else

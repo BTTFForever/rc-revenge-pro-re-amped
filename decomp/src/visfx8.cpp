@@ -6,6 +6,7 @@
 #include "ai_fuzz.h"
 #include "../rc_frame_tick.h"
 #include "ee_math.h"
+#include "../rc_players.h"
 #include "vifpk.h"
 #include "visfx.h"
 
@@ -686,6 +687,7 @@ void VfxHandler_ReadySteadyGo(ptr32<_sVfx_Object> mem)
         add16(m + 0x18c, at<int16_t>(rot + 0x10) >> 2);
         at<uint8_t>(kMainVar + 0x36d) = 0; // startBoostOn
         at<uint8_t>(kMainVar + 0x36c) = 0;
+        players::setStartBoosts(0);
     }
     add16(m + 0x188, at<uint16_t>(m + 0x198));
     add16(m + 0x18a, at<uint16_t>(m + 0x19a));
@@ -727,12 +729,14 @@ void VfxHandler_ReadySteadyGo(ptr32<_sVfx_Object> mem)
             guest_call(kRevSfxReadyGoFade, 10, 0x1e);
             at<uint8_t>(kMainVar + 0x36d) = 1;
             at<uint8_t>(kMainVar + 0x36c) = 1;
+            players::setStartBoosts(1);
         }
     }
     else if (life == 0x10)
     {
         at<uint8_t>(kMainVar + 0x36d) = 0;
         at<uint8_t>(kMainVar + 0x36c) = 0;
+        players::setStartBoosts(0);
     }
     if (at<uint16_t>(m + 0x10) == 6 && at<int32_t>(m + 0x1a4) == 3)
         guest_call(kRCMusicSetVol, 1);

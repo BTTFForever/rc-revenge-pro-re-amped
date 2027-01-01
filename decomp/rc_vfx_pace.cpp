@@ -57,7 +57,7 @@ float phaseAfter(int32_t ran, bool any)
 
 bool on() { return rc::realtime(); }
 
-uint32_t view() { return *static_cast<uint32_t *>(guest_host(sym::mainVarG + 0x378u)) != 0u ? 1u : 0u; }
+uint32_t view() { return *static_cast<uint32_t *>(guest_host(sym::mainVarG + 0x378u)) & 3u; }
 
 uint32_t ticks(uint32_t key, uint32_t slot)
 {

@@ -92,7 +92,7 @@ void WeaponRocketTestLockon(ptr32<_sObject> pObject)
     const ptr32<_sObject> pTarget = WeaponFindValidTarget(pObject);
     const auto stopHeldSfx = [&]
     {
-        if (me.playerType < 2)
+        if (players::isHuman(me.playerType))
         {
             if (me.weaponsHeldSfx != -1)
                 sfxStop(me.weaponsHeldSfx);
@@ -111,7 +111,7 @@ void WeaponRocketTestLockon(ptr32<_sObject> pObject)
         objectAt(me.weaponLock - 1)->lockOnMe = 0;
     if (pTarget->carAI.iTotalRacedDist - me.carAI.iTotalRacedDist < 8000)
     {
-        if (me.weaponLock == 0 && me.playerType < 2)
+        if (me.weaponLock == 0 && players::isHuman(me.playerType))
             me.weaponsHeldSfx = static_cast<int16>(guest_call<int32_t>(kSfxPlay, 0x1b, 0x80, 0xf, 0xf, 0xff, 0, 0));
         me.weaponLock = static_cast<uint8>(pTarget->playerNo + 1);
         pTarget->lockOnMe = static_cast<int8>(me.playerNo + 1);
@@ -147,11 +147,11 @@ void CameraWeaponShake(int32 cameraNo, int32 shake, int32 time); // camera.cpp (
 void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime time)
 {
     const int32_t owner = pWeapon->owner;
-    if (owner >= 2)
+    if (owner >= 2 && !(players::isExtraNo(owner) && players::viewOf(owner) >= 0))
         return;
     const uint16_t misc = static_cast<uint16_t>(pWeapon->misc);
     const int32_t amount = static_cast<int16_t>(misc);
-    const uint32_t camera = kCameras + static_cast<uint32_t>(owner * 0x5b8);
+    const uint32_t camera = players::cameraAddr(owner); // player n's picture is picture n
     int32_t &y = at<int32_t>(camera + 0x3c);
     int32_t &z = at<int32_t>(camera + 0x40);
     if (misc & 1u)
@@ -650,7 +650,7 @@ void WeaponSpawn(ptr32<vec16_> pPos, ptr32<_sWeaponDef> pDef, tTime time)
     {
         GuestFrame frame(0x40);
         _sObject &owner = *objectAt(def.owner);
-        guest_call<int32_t>(kRevSfxPlay3D, 0x19, 0xff, 0x100, ptr32<uint8>(owner.pRendObj.address + 4u), (owner.playerType + 4) | 0x40, 5000);
+        guest_call<int32_t>(kRevSfxPlay3D, 0x19, 0xff, 0x100, ptr32<uint8>(owner.pRendObj.address + 4u), players::soundFlags(owner.playerType, 4) | 0x40, 5000);
         const ptr32<_sVfx_Object> fx = VfxAddNew(objectAt(def.owner), 0, 0, 3);
         objectAt(def.owner)->pVfxOilSquirt = fx;
         return;

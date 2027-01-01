@@ -4,6 +4,7 @@
 
 #include "ai_fuzz.h"
 #include "ee_math.h"
+#include "../rc_players.h"
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_frame_tick.h"
@@ -494,13 +495,14 @@ void Vfx2Handler_Cannon(ptr32<_sVfx_TSFX> mem)
 void Vfx3Glint()
 {
     GuestFrame frame(0x130);
-    constexpr uint32_t kGlints = kVisFx + 0xeb0, kCamera = kVisFx + 0x160, kLastSpot = kVisFx + 0x26f0;
+    constexpr uint32_t kGlints = kVisFx + 0xeb0, kCamera = kVisFx + 0x160;
     const uint32_t screen = at<uint32_t>((sym::mainVarG + 0x378u)) * 0x10;
+    const uint32_t lastSpot = players::glintSpot(screen / 0x10);
     const ptr32<float> offset = frame.local<float>(0);
     const ptr32<float> normal = frame.local<float>(0x20);
     const ptr32<int16_t> sv = frame.local<int16_t>(0x70);
     const uint32_t material = frame.local<uint8_t>(0x80).address;
-    vfx::vu0Sub(offset.address, kCamera, kLastSpot + screen);
+    vfx::vu0Sub(offset.address, kCamera, lastSpot);
     const ee_float near(200.0f);
     bool nearLast = !(near < ee_abs(at<float>(offset.address))) && !(near < ee_abs(at<float>(offset.address + 4))) && !(near < ee_abs(at<float>(offset.address + 8)));
     // Enhancement: the glints step once per tick of the original's 59.94 Hz, per view as the original (pacing B2,
@@ -545,7 +547,7 @@ void Vfx3Glint()
                     continue;
                 at<int16_t>(glint + 0x10) = 1;
                 vfxpace::note(vfxpace::Kind::GlintStart);
-                sceVu0CopyVector(ptr32<ee_float>(kLastSpot + screen), ptr32<ee_float>(kCamera));
+                sceVu0CopyVector(ptr32<ee_float>(lastSpot), ptr32<ee_float>(kCamera));
             }
             continue;
         }

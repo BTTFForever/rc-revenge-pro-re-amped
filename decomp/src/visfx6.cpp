@@ -15,6 +15,7 @@ RC_VERSION_VARIANT(VfxRenderer_ReadySteadyGo)
 #include "rc_split.h"
 #include "ai_fuzz.h"
 #include "ee_math.h"
+#include "../rc_players.h"
 #include "vifpk.h"
 #include "visfx.h"
 
@@ -525,7 +526,7 @@ void VfxRenderer_SpinPickup(ptr32<_sVfx_Object> mem)
     if (at<uint8_t>(car + 0x44) == 2)
         return;
     const uint32_t screen = at<uint32_t>((sym::mainVarG + 0x378u)); // mainVarG.iWhichSplitScreen
-    if (screen == 0 ? at<uint8_t>(car + 0x45) != 0 : at<uint8_t>(car + 0x45) != 1)
+    if (at<uint8_t>(car + 0x45) != screen) // the player this picture follows
         return;
     const uint16_t drawn = (at<uint32_t>(sym::mainVarG) & 0x30) == 0 ? at<uint16_t>(car + 0x174) : at<int16_t>(car + 0x172) == 0 ? 100 : at<uint16_t>(car + 0x174);
     if (!(drawn < 0x157c))

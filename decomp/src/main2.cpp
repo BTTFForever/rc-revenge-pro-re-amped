@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "../rc_cars.h"
+#include "../rc_players.h"
 #include "runtime/ps2_input_bindings.h"
 
 // Europe variant: CheckPads stores pauseReasonG in another order (the same body).
@@ -539,6 +540,14 @@ void MainSetCarsRemoveDuplicates()
             ++j;
         if (j == p1Skip)
             ++j;
+        // Players 3 and up: their cars are in the car list already.
+        for (bool again = noHuman() > 2; again;)
+        {
+            again = j == p1Skip || j == p2Skip;
+            for (int32_t p = 2; p < noHuman(); ++p)
+                again = again || (j < n && cupCar(j) == at<uint32_t>(kCarList + 12u * static_cast<uint32_t>(p)));
+            j += again ? 1 : 0;
+        }
         at<uint32_t>(kCarList + 12u * static_cast<uint32_t>(k)) = cupCar(j);
         ++j;
     }
@@ -724,8 +733,8 @@ int32_t CheckPads(int32_t numHumans)
 {
     GuestFrame frame(0x40);
     int32_t missing = guest_call<uint32_t>(kInputPadPresent, 0) == 0 ? 1 : 0;
-    if (missing == 0 && numHumans == 2)
-        missing = guest_call<uint32_t>(kInputPadPresent, 5) == 0 ? numHumans : 0;
+    if (missing == 0 && numHumans >= 2)
+        missing = guest_call<uint32_t>(kInputPadPresent, 5) == 0 ? 2 : 0;
     if (missing != 0)
     {
         at<uint16_t>(kMain + 0x366u) = 1;

@@ -101,6 +101,18 @@ namespace ps2_input_bindings
     // The race has one human player: while they drive, every gamepad no player chose is theirs (else player 2's Auto one
     // would do nothing).
     void setOnePlayer(bool one);
+    // How many players have a pad here (2 to 4; 2 outside a race of more). Players past it read nothing and take no
+    // gamepad, so a third gamepad still drives the menus.
+    void setPlayers(int count);
+    // Players 3 and 4, whose pads the game does not read through libpad: the logic frame's snapshot, and the motors.
+    struct Pad
+    {
+        bool connected = false;
+        uint16_t buttons = 0;  // the PS2 pad's bits, 1 pressed
+        int8_t sticks[4] = {}; // left x, y, right x, y; 0 centred
+    };
+    void pad(int player, Pad &out);
+    void setMotors(int player, uint8_t small, uint8_t large);
     // The race should pause, once per event: the gamepad a driving player was using is gone, or the window lost the focus
     // (not while a test plays the pads: PS2X_PAD_*; PS2X_PAUSE_ON_FOCUS=0/1 says so itself).
     bool takePauseRequest();

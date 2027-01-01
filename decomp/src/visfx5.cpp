@@ -4,6 +4,7 @@
 
 #include "ai_fuzz.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
 #include "../rc_frame_tick.h"
 #include "ee_math.h"
 #include "vifpk.h"
@@ -1018,7 +1019,8 @@ void Vfx2PodiumInitialise()
             at<int32_t>(def + 0xcu) = at<int16_t>(start + 2u) + 0x3c98;
             at<int32_t>(def + 0x10u) = at<int16_t>(start + 4u);
         }
-        const ptr32<_sObject> car = ObjectCreate(ptr32<_sObjectDef>(def), 0, at<uint8_t>(order(self) + 5u)); // playerType
+        const uint8_t type = at<uint8_t>(order(self) + 5u); // playerType (players 3 and up stand there as the computer's cars do)
+        const ptr32<_sObject> car = ObjectCreate(ptr32<_sObjectDef>(def), 0, players::isExtra(type) ? players::kComputer : type);
         const uint32_t body = at<uint32_t>(car.address + 0x20u);
         const uint32_t x = at<uint32_t>(def + 8u) << 8, y = at<uint32_t>(def + 0xcu) << 8, z = at<uint32_t>(def + 0x10u) << 8;
         const uint8_t bits = at<uint8_t>(body + 0x1cdu);

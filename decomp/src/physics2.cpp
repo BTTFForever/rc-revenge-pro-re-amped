@@ -8,6 +8,7 @@
 
 #include "physics_fuzz.h"
 #include "weapon.h"
+#include "../rc_players.h"
 
 namespace rc {
 
@@ -131,7 +132,7 @@ void PhysicsCollisionHelpOut(ptr32<_sFPhysLibCar> pPhysics)
 int32_t PhysicsCollisionResponseUpdate()
 {
     FPhysLibCollisionReponse();
-    for (uint32_t player = 0; player < 2; ++player)
+    for (uint32_t player = 0; player < static_cast<uint32_t>(players::kMaxPlayers); ++player)
     {
         if (at<uint8_t>(kMainVars + 0x369u) <= player) // noHuman
             continue;

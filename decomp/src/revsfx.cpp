@@ -15,6 +15,7 @@
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
 #include "../rc_speaker.h"
+#include "../rc_players.h"
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
 
@@ -59,7 +60,7 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
 
 namespace {
 
-constexpr uint32_t kRev = sym::revSfxVarG, kSfx = sym::sfxVarG, kMain = sym::mainVarG, kCamera = sym::cameraVarG, kCamera2 = (sym::cameraVarG + 0x5b8u);
+constexpr uint32_t kRev = sym::revSfxVarG, kSfx = sym::sfxVarG, kMain = sym::mainVarG, kCamera = sym::cameraVarG;
 constexpr uint32_t kObjects = sym::objectVarG, kAnimData = sym::animVarG, kSifAllocIopHeap = sym::sceSifAllocIopHeap, kSdRemote = sym::sceSdRemote,
                    kSdTransToIOP = sym::sceSdTransToIOP, kFlushCache = sym::FlushCache;
 constexpr uint32_t kSfxType = (sym::sec_sdata + 0x378u), kSFXConstructDaemon = sym::SFXConstructDaemon; // "SFX"
@@ -140,7 +141,7 @@ void clearObjectSounds()
 int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 flags, int16 range)
 {
     GuestFrame frame(0xc0);
-    const uint32_t camera = (flags & 1) != 0 ? kCamera2 : kCamera;
+    const uint32_t camera = players::cameraAddr(players::soundCamera(flags));
     const Placed p = place(camera, pos, range);
     if (!(p.distance < range))
     {
@@ -176,7 +177,7 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
     }
     if ((flags & 4) != 0)
     {
-        speaker::placed(pos.address, flags & 1); // enhancement, read-only: whose sound it is (the Steam Controller speaker)
+        speaker::placed(pos.address, players::soundCamera(flags)); // enhancement, read-only: whose sound it is (the Steam Controller speaker)
         const int16 id = SfxPlay(num, static_cast<uint8>(volume), static_cast<uint8>(lr), static_cast<uint8>(fb), pitch, flags, 0);
         speaker::placed(0);
         return id;

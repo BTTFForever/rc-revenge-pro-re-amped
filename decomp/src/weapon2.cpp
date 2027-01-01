@@ -508,7 +508,7 @@ static int16 keepSound(_sWeapon &w, int32_t sound, int32_t volume, int32_t pitch
         flags = carSfxFlags(car);
     }
     else
-        flags = car->playerType + 0x58;
+        flags = players::soundFlags(car->playerType, 0x58);
     return sfx3D(id, volume, pitch, carPos(objectAt(w.owner)), flags, distance);
 }
 
@@ -538,7 +538,7 @@ void WeaponInvincibleUpdate(ptr32<_sWeapon> pWeapon, tTime time)
         }
         _sObject &car = *objectAt(w.owner);
         car.invincible = static_cast<int8>(car.invincible | 4);
-        const int32_t flags = objectAt(w.owner)->playerType + 0x58;
+        const int32_t flags = players::soundFlags(objectAt(w.owner)->playerType, 0x58);
         w.sfxHandle1 = sfx3D(w.sfxHandle1, volume, pitch, carPos(objectAt(w.owner)), flags, 5000);
         return;
     }
@@ -697,9 +697,9 @@ void WeaponShockwaveUpdate(ptr32<_sWeapon> pWeapon, tTime time)
                 car.shockWaved = 2;
                 VfxAddNew(objectAt(static_cast<int32_t>(i)), 0, 0, 0);
                 int32_t status = w.status;
-                if (car.playerType < 2)
+                if (players::isHuman(car.playerType))
                 {
-                    sfx3D(0x38, 0xff, 0x100, car.pRendObj.address + 4u, car.playerType + 4, 5000);
+                    sfx3D(0x38, 0xff, 0x100, car.pRendObj.address + 4u, players::soundFlags(car.playerType, 4), 5000);
                     status = w.status;
                 }
                 else if (status < 3)
