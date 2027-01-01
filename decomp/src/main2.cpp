@@ -313,6 +313,7 @@ uint32_t pauseMenuStep(uint32_t pm)
                 guest_call(kInputSetVibrationFlags, 4, at<uint32_t>((sym::frontEndVarG + 0x174u)) == 0 ? 1 : 0);
         }
     }
+    static int pausedBy = 0; // the player whose pause menu it is
     int32_t showOptions = 0;
     if (pmWord(0x174) < 2)
     {
@@ -321,7 +322,7 @@ uint32_t pauseMenuStep(uint32_t pm)
             hit2 = guest_call<uint32_t>(kInputHit, 0x13);
         // Players 3 and 4: their Start too. The menu they call is player 1's, read from their pad (rc_players.h setMenuPad).
         int extraHit = 0;
-        if (at<uint32_t>(kMain + 0x34cu) == 0x10000200u && pmHalf(0x366) == 0)
+        if (pmHalf(0x366) == 0)
             for (int p = 2; p < players::views(); ++p)
                 if (InputHit(static_cast<uint8>(16 * p + 3)) != 0 && extraHit == 0)
                     extraHit = p;
@@ -342,6 +343,7 @@ uint32_t pauseMenuStep(uint32_t pm)
                 if (hit1 != 0 || hit2 == 0)
                 {
                     players::setMenuPad(0, hit1 != 0 ? -1 : extraHit);
+                    pausedBy = hit1 != 0 ? 0 : extraHit;
                     at<uint16_t>(kMain + 0x364u) = 1;
                     at<uint16_t>(first + 0x14u) |= 1;
                 }
@@ -349,6 +351,7 @@ uint32_t pauseMenuStep(uint32_t pm)
                 {
                     at<uint16_t>(kMain + 0x364u) = 2;
                     at<uint16_t>(first + 0x14u) |= 4;
+                    pausedBy = 1;
                 }
                 const uint32_t options = at<uint32_t>(menu + 0x14u);
                 pmHalf(0x366) = 1;
@@ -448,14 +451,15 @@ uint32_t pauseMenuStep(uint32_t pm)
             }
         }
     }
-    if (pmHalf(0x366) != 1)
+    // Several people: the pause menu is its caller's alone, and the results are player 1's to go through, as the menus are.
+    const bool pausedNow = pmHalf(0x366) == 1;
+    if (!pausedNow)
         players::setMenuPad(0, -1);
+    ps2_input_bindings::setMenuOwner(players::views() < 2 ? -1 : pausedNow ? pausedBy : status() == 0x20 ? 0 : -1);
     if (status() != 0x20)
         return 0;
     const int32_t total = carCount();
     bool next = guest_call<uint32_t>(kInputHit, 0xe) != 0 || guest_call<uint32_t>(kInputHit, 0x1e) != 0;
-    for (int p = 2; p < players::views(); ++p)
-        next = InputHit(static_cast<uint8>(16 * p + 0xe)) != 0 || next;
     if (next)
     {
         pmWord(0x174) = pmWord(0x174) + 1;

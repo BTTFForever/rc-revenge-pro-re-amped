@@ -48,6 +48,8 @@ public:
         m_own[0] = x0, m_own[1] = y0, m_own[2] = x1, m_own[3] = y1;
         m_hasOwn = true;
     }
+    // In a quarter: at the whole screen's size, from the middle of the quarter's top edge (an AnchorTop element).
+    void fullSize() { m_fullSize = m_quarter >= 0; }
     // In a quarter: an element of the right side moved by dx pixels to the left side, and anchored there.
     void toLeft(float dx) { m_toLeft = m_quarter >= 0, m_leftDx = dx * 16.0f; }
 
@@ -64,7 +66,7 @@ private:
     float m_scale = 1.0f; // HUD or menu scale
     uint32_t m_anchor = 0, m_buffer = 0;
     int32_t m_tag = -1, m_start = 0;
-    bool m_hasOwn = false, m_toLeft = false;
+    bool m_hasOwn = false, m_toLeft = false, m_fullSize = false;
     float m_leftDx = 0.0f;
     int32_t m_own[4] = {};
 };

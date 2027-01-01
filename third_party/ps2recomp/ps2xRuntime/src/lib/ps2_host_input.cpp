@@ -859,8 +859,12 @@ namespace ps2_host_input
         std::array<B::Active, kPadPorts> g_active;   // g_bindMutex held
         int g_lastPad[kPadPorts] = {-1, -1, -1, -1};  // the gamepad each player used last
         int g_p2AutoPad = -1;                          // player 2's Auto gamepad, kept while connected
-        int g_moreAutoPad[kPadPorts] = {-1, -1, -1, -1}; // players 3 and 4's
-        std::atomic<uint32_t> g_playerCount{2u};      // setPlayers
+        // Several people on this PC (setPlayers): what each player on Auto plays with, kept until the next takeSeats(): a gamepad
+        // (also while it is unplugged), kSeatKeyboard, or -1 for none yet.
+        constexpr int kSeatKeyboard = ps2_host_gamepad::kSlots;
+        int g_seat[kPadPorts] = {-1, -1, -1, -1};     // g_bindMutex held
+        std::atomic<uint32_t> g_playerCount{1u};      // setPlayers: 1 when the PC has one player
+        std::atomic<int> g_menuOwner{-1};             // setMenuOwner
         bool g_fallback[kPadPorts] = {};  // logged: a chosen gamepad not connected
         std::atomic<int64_t> g_drivingUntil[kPadPorts]{}; // each player drives until (steady clock, ns; 0: not)
         std::atomic<bool> g_onePlayer{false};         // the race has one human player
@@ -944,6 +948,55 @@ namespace ps2_host_input
             }
         }
 
+        // Several people on this PC: each player on Auto has one device. Player 1 the one that chose the number of players
+        // (takeSeats), the others the gamepads left in order, and the first without one the keyboard. What is over goes to player 1.
+        void resolveSeats(std::array<B::Active, kPadPorts> &r, const bool *isAuto, uint32_t people, unsigned free) // g_bindMutex held
+        {
+            bool keyboardFree = true;
+            unsigned reserved = 0; // the seats' gamepads, connected or not
+            for (uint32_t i = 0; i < people; ++i)
+            {
+                keyboardFree = keyboardFree && !r[i].keyboard;
+                if (isAuto[i] && g_seat[i] >= 0 && g_seat[i] < kSeatKeyboard)
+                    reserved |= 1u << g_seat[i];
+            }
+            unsigned taken = 0;
+            for (uint32_t i = 0; i < people; ++i) // the seats as they are
+                if (isAuto[i] && g_seat[i] == kSeatKeyboard && keyboardFree)
+                {
+                    r[i].keyboard = true;
+                    keyboardFree = false;
+                }
+                else if (isAuto[i] && g_seat[i] >= 0 && g_seat[i] < kSeatKeyboard && (free & ~taken & (1u << g_seat[i])))
+                    taken |= r[i].pads = 1u << g_seat[i];
+            for (uint32_t i = 0; i < people; ++i) // those without: for good if they had none, else until theirs is back
+            {
+                if (!isAuto[i] || r[i].keyboard || r[i].pads)
+                    continue;
+                int seat = lowestSlot(free & ~taken & ~reserved);
+                if (seat >= 0)
+                    taken |= r[i].pads = 1u << seat;
+                else if (keyboardFree)
+                {
+                    seat = kSeatKeyboard;
+                    r[i].keyboard = true;
+                    keyboardFree = false;
+                }
+                if (seat >= 0 && g_seat[i] < 0)
+                {
+                    g_seat[i] = seat;
+                    std::cerr << "[controls] player " << (i + 1) << " (Auto): "
+                              << (seat == kSeatKeyboard ? std::string("the keyboard") : "gamepad " + std::to_string(seat + 1) + " (" + ps2_host_gamepad::name(seat) + ")")
+                              << std::endl;
+                }
+            }
+            if (isAuto[0])
+            {
+                r[0].keyboard = r[0].keyboard || keyboardFree;
+                r[0].pads |= free & ~taken;
+            }
+        }
+
         // Explicit choices first (a chosen gamepad that is connected); a player on Auto, or whose chosen gamepad is not
         // connected, then gets: player 1 the keyboard and the gamepads left over, player 2 the next gamepad after
         // player 1's (kept while connected).
@@ -958,11 +1011,8 @@ namespace ps2_host_input
             std::array<B::Active, kPadPorts> r{};
             bool isAuto[kPadPorts]{};
             unsigned claimed = 0;
-            const uint32_t count = g_playerCount.load(std::memory_order_relaxed);
-            unsigned moreKept = 0; // what players 3 and 4 on Auto hold
-            for (uint32_t i = 2; i < count; ++i)
-                if (g_moreAutoPad[i] >= 0)
-                    moreKept |= 1u << g_moreAutoPad[i];
+            const uint32_t people = g_playerCount.load(std::memory_order_relaxed);
+            const uint32_t count = std::max(people, 2u); // (player 2's pad is there in every menu)
             for (uint32_t i = 0; i < count; ++i)
             {
                 const int d = g_players[i].device;
@@ -984,17 +1034,17 @@ namespace ps2_host_input
                 claimed |= r[i].pads;
             }
             const unsigned free = present & ~claimed;
-            // Three or four players and a gamepad too few for all: player 1 on Auto plays with the keyboard alone.
-            const bool keyboardOnly = count > 2 && isAuto[0] && static_cast<uint32_t>(std::popcount(present)) < count;
-            if (isAuto[1])
+            if (people > 1)
+                resolveSeats(r, isAuto, people, free);
+            else if (isAuto[1])
             {
-                unsigned others = free & ~moreKept;
-                if (isAuto[0] && !keyboardOnly)
+                unsigned others = free;
+                if (isAuto[0])
                 {
                     // Player 1's own gamepad: the one it used last, else the first; player 2 takes another.
                     int p1 = g_lastPad[0] >= 0 && (free & (1u << g_lastPad[0])) && g_lastPad[0] != g_p2AutoPad ? g_lastPad[0] : -1;
                     if (p1 < 0)
-                        p1 = lowestSlot(free & ~moreKept & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
+                        p1 = lowestSlot(free & ~(g_p2AutoPad >= 0 ? 1u << g_p2AutoPad : 0u));
                     if (p1 >= 0)
                         others &= ~(1u << p1);
                 }
@@ -1011,40 +1061,10 @@ namespace ps2_host_input
             }
             else
                 g_p2AutoPad = -1;
-            // Players 3 and 4 on Auto: the next gamepads, kept while connected, player 1 left with one of its own.
-            unsigned more = 0;
-            for (uint32_t i = 2; i < kPadPorts; ++i)
-            {
-                if (i >= count || !isAuto[i])
-                {
-                    g_moreAutoPad[i] = -1;
-                    continue;
-                }
-                unsigned others = free & ~r[1].pads & ~more;
-                int &mine = g_moreAutoPad[i];
-                if (isAuto[0] && !keyboardOnly && !(mine >= 0 && (others & (1u << mine))))
-                {
-                    const unsigned unheld = others & ~moreKept;
-                    const int own = g_lastPad[0] >= 0 && (unheld & (1u << g_lastPad[0])) ? g_lastPad[0] : lowestSlot(unheld);
-                    if (own >= 0)
-                        others &= ~(1u << own);
-                }
-                if (mine < 0 || !(others & (1u << mine)))
-                {
-                    const int was = mine;
-                    mine = lowestSlot(others);
-                    if (mine != was && mine >= 0)
-                        std::cerr << "[controls] player " << (i + 1) << " (Auto): gamepad " << (mine + 1) << " ("
-                                  << ps2_host_gamepad::name(mine) << ")" << std::endl;
-                }
-                if (mine >= 0)
-                    r[i].pads = 1u << mine;
-                more |= r[i].pads;
-            }
-            if (isAuto[0])
+            if (people < 2 && isAuto[0])
             {
                 r[0].keyboard = true;
-                r[0].pads = g_onePlayer.load(std::memory_order_relaxed) && isDriving(0u) ? free : free & ~r[1].pads & ~more;
+                r[0].pads = g_onePlayer.load(std::memory_order_relaxed) && isDriving(0u) ? free : free & ~r[1].pads;
             }
             static const bool logKeys = [] { const char *v = std::getenv("PS2X_GAMEPAD_LOG"); return v && *v && *v != '0'; }();
             for (int k = 32; k <= 348; ++k)
@@ -1210,12 +1230,17 @@ namespace ps2_host_input
             B::Player pl;
             B::Active act;
             unsigned otherPads = 0;
-            bool otherKeyboard = false;
+            bool otherKeyboard = false, ownKeyboard = false, ownerReads = false; // (a menu whose player has no device is everyone's)
+            B::Player firstPlayer;
             {
                 std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);
                 ensurePlayers();
                 pl = g_players[port];
                 act = g_active[port];
+                firstPlayer = g_players[0];
+                if (const int owner = g_menuOwner.load(std::memory_order_relaxed); owner >= 0)
+                    ownerReads = g_active[static_cast<size_t>(owner)].keyboard || g_active[static_cast<size_t>(owner)].pads != 0u;
+                ownKeyboard = act.keyboard && g_playerCount.load(std::memory_order_relaxed) > 1 && (port > 1u || pl.device == B::DeviceAuto || act.fallback);
                 for (uint32_t i = 0; i < kPadPorts; ++i)
                     if (i != port)
                     {
@@ -1230,12 +1255,25 @@ namespace ps2_host_input
             const bool drive = isDriving(port);
             if (!drive)
                 pl = B::standard(static_cast<int>(port));
+            // The keyboard by itself (resolveSeats): player 1's keys, whoever has it.
+            if (port != 0u && ownKeyboard)
+            {
+                const B::Player first = drive ? firstPlayer : B::standard(0);
+                std::copy(std::begin(first.key), std::end(first.key), std::begin(pl.key));
+            }
             // Menus: the keyboard and every connected gamepad no player reads drive player 1 too (the game's menus also
             // take player 2's port). Not a keyboard player 2 reads: its keys under player 1's mapping would be player
             // 1's in a menu that only one player controls (the race's pause menu), and a Valve controller left in
             // lizard mode types Enter (player 1's Start) with its A button, which there resumes the race.
             unsigned extraPads = 0;
             bool extraKeyboard = false;
+            // One player has the menus (setMenuOwner): the others' presses are not read.
+            if (const int owner = g_menuOwner.load(std::memory_order_relaxed); !drive && ownerReads && owner >= 0 && static_cast<int>(port) != owner)
+            {
+                state.connected = keyboard || pads != 0u;
+                state.leftX = state.leftY = state.rightX = state.rightY = kAxisNeutral;
+                return state;
+            }
             if (port == 0u && !drive)
             {
                 for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
@@ -1901,8 +1939,9 @@ namespace ps2_input_bindings
     {
         using namespace ps2_host_input;
         std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);
-        const Active a = g_active[player & 1];
-        const bool any = player == 0 && menuMode();
+        const int owner = menuMode() ? g_menuOwner.load(std::memory_order_relaxed) : -1;
+        const Active a = g_active[static_cast<size_t>(owner >= 0 ? owner : player & 1)];
+        const bool any = player == 0 && menuMode() && owner < 0;
         PromptDevice out;
         uint64_t best = 0;
         if (a.keyboard || (any && !g_active[1].keyboard)) // the keyboard in menus too, unless player 2's
@@ -1947,7 +1986,51 @@ namespace ps2_input_bindings
     void setPlayers(int count)
     {
         using namespace ps2_host_input;
-        g_playerCount.store(static_cast<uint32_t>(std::clamp(count, 2, static_cast<int>(kPadPorts))), std::memory_order_relaxed);
+        g_playerCount.store(static_cast<uint32_t>(std::clamp(count, 1, static_cast<int>(kPadPorts))), std::memory_order_relaxed);
+    }
+
+    void takeSeats()
+    {
+        using namespace ps2_host_input;
+        std::lock_guard<ps2x::StaticMutex> lock(g_bindMutex);
+        int first = kSeatKeyboard;
+        uint64_t best = g_keyboardPressed;
+        for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
+            if (ps2_host_gamepad::present(slot) && g_padPressed[slot] > best)
+            {
+                best = g_padPressed[slot];
+                first = slot;
+            }
+        for (int &seat : g_seat)
+            seat = -1;
+        g_seat[0] = first;
+    }
+
+    void setMenuOwner(int player)
+    {
+        ps2_host_input::g_menuOwner.store(player >= 0 && player < static_cast<int>(ps2_host_input::kPadPorts) ? player : -1, std::memory_order_relaxed);
+    }
+
+    std::string seatName(int player)
+    {
+        const Active a = active(player);
+        if (a.activePad < 0)
+            return a.keyboard ? "Keyboard" : "No controller";
+        std::string name = ps2_host_gamepad::name(a.activePad);
+        if (name.empty())
+            return "Gamepad " + std::to_string(a.activePad + 1);
+        for (const char *ending : {" Wireless Controller", " Wireless Gamepad"})
+            if (const size_t at = name.find(ending); at != std::string::npos && at > 0)
+                name.erase(at);
+        if (name.rfind("PS4 Controller", 0) == 0)
+            name = "DualShock 4";
+        else if (name.rfind("PS5 Controller", 0) == 0)
+            name = "DualSense";
+        else if (const size_t at = name.rfind(" Controller"); at != std::string::npos && at > 0 && name.rfind("Steam", 0) != 0)
+            name.erase(at);
+        if (name.size() > 20)
+            name.resize(20);
+        return name;
     }
 
     void pad(int player, Pad &out)

@@ -1613,6 +1613,7 @@ void PlayerInit(int32 noPlayers)
     players::setMenuPad(0, -1);
     players::setMenuPad(1, -1);
     ps2_input_bindings::setPlayers(noPlayers);
+    ps2_input_bindings::setMenuOwner(-1);
 }
 
 // The AI driving loop and the systems it calls that are not native yet, through guest_call.

@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include "../rc_cars.h"
 #include "../rc_players.h"
+#include "../rc_widescreen.h"
 #include "runtime/ps2_input_bindings.h"
 
 RC_VERSION_VARIANT(ParseSelectionTags)
@@ -31,6 +32,7 @@ namespace rc {
 namespace enhance {
 int localPlayers(uint32_t item); // rc_enhance_menu.cpp: how many players a row of Multiplayer Race > Local is for, or 0
 int localPlayersChosen();
+bool beforePlayers(uint32_t menu);
 void install(ptr32<sUIgroup> pUIGroup); // rc_enhance_menu.cpp
 }
 
@@ -170,6 +172,7 @@ void choose(int player, ptr32<sAMenuHeader> pMenu)
     ms.newMenuFlag = 1;
     if (g_cars[player] != 0)
         mainVars().p2Car = g_cars[player];
+    players::seats().car[player] = 0;
 }
 
 // Before the code is acted on: Back from the car menu, or from the page after it.
@@ -193,19 +196,32 @@ void chosen(uint8 type)
 {
     sMenuSystem &ms = menuSystem();
     g_cars[g_player] = type;
+    players::seats().car[g_player] = type;
     if (g_player + 1 < players::humans())
         choose(g_player + 1, ms.pLastActiveMenu);
     else
         mainVars().p2Car = g_cars[1];
 }
 
-// Each pass: whose pad the menu reads, and how many gamepads are taken from player 1's menu control.
+// Each pass: who has the menus. Until the number of players is chosen, everyone; then player 1, but each car menu is its own
+// player's (user, 2027-01-01).
 void pads()
 {
     const ptr32<sAMenuHeader> pMenu = menuSystem().pActiveMenu;
-    const bool on = secondMenu(pMenu) && mainVars().splitScreen != 0;
+    players::Seats &s = players::seats();
+    if (!pMenu || mainVars().splitScreen == 0 || enhance::beforePlayers(pMenu.address))
+        s = players::Seats{};
+    const bool on = s.on && secondMenu(pMenu);
+    s.choosing = on ? g_player : s.on && (pMenu->moreFlags & 0x20u) != 0 ? 0 : -1;
+    if (s.choosing >= 0)
+    {
+        for (int p = s.choosing + 1; p < players::kMaxViews; ++p)
+            s.car[p] = 0; // back from a later player's
+        s.car[s.choosing] = s.choosing == 0 ? mainVars().p1Car : mainVars().p2Car;
+    }
     players::setMenuPad(1, on && g_player > 1 ? g_player : -1);
-    ps2_input_bindings::setPlayers(on ? players::humans() : 2);
+    ps2_input_bindings::setPlayers(s.on ? players::humans() : 1);
+    ps2_input_bindings::setMenuOwner(s.on ? std::max(s.choosing, 0) : -1);
     if (on)
         name(pMenu);
 }
@@ -442,6 +458,8 @@ int32_t ParseSelectionTags()
         m.iNumberOfLaps = f.gameStateData.gameConfig.iNumberOfLaps;
         m.pickupsOnOff = f.gameStateData.gameConfig.pickupsOnOff;
         m.raceType = ms.executeCode;
+        players::seats() = players::Seats{true};
+        ps2_input_bindings::takeSeats();
         break;
     case Code::GameLoad:
     case Code::GameSave:
@@ -1194,7 +1212,7 @@ void MenuItemDisabler(ptr32<sAMenuHeader> pHeader)
         {
             // Three or four players (rc_enhance_menu.cpp, Local): the keyboard and a gamepad for each of the others.
             const int people = enhance::localPlayers(p.address);
-            if (InputPadPresent(static_cast<eInputPad>(5)) && (people < 3 || ps2_input_bindings::gamepadCount() + 1 >= people))
+            if (InputPadPresent(static_cast<eInputPad>(5)) ? people < 3 || ps2_input_bindings::gamepadCount() + 1 >= people : ps2_input_bindings::gamepadCount() + 1 >= std::max(people, 2))
                 p->statusFlags = static_cast<uint8>(p->statusFlags & 0xfeu);
             else
             {
@@ -1206,6 +1224,38 @@ void MenuItemDisabler(ptr32<sAMenuHeader> pHeader)
         else if (tag == 0x1000006bu)
             p->statusFlags = static_cast<uint8>((at<uint32_t>(kTEditFlags) & 4u) == 0 ? p->statusFlags | 8u : p->statusFlags & 0xf7u);
     }
+}
+
+// Who plays with what, and who is choosing, at the bottom right of the menus (every page leaves that free) once the number of players is chosen.
+void DisplaySeats()
+{
+    const players::Seats &s = players::seats();
+    if (!s.on)
+        return;
+    GuestFrame frame(0x80);
+    const ptr32<char> line = frame.local<char>(0x10);
+    const widescreen::AnchorScope panel(rc::gfx::AnchorBottomRight, widescreen::AnchorScope::Panel);
+    const int people = std::min(players::humans(), players::kMaxViews);
+    int32_t widest = 0;
+    for (int p = 0; p < people; ++p)
+    {
+        std::snprintf(line.get(), 0x40, "%s", ps2_input_bindings::seatName(p).c_str());
+        widest = std::max(widest, static_cast<int32_t>(FontLength(line)));
+    }
+    const int32_t x = 618 - widest;
+    for (int p = 0; p < people; ++p)
+    {
+        const int16 y = static_cast<int16>(kScreenLines - 24 - 13 * (people - p));
+        const players::Colour c = players::colourOf(p);
+        std::snprintf(line.get(), 0x40, "P%d:", p + 1);
+        FontSetColour(c.r, c.g, c.b);
+        FontPrint(static_cast<int16>(x - 34), y, line);
+        std::snprintf(line.get(), 0x40, "%s", ps2_input_bindings::seatName(p).c_str());
+        const uint8 light = s.choosing < 0 || s.choosing == p ? 0x7f : 0x48;
+        FontSetColour(light, light, light);
+        FontPrint(static_cast<int16>(x), y, line);
+    }
+    FontSetColour(0x7f, 0x7f, 0x7f);
 }
 
 // The car-selection menu: the last UI group viewed from tag 0x1000020a. Returns how many there are.

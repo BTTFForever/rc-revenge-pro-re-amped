@@ -7871,14 +7871,34 @@ effects, and the race repeats exactly. Not checked: real third and fourth gamepa
   them. The one map is drawn after the last view: it marks the depth, which hides what is drawn there later. With 3 players it is in the
   free quarter. The countdown is drawn once, in the middle.
 - **Menus** (`rc_enhance_menu.cpp`). Multiplayer Race opens Local (2, 3, 4 players) and Online ("Not ready yet": not for a release). 3
-  and 4 players need a gamepad for each but one; with one too few for everybody player 1 has the keyboard alone. The game clears a
+  and 4 players need a gamepad for each but one (who has the keyboard is under "Who plays with what" below). The game clears a
   menu's row as it closes, so the Local page's is kept in `g.localSelection`.
 - **Cars** (`front_menu.cpp`, `carchoice`). Players 3 and 4 use player 2's car menu in turn, Back goes to the player before.
   `players::setMenuPad` puts a player's pad in place of pad 1 or 2 for the menus, which read only those; the presses are worked
   out on the replaced pad's buffer, as a copy of the player's own would repeat one press for ever.
 - **Pause and results.** Start pauses for anyone, and the menu then answers to that player's pad. The results mark players 3 (orange) and 4
-  (violet), and any player goes on from them or skips the fly-by. An unplugged gamepad pauses as before.
+  (violet) and are player 1's to go through; anyone skips the fly-by. An unplugged gamepad pauses as before.
 - **Sounds.** A sound takes the nearest of all the views; ambient ones play once.
+
+### Who plays with what (2027-01-01)
+
+User, after playing with four devices: hard to tell who is who, and everyone moved the menus.
+
+- **Seats** (`ps2_host_input.cpp` `resolveSeats`). With two or more people each player on Auto has one device, kept from the
+  menus through the race: player 1 the one pressed last when the number of players was chosen (`takeSeats`), the others the gamepads left
+  in order, and the first without one the keyboard, with player 1's keys. What is over is player 1's. A device chosen in PC Controls goes first.
+  A seat's gamepad that is unplugged is waited for. Two players now need one gamepad, not two.
+- **Menus** (`setMenuOwner`). After the Local page only player 1 is read, but each car menu only its own player; a pause menu still
+  belongs to who paused. Up to the Local page every device works.
+- **Shown**: the list at the bottom right of those menus (`DisplaySeats`, the one whose turn it is brighter), "P1" to "P4" in the players' colours at the
+  top of each picture, with the device's name below during the countdown (`HudPlayerTag`). In quarters the tag is drawn at full size
+  (`AnchorScope::fullSize`), beside the weapon's place.
+- **Light bars**: once a car is highlighted or chosen, its player's controller has its colour (the second paint's if an earlier player has that car).
+
+- **Found on the way.** A pause menu of player 1 also answered player 2; players 3 and 4's Start could pause and go on again in one press (the
+  pad that steps in now brings along what it holds, `input.cpp`). The HUD scale went toward edges that the window does not show (USA's
+  was 8 lines too high), so a small HUD was cut off at the top, slightly in single player and badly in quarters: now toward the visible edges;
+  at 100% nothing moves.
 
 Still to come: the order of the race beside the map with 3 players, markers that tell the cars apart, names, the Track Editor's races for
 3 and 4, PC Controls pages for players 3 and 4 (stage 3).

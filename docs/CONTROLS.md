@@ -12,7 +12,9 @@ connected gamepads' names; gamepads that are not connected are marked and skippe
 sticks...** pages, and Reset to defaults. **Auto** (the default for both players): player 1 reads the keyboard and every
 connected gamepad player 2 does not use (all of them drive; rumble goes to the one used last), player 2 the next
 gamepad connected after player 1's (kept while it stays connected; with one gamepad, player 2 has none); in a race with one
-player, player 1 reads that one too. A race pauses by itself when the gamepad a driving player was using drops out, and when the
+player, player 1 reads that one too. In **Multiplayer Race** each player on Auto has one device from the moment the number of players is
+chosen: player 1 the one that chose it, the others the gamepads left in order, and the first without one the keyboard (player 1's keys).
+The menus list them at the bottom right; from there on player 1 alone moves the menus, and each player their own car choice. A race pauses by itself when the gamepad a driving player was using drops out, and when the
 window loses the focus. A chosen
 gamepad that is not connected (at start, or unplugged) counts as Auto until it is back (logged as `[controls]`). **Race
 controls and menu controls are separate** (2026-12-06): the bindings on these pages apply only while a player drives (a
@@ -25,7 +27,7 @@ with the d-pad and both sticks; the keyboard has the default keys below (player 
 player 2's default keys). Start pauses either way, and in the pause menu Triangle goes back (from its first page: resumes the race). With Button prompts on "Match controls" the menus' key hints and the
 Track Editor's help show that standard mapping, and the rows of the controller layout pages ("Define Player n
 Controls", which are about driving) show the player's bindings. In the
-menus the keyboard and every connected gamepad can always navigate, whatever the devices
+menus (up to the choice of 2, 3 or 4 players) the keyboard and every connected gamepad can always navigate, whatever the devices
 are set to (not a device player 2 reads, such
 as player 2's keyboard), so neither a binding nor a device setting can lock you out. A button held while the game goes
 from driving to a menu (pausing, the finish) counts in the menu only once it has been released. Settings files from before Auto (no `controls_version=2` line) keep their devices, except the old defaults

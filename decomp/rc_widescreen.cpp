@@ -330,6 +330,12 @@ void AnchorScope::toQuarter(float &kx, float &bx, float &ky, float &by) const
 {
     float x, y;
     split::quarterPlace(m_quarter, x, y);
+    if (m_fullSize)
+    {
+        bx += x - 2048.0f * 16.0f;
+        by += y - 2048.0f * 16.0f + static_cast<float>(kHalfLines) * 0.5f;
+        return;
+    }
     kx *= 0.5f;
     bx = x + (bx - 2048.0f * 16.0f) * 0.5f;
     ky *= 0.5f;
@@ -409,7 +415,7 @@ void AnchorScope::apply()
     const bool across = m_split && w.minY < kCentreY - (8 << 4) && w.maxY > kCentreY + (8 << 4);
     if (m_split && !across)
         (midY < kCentreY ? bottom : top) = kCentreY;
-    float ax, ay;
+    float ax, ay, seenX = 0.0f, seenY = 0.0f;
     if (m_kind == Ui)
     {
         ax = static_cast<float>(kCentreX);
@@ -435,9 +441,19 @@ void AnchorScope::apply()
             x = wsAnchor = kLeftX;
         ax = static_cast<float>(x);
         ay = row < 0 ? static_cast<float>(top) : row > 0 ? static_cast<float>(bottom) : static_cast<float>(top + bottom) * 0.5f;
+        // The HUD scale goes toward the edges that are seen: the frame is 2048 -/+ half its lines and the window leaves out about
+        // 3 lines and 9 pixels of it at each side, twice that in a quarter's own measure (from its middle). Nothing at 100%.
+        const int32_t unseen = m_quarter >= 0 ? 7 << 4 : 3 << 4, side = m_quarter >= 0 ? 18 << 4 : 0;
+        if (row < 0 && top == kCentreY - kHalfLines)
+            seenY = static_cast<float>((2048 << 4) - kHalfLines + unseen) - ay;
+        else if (row > 0 && bottom == kCentreY + kHalfLines)
+            seenY = static_cast<float>((2048 << 4) + kHalfLines - unseen) - ay;
+        seenX = static_cast<float>(x == kLeftX ? side : x == kRightX ? -side : 0);
     }
     compose(w.kx, w.bx, hs, static_cast<float>(wsAnchor), s, ax);
     compose(w.ky, w.by, 1.0f, 0.0f, s * pictureTall(), ay); // Europe's shape (rc_decomp.h)
+    w.bx += seenX * (1.0f - s);
+    w.by += seenY * (1.0f - s);
     if (m_toLeft)
         w.bx += m_leftDx * w.kx;
     if (m_quarter >= 0 && m_kind == Hud && m_anchor == 9)

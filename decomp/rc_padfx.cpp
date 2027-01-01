@@ -300,6 +300,7 @@ void front()
         s = Seen{};
     const mainClass &m = G(mainVarG);
     int carPort = -1, carType = 0;
+    const players::Seats &seats = players::seats();
     if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms)
         if (const ptr32<sAMenuHeader> menu = ms->pActiveMenu; menu && (menu->moreFlags & 0x20u) != 0)
         {
@@ -308,6 +309,8 @@ void front()
             const uint32_t which = menu->pSelection.address;
             carPort = which == 2 || which == guest_addr(&m.car2CarMenuPos) ? 1 : 0;
             carType = carPort ? m.p2Car : m.p1Car;
+            if (seats.on && seats.choosing >= 0)
+                carPort = seats.choosing;
         }
     carouselTurn(carPort >= 0 ? G(pMenuSystemG)->pActiveMenu.address : 0u, carPort, carType);
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
@@ -315,7 +318,16 @@ void front()
         setDriving(port, false); // menus: the standard mapping
         g_surface[port] = Surface::Road;
         ps2_padfx::clearTriggers(port, "off: menus");
-        if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
+        // Several players: each controller keeps the colour of the car its player chose, in the paint they will have.
+        const int chose = seats.on && port < players::kMaxViews ? seats.car[port] : 0;
+        if (chose >= OBJECT_TYPE_BADDRC && chose <= OBJECT_TYPE_ROCKETCAR)
+        {
+            bool alt = false;
+            for (int k = 0; k < port; ++k)
+                alt = alt || seats.car[k] == chose;
+            ps2_padfx::setLight(port, carColour(chose, alt), 0, kCarSelect[chose - 1]);
+        }
+        else if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
             ps2_padfx::setLight(port, carColour(carType, false), 0, kCarSelect[carType - 1]);
         else
             ps2_padfx::setLight(port, kMenuColour, 0, "menu");
@@ -334,6 +346,7 @@ uint32_t activeMenuPads()
 // The active menu's pads as this frame began (frame() runs before the menus take their input): a confirm can switch
 // to the next page before its sound plays, as player 1's car choice does to player 2's page.
 uint32_t g_menuPads = 0;
+bool g_front = false; // the last frame was the front end's
 // The pad whose input the menu code took last (menuInput), -1 before any.
 int g_menuPad = -1;
 
@@ -341,6 +354,8 @@ int g_menuPad = -1;
 // otherwise the pad the menu code took the press from (AMenuNewProcessInput), else lastHitPadG.
 int menuPortNow()
 {
+    if (const players::Seats &seats = players::seats(); seats.on && g_front)
+        return std::max(seats.choosing, 0);
     const uint32_t pads = g_menuPads;
     if (pads == 0x08u || pads == 0x80u)
         return pads == 0x08u ? 1 : 0;
@@ -888,6 +903,7 @@ void frame(Where where)
     // Pacing B5 (rc_sound_pace.h): the 59.94 Hz ticks of the race's game time this call stands for (1 at 60 fps and
     // above, and with RC_REALTIME=0), for the per-frame counts that follow the car.
     g_raceTicks = where == Where::Race ? soundpace::takeGame(soundpace::GameItem::Padfx) : 1u;
+    g_front = where == Where::Front;
     g_menuPads = activeMenuPads();
     ps2_padfx::setLightEnabled(settings::get().lightBar);
     ps2_padfx::setRumbleStrength(settings::get().menuHaptics);

@@ -71,6 +71,18 @@ Extra &extra(int player); // 2 to 7
 void setMenuPad(int slot, int player);
 int menuPad(int slot);
 
+// Who is who when several people play on this PC: on in the menus after the number of players is chosen, until the race.
+struct Seats
+{
+    bool on = false;
+    int choosing = -1;         // the player whose car menu is open
+    uint8_t car[kMaxViews]{};  // the cars chosen so far (the open menu's included), 0 none
+};
+Seats &seats();
+// "P1" and the player's colour (0 to 0x7f a channel), and what they play with.
+struct Colour { uint8_t r, g, b; };
+Colour colourOf(int player);
+
 // The polygon channels of views 3 and 4 (rdr.cpp: two each, as the first two views have), in the extension block.
 inline constexpr uint32_t kExtraChannels = cars::kGuestBase + 0x2000u, kExtraChannelsEnd = kExtraChannels + 0x1000u;
 

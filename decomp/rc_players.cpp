@@ -85,6 +85,18 @@ namespace { int g_menuPad[2] = {-1, -1}; }
 void setMenuPad(int slot, int player) { g_menuPad[slot & 1] = player >= 2 && player < kMaxPlayers ? player : -1; }
 int menuPad(int slot) { return g_menuPad[slot & 1]; }
 
+Seats &seats()
+{
+    static Seats s;
+    return s;
+}
+Colour colourOf(int player)
+{
+    static constexpr Colour k[kMaxPlayers] = {{0x40, 0x7f, 0x28}, {0x30, 0x68, 0x7f}, {0x7f, 0x50, 0x10}, {0x68, 0x38, 0x7f},
+                                              {0x7f, 0x7f, 0x20}, {0x7f, 0x28, 0x28}, {0x20, 0x7f, 0x70}, {0x7f, 0x7f, 0x7f}};
+    return k[player & (kMaxPlayers - 1)];
+}
+
 Extra &extra(int player) { return g_extra[std::clamp(player - 2, 0, kMaxPlayers - 3)]; }
 
 uint8_t &startBoost(uint32_t playerType)

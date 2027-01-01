@@ -230,9 +230,18 @@ void InputHandler()
         readButtons(e.active, static_cast<uint16_t>(~pad.buttons));
         std::memcpy(e.sticks, pad.sticks, 4);
     }
+    static int stoodIn[2] = {-1, -1};
     for (int slot = 0; slot < 2; ++slot)
-        if (const int p = players::menuPad(slot); p >= 2 && p < humans)
+    {
+        const int p = players::menuPad(slot);
+        const bool fresh = p != stoodIn[slot];
+        stoodIn[slot] = p;
+        if (p >= 2 && p < humans)
         {
+            // What the player holds as their pad steps in is no new press: the Start that paused would go on again at once.
+            if (fresh)
+                for (int k = 0; k < 16; ++k)
+                    before[16 * slot + k] = static_cast<uint8>(players::extra(p).active[k] & 0xdf);
             // As if this player's pad had been read above instead (the presses not yet used are kept there, not in extra()).
             ps2_input_bindings::Pad pad;
             ps2_input_bindings::pad(p, pad);
@@ -240,6 +249,7 @@ void InputHandler()
             readButtons(v.activeBuffer + 16 * slot, static_cast<uint16_t>(~pad.buttons));
             std::memcpy(slot == 0 ? &v.analog1A : &v.analog2A, players::extra(p).sticks, 4);
         }
+    }
 
     // The motors: the small one follows vState through the user's count, the large one fades from the user's level.
     // Pacing B5 (rc_sound_pace.h): the counts step once per 59.94 Hz tick of real time this call stands for (1 at 60

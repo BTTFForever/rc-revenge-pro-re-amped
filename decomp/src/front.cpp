@@ -39,6 +39,7 @@ void RcInterpEndDraw();
 }
 
 namespace rc {
+void DisplaySeats(); // front_menu.cpp
 
 using namespace front;
 
@@ -543,6 +544,7 @@ void FrontEndProcess()
                             else
                                 ShowMessage();
                             MenuItemDisabler(menuSystem().pActiveMenu);
+                            DisplaySeats();
                         }
                     }
                     else if (f.flagPTT == 2)

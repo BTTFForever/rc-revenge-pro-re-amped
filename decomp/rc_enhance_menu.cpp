@@ -1318,6 +1318,17 @@ int localPlayers(uint32_t item)
     return 0;
 }
 
+// The menus before the number of players is chosen: the main menu, the Race Menu, Multiplayer Race and its pages.
+bool beforePlayers(uint32_t menu)
+{
+    if (menu == g.mainMenu || menu == g.raceMenu)
+        return true;
+    for (const int id : {PageMultiplayer, PageLocal, PageOnline})
+        if (g.front[id].made && menu == g.front[id].header)
+            return true;
+    return false;
+}
+
 // How many players the Local page's row chosen last is for.
 int localPlayersChosen()
 {

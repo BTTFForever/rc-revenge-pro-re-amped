@@ -101,9 +101,14 @@ namespace ps2_input_bindings
     // The race has one human player: while they drive, every gamepad no player chose is theirs (else player 2's Auto one
     // would do nothing).
     void setOnePlayer(bool one);
-    // How many players have a pad here (2 to 4; 2 outside a race of more). Players past it read nothing and take no
-    // gamepad, so a third gamepad still drives the menus.
+    // How many people play on this PC (1 to 4). From two on, in the menus after Local too, every player on Auto keeps one device
+    // (takeSeats). A pad past that reads nothing.
     void setPlayers(int count);
+    // The number of players was just chosen: the device pressed last is player 1's, the others' are given out anew.
+    void takeSeats();
+    // The menus are this player's alone (0 to 3): what the others press outside driving is not read. -1: everyone's.
+    void setMenuOwner(int player);
+    std::string seatName(int player); // short, for the menus: "DualSense", "Steam Controller", "Keyboard"
     // Players 3 and 4, whose pads the game does not read through libpad: the logic frame's snapshot, and the motors.
     struct Pad
     {

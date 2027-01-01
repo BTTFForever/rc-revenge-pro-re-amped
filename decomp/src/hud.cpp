@@ -17,6 +17,7 @@
 #include "rc_draw2d.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
+#include "runtime/ps2_input_bindings.h"
 #include "weapon.h"
 
 #include <algorithm>
@@ -667,6 +668,34 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
         HudSpriteMirror(ptr32<_sSprite>(at<uint32_t>(res + 8u)), mapX, mapY, 0x2282828);
 }
 
+// Enhancement: whose picture it is, at its top when several people play on this PC: "P1", and before the start what they play with.
+void HudPlayerTag(int8 size, int8 player)
+{
+    const int who = at<int32_t>(kMainWhichSplit);
+    rc::widescreen::AnchorScope scope(rc::gfx::AnchorTop);
+    scope.fullSize(); // (a quarter's panels are half as large)
+    GuestFrame frame(0x80);
+    const ptr32<char> line = frame.local<char>(0x10);
+    int32_t x = 320;
+    const int32_t y = 14 + (size == 2 && player != 0 ? kScreenLines / 2 : 0);
+    const int32_t centre = x;
+    if (split::quarters())
+        x -= 26; // beside the weapon, which is at the top in the middle
+    const auto centred = [&](int32_t row) { print(x - static_cast<int32_t>(FontLength(line)) / 2, row, line.address); };
+    const players::Colour c = players::colourOf(who);
+    std::snprintf(line.get(), 0x40, "P%d", who + 1);
+    FontSetColour(c.r, c.g, c.b);
+    centred(y);
+    if (G(hudVarG).iReadySteadyGo != 0)
+    {
+        std::snprintf(line.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
+        FontSetColour(0x7f, 0x7f, 0x7f);
+        x = centre;
+        centred(y + 14);
+    }
+    FontSetColour(0x64, 0x64, 0x64);
+}
+
 // The wrong-way and lost signs (flashing), and the weapon held: its count and its icon, which fades in from white.
 void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
 {
@@ -860,6 +889,8 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
                     HudBottomLeft(pObj, size, player);
             }
             HudMiddle(pObj, size, whose);
+            if (at<uint8_t>(kMainSplit) != 0)
+                HudPlayerTag(size, whose);
             if (quarters)
             {
                 GfxP2_ScissorOnly(0, 0, 0x27f, kScreenLines - 1);

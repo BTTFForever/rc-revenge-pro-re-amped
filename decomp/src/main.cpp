@@ -806,7 +806,8 @@ void MainGameProcess()
     call(kInputClearVibrationVals);
     guest_call(kPlayerSetVibrate, 0, 0, 0);
     guest_call(kPlayerSetVibrate, 0, 0, 1);
-    ps2_input_bindings::setPlayers(2);
+    ps2_input_bindings::setPlayers(1);
+    ps2_input_bindings::setMenuOwner(-1);
     fadeMusicOut();
     guest_call(kRevSfxStopAll, status() == 2 ? 0 : 1);
     // Up to 30 frames for both pads to report in.
