@@ -332,7 +332,8 @@ void AnchorScope::toQuarter(float &kx, float &bx, float &ky, float &by) const
     split::quarterPlace(m_quarter, x, y);
     if (m_fullSize)
     {
-        bx += x - 2048.0f * 16.0f;
+        const float edge = static_cast<float>(anchorX(m_anchor) - kCentreX); // kept to its own side's edge
+        bx += x - 2048.0f * 16.0f - edge * 0.5f;
         by += y - 2048.0f * 16.0f + static_cast<float>(kHalfLines) * 0.5f;
         return;
     }
@@ -443,7 +444,7 @@ void AnchorScope::apply()
         ay = row < 0 ? static_cast<float>(top) : row > 0 ? static_cast<float>(bottom) : static_cast<float>(top + bottom) * 0.5f;
         // The HUD scale goes toward the edges that are seen: the frame is 2048 -/+ half its lines and the window leaves out about
         // 3 lines and 9 pixels of it at each side, twice that in a quarter's own measure (from its middle). Nothing at 100%.
-        const int32_t unseen = m_quarter >= 0 ? 7 << 4 : 3 << 4, side = m_quarter >= 0 ? 18 << 4 : 0;
+        const int32_t unseen = m_fullSize ? 4 << 4 : m_quarter >= 0 ? 7 << 4 : 3 << 4, side = m_fullSize ? 9 << 4 : m_quarter >= 0 ? 18 << 4 : 0;
         if (row < 0 && top == kCentreY - kHalfLines)
             seenY = static_cast<float>((2048 << 4) - kHalfLines + unseen) - ay;
         else if (row > 0 && bottom == kCentreY + kHalfLines)

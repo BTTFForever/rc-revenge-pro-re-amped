@@ -7890,9 +7890,9 @@ User, after playing with four devices: hard to tell who is who, and everyone mov
   A seat's gamepad that is unplugged is waited for. Two players now need one gamepad, not two.
 - **Menus** (`setMenuOwner`). After the Local page only player 1 is read, but each car menu only its own player; a pause menu still
   belongs to who paused. Up to the Local page every device works.
-- **Shown**: the list at the bottom right of those menus (`DisplaySeats`, the one whose turn it is brighter), "P1" to "P4" in the players' colours at the
-  top of each picture, with the device's name below during the countdown (`HudPlayerTag`). In quarters the tag is drawn at full size
-  (`AnchorScope::fullSize`), beside the weapon's place.
+- **Shown**: the list at the bottom right of those menus (`DisplaySeats`, the one whose turn it is brighter), "P1" to "P4" in the players' colours
+  beside each picture's position number, with the device's name next to it during the countdown (`HudPlayerTag`). In quarters the tag is drawn at full size
+  (`AnchorScope::fullSize`).
 - **Light bars**: once a car is highlighted or chosen, its player's controller has its colour (the second paint's if an earlier player has that car).
 
 - **Found on the way.** A pause menu of player 1 also answered player 2; players 3 and 4's Start could pause and go on again in one press (the

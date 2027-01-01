@@ -668,30 +668,34 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
         HudSpriteMirror(ptr32<_sSprite>(at<uint32_t>(res + 8u)), mapX, mapY, 0x2282828);
 }
 
-// Enhancement: whose picture it is, at its top when several people play on this PC: "P1", and before the start what they play with.
+// Enhancement: whose picture it is, beside the position when several people play on this PC (user, 2027-01-01): "P1", and before the
+// start what they play with.
 void HudPlayerTag(int8 size, int8 player)
 {
     const int who = at<int32_t>(kMainWhichSplit);
-    rc::widescreen::AnchorScope scope(rc::gfx::AnchorTop);
+    const bool quarter = split::quarters(), left = leftQuarter();
+    // Side by side, AnchorScope puts player 1's at the left edge as far in as this is from the right one.
+    const bool mirrored = !quarter && who == 0 && split::raceSideBySide();
+    rc::widescreen::AnchorScope scope(left ? rc::gfx::AnchorTopLeft : rc::gfx::AnchorTopRight);
     scope.fullSize(); // (a quarter's panels are half as large)
-    GuestFrame frame(0x80);
-    const ptr32<char> line = frame.local<char>(0x10);
-    int32_t x = 320;
-    const int32_t y = 14 + (size == 2 && player != 0 ? kScreenLines / 2 : 0);
-    const int32_t centre = x;
-    if (split::quarters())
-        x -= 26; // beside the weapon, which is at the top in the middle
-    const auto centred = [&](int32_t row) { print(x - static_cast<int32_t>(FontLength(line)) / 2, row, line.address); };
-    const players::Colour c = players::colourOf(who);
-    std::snprintf(line.get(), 0x40, "P%d", who + 1);
-    FontSetColour(c.r, c.g, c.b);
-    centred(y);
+    GuestFrame frame(0x90);
+    const ptr32<char> tag = frame.local<char>(0x10), device = frame.local<char>(0x20);
+    std::snprintf(tag.get(), 0x10, "P%d", who + 1);
+    device[0] = 0;
     if (G(hudVarG).iReadySteadyGo != 0)
+        std::snprintf(device.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
+    const int32_t tagWidth = static_cast<int32_t>(FontLength(tag)), deviceWidth = device[0] != 0 ? static_cast<int32_t>(FontLength(device)) + 8 : 0;
+    const int32_t in = quarter ? 50 : mirrored ? 122 : 96; // from the edge, past the number
+    const int32_t y = (quarter ? 14 : 26) - (RC_VERSION_EU ? 6 : 0) + (size == 2 && player != 0 ? (RC_VERSION_EU ? 0x80 : 0x70) : 0);
+    const bool tagFirst = left || mirrored; // the tag is next to the number, the device further in
+    const int32_t start = left ? in : 640 - in - tagWidth - deviceWidth;
+    const players::Colour c = players::colourOf(who);
+    FontSetColour(c.r, c.g, c.b);
+    print(tagFirst ? start : start + deviceWidth, y, tag.address);
+    if (deviceWidth != 0)
     {
-        std::snprintf(line.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
         FontSetColour(0x7f, 0x7f, 0x7f);
-        x = centre;
-        centred(y + 14);
+        print(tagFirst ? start + tagWidth + 8 : start, y, device.address);
     }
     FontSetColour(0x64, 0x64, 0x64);
 }

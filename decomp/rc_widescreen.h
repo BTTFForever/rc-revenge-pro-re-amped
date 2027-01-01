@@ -48,7 +48,7 @@ public:
         m_own[0] = x0, m_own[1] = y0, m_own[2] = x1, m_own[3] = y1;
         m_hasOwn = true;
     }
-    // In a quarter: at the whole screen's size, from the middle of the quarter's top edge (an AnchorTop element).
+    // In a quarter: at the whole screen's size, from its anchor at the quarter's top edge.
     void fullSize() { m_fullSize = m_quarter >= 0; }
     // In a quarter: an element of the right side moved by dx pixels to the left side, and anchored there.
     void toLeft(float dx) { m_toLeft = m_quarter >= 0, m_leftDx = dx * 16.0f; }
