@@ -19,7 +19,7 @@ constexpr uint32_t kBlockEnd = kExtraGlintSpots + 2u * 0x10u;
 
 static_assert(cars::kChampPoints + cars::kMaxCars <= kExtraPlayers, "the car tables reach the players'");
 static_assert(kExtraPlayers + 6u * kPlayerBytes <= kExtraCameras);
-static_assert(kBlockEnd <= cars::kGuestEnd, "the extension block is full");
+static_assert(kBlockEnd <= kExtraChannels && kExtraChannelsEnd <= cars::kGuestEnd, "the extension block is full");
 static_assert((kExtraRainCameras & 15u) == 0 && (kExtraCameras & 15u) == 0, "vectors are read 16 bytes at a time");
 static_assert(sizeof(sPlayer) == kPlayerBytes && sizeof(_sCamera) == kCameraBytes);
 
@@ -62,6 +62,7 @@ int cameraIndex(uint32_t address)
 }
 
 int views() { return G(mainVarG).splitScreen == 0 ? 1 : std::clamp(humans(), 2, kMaxViews); }
+bool quarters() { return views() > 2; }
 int viewOf(int player)
 {
     // The first two as the game has them: player n's picture is picture n.
@@ -79,6 +80,10 @@ int32_t soundFlags(uint32_t playerType, int32_t base)
     const int view = viewOf(indexOf(playerType));
     return view < 0 ? base + kComputer : base + (view & 1) + (view >= 2 ? kSecondPair : 0);
 }
+
+namespace { int g_menuPad[2] = {-1, -1}; }
+void setMenuPad(int slot, int player) { g_menuPad[slot & 1] = player >= 2 && player < kMaxPlayers ? player : -1; }
+int menuPad(int slot) { return g_menuPad[slot & 1]; }
 
 Extra &extra(int player) { return g_extra[std::clamp(player - 2, 0, kMaxPlayers - 3)]; }
 

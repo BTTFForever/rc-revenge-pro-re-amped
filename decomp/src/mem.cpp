@@ -18,6 +18,7 @@
 namespace rc {
 
 extern int32_t g_mostListCalls; // rdr.cpp
+int32_t listCalls();
 
 namespace {
 
@@ -99,8 +100,8 @@ void heapCheck(unsigned long long frame)
         return report("a free block missing from the ring", last, header.address);
     leastFree = freeBytes < leastFree ? freeBytes : leastFree;
     if (frame % 3600u == 0)
-        std::fprintf(stderr, "[heap-check] frame %llu: %u used, %u free, %u KB free, largest %u KB, least so far %u KB; longest draw list %d of 1000\n", frame, used,
-                     free, freeBytes >> 10, largest >> 10, leastFree >> 10, g_mostListCalls);
+        std::fprintf(stderr, "[heap-check] frame %llu: %u used, %u free, %u KB free, largest %u KB, least so far %u KB; longest draw list %d of %d\n", frame, used,
+                     free, freeBytes >> 10, largest >> 10, leastFree >> 10, g_mostListCalls, listCalls());
 }
 
 // What the game does when the heap is full: nothing, and the allocation reports failure.

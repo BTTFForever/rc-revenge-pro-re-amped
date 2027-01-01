@@ -12,6 +12,8 @@
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_vfx_pace.h"
 #include "../rc_ui_pace.h"
+#include "../rc_players.h"
+#include "../rc_split.h"
 #include "rc_draw2d.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
@@ -68,6 +70,7 @@ void HudRotSpriteHI(ptr32<_sSprite> pSpr, ee_float fX, ee_float fY, uint32 rgb, 
 void HudWrongWayX(int32 iX, int32 iY, int32 iD);
 void HudLost(int32 iX, int32 iY, int32 iD);
 void HudFormatNumFont(ptr32<char> pString, int32 lapTime);
+void GfxP2_ScissorOnly(int32_t x1, int32_t y1, int32_t x2, int32_t y2); // rdr.cpp
 void HudTopLeft(ptr32<_sObject> pObj, int8 size, int8 player);
 void HudTopRight(ptr32<_sObject> pObj, int8 size, int8 player);
 void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player);
@@ -96,6 +99,11 @@ const ee_float kScreenTopF = ee_float(static_cast<float>(kScreenTop));
 ee_float constant(uint32_t address) { return at<ee_float>(address); }
 int16_t slide() { return at<int16_t>(kHudSlide); }
 float g_slideRest = 0.0f; // what slide() leaves out of the slide at the frame's time (SlideAtFrame below): the panels move evenly
+// Three or four pictures: the left-hand ones have their right-hand panels at the screen's left edge, so every player's are in the
+// screen's outer corners and the map in the middle covers none (user, 2027-01-01).
+bool leftQuarter() { return split::quarters() && (at<int32_t>(kMainWhichSplit) & 1) == 0; }
+// How far to the left a panel whose left edge is at `left` goes to be `margin` from the edge; it slides in from there.
+float leftBy(int32_t left, int32_t margin) { return static_cast<float>(margin - left) - 2.0f * (static_cast<float>(slide()) + g_slideRest); }
 uint32_t hudRes() { return at<uint32_t>(at<uint32_t>(kLevelPtr) + 0x40u); }
 
 // GIF packed data.
@@ -279,7 +287,7 @@ void HudCreate()
     at<uint8_t>(kHudPress) = 0x78;
     at<int32_t>(kHud + 0x74u) = 0;
     at<int32_t>(kHud + 0x78u) = 0;
-    if (at<uint8_t>(kMainSplit) != 0)
+    if (at<uint8_t>(kMainSplit) != 0 && !players::quarters())
     {
         at<int32_t>(kHud + 0x8cu) = 0x1c;
         at<int32_t>(kHud + 0x90u) = RC_VERSION_EU ? 0xe8 : 200;
@@ -459,7 +467,10 @@ void HudTopRight(ptr32<_sObject> pObj, int8 arg1, int8 player)
 {
     // Side tag: this element's sprites and text in the 2D packet.
     const rc::gfx::HudTag hud{rc::gfx::HudTopRight, rc::gfx::AnchorTopRight, {}};
-    const rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
+    rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
+    const bool left = leftQuarter();
+    if (left)
+        anchorScope.toLeft(leftBy(0x212, 25));
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudTopRight, static_cast<uint32_t>(player)}, &hud);
     const uint32_t car = pObj.address;
     const int32_t down = player == 0 ? 0 : (RC_VERSION_EU ? 0x80 : 0x70);
@@ -479,7 +490,7 @@ void HudTopRight(ptr32<_sObject> pObj, int8 arg1, int8 player)
                 at<uint16_t>(car + 0x13eu) = at<uint16_t>(car + 0x13cu);
             const int32_t position = at<int32_t>(car + 0xe8u) != 0 ? at<int16_t>(car + 0x13cu) : at<int16_t>(car + 0x13eu);
             lift = 0;
-            HudSprite(ptr32<_sSprite>(at<uint32_t>(res + 0x24u + 4u * static_cast<uint32_t>(position))), ee_itof(slide() + (RC_VERSION_EU ? 0x230 : 0x228)),
+            HudSprite(ptr32<_sSprite>(at<uint32_t>(res + 0x24u + 4u * static_cast<uint32_t>(position))), ee_itof(slide() + (left ? 0x212 : RC_VERSION_EU ? 0x230 : 0x228)),
                       ee_itof(down - (slide() - 8)), 0x2808080);
             laps = at<int16_t>(car + 0x104u);
         }
@@ -530,7 +541,9 @@ void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player)
 {
     // Side tag: this element's sprites and text in the 2D packet.
     const rc::gfx::HudTag hud{rc::gfx::HudBottomRight, rc::gfx::AnchorBottomRight, {}};
-    const rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
+    rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
+    if (leftQuarter())
+        anchorScope.toLeft(leftBy(0x1e4 + (RC_VERSION_EU ? 0xc : 0), 6));
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudBottomRight, static_cast<uint32_t>(player)}, &hud);
     const rc::draw2d::Nudge nudge(g_slideRest, size == 2 ? g_slideRest * 0.5f : g_slideRest);
     const uint32_t res = hudRes();
@@ -699,15 +712,20 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
                 HudLost(0x140, 0x48, 0x18);
         }
         }
-        const uint32_t splat = kHud + 0x7cu + static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u;
+        // The weapon's fade and place: the game has two of each; in quarters the fades are ours and the place is the single player's.
+        static int32_t quarterFade[players::kMaxViews] = {-1, -1, -1, -1};
+        const bool quarters = split::quarters();
+        const uint32_t which = quarters ? 0u : static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u;
+        const uint32_t splat = kHud + 0x7cu + static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u; // (its clock's name too)
+        int32_t &held = quarters ? quarterFade[at<int32_t>(kMainWhichSplit) & 3] : at<int32_t>(splat);
         if (at<int8_t>(car + 0x194u) == 0)
         {
-            at<int32_t>(kHud + 0x7cu + static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u) = -1;
+            held = -1;
             return;
         }
-        const int32_t fade = at<int32_t>(splat);
+        const int32_t fade = held;
         if (fade == -1)
-            at<int32_t>(splat) = 0xff;
+            held = 0xff;
         else if (fade >= 0x81)
         {
             // Pacing B4: -2 a 59.94 Hz tick of the frame's time (rc_vfx_pace.h; 64 ticks, 1.07 s, at any frame rate);
@@ -715,13 +733,12 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
             int32_t value = fade;
             for (uint32_t k = rc::vfxpace::ticks(splat, 0x4b); k != 0 && value >= 0x81; --k)
                 value -= 2;
-            at<int32_t>(splat) = value;
+            held = value;
             if (rc::uipace::logOn() && value != fade)
                 rc::uipace::log("weapon-fade", value, at<int32_t>(sym::mainVarG + 0x1cu));
         }
-        const uint32_t which = static_cast<uint32_t>(at<int32_t>(kMainWhichSplit)) * 4u;
         const int32_t py = at<int32_t>(kHud + 0x8cu + which), px = at<int32_t>(kHud + 0x84u + which);
-        rgb = static_cast<uint32_t>(at<int32_t>(kHud + 0x7cu + which)) * 0x10101u | 0x80000000u;
+        rgb = static_cast<uint32_t>(held) * 0x10101u | 0x80000000u;
         guest_call(kSprintf, kBuff, (sym::sec_sdata + 0x218u), static_cast<int32_t>(at<int8_t>(car + 0x194u))); // "%d"
         weaponScope.emplace(rc::widescreen::AnchorScope::kAuto);
         print(px + 0xd, py + (RC_VERSION_EU ? 4 : 0xc), kBuff);
@@ -819,19 +836,36 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
                 at<int32_t>(kHud + 0x78u) = 1;
             if (!pObj || res == 0 || at<uint16_t>(kMainPauseMenu) != 0)
                 return;
-            const int8 size = at<uint8_t>(kMainSplit) != 0 ? 2 : 1;
+            // Three or four pictures (rc_split.h): each quarter has the single player's panels, which AnchorScope puts at half
+            // size into it; the map is one for all, drawn with the last.
+            const bool quarters = split::quarters();
+            const int8 size = at<uint8_t>(kMainSplit) != 0 && !quarters ? 2 : 1;
+            const int8 whose = quarters ? 0 : player;
             saved = at<uint32_t>(kFontPtr); // read in the call's delay slot
             FontSet(ptr32<font>(at<uint32_t>(res + 0x4cu)));
             FontSetColour(0x64, 0x64, 0x64);
             const SlideAtFrame slideAtFrame; // pacing B4: the slide drawn where it is at the frame's game time
-            HudTopLeft(pObj, size, player);
-            HudTopRight(pObj, size, player);
+            if (quarters)
+            {
+                int x1, y1, x2, y2;
+                split::scissor(split::windowOf(player), x1, y1, x2, y2);
+                GfxP2_ScissorOnly(x1, y1, x2, y2); // the panels slide in from their own quarter's edge, not across the next
+            }
+            HudTopLeft(pObj, size, whose);
+            HudTopRight(pObj, size, whose);
             if (at<int32_t>(kMainVars) != 0x20)
             {
-                HudBottomRight(pObj, size, player);
-                HudBottomLeft(pObj, size, player);
+                HudBottomRight(pObj, size, whose);
+                if (!quarters)
+                    HudBottomLeft(pObj, size, player);
             }
-            HudMiddle(pObj, size, player);
+            HudMiddle(pObj, size, whose);
+            if (quarters)
+            {
+                GfxP2_ScissorOnly(0, 0, 0x27f, kScreenLines - 1);
+                if (player == players::views() - 1 && at<int32_t>(kMainVars) != 0x20)
+                    HudBottomLeft(pObj, size, 0); // over every picture (and it marks the depth, which would hide panels drawn after it)
+            }
             FontSet(ptr32<font>(saved));
             return;
         }

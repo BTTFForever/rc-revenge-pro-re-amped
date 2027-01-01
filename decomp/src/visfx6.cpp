@@ -542,14 +542,15 @@ void VfxRenderer_SpinPickup(ptr32<_sVfx_Object> mem)
     at<uint8_t>(sp + vfx::spr::kCode) = 0;
     at<float>(sp + vfx::spr::kScale) = 16.0f;
     at<float>(sp + vfx::spr::kPos + 8) = vfx::ahead(ee_itof(at<int16_t>(m + 0xec)), at<int16_t>(m + 0xf4), ph);
-    const uint32_t hud = sym::hudVarG + screen * 4; // hudVarG
+    const uint32_t hud = sym::hudVarG + (rc::split::quarters() ? 0u : screen * 4); // hudVarG
     const uint32_t offset = frame.local<float>(0).address, pos = frame.local<float>(0x10).address;
     at<float>(offset) = ee_itof(at<int32_t>(hud + 0x84) - 0x140) * ee_float(0.5f);
-    if (at<uint8_t>((sym::mainVarG + 0x368u)) == 0) // mainVarG.splitScreen
+    const bool quarters = rc::split::quarters(); // (the single player's picture and HUD at half size: as with one player)
+    if (at<uint8_t>((sym::mainVarG + 0x368u)) == 0 || quarters) // mainVarG.splitScreen
         at<float>(offset + 4) = ee_itof(kScreenLines / 2 - at<int32_t>(hud + 0x8c));
     else
         at<float>(offset + 4) = ee_itof(kScreenLines / 2 - at<int32_t>(hud + 0x8c)) * ee_float(at<float>(sym::lit4_327810));
-    if (rc::split::sideBySide())
+    if (rc::split::sideBySide() && !quarters)
     {
         // Vertical split screen (rc_split.h): toward the weapon box where the HUD now draws it (player 1's mirrored
         // into the left half, player 2's moved into the right one, both at the top), through the half's projection.
@@ -853,7 +854,7 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
     const uint32_t hudRes = at<uint32_t>(at<uint32_t>(sym::pLvlG) + 0x40); // pLvlG->pHudRes
     const uint32_t screen = at<uint32_t>((sym::mainVarG + 0x378u));                      // mainVarG.iWhichSplitScreen
     const bool split = at<uint8_t>((sym::mainVarG + 0x368u)) != 0;                       // mainVarG.splitScreen
-    if (split && screen != 1)
+    if (split && screen != static_cast<uint32_t>(players::views() - 1))
         return;
     const bool ours = split && rc::realtime();
     const rc::split::WholeScreen whole(split && rc::split::sideBySide());
@@ -965,7 +966,7 @@ void VfxRenderer_ReadySteadyGo(ptr32<_sVfx_Object> mem)
                 for (uint32_t k = 0; k < 3; ++k)
                     v[axis] += at<float>(matrix + 0x10 * k + 4 * axis) * (at<float>(quad + 0x10 * corner + 4 * k) - eye[k]);
             c[corner][0] = rc::split::centreX() - 1728.0f + v[0] / v[2] * at<float>(kVisFx + 0x1b0);
-            c[corner][1] = static_cast<float>(kScreenLines / 2) + (split && !rc::split::sideBySide() ? rc::split::kSecondViewDown : 0.0f) - v[1] / v[2] * at<float>(kVisFx + 0x1b4);
+            c[corner][1] = static_cast<float>(kScreenLines / 2) + (split && !rc::split::sideBySide() ? rc::split::kSecondViewDown : rc::split::centreY() - 2048.0f) - v[1] / v[2] * at<float>(kVisFx + 0x1b4);
         }
         vfxpace::trace("countdown", picture, (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4.0f, (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4.0f,
                        std::hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]), static_cast<float>(life) - ph);

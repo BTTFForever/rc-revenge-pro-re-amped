@@ -410,6 +410,8 @@ void AMenuSetMITColour(ptr32<sAMenuHeader> pHeader, ptr32<sMenuItemStd> pMenuIte
     GuestFrame frame(0x50);
     const auto dimmed = [&] { FontSetColour(pColourSet->tRed, static_cast<uint8>(pColourSet->tGreen >> 1), static_cast<uint8>(pColourSet->tBlue >> 1)); };
     const uint8_t status = pMenuItem->statusFlags;
+    if ((status & 0x30u) == 0x30u) // enhancement: players 3 and 4 (main2.cpp markPlayer): orange and violet
+        return (status & 0x40u) != 0 ? FontSetColour(0x5a, 0x30, 0x7f) : FontSetColour(0x7f, 0x48, 0);
     if ((status & 0x10u) != 0)
         return FontSetColour(0, 0x7f, 0);
     if ((status & 0x20u) != 0)

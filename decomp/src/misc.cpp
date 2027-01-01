@@ -389,6 +389,8 @@ void LsFrameInit(tTime time, uint8 splitScreen, int32_t whichScreen)
     camera.vertDrawOffset = 0.0_f;
     if (splitScreen != 0 && !split::sideBySide()) // vertical split screen (rc_split.h): no vertical offset
         camera.vertDrawOffset = whichScreen == 0 ? (RC_VERSION_EU ? -64.0_f : -56.0_f) : (RC_VERSION_EU ? 64.0_f : 56.0_f);
+    else if (split::sideBySide())
+        camera.vertDrawOffset = ee_float(split::centreY() - 2048.0f); // (0, or a quarter's)
     LsCameraToRdr(cameraAddress);
     Rdr_UseCamera(cameraAddress);
     GfxP2_DefRenderState();

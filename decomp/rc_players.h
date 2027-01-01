@@ -39,6 +39,7 @@ int cameraIndex(uint32_t address);
 int views();                                                              // the pictures of this race: 1, or 2 to 4 in split screen
 inline int viewCount(int32_t split) { return split == 0 ? 1 : views(); } // for the loops the original runs to splitScreen
 inline int cameraSlots() { const int n = views(); return n < 2 ? 2 : n; } // for the state kept for both cameras, split or not
+bool quarters(); // three or four pictures, each a quarter of the screen (rc_split.h)
 int viewOf(int player);                                                   // the view that follows a player, -1 if none here
 
 // What the rain and the glints keep per view (visFxVarG's two, then the block): the camera, its matrix, the last spot.
@@ -64,6 +65,14 @@ struct Extra
     uint16_t cameIn = 0;
 };
 Extra &extra(int player); // 2 to 7
+
+// The menus read pads 1 and 2 only. While player 3 or 4 has a menu (the pause they called, their car choice), their pad stands
+// in for one of those (slot 0 or 1); -1 gives it back.
+void setMenuPad(int slot, int player);
+int menuPad(int slot);
+
+// The polygon channels of views 3 and 4 (rdr.cpp: two each, as the first two views have), in the extension block.
+inline constexpr uint32_t kExtraChannels = cars::kGuestBase + 0x2000u, kExtraChannelsEnd = kExtraChannels + 0x1000u;
 
 // Keys 0 to 31 are pads 1 and 2's; a player p from the third on has 16 * p on.
 constexpr bool isExtraKey(uint32_t key) { return key - 32u < 96u; }

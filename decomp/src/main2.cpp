@@ -19,6 +19,7 @@ namespace rc {
 
 void menuSfxBack();       // amenu_process.cpp
 void InputHoldMenuBack(); // input.cpp
+bool_ InputHit(uint8 key); // input.cpp
 
 using namespace mainunit;
 
@@ -51,6 +52,8 @@ void markPlayer(uint32_t item, uint32_t car)
         at<uint8_t>(item + 0x17u) |= 0x10;
     else if (type == 1)
         at<uint8_t>(item + 0x17u) |= 0x20;
+    else if (players::isExtra(type)) // players 3 and 4: both bits, and 0x40 for the fourth (amenu_display.cpp writes " - P3")
+        at<uint8_t>(item + 0x17u) |= players::indexOf(type) == 2 ? 0x30 : 0x70;
 }
 
 } // namespace
@@ -121,7 +124,7 @@ int32_t BuildResults(int32_t flag)
                     }
                 }
             }
-            at<uint8_t>(item + 0x17u) &= 0xcf;
+            at<uint8_t>(item + 0x17u) &= 0x8f;
             markPlayer(item, orderCar(i));
             item = at<uint32_t>(item + 8u);
         }
@@ -316,22 +319,29 @@ uint32_t pauseMenuStep(uint32_t pm)
         uint32_t hit1 = guest_call<uint32_t>(kInputHit, 3), hit2 = 0;
         if (at<uint32_t>(kMain + 0x34cu) == 0x10000200u)
             hit2 = guest_call<uint32_t>(kInputHit, 0x13);
+        // Players 3 and 4: their Start too. The menu they call is player 1's, read from their pad (rc_players.h setMenuPad).
+        int extraHit = 0;
+        if (at<uint32_t>(kMain + 0x34cu) == 0x10000200u && pmHalf(0x366) == 0)
+            for (int p = 2; p < players::views(); ++p)
+                if (InputHit(static_cast<uint8>(16 * p + 3)) != 0 && extraHit == 0)
+                    extraHit = p;
         uint32_t paused = pmHalf(0x366);
         if (at<uint16_t>(kPauseDelay) != 0 && paused == 0)
-            hit1 = hit2 = 0;
+            hit1 = hit2 = 0, extraHit = 0;
         // Enhancement: a controller that dropped out, or the window left, pauses as player 1's Start would (their pause menu
         // takes the keyboard and any controller, so it can always be left).
         if (paused == 0 && status() == 1 && ps2_input_bindings::takePauseRequest())
             hit1 = 1;
-        if (status() != 0x10 && (hit1 != 0 || hit2 != 0))
+        if (status() != 0x10 && (hit1 != 0 || hit2 != 0 || extraHit != 0))
         {
             const uint32_t menu = at<uint32_t>(kPauseMenu);
             if (paused == 0)
             {
                 const uint32_t first = at<uint32_t>(at<uint32_t>(menu + 0x14u) + 4u);
                 at<uint16_t>(first + 0x14u) &= 0xfffa;
-                if (hit1 != 0)
+                if (hit1 != 0 || hit2 == 0)
                 {
+                    players::setMenuPad(0, hit1 != 0 ? -1 : extraHit);
                     at<uint16_t>(kMain + 0x364u) = 1;
                     at<uint16_t>(first + 0x14u) |= 1;
                 }
@@ -438,10 +448,15 @@ uint32_t pauseMenuStep(uint32_t pm)
             }
         }
     }
+    if (pmHalf(0x366) != 1)
+        players::setMenuPad(0, -1);
     if (status() != 0x20)
         return 0;
     const int32_t total = carCount();
-    if (guest_call<uint32_t>(kInputHit, 0xe) != 0 || guest_call<uint32_t>(kInputHit, 0x1e) != 0)
+    bool next = guest_call<uint32_t>(kInputHit, 0xe) != 0 || guest_call<uint32_t>(kInputHit, 0x1e) != 0;
+    for (int p = 2; p < players::views(); ++p)
+        next = InputHit(static_cast<uint8>(16 * p + 0xe)) != 0 || next;
+    if (next)
     {
         pmWord(0x174) = pmWord(0x174) + 1;
         guest_call(kInputResetAllHit);

@@ -846,7 +846,7 @@ void toWholeScreen(uint32_t quad)
     const exactpos::Vec3 rest = exactpos::effectsView();
     const float eye[3] = {at<float>(kCamTrans) + rest.x, at<float>(kCamTrans + 4) + rest.y, at<float>(kCamTrans + 8) + rest.z};
     const float zoom = split::zoom();
-    const float side = (split::centreX() - 2048.0f) / at<float>(sym::visFxVarG + 0x1b0u), down = split::kSecondViewDown / at<float>(sym::visFxVarG + 0x1b4u);
+    const float side = (split::centreX() - 2048.0f) / at<float>(sym::visFxVarG + 0x1b0u), down = (split::kSecondViewDown - (split::centreY() - 2048.0f)) / at<float>(sym::visFxVarG + 0x1b4u);
     for (uint32_t corner = 0; corner < 4; ++corner)
     {
         float *const v = &at<float>(quad + 0x10u * corner);

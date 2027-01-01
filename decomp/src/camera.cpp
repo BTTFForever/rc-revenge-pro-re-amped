@@ -30,6 +30,7 @@ void MatPsxInit(ptr32<_matPsx> in);                                        // ma
 void PS2C_Vec16CrossVec16(ptr32<_sVec16> pOut, ptr32<_sVec16> pVec1, ptr32<_sVec16> pVec2); // psxdefs.cpp
 void MemBlockSet32(memHandle handle, uint32 value, uint32 size);           // mem.cpp
 bool_ InputHeld(uint8 key);                                                // ai.cpp
+bool_ InputHit(uint8 key); // input.cpp
 void AColCellXZFromPos(ptr32<_sColGridPSX> pGrid, ee_float x, ee_float z, ptr32<int32> pX, ptr32<int32> pZ);
 int32 AColGetCellIdFromXZ(ptr32<_sColGridPSX> pGrid, int32 x, int32 z);
 bool_ AColRay_Poly_1Way(ptr32<_sColCellVecPSX> pS, ptr32<_sColCellVecPSX> pE, ptr32<_sColPolyPSX> pP, ptr32<_sColCellVecPSX> pPoi);
@@ -58,6 +59,10 @@ const uint32_t kInputHit = sym::InputHit, kGetCameraFromTag = sym::GetCameraFrom
 const uint32_t kEndOfStartGridPathCallBack = sym::CameraEndOfStartGridPathCallBack, kStartGridHitFirstNodeCallBack = sym::CameraStartGridHitFirstNodeCallBack;
 const uint32_t kObjectList = sym::objectVarG, kCameras = sym::cameraVarG, kOrbitAngles = (sym::sec_sdata + 0x108u);
 const uint32_t kCameraSize = 0x5b8u;
+
+// The original's split-screen camera is for its low, wide halves. A quarter of the screen (rc_split.h) has the whole screen's
+// shape, and the single player's camera.
+bool halfPicture() { return G(mainVarG).splitScreen != 0 && !players::quarters(); }
 
 // Enhancement (pacing B1, REALTIME_PACING_DESIGN.md sections 5 and 8): the race camera once a drawn frame. Its filters
 // were tuned per 20 ms physics step (gameTaskTimeStep); per frame each runs for dt / 20 ms steps in the exact form, so
@@ -475,7 +480,7 @@ void CameraPlaceAtAINode(ptr32<_sCamera> pCamera, ptr32<_sAINode> pNode, int32 h
         camera.desiredGoto.z = ee_ftoi(z);
     }
     Vec32MulMatPsx(ptr32<vec32_>(pCamera.address + 0x70u), mat, vec);
-    if (G(mainVarG).splitScreen != 0 && camera.near == 0)
+    if (halfPicture() && camera.near == 0)
     {
         // Two thirds (0xaaa / 0x1000) of the look-at offset in split screen.
         const int32_t x = vec->x * 0xaaa, y = vec->y * 0xaaa, z = vec->z * 0xaaa;
@@ -600,7 +605,7 @@ void CameraNextMode(ptr32<_sCamera> pCamera)
         camera.near = camera.near + 1;
         if (camera.near >= 3)
             camera.near = 0;
-        if (G(mainVarG).splitScreen != 0 && camera.near == 1)
+        if (halfPicture() && camera.near == 1)
             camera.near = 2;
         CameraSetNear(pCamera);
         camera.mode = static_cast<eCameraMode>(0);
@@ -624,7 +629,7 @@ void CameraLvlInitCamera(ptr32<_sCamera> pCamera, int32 num, int32 i)
     camera.collided = 0;
     camera.isSplit = num;
     camera.near = 0;
-    if (num != 0)
+    if (num != 0 && !players::quarters())
         camera.near = 2;
     CameraSetNear(pCamera);
     const int32_t near = camera.near;
@@ -1151,7 +1156,9 @@ void processCamera(const GuestFrame &frame, ptr32<_sCamera> pCamera, int32 split
         break;
     case 11: // CAMERA_MODE_START_GRID: a button skips the fly-by once past its first node
     {
-        const bool skip = guest_call<bool_>(kInputHit, 0xe) != 0 || guest_call<bool_>(kInputHit, 0x1e) != 0;
+        bool skip = guest_call<bool_>(kInputHit, 0xe) != 0 || guest_call<bool_>(kInputHit, 0x1e) != 0;
+        for (int p = 2; p < players::views(); ++p)
+            skip = InputHit(static_cast<uint8>(16 * p + 0xe)) != 0 || skip;
         if (skip && camera.path.curNodeOnPath >= 2)
         {
             if (G(mainVarG).splitScreen == 1)
@@ -1941,7 +1948,7 @@ void CameraFollowPlayer(ptr32<_sCamera> pCamera, bool_ goStraightThere, bool_ do
 {
     GuestFrame frame(0x270);
     _sCamera &camera = *pCamera;
-    Follow f{frame, pCamera, camera, goStraightThere != 0, doCollision != 0, G(mainVarG).splitScreen, camera.pTarget,
+    Follow f{frame, pCamera, camera, goStraightThere != 0, doCollision != 0, static_cast<uint8>(halfPicture() ? G(mainVarG).splitScreen : 0), camera.pTarget,
              camera.pTarget->pPhysics};
     f.rt = rtcam::stateFor(pCamera.address);
     followStart(f);

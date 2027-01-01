@@ -169,7 +169,7 @@ uint32_t put(const void *data, uint32_t bytes)
 }
 } // namespace
 
-bool native()
+bool nativeRace()
 {
     static const bool allowed = []
     {
@@ -180,8 +180,10 @@ bool native()
         return !(mode && std::strcmp(mode, "packets") == 0) && !(decomp && decomp[0] == '0') && !(shadow && shadow[0] == '1') &&
                !(vu1 && std::strcmp(vu1, "on") == 0) && !set("RC_DECOMP_SKIP") && !set("RC_FRAME_RECORD");
     }();
-    return allowed && g_frame && rc::gsoff::active();
+    return allowed && rc::gsoff::active();
 }
+
+bool native() { return g_frame && nativeRace(); }
 
 void startFrame(uint32_t half, uint32_t firstEntry)
 {

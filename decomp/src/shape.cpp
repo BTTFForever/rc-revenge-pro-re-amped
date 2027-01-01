@@ -13,6 +13,7 @@ RC_VERSION_VARIANT(RdrAlphaCameraToRdrCamera)
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "../rc_draw3d.h"
+#include "../rc_players.h"
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "ee_math.h"
 
@@ -45,6 +46,9 @@ const uint32_t kTrackEdProgram = sym::TERdr_VUShapeProg; // The Track Editor's r
 const uint32_t kVUShapePacket = sym::gRdr_ShapeData;  // Rdr_VUShape's single packet; the gRdr_* globals are inside it.
 const uint32_t kRdrAlphaAddTriangles = sym::RdrAlphaAddTriangles;
 const int32_t kShapePackets = 0x168, kTrackEdPackets = 0x180;
+// Three or four pictures (rc_players.h) use up to twice as many; only where the packets themselves are drawn (OpenGL), as
+// Vulkan's records are copies.
+int32_t g_shapePackets = kShapePackets, g_trackEdPackets = kTrackEdPackets;
 
 ee_float dot(ee_float ax, ee_float ay, ee_float az, ee_float bx, ee_float by, ee_float bz)
 {
@@ -282,6 +286,8 @@ void Rdr_VUShapeExecute(ptr32<u32> pData)
     Rdr_AddDmaCall(pData.cast<void>());
 }
 
+int32_t shapePackets() { return g_shapePackets; }
+
 void Rdr_ShapeTerm()
 {
     MemBlockFree(ptr32<memHandle>(guest_addr(&G(gRdr).pShapeData)));
@@ -296,15 +302,27 @@ void Rdr_ShapeInit()
     const ptr32<memHandle> handle1 = frame.local<memHandle>(0), handle2 = frame.local<memHandle>(4);
     *handle1 = nullptr;
     *handle2 = nullptr;
-    MemBlockAllocLo(handle1, 0x15f900);
+    const int32_t times = players::quarters() && !draw3d::nativeRace() ? 2 : 1;
+    g_shapePackets = kShapePackets * times;
+    if (!MemBlockAllocLo(handle1, static_cast<uint32>(g_shapePackets * 0xfa0)) && times != 1)
+    {
+        g_shapePackets = kShapePackets;
+        MemBlockAllocLo(handle1, 0x15f900);
+    }
     rdr.pShapeData = handle1->cast<u8>();
-    for (int32_t i = 0; i < kShapePackets; ++i)
+    for (int32_t i = 0; i < g_shapePackets; ++i)
         std::memcpy((rdr.pShapeData + i * 4000).get(), guest_host(kShapeTemplate), 4000);
     rdr.shapeDataSz = 4000;
     rdr.currShapeData = 0;
-    MemBlockAllocLo(handle2, 0x178800);
+    // (the Track Editor's pieces are only on its own track: elsewhere that memory goes to the other buffers)
+    g_trackEdPackets = players::quarters() && G(mainVarG).level != 0x61 ? kTrackEdPackets / 24 : kTrackEdPackets * times;
+    if (!MemBlockAllocLo(handle2, static_cast<uint32>(g_trackEdPackets * 0xfb0)) && g_trackEdPackets > kTrackEdPackets)
+    {
+        g_trackEdPackets = kTrackEdPackets;
+        MemBlockAllocLo(handle2, 0x178800);
+    }
     rdr.pTrackEdData = handle2->cast<u8>();
-    for (int32_t i = 0; i < kTrackEdPackets; ++i)
+    for (int32_t i = 0; i < g_trackEdPackets; ++i)
         std::memcpy((rdr.pTrackEdData + i * 0xfb0).get(), guest_host(kTrackEdTemplate), 0xfb0);
     rdr.trackEdDataSz = 0xfb0;
     rdr.currTrackEdData = 0;
@@ -340,10 +358,10 @@ uint32_t fillTrackPacket(const sRdrVUShape &shape, const _sRdrCamera &camera, u3
 {
     sRdr &rdr = G(gRdr);
     uint32_t mainAddress = 0;
-    uint8_t *packet = nextPacket(rdr.currShapeData, kShapePackets, rdr.pShapeData, rdr.shapeDataSz, &mainAddress);
+    uint8_t *packet = nextPacket(rdr.currShapeData, g_shapePackets, rdr.pShapeData, rdr.shapeDataSz, &mainAddress);
     uint8_t *envPacket = nullptr;
     if (G(gEnvMap) != 0)
-        envPacket = nextPacket(rdr.currShapeData, kShapePackets, rdr.pShapeData, rdr.shapeDataSz, &envAddress);
+        envPacket = nextPacket(rdr.currShapeData, g_shapePackets, rdr.pShapeData, rdr.shapeDataSz, &envAddress);
     writeTint(packet, tint, tintScale);
     writeShapeCamera(packet, 0xf0, shape, camera);
     writeCameraRows(packet, camera);
@@ -456,7 +474,7 @@ void TERdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 ti
         return;
     sRdr &rdr = G(gRdr);
     uint32_t address = 0;
-    uint8_t *p = nextPacket(rdr.currTrackEdData, kTrackEdPackets, rdr.pTrackEdData, rdr.trackEdDataSz, &address);
+    uint8_t *p = nextPacket(rdr.currTrackEdData, g_trackEdPackets, rdr.pTrackEdData, rdr.trackEdDataSz, &address);
     const ee_float brightness = ee_itof(static_cast<int32_t>(tint >> 24)) * ee_float(0.00390625f) + ee_float(0.5f);
     const auto channel = [&](uint32_t value) { return (ee_itof(static_cast<int32_t>(value & 0xff)) * ee_float(0.001953125f) + ee_float(0.5f)) * brightness; };
     putf(p, 0x88, channel(tint >> 8));
@@ -485,6 +503,7 @@ void TERdr_VUShape(ptr32<sRdrVUShape> pShape, ptr32<_sRdrCamera> pCamera, u32 ti
 namespace {
 const uint32_t kSkinTemplate = sym::gRdr_SkinShapeData, kSkinProgram = sym::Rdr_VUSkinProg;
 const int32_t kSkinPackets = 0x180;
+int32_t g_skinPackets = kSkinPackets;
 const uint32_t kWaterTemplate = sym::gRdr_WaterShapeData, kWaterProgram = sym::gRdr_WaterEndShapeData;
 const int32_t kWaterPackets = 0x20;
 
@@ -534,10 +553,12 @@ void Rdr_SkinInit()
     GuestFrame frame(0x60); // The handle is a local of the original, at 0.
     const ptr32<memHandle> handle = frame.local<memHandle>(0);
     *handle = nullptr;
-    MemBlockAllocLo(handle, 0x2f7000);
+    // Three or four pictures on Vulkan: a quarter will do, as its records are copies (rc_draw3d.h).
+    g_skinPackets = players::quarters() && draw3d::nativeRace() ? kSkinPackets / 4 : kSkinPackets;
+    MemBlockAllocLo(handle, static_cast<uint32>(g_skinPackets * 0x1fa0));
     sRdr &rdr = G(gRdr);
     rdr.pSkinData = handle->cast<u8>();
-    for (int32_t i = 0; i < kSkinPackets; ++i)
+    for (int32_t i = 0; i < g_skinPackets; ++i)
         std::memcpy((rdr.pSkinData + i * 0x1fa0).get(), guest_host(kSkinTemplate), 0x1fa0);
     rdr.skinDataSz = 0x1fa0;
     rdr.currSkinData = 0;
@@ -550,7 +571,7 @@ void Rdr_VUSkin(ptr32<sRdrVUSkin> pSkin, ptr32<sAnimOutput> pAnimOut, ptr32<_sRd
         return;
     sRdr &rdr = G(gRdr);
     uint32_t address = 0;
-    uint8_t *p = nextPacket(rdr.currSkinData, kSkinPackets, rdr.pSkinData, rdr.skinDataSz, &address);
+    uint8_t *p = nextPacket(rdr.currSkinData, g_skinPackets, rdr.pSkinData, rdr.skinDataSz, &address);
     sRdrVUSkin &skin = *pSkin;
     const sAnimOutput &anim = *pAnimOut;
     const _sRdrCamera &camera = *pCamera;
@@ -735,6 +756,8 @@ void alphaCamera(_sRdrCamera &cam)
         cam.dValY = cam.dValY * ee_float(z);
         cam.vertDrawOffset = cam.vertDrawOffset * ee_float(z);
     }
+    if (rc::split::sideBySide())
+        cam.vertDrawOffset = ee_float(rc::split::centreY() - 2048.0f); // (0, or a quarter's)
 }
 
 void transformPoint(f32 *out, const f32 *in, const sMat33 &m, const sVec3 &pos)
@@ -763,6 +786,16 @@ int32_t RdrAlphaSortFunc(ptr32<void> arg1, ptr32<void> arg2)
     return ee_ftoi(b - a);
 }
 
+namespace {
+
+// Where the packets themselves are drawn (OpenGL), views 3 and 4 need their own (Vulkan's records are copies, made as the
+// view is drawn, so there they use views 1 and 2's): two sets of tags and commands each, and the moved triangles of both.
+bool g_extraAlpha = false;
+constexpr uint32_t kExtraAlphaHandles = 10;
+ptr32<void> &extraAlpha(uint32_t i) { return *static_cast<ptr32<void> *>(guest_host(players::kExtraChannelsEnd - 0x40u + 4u * i)); }
+
+} // namespace
+
 void RdrAlphaTerm()
 {
     sRdrAlpha &alpha = G(gRdrAlpha);
@@ -777,6 +810,10 @@ void RdrAlphaTerm()
     release(alpha.pTempTris[1]);
     release(G(pAlphaPtrListG));
     release(G(pAlphaTriListG));
+    for (uint32_t i = 0; g_extraAlpha && i < kExtraAlphaHandles; ++i)
+        if (extraAlpha(i).address != 0)
+            MemBlockFree(ptr32<memHandle>(guest_addr(&extraAlpha(i))));
+    g_extraAlpha = false;
 }
 
 void RdrAlphaInit()
@@ -795,6 +832,23 @@ void RdrAlphaInit()
     alpha.nextTempTri = static_cast<int32_t>((G(gRdr).frameNumber & 1) << 11);
     allocate(G(pAlphaPtrListG), 40000);
     allocate(G(pAlphaTriListG), 80000);
+    if (players::quarters() && !draw3d::nativeRace())
+    {
+        g_extraAlpha = true;
+        for (uint32_t i = 0; i < kExtraAlphaHandles; ++i)
+            extraAlpha(i) = nullptr;
+        bool all = true;
+        for (uint32_t i = 0; i < kExtraAlphaHandles; ++i)
+            all = all && MemBlockAllocLo(ptr32<memHandle>(guest_addr(&extraAlpha(i))), i < 4 ? 0x29f70 : i < 8 ? 0x1800 : 0xe0000);
+        if (!all)
+            for (uint32_t i = 0; i < kExtraAlphaHandles; ++i)
+                if (extraAlpha(i).address != 0)
+                {
+                    MemBlockFree(ptr32<memHandle>(guest_addr(&extraAlpha(i))));
+                    extraAlpha(i) = nullptr;
+                }
+        g_extraAlpha = all;
+    }
 }
 
 // Adds a shape's transparent triangles to this frame's list, keeping those with a corner in front of the camera.
@@ -811,9 +865,10 @@ void RdrAlphaAddTriangles(ptr32<sRdrVUShape> shape)
         if (0x7ffu < static_cast<uint32_t>(alpha.nextTempTri) + count)
             return;
         int32_t first = alpha.nextTempTri;
-        if (G(gRdrPolyPlayer) == 2)
+        if (const int32_t player = G(gRdrPolyPlayer); player == 2 || player == 4)
             first += 0x800;
-        const ptr32<sVuTri> temp = alpha.pTempTris[G(gRdr).frameNumber & 1];
+        const ptr32<sVuTri> temp = g_extraAlpha && G(gRdrPolyPlayer) > 2 ? extraAlpha(8u + (G(gRdr).frameNumber & 1)).cast<sVuTri>()
+                                                                         : alpha.pTempTris[G(gRdr).frameNumber & 1];
         for (uint32_t i = 0; i < count; ++i)
         {
             const sVuTri &in = tris[static_cast<int32_t>(i)];
@@ -884,7 +939,7 @@ void RdrAlphaAddToDmaChain()
     // The camera packet, for an identity shape at the origin.
     sRdr &rdr = G(gRdr);
     uint32_t packetAddress = 0;
-    uint8_t *packet = nextPacket(rdr.currShapeData, kShapePackets, rdr.pShapeData, rdr.shapeDataSz, &packetAddress);
+    uint8_t *packet = nextPacket(rdr.currShapeData, g_shapePackets, rdr.pShapeData, rdr.shapeDataSz, &packetAddress);
     std::memset(packet + 0xc0, 0, 12);
     putw(packet, 0xcc, 0x3f800000);
     sRdrVUShape origin{};
@@ -893,9 +948,12 @@ void RdrAlphaAddToDmaChain()
     Rdr_UploadProg(ptr32<u32>(kShapeProgram));
     Rdr_AddConstantsCall(ptr32<void>(packetAddress), kShapeTemplate);
 
-    const int32_t buffer = G(gRdrPolyPlayer) == 2 ? static_cast<int32_t>((rdr.frameNumber & 1) + 2) : static_cast<int32_t>(rdr.frameNumber & 1);
-    uint32_t vif = alpha.pVifCommands[buffer].address;
-    uint32_t tag = alpha.pDmaTags[buffer].address;
+    const int32_t player = G(gRdrPolyPlayer);
+    const int32_t buffer = player == 2 || player == 4 ? static_cast<int32_t>((rdr.frameNumber & 1) + 2) : static_cast<int32_t>(rdr.frameNumber & 1);
+    const bool own = g_extraAlpha && player > 2; // views 3 and 4
+    uint32_t vif = own ? extraAlpha(4u + static_cast<uint32_t>(buffer)).address : alpha.pVifCommands[buffer].address;
+    const uint32_t firstTag = own ? extraAlpha(static_cast<uint32_t>(buffer)).address : alpha.pDmaTags[buffer].address;
+    uint32_t tag = firstTag;
     const uint32_t vifEnd = vif + 0x600 * 4;
     const auto u8at = [](uint32_t a) -> uint8_t & { return *static_cast<uint8_t *>(guest_host(a)); };
     const auto u16at = [](uint32_t a) -> uint16_t & { return *static_cast<uint16_t *>(guest_host(a)); };
@@ -981,7 +1039,7 @@ void RdrAlphaAddToDmaChain()
     u32at(tag + 0x24) = 0;
     u32at(tag + 0x28) = 0;
     if (-1 < G(maxAlphaPolys) && 0 < drawn)
-        Rdr_AddFrameCall(alpha.pDmaTags[buffer].cast<void>());
+        Rdr_AddFrameCall(ptr32<void>(firstTag));
     RdrState_ApplyDefaultStateBlock();
     alpha.nextTempTri = 0;
     alpha.numTriangles = 0;

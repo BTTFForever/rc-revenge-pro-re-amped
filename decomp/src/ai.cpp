@@ -1610,6 +1610,8 @@ void PlayerInit(int32 noPlayers)
     }
     if (noPlayers > 2)
         InputSetVibrationFlags(INPUT_MULTITAP_2, frontEnd.gameStateData.playerConfig[1].vibrationOnOff == 0 ? 1 : 0);
+    players::setMenuPad(0, -1);
+    players::setMenuPad(1, -1);
     ps2_input_bindings::setPlayers(noPlayers);
 }
 

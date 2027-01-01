@@ -48,19 +48,24 @@ public:
         m_own[0] = x0, m_own[1] = y0, m_own[2] = x1, m_own[3] = y1;
         m_hasOwn = true;
     }
+    // In a quarter: an element of the right side moved by dx pixels to the left side, and anchored there.
+    void toLeft(float dx) { m_toLeft = m_quarter >= 0, m_leftDx = dx * 16.0f; }
 
 private:
     friend void packetSending();
     friend void packetSent();
+    void toQuarter(float &kx, float &bx, float &ky, float &by) const;
     void apply(); // the vertices written since the scope opened (or since the packet was last sent)
     bool m_on = false, m_counted = false, m_widescreen = false, m_split = false, m_sideBySide = false;
     int m_menuRow = 0;
+    int m_quarter = -1; // three or four pictures (rc_split.h): the view whose quarter this 2D belongs to, else -1
     int m_half = -1; // side by side: the half the HUD is drawn for (mainVarG.iWhichSplitScreen), -1 for the Ui
     Kind m_kind = Hud;
     float m_scale = 1.0f; // HUD or menu scale
     uint32_t m_anchor = 0, m_buffer = 0;
     int32_t m_tag = -1, m_start = 0;
-    bool m_hasOwn = false;
+    bool m_hasOwn = false, m_toLeft = false;
+    float m_leftDx = 0.0f;
     int32_t m_own[4] = {};
 };
 

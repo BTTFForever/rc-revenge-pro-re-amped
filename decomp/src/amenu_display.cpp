@@ -125,9 +125,14 @@ int32_t AMenuDisplayMIT(ptr32<sAMenuHeader> pHeader, ptr32<sMenuItemStd> pMenuIt
         pMITString = p1p2Buffer;
         std::strcat(p1p2Buffer.get(), ptr32<char>(suffix).get());
     };
-    if ((menuItem.statusFlags & 0x10u) != 0)
+    if ((menuItem.statusFlags & 0x30u) == 0x30u) // enhancement: players 3 and 4 (main2.cpp markPlayer)
+    {
         mark(kTextP1);
-    if ((menuItem.statusFlags & 0x20u) != 0)
+        *std::strrchr(p1p2Buffer.get(), '1') = (menuItem.statusFlags & 0x40u) != 0 ? '4' : '3';
+    }
+    else if ((menuItem.statusFlags & 0x10u) != 0)
+        mark(kTextP1);
+    else if ((menuItem.statusFlags & 0x20u) != 0)
         mark(kTextP2);
     // In the controller setup menus a line with a key picture is three pixels taller for each.
     if (h.selectionTag == 0x10000282u || h.selectionTag == 0x10000284u)

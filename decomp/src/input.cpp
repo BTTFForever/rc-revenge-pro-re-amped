@@ -162,6 +162,8 @@ void InputHandler()
 {
     GuestFrame frame(0xa0);
     inputClass &v = in();
+    uint8_t before[32]; // for setMenuPad below
+    std::memcpy(before, v.activeBuffer, sizeof before);
     v.padState[0] = guest_call<int32_t>(kScePadGetState, 0, 0);
     v.padState[1] = guest_call<int32_t>(kScePadGetState, 1, 0);
 
@@ -228,6 +230,16 @@ void InputHandler()
         readButtons(e.active, static_cast<uint16_t>(~pad.buttons));
         std::memcpy(e.sticks, pad.sticks, 4);
     }
+    for (int slot = 0; slot < 2; ++slot)
+        if (const int p = players::menuPad(slot); p >= 2 && p < humans)
+        {
+            // As if this player's pad had been read above instead (the presses not yet used are kept there, not in extra()).
+            ps2_input_bindings::Pad pad;
+            ps2_input_bindings::pad(p, pad);
+            std::memcpy(v.activeBuffer + 16 * slot, before + 16 * slot, 16);
+            readButtons(v.activeBuffer + 16 * slot, static_cast<uint16_t>(~pad.buttons));
+            std::memcpy(slot == 0 ? &v.analog1A : &v.analog2A, players::extra(p).sticks, 4);
+        }
 
     // The motors: the small one follows vState through the user's count, the large one fades from the user's level.
     // Pacing B5 (rc_sound_pace.h): the counts step once per 59.94 Hz tick of real time this call stands for (1 at 60
@@ -395,6 +407,15 @@ bool_ InputLatched(uint8 key, uint8 interest, uint8 vals)
 
 bool_ InputHit(uint8 key)
 {
+    if (players::isExtraKey(key))
+    {
+        players::Extra &e = players::extra(key >> 4);
+        if ((e.held[key & 15] & 0x20) == 0)
+            return 0;
+        e.active[key & 15] &= 0xdf;
+        e.held[key & 15] &= 0xdf;
+        return 1;
+    }
     inputClass &v = in();
     if ((v.inactiveBuffer[key] & 0x20) == 0)
         return 0;
@@ -426,6 +447,12 @@ void InputResetAllHit()
         v.activeBuffer[i] = static_cast<uint8>(v.activeBuffer[i] & 0xdf);
         v.inactiveBuffer[i] = static_cast<uint8>(v.inactiveBuffer[i] & 0xdf);
     }
+    for (int p = 2; p < players::kMaxPlayers; ++p)
+        for (uint32_t k = 0; k < 16; ++k)
+        {
+            players::extra(p).active[k] &= 0xdf;
+            players::extra(p).held[k] &= 0xdf;
+        }
 }
 
 void InputResetHit(uint8 key)
@@ -437,6 +464,7 @@ void InputResetHit(uint8 key)
 
 namespace {
 uint32_t g_waitForRelease = 0; // keys the game sees as up until they are let go
+uint16_t g_extraWait[players::kMaxPlayers]{}; // the same for players 3 and up
 }
 
 // Enhancement: the menus' Back button, held now on either pad, is not seen by the game until it is let go (the pause menu
@@ -452,6 +480,12 @@ void InputHoldMenuBack()
                 g_waitForRelease |= 1u << key;
                 v.activeBuffer[key] = v.inactiveBuffer[key] = 0;
                 v.pressureBuffer[key] = 0;
+                if (pad == 0u)
+                    for (int p = 2; p < players::kMaxPlayers; ++p)
+                    {
+                        g_extraWait[p] = static_cast<uint16_t>(g_extraWait[p] | (1u << key));
+                        players::extra(p).active[key] = players::extra(p).held[key] = 0;
+                    }
             }
 }
 
@@ -476,6 +510,13 @@ void InputSnapshot()
     for (int p = 2; p < players::kMaxPlayers && p < players::humans(); ++p)
     {
         players::Extra &e = players::extra(p);
+        for (uint32_t key = 0; g_extraWait[p] != 0 && key < 16; ++key)
+            if ((g_extraWait[p] & (1u << key)) != 0)
+            {
+                if ((e.active[key] & 1u) == 0)
+                    g_extraWait[p] = static_cast<uint16_t>(g_extraWait[p] & ~(1u << key));
+                e.active[key] = 0;
+            }
         std::memcpy(e.held, e.active, 16);
         for (uint8_t &key : e.active)
             key = static_cast<uint8_t>(key & 0xfd);

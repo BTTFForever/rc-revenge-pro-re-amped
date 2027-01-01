@@ -1,6 +1,6 @@
 # Multiplayer: up to 4 players on one screen, then online
 
-Status: study and plan (2027-01-01); stage 1 built the same day (NOTES.md "More than two players, stage 1"). The study read the code and the notes of earlier checks; no
+Status: study and plan (2027-01-01); stages 1 and 2 built the same day (NOTES.md "More than two players, stage 1", "Three and four players, stage 2"). The study read the code and the notes of earlier checks; no
 game was run for it. Points marked **(check)** are expectations to be tested, not findings.
 
 Asked for by the user: split screen for up to 4 players, then online play "done properly so each player only sees their
@@ -49,7 +49,7 @@ Display (it is layout on the screen). Names use the game's own font, so they are
 
 **The map's markers.** Today one dot picture per car (`HudBottomLeft`, `hud.cpp`): every computer car green, every player
 flashing yellow and grey. The user wants the cars told apart. Each marker's colour is a number in the code, so colours are
-cheap; anything with a shape or letters needs a new picture or the font. Proposed: people get a larger round badge in their
+cheap; anything with a shape or letters needs a new picture or the font. Chosen by the user (2027-01-01): people get a larger round badge in their
 player colour with their first letter, the same colour as the name above their car; computer cars stay small dots, each in its
 own car's colour (the paint colours `rc_padfx.cpp` has for the light bar, all 19 cars and their second paints; the game's own
 `uiRibbonColour` is the aerial tip's, and its last four cars only repeat the first one's). Small car pictures were considered: a marker is only a few pixels wide, and two players may choose the same car.
@@ -60,17 +60,27 @@ keep theirs in settings.ini.
 ## 3. Split screen for 3 and 4
 
 - 4 players: quarters. 3 players: three quarters, and the fourth shows the course map and the order of the race.
-- 2 players: unchanged, both layouts.
+- 2 players: unchanged, both layouts. The Horizontal / Vertical setting is for them alone; with 3 and 4 it does not matter
+  (user, 2027-01-01).
+- The menu (user, 2027-01-01): Multiplayer Race opens Local and Online. Local has 2, 3 and 4 players. Online shows "Not ready
+  yet" until stage 4, and must not be in a release like that.
 - A quarter has the full screen's shape, so the view is as wide as in single player, unlike the two halves.
-- HUD: each quarter's panel at the quarter's own corners; one map and one countdown for everyone (the rule the user chose for
+- HUD: each quarter's panels at the screen's outer corners: the left-hand players' at the far left, so the map in the middle covers
+  none (user, 2027-01-01); one map and one countdown for everyone (the rule the user chose for
   two players).
 - The computer's cars fill up to 8, as set in Game Setup.
 - Choosing cars: one after the other at first, with the menus the game has. All at once is a later nicety.
 - Sound: every view listens, each sound takes the nearest listener **(check: how the two are mixed today)**.
+- Paints (user, 2027-01-01): every car needs a third and a fourth one. The disc has two a car (the model and its `altRendObj`,
+  `CarListConstructDaemon`), and every later car of the same kind takes the second, so three people in one car cannot be told apart. Plan: recoloured
+  copies of the two paints' textures made as the race loads, turning the hue of the painted parts and leaving tyres, glass and metal; chosen
+  for each of the 19 cars (black and white ones need a colour put in, not turned) and for their boats. No new files from the disc's
+  art are shipped. People get the free paints first, the computer's cars after them. The light bar, the map's dots and the names take
+  the same colours **(check: how a car's textures are named to the renderer, and the texture memory on OpenGL)**.
 - Gamepads: one per player, the keyboard for one of them. The pause menu answers whoever paused. An unplugged gamepad pauses.
 
-**Speed (check).** Four pictures cost up to four times the track drawing on the game's own thread. Two players run well today;
-four on the heavy levels (6, 14, 18) is measured at the end of stage 2, before the looks are polished.
+**Speed (measured at the end of stage 2).** Four pictures with 8 cars at 1920x1080 on an RTX 2070 SUPER: 145 pictures a second or more on levels 5, 6
+and 18; level 14 holds 120 but for a moment. No work on speed is needed before stage 3.
 
 ## 4. Online
 
@@ -99,6 +109,12 @@ Two steps:
 - Nothing may stop the race's clock on one PC only. Pausing online opens the pause menu over the running race, to change options
   or quit, and the race goes on behind it (user, 2027-01-01); a lost focus does not pause, a slow PC falls behind and catches up, or the others wait briefly.
 
+**Several people on one PC (user, 2027-01-01).** An online race may have 1 to 4 players on each PC. A PC draws one picture for each of
+its own players: one person sees the full screen as in single player, two the halves, three or four the quarters. So players and
+views stay two different things everywhere: a player has a place in the whole race (0 to 7), a view belongs to one of this PC's
+players. `players::views()` and `viewOf()` count every person as local today and must ask which are here; the lobby gives each
+PC as many places as it brings players, and the count of 8 cars holds for everyone together.
+
 **Who can play together.** The same build and the same disc version: USA with USA, Europe with Europe (their data differ). This is
 checked on joining, with a plain message. The game sends no disc data.
 
@@ -124,7 +140,7 @@ Each ends with the corpus passing in both versions (one and two players unchange
    tests replaced by "is it a person", the sound numbers mapped. Done when the corpus is unchanged.
 2. **3 and 4 player split screen, playable.** Quarters, race end and results for everyone, car choice, gamepads. Then the speed is
    measured.
-3. **Split screen finished.** HUD in quarters, the fourth quarter for 3 players, names above cars, the map's markers, rumble and
+3. **Split screen finished.** A third and fourth paint for every car (section 3), the fourth quarter for 3 players, names above cars, the map's markers, rumble and
    lights, Track Editor races, documents.
 4. **Online on a home network.** Ticks from the count, seeds, the lockstep, a lobby, names, checksums. Tested first as two to four
    games on one PC with planned delay and loss.
@@ -136,7 +152,8 @@ Online needs two real PCs, in two homes, before it is called done; one PC cannot
 ## 6. Decisions for the user
 
 - Before stage 3: what fills the fourth quarter with 3 players (planned: the map and the race order).
-- Before stage 3: the map's markers (section 2).
+- Decided 2027-01-01: the map's markers (section 2): lettered badges for people, dots in the car's own colour for the
+  computer's cars. Built in stage 3.
 - Before stage 4: whether online is up to 4 or up to 8 people (planned: 8, as many as there are cars).
 - Which release each part goes into.
 

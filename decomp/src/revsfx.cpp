@@ -195,10 +195,11 @@ int16 RevSfxPlay3D(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 f
 int16 RevSfxPlay3DCombine(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, int16 flags, int16 range)
 {
     GuestFrame frame(0x100);
-    int32_t volumes[2], lrs[2], fbs[2];
-    for (uint32_t c = 0; c < 2; ++c)
+    const uint32_t ears = static_cast<uint32_t>(players::cameraSlots()); // enhancement: every picture's camera (the original's are two)
+    int32_t volumes[players::kMaxViews] = {}, lrs[players::kMaxViews], fbs[players::kMaxViews];
+    for (uint32_t c = 0; c < ears; ++c)
     {
-        const uint32_t camera = kCamera + c * kCameraStride;
+        const uint32_t camera = players::cameraAddr(static_cast<int32_t>(c));
         const Placed p = place(camera, pos, range);
         int32_t scaled = mul(vol, range - p.distance);
         if (scaled < 0)
@@ -218,19 +219,27 @@ int16 RevSfxPlay3DCombine(int16 num, int16 vol, int16 pitch, ptr32<vec32_> pos, 
                 fbs[c] = pan(dotAxis(*unit, camera, 0x30u), 4);
         }
     }
-    if (volumes[1] == 0 && volumes[0] == 0)
+    int32_t sum = 0, louder = 0;
+    for (uint32_t c = 0; c < ears; ++c)
+    {
+        sum += volumes[c];
+        louder = louder < volumes[c] ? volumes[c] : louder;
+    }
+    if (sum == 0)
     {
         if ((flags & 0x10) != 0)
             SfxStopNow(num);
         return -1;
     }
-    const int32_t sum = volumes[0] + volumes[1];
-    const int32_t louder = volumes[1] < volumes[0] ? volumes[0] : volumes[1];
-    const int32_t weight1 = static_cast<int16_t>(ee_div(volumes[1] << 10, sum));
-    const int32_t weight0 = static_cast<int16_t>(ee_div(volumes[0] << 10, sum));
     const auto part = [](int32_t v) { return (v < 0 ? v + 0x3ff : v) >> 10; };
-    const int32_t lr = static_cast<int8_t>(part(mul(weight0, lrs[0])) + part(mul(weight1, lrs[1])));
-    const int32_t fb = static_cast<int8_t>(part(mul(weight0, fbs[0])) + part(mul(weight1, fbs[1])));
+    int32_t lrSum = 0, fbSum = 0;
+    for (uint32_t c = 0; c < ears; ++c)
+    {
+        const int32_t weight = static_cast<int16_t>(ee_div(volumes[c] << 10, sum));
+        lrSum += part(mul(weight, lrs[c]));
+        fbSum += part(mul(weight, fbs[c]));
+    }
+    const int32_t lr = static_cast<int8_t>(lrSum), fb = static_cast<int8_t>(fbSum);
     if ((flags & 4) != 0)
     {
         speaker::placed(pos.address);
@@ -299,6 +308,27 @@ void RevSfxInit()
 
 void RevSfxUpdateAmbient(int32 split)
 {
+    // Enhancement: with two pictures each sound plays once for each camera, as the original; with three or four once, as the
+    // nearest of their cameras hears it (voices are few, and the same sound four times would only be louder).
+    const bool nearest = split != 0 && players::quarters();
+    const auto earFor = [&](ptr32<vec32_> at0) -> int32_t
+    {
+        if (!nearest)
+            return 0;
+        int32_t best = 0;
+        double least = 0.0;
+        for (int32_t v = 0; v < players::views(); ++v)
+        {
+            const uint32_t camera = players::cameraAddr(v);
+            const double x = static_cast<double>(at0->x) - at<int32_t>(camera + 0xcu), y = static_cast<double>(at0->y) - at<int32_t>(camera + 0x10u),
+                         z = static_cast<double>(at0->z) - at<int32_t>(camera + 0x14u), d = x * x + y * y + z * z;
+            if (v == 0 || d < least)
+                best = v, least = d;
+        }
+        return (best & 1) | (best >= 2 ? players::kSecondPair : 0); // RevSfxPlay3D's listening camera
+    };
+    if (nearest)
+        split = 0;
     GuestFrame frame(0xc0);
     revsfxClass &r = rev();
     int32_t pitch = 0x100, ambientVol = 0x100;
@@ -360,7 +390,7 @@ void RevSfxUpdateAmbient(int32 split)
                 int16_t &handle = handleOf(i, s);
                 const bool fresh = handle == -1;
                 const int16 played = RevSfxPlay3D(fresh ? a.sample : handle, volume, a.pitchVariance, pos,
-                                                  static_cast<int16>(s + with(a, fresh ? 4u : 0x18u)), a.range);
+                                                  static_cast<int16>(s + with(a, fresh ? 4u : 0x18u) + earFor(pos)), a.range);
                 handleOf(i, s) = played;
             }
         }
@@ -377,7 +407,7 @@ void RevSfxUpdateAmbient(int32 split)
             {
                 if (a.timer != 0)
                 {
-                    RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, with(a, 0x104u), a.range);
+                    RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, static_cast<int16>(with(a, 0x104u) + earFor(pos)), a.range);
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, with(a, 5u), a.range);
                 }
@@ -404,7 +434,7 @@ void RevSfxUpdateAmbient(int32 split)
                 int32_t timer = a.timer;
                 if (timer != 0)
                 {
-                    RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, with(a, 0x104u), a.range);
+                    RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, static_cast<int16>(with(a, 0x104u) + earFor(pos)), a.range);
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch), pos, with(a, 5u), a.range);
                     timer = a.timer;
@@ -423,7 +453,7 @@ void RevSfxUpdateAmbient(int32 split)
                 lower->z = add(a.pos.z, -1100000);
                 for (int32_t s = 0; s <= split; ++s)
                 {
-                    const int16 flags = static_cast<int16>(s + 0x44);
+                    const int16 flags = static_cast<int16>(s + 0x44 + earFor(pos));
                     RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch - static_cast<uint16_t>(a.pitchVariance)), pos,
                                  flags, a.range);
                     RevSfxPlay3D(a.sample, volume, static_cast<int16>(pitch - static_cast<uint16_t>(a.pitchVariance)), lower,
@@ -490,7 +520,7 @@ void RevSfxUpdateAmbient(int32 split)
                 if (a.timer < now())
                 {
                     const int16 sample = a.sample;
-                    RevSfxPlay3D(sample, volume, 0x100, ptr32<vec32_>(at<uint32_t>(entry) + 0x10u), 0x44, a.range);
+                    RevSfxPlay3D(sample, volume, 0x100, ptr32<vec32_>(at<uint32_t>(entry) + 0x10u), static_cast<int16>(0x44 + earFor(ptr32<vec32_>(at<uint32_t>(entry) + 0x10u))), a.range);
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, 0x100, ptr32<vec32_>(at<uint32_t>(entry) + 0x10u), 0x45, a.range);
                     randomTime(a, prandND());
@@ -504,7 +534,7 @@ void RevSfxUpdateAmbient(int32 split)
                     const uint32_t object = at<uint32_t>(entry);
                     const bool fresh = handle == -1;
                     const int16 played = RevSfxPlay3D(fresh ? a.sample : handle, volume, 0x100, ptr32<vec32_>(object + 0x10u),
-                                                      static_cast<int16>(s + (fresh ? 0x44 : 0x58)), a.range);
+                                                      static_cast<int16>(s + (fresh ? 0x44 : 0x58) + earFor(ptr32<vec32_>(object + 0x10u))), a.range);
                     handleOf(i, s) = played;
                 }
             }
@@ -515,7 +545,7 @@ void RevSfxUpdateAmbient(int32 split)
                 a.pitchVariance = 0x100;
             if (a.handle[0] != -1)
             {
-                const int16 played = RevSfxPlay3D(a.handle[0], volume, a.pitchVariance, pos, with(a, 0x18u), a.range);
+                const int16 played = RevSfxPlay3D(a.handle[0], volume, a.pitchVariance, pos, static_cast<int16>(with(a, 0x18u) + earFor(pos)), a.range);
                 a.handle[0] = played;
             }
         }
@@ -557,7 +587,7 @@ void RevSfxUpdateAmbient(int32 split)
                 int32_t timer = a.timer, interval = type;
                 if (timer != 0)
                 {
-                    RevSfxPlay3D(a.sample, volume, 0x100, pos, with(a, 0x104u), a.range);
+                    RevSfxPlay3D(a.sample, volume, 0x100, pos, static_cast<int16>(with(a, 0x104u) + earFor(pos)), a.range);
                     if (split != 0)
                         RevSfxPlay3D(a.sample, volume, 0x100, pos, with(a, 5u), a.range);
                     interval = a.type;

@@ -12,11 +12,14 @@
 #include "front_fuzz.h"
 #include "../rc_ui_pace.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <cstdio>
 #include <cstdlib>
 #include "../rc_cars.h"
+#include "../rc_players.h"
+#include "runtime/ps2_input_bindings.h"
 
 RC_VERSION_VARIANT(ParseSelectionTags)
 RC_VERSION_VARIANT(BuildKeyDefinitions)
@@ -26,6 +29,8 @@ RC_VERSION_VARIANT(DisplayRCRevengeBanner)
 namespace rc {
 
 namespace enhance {
+int localPlayers(uint32_t item); // rc_enhance_menu.cpp: how many players a row of Multiplayer Race > Local is for, or 0
+int localPlayersChosen();
 void install(ptr32<sUIgroup> pUIGroup); // rc_enhance_menu.cpp
 }
 
@@ -133,6 +138,79 @@ Code classify(uint32_t code)
 
 } // namespace
 
+// Enhancement: players 3 and 4 choose their cars on player 2's car menu, one after the other, each with their own pad
+// (players::setMenuPad); Back goes to the player before. mainVarG.p2Car is the menu's car meanwhile, so it is player 2's again
+// at the end.
+namespace carchoice {
+int g_player = 1;                              // who is choosing on player 2's menu (1: player 2)
+uint8 g_cars[players::kMaxPlayers]{};          // what each chose last (0: nothing yet)
+
+bool secondMenu(ptr32<sAMenuHeader> pMenu) { return pMenu && (pMenu->moreFlags & 0x20u) != 0 && (pMenu->evenMoreFlags & 8u) != 0; }
+
+// "Player 2, select a vehicle...": the number, in the four languages.
+void name(ptr32<sAMenuHeader> pMenu)
+{
+    if (!pMenu->pDialogTxt)
+        return;
+    for (int language = 0; language < 4; ++language)
+        if (const ptr32<char> text = pMenu->pDialogTxt->pText[language])
+            for (char *c = text.get(); *c; ++c)
+                if (*c >= '2' && *c <= '4')
+                {
+                    *c = static_cast<char>('1' + g_player);
+                    break;
+                }
+}
+
+void choose(int player, ptr32<sAMenuHeader> pMenu)
+{
+    g_player = player;
+    sMenuSystem &ms = menuSystem();
+    ms.pActiveMenu = pMenu;
+    ms.newMenuFlag = 1;
+    if (g_cars[player] != 0)
+        mainVars().p2Car = g_cars[player];
+}
+
+// Before the code is acted on: Back from the car menu, or from the page after it.
+void backStep()
+{
+    sMenuSystem &ms = menuSystem();
+    const int people = players::humans();
+    if (ms.executeCode != 0x11000001u || people < 3 || ms.pActiveMenu == ms.pLastActiveMenu)
+        return;
+    if (secondMenu(ms.pLastActiveMenu) && g_player > 1)
+    {
+        choose(g_player - 1, ms.pLastActiveMenu);
+        ms.executeCode = 0;
+    }
+    else if (secondMenu(ms.pActiveMenu))
+        choose(people - 1, ms.pActiveMenu);
+}
+
+// A car chosen on player 2's menu: on to the next player if there is one.
+void chosen(uint8 type)
+{
+    sMenuSystem &ms = menuSystem();
+    g_cars[g_player] = type;
+    if (g_player + 1 < players::humans())
+        choose(g_player + 1, ms.pLastActiveMenu);
+    else
+        mainVars().p2Car = g_cars[1];
+}
+
+// Each pass: whose pad the menu reads, and how many gamepads are taken from player 1's menu control.
+void pads()
+{
+    const ptr32<sAMenuHeader> pMenu = menuSystem().pActiveMenu;
+    const bool on = secondMenu(pMenu) && mainVars().splitScreen != 0;
+    players::setMenuPad(1, on && g_player > 1 ? g_player : -1);
+    ps2_input_bindings::setPlayers(on ? players::humans() : 2);
+    if (on)
+        name(pMenu);
+}
+} // namespace carchoice
+
 // Acts on the menu system's execute code (the item just selected), then points the camera at the active menu's
 // place. Also keeps the sound volumes in step with the options menu's sliders and the carousel on the highlighted
 // car. Returns 1 if the camera was sent on its way to the first menu.
@@ -145,6 +223,8 @@ int32_t ParseSelectionTags()
     const uint32_t pCamera = at<uint32_t>(sym::cameraVarG + 0xb70u);
     int32_t language = -1;
     int32_t retVal = 0;
+    carchoice::backStep();
+    carchoice::pads();
     // The options menu's volume sliders.
     const ptr32<sMenuItemStd> pItem = AMenuGetMIT(activeMenu(), activeMenu()->selection);
     if (pItem && pItem->pMenuVar)
@@ -201,13 +281,18 @@ int32_t ParseSelectionTags()
     case Code::Player1Car:
     case Code::Player2Car:
     {
-        const int32_t player = classify(code) == Code::Player1Car ? 0 : 1;
+        const int32_t player = classify(code) == Code::Player1Car ? 0 : players::humans() > 2 ? carchoice::g_player : 1;
         uint32_t a1 = 0; // the code is a car's (any value would do)
         const eObjectType type = tagToCar(code, a1);
         G(carListVarG).car[player].type = type;
-        f.carTag[player] = static_cast<eObjectType>(menuSystem().executeCode);
+        if (player < 2)
+            f.carTag[player] = static_cast<eObjectType>(menuSystem().executeCode);
         f.lastWorldSel = 0xffffffffu;
         (player == 0 ? m.p1Car : m.p2Car) = static_cast<uint8>(type);
+        if (player == 0)
+            carchoice::g_player = 1;
+        else
+            carchoice::chosen(static_cast<uint8>(type));
         break;
     }
     case Code::Cup:
@@ -352,8 +437,8 @@ int32_t ParseSelectionTags()
         break;
     case Code::TwoPlayer:
         m.splitScreen = 1;
-        m.noHuman = 2;
-        m.noAI = static_cast<uint8>(cars::multiCount(f.gameStateData.gameConfig.multiCarCount) - 2);
+        m.noHuman = static_cast<uint8>(enhance::localPlayersChosen());
+        m.noAI = static_cast<uint8>(std::max(cars::multiCount(f.gameStateData.gameConfig.multiCarCount) - m.noHuman, 0));
         m.iNumberOfLaps = f.gameStateData.gameConfig.iNumberOfLaps;
         m.pickupsOnOff = f.gameStateData.gameConfig.pickupsOnOff;
         m.raceType = ms.executeCode;
@@ -563,7 +648,21 @@ void front::buildConfirmText(uint32 t0)
             a1 = G(pCarSelectMenu).address;
             const eObjectType type2 = tagToCar(f.carTag[1], a1);
             const ptr32<char> pCar2 = AMenuGetText(carItem(type2, a1)->pTextGroup);
-            if (plain)
+            if (players::humans() > 2)
+            {
+                // Enhancement: three or four players: the single player's text with a list of the cars, in the players' order.
+                std::string cars = pCar1.get();
+                for (int p = 1; p < players::humans(); ++p)
+                    if (const ptr32<sMenuItemStd> item = carItem(static_cast<eObjectType>(carchoice::g_cars[p]), a1))
+                        cars += std::string(", ") + AMenuGetText(item->pTextGroup).get();
+                const ptr32<char> list = str + 700; // (the text's buffer has 1000 bytes)
+                std::snprintf(list.get(), 300, "%s", cars.c_str());
+                if (plain)
+                    sprintf(GetGeneralString(0x19), pTrack, list);
+                else
+                    sprintf(GetGeneralString(0x1a), pTrack, pReverse, pMirror, list);
+            }
+            else if (plain)
                 sprintf(GetGeneralString(0x1b), pTrack, pCar1, pCar2);
             else
                 sprintf(GetGeneralString(0x1c), pTrack, pReverse, pMirror, pCar1, pCar2);
@@ -1093,7 +1192,9 @@ void MenuItemDisabler(ptr32<sAMenuHeader> pHeader)
         const uint32_t tag = p->selectionTag;
         if (tag == 0x10000200u || tag == 0x1000022fu || tag == 0x1000061au || tag == 0x10000078u)
         {
-            if (InputPadPresent(static_cast<eInputPad>(5)))
+            // Three or four players (rc_enhance_menu.cpp, Local): the keyboard and a gamepad for each of the others.
+            const int people = enhance::localPlayers(p.address);
+            if (InputPadPresent(static_cast<eInputPad>(5)) && (people < 3 || ps2_input_bindings::gamepadCount() + 1 >= people))
                 p->statusFlags = static_cast<uint8>(p->statusFlags & 0xfeu);
             else
             {

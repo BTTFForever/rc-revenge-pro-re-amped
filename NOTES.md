@@ -7853,3 +7853,39 @@ in the same height, and the game's 3D aspect constant (0.47) and its 2D drawings
 Checked: the quick corpus unchanged in both versions (races, pictures, sound, cards); a level 11 race with three and with four
 people and six cars, each person on their own recorded pad, where players 3 and 4 drive, pick up weapons and get their controller
 effects, and the race repeats exactly. Not checked: real third and fourth gamepads.
+
+## Three and four players, stage 2 (2027-01-01)
+
+`MULTIPLAYER_DESIGN.md`, stage 2: split screen for 3 and 4 people, from the menu to the results. One and two players are unchanged.
+
+- **The pictures** (`rc_split.h`). With more than two views each has a quarter of the screen, drawn as the single player's picture at
+  half size (`zoom`, `quarterPlace`, `windowOf`), whatever the Horizontal / Vertical setting says. The cameras are the single
+  player's too, not a half's.
+- **Buffers.** Each view has two polygon channels; those of views 3 and 4 are in the extension block (`kExtraChannels`). OpenGL sends
+  packets that are read after they are written, so its rings are twice as long with quarters. On Vulkan everything is copied as it
+  is added: the rings stay as they were, the skin ring is a quarter and the Track Editor's nearly nothing (on other tracks), or the
+  level's memory does not hold them. `draw3d::nativeRace()` answers that at a level's load, where `native()` is still false
+  as there is no frame yet. `RC_HEAP_CHECK=1` prints "FULL" when an allocation fails.
+- **The HUD.** A quarter has the single player's panels through `AnchorScope::toQuarter`. The left-hand pictures have theirs at the
+  screen's left edge (`toLeft`, `leftBy`), moved by a fixed amount and not by what was drawn, so that changing digits do not move
+  them. The one map is drawn after the last view: it marks the depth, which hides what is drawn there later. With 3 players it is in the
+  free quarter. The countdown is drawn once, in the middle.
+- **Menus** (`rc_enhance_menu.cpp`). Multiplayer Race opens Local (2, 3, 4 players) and Online ("Not ready yet": not for a release). 3
+  and 4 players need a gamepad for each but one; with one too few for everybody player 1 has the keyboard alone. The game clears a
+  menu's row as it closes, so the Local page's is kept in `g.localSelection`.
+- **Cars** (`front_menu.cpp`, `carchoice`). Players 3 and 4 use player 2's car menu in turn, Back goes to the player before.
+  `players::setMenuPad` puts a player's pad in place of pad 1 or 2 for the menus, which read only those; the presses are worked
+  out on the replaced pad's buffer, as a copy of the player's own would repeat one press for ever.
+- **Pause and results.** Start pauses for anyone, and the menu then answers to that player's pad. The results mark players 3 (orange) and 4
+  (violet), and any player goes on from them or skips the fly-by. An unplugged gamepad pauses as before.
+- **Sounds.** A sound takes the nearest of all the views; ambient ones play once.
+
+Still to come: the order of the race beside the map with 3 players, markers that tell the cars apart, names, the Track Editor's races for
+3 and 4, PC Controls pages for players 3 and 4 (stage 3).
+
+Checked: the quick corpus unchanged in both versions; the whole way from the menus into a 4-player race on four devices (keyboard and three virtual
+gamepads) in both versions; Back between the players; pausing, going on, restarting, quitting; the results; a gamepad unplugged; 3 players; level 14
+with 4 players on OpenGL. Not checked: real third and fourth gamepads, the sound of four listeners by ear, Europe and 3 players on OpenGL.
+
+Speed with 4 players and 8 cars, 1920x1080, RTX 2070 SUPER, at the 240 setting, pictures a second over the first 40 s: level 5 176 - 248, level 6 158 - 206,
+level 18 145 - 193, level 14 mostly 120 with about 10 s between 80 and 250. At the 120 setting level 14 holds 120 but for one second at 112.

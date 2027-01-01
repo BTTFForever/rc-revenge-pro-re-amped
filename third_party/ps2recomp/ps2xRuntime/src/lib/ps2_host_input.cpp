@@ -7,6 +7,7 @@
 #include "runtime/ps2_io_trace.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <array>
 #include <atomic>
@@ -983,10 +984,12 @@ namespace ps2_host_input
                 claimed |= r[i].pads;
             }
             const unsigned free = present & ~claimed;
+            // Three or four players and a gamepad too few for all: player 1 on Auto plays with the keyboard alone.
+            const bool keyboardOnly = count > 2 && isAuto[0] && static_cast<uint32_t>(std::popcount(present)) < count;
             if (isAuto[1])
             {
                 unsigned others = free & ~moreKept;
-                if (isAuto[0])
+                if (isAuto[0] && !keyboardOnly)
                 {
                     // Player 1's own gamepad: the one it used last, else the first; player 2 takes another.
                     int p1 = g_lastPad[0] >= 0 && (free & (1u << g_lastPad[0])) && g_lastPad[0] != g_p2AutoPad ? g_lastPad[0] : -1;
@@ -1019,7 +1022,7 @@ namespace ps2_host_input
                 }
                 unsigned others = free & ~r[1].pads & ~more;
                 int &mine = g_moreAutoPad[i];
-                if (isAuto[0] && !(mine >= 0 && (others & (1u << mine))))
+                if (isAuto[0] && !keyboardOnly && !(mine >= 0 && (others & (1u << mine))))
                 {
                     const unsigned unheld = others & ~moreKept;
                     const int own = g_lastPad[0] >= 0 && (unheld & (1u << g_lastPad[0])) ? g_lastPad[0] : lowestSlot(unheld);

@@ -3,6 +3,7 @@
 #include "rc_settings.h"
 #include "rc_widescreen.h"
 #include "rc_split.h"
+#include "rc_players.h"
 #include "rc_draw2d.h"
 #include "../render/gfx/draw2d_record.h"
 #include "runtime/ps2_display_options.h"
@@ -237,15 +238,30 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
     w.by = ay * (1.0f - w.ky) + dy * w.ky;
 }
 
+// The one map of three or four pictures, drawn with the last: with four in the middle of the screen, where the quarters meet;
+// with three in the middle of the free quarter, half as large again.
+void sharedMap(Walker &w, float hs, float s)
+{
+    const bool free = players::views() == 3;
+    float x = 2048.0f * 16.0f, y = 2048.0f * 16.0f;
+    if (free)
+        split::quarterPlace(3, x, y);
+    const float size = s * (free ? 1.5f : 1.0f);
+    w.kx = hs * size;
+    w.bx = x - static_cast<float>(w.minX + w.maxX) * 0.5f * w.kx;
+    w.ky = size * pictureTall();
+    w.by = y - static_cast<float>(w.minY + w.maxY) * 0.5f * w.ky;
+}
+
 // Test aid (RC_HUD_PLACE=1): a line when a HUD element's place (scale and offset, 1/16 pixels) is not the one it had.
 void logPlace(const Walker &w, uint32_t anchor, int half)
 {
     static const bool on = [] { const char *v = std::getenv("RC_HUD_PLACE"); return v && *v == '1'; }();
     if (!on)
         return;
-    static float last[12][2][4] = {};
+    static float last[12][players::kMaxViews][4] = {};
     const float now[4] = {w.kx, w.bx, w.ky, w.by};
-    float(&was)[4] = last[std::min(anchor, 11u)][half > 0 ? 1 : 0];
+    float(&was)[4] = last[std::min(anchor, 11u)][std::clamp(half, 0, players::kMaxViews - 1)];
     if (std::equal(now, now + 4, was))
         return;
     std::copy(now, now + 4, was);
@@ -271,13 +287,16 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
     // and menu scales apply in split screen too, each half's HUD toward its own half's edges.
     const bool split = splitScreen();
     // Side by side (rc_split.h), the halves' HUD is moved, and the widescreen correction applies again.
-    const bool sideBySide = split && split::raceSideBySide();
+    const bool quarters = split && split::quarters();
+    const bool sideBySide = split && !quarters && split::raceSideBySide();
     if (kind == Hud)
     {
         m_widescreen = settings::hudAnchor();
         m_scale = settings::hudScale();
-        m_split = split;
+        m_split = split && !quarters;
         m_sideBySide = sideBySide;
+        if (quarters)
+            m_quarter = at<int32_t>(sym::mainVarG + 0x378u);
         m_half = at<int32_t>(sym::mainVarG + 0x378u) != 0 ? 1 : 0; // iWhichSplitScreen
     }
     else
@@ -285,11 +304,13 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
         const bool race = raceNonMenu();
         m_widescreen = settings::uiPillarbox();
         m_scale = race ? settings::hudScale() : settings::menuScale();
-        m_split = split && race && kind == Ui;
+        m_split = split && race && kind == Ui && !quarters;
+        if (quarters && race && split::view() != 0)
+            m_quarter = split::view() - 1;
         m_sideBySide = sideBySide && race && kind == Ui;
         m_menuRow = race ? 0 : g_menuRow;
     }
-    if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide && pictureTall() == 1.0f)
+    if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide && m_quarter < 0 && pictureTall() == 1.0f)
         return;
     if (anchorX(anchor) == 0)
         return;
@@ -301,6 +322,18 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
     m_tag = gfx.gifTagIdx;
     m_start = gfx.buffIdx;
     draw2d::begin();
+}
+
+// Three or four pictures (rc_split.h): the single player's 2D, placed as on the whole screen, then at half size about the
+// centre of its quarter.
+void AnchorScope::toQuarter(float &kx, float &bx, float &ky, float &by) const
+{
+    float x, y;
+    split::quarterPlace(m_quarter, x, y);
+    kx *= 0.5f;
+    bx = x + (bx - 2048.0f * 16.0f) * 0.5f;
+    ky *= 0.5f;
+    by = y + (by - 2048.0f * 16.0f) * 0.5f;
 }
 
 void AnchorScope::apply()
@@ -329,7 +362,7 @@ void AnchorScope::apply()
     const auto putInPlace = [&]
     {
         if (m_kind == Hud)
-            logPlace(w, m_anchor, m_half);
+            logPlace(w, m_anchor, m_quarter >= 0 ? m_quarter : m_half);
         walk();
         draw2d::place(w.kx, w.bx, w.ky, w.by);
     };
@@ -360,7 +393,7 @@ void AnchorScope::apply()
         putInPlace();
         return;
     }
-    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f)
+    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f && m_quarter < 0)
         return;
     int32_t wsAnchor = anchorX(m_anchor);
     if (m_split && m_anchor == kAuto)
@@ -398,11 +431,19 @@ void AnchorScope::apply()
         }
         if (across)
             row = 0; // toward the line between the halves
+        if (m_toLeft)
+            x = wsAnchor = kLeftX;
         ax = static_cast<float>(x);
         ay = row < 0 ? static_cast<float>(top) : row > 0 ? static_cast<float>(bottom) : static_cast<float>(top + bottom) * 0.5f;
     }
     compose(w.kx, w.bx, hs, static_cast<float>(wsAnchor), s, ax);
     compose(w.ky, w.by, 1.0f, 0.0f, s * pictureTall(), ay); // Europe's shape (rc_decomp.h)
+    if (m_toLeft)
+        w.bx += m_leftDx * w.kx;
+    if (m_quarter >= 0 && m_kind == Hud && m_anchor == 9)
+        sharedMap(w, hs, s);
+    else if (m_quarter >= 0)
+        toQuarter(w.kx, w.bx, w.ky, w.by);
     putInPlace();
 }
 

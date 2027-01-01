@@ -135,7 +135,7 @@ void viewTag(uint32_t index)
     tag.scissor[2] = 0x27d;
     tag.scissor[3] = isSplit && index == 0 ? 0x6f : 0xed;
     int x1, y1, x2, y2;
-    if (isSplit && split::scissor(static_cast<int>(index), x1, y1, x2, y2)) // vertical split screen
+    if (isSplit && split::scissor(split::windowOf(static_cast<int>(index)), x1, y1, x2, y2)) // vertical split screen
     {
         tag.scissor[0] = x1;
         tag.scissor[1] = y1;
@@ -676,18 +676,18 @@ void MainGameProcess()
         vfxpace::projectilesRestore();
         call(kApplyDefaultState);
         call(kGfxP2RenderDmaSend);
-        if (splitScreen() != 0)
+        for (int32_t view = 1; view < players::viewCount(splitScreen()); ++view) // the second picture, as the original; then the others'
         {
-            SetFrameWindow(1, static_cast<tTime>(gameTime()));
-            guest_call(kInit3dChangeViewcone, at<uint16_t>(kCamera + 0xb2cu));
-            guest_call(kLsFrameInit, gameTime(), splitScreen(), 1);
+            SetFrameWindow(split::windowOf(view), static_cast<tTime>(gameTime()));
+            guest_call(kInit3dChangeViewcone, at<uint16_t>(players::cameraAddr(view) + 0x574u));
+            guest_call(kLsFrameInit, gameTime(), splitScreen(), view);
             guest_call(kMemset, temp, 0, 0xc);
             {
                 const uint32_t t = gameTime();
-                at<uint32_t>(kMain + 0x378u) = 1;
-                SetFrameWindow(1, static_cast<tTime>(t));
+                at<uint32_t>(kMain + 0x378u) = static_cast<uint32_t>(view);
+                SetFrameWindow(split::windowOf(view), static_cast<tTime>(t));
             }
-            viewTag(1);
+            viewTag(static_cast<uint32_t>(view));
             if (level() != 0x61)
                 call(kLsRenderWorld);
             else
@@ -698,14 +698,16 @@ void MainGameProcess()
             guest_call(kTSORender, gameTime());
             call(kApplyDefaultState);
             guest_call(kPickupRenderAll, gameTime());
-            guest_call(kHudPanel, at<uint32_t>(at<uint32_t>(kCurrentCamera) + 0xacu), 1);
-            guest_call(kWeaponRenderAll, 1);
+            guest_call(kHudPanel, at<uint32_t>(at<uint32_t>(kCurrentCamera) + 0xacu), view);
+            guest_call(kWeaponRenderAll, view);
             call(kRdrAlphaAddToDmaChain);
             call(kApplyDefaultState);
             vfxpace::projectilesDraw(); // pacing B3: the rocket and the bomb between their runs
             call(kVfxRender);
             vfxpace::projectilesRestore();
             call(kApplyDefaultState);
+            if (view + 1 < players::viewCount(splitScreen()))
+                call(kGfxP2RenderDmaSend); // as after the first picture
         }
         if (logic && ps2x::checklog::on())
             ps2x::checklog::line("R %u %d %08x", raceTicks, static_cast<int>(gameTime()), RcRaceStateHash()); // the corpus
@@ -904,7 +906,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
         {
             at<uint32_t>(kFrameMode) = 0;
             at<uint32_t>(kFrameSplit) = 0;
-            at<uint32_t>(kCurrentCamera) = players::cameraAddr(windowId); // windows 0 and 1; 2 is the whole screen
+            at<uint32_t>(kCurrentCamera) = players::cameraAddr(split::viewOfWindow(windowId)); // windows 0 and 1, 3 and 4; 2 is the whole screen
         }
         const auto send = [&](uint32_t mode)
         {
@@ -934,14 +936,14 @@ void SetFrameWindow(int32_t windowId, tTime time)
                 call(kGfxP2RenderDmaSend);
             }
         }
-        else if (windowId == 1)
+        else if (windowId != 2) // player 2's, and views 3 and 4 (rc_split.h windowOf), which are always quarters
         {
             guest_call(kInit3dFrame2, kWindow1, at<uint32_t>(kCurrentCamera) + 0x24u, time, 0);
             if (sideBySide) // the right half
                 guest_call(kRdrStateSetScissor, 0, sx1, sy1, sx2, sy2);
             else
                 guest_call(kRdrStateSetScissor, 0, scissorLeft(), RC_VERSION_EU ? 0x80 : 0x70, scissorRight(), scissorBottom());
-            at<uint32_t>(kFrameSplit) = 2;
+            at<uint32_t>(kFrameSplit) = static_cast<uint32_t>(split::viewOfWindow(windowId) + 1);
             send(sideBySide ? 0u : RC_VERSION_EU ? 0x42800000u : 0x42700000u); // 64.0f, USA 60.0f
         }
         else

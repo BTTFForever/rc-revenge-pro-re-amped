@@ -17,17 +17,27 @@
 // corners of the right half, player 1's mirrored to the left half (its position and lap panel and its speed at the
 // screen's left edge, its weapon at the inner edge), so both players' panels sit at the screen's outer edges and the
 // map, which the PS2 put across the line between the halves at the left, sits at the bottom of the line between them.
+//
+// Quarters (MULTIPLAYER_DESIGN.md): with three or four players each picture is a quarter of the screen, whatever the setting.
+// A quarter has the whole screen's shape, so it is the single player's picture at half size: zoom() is 0.5 and its centre
+// moves both ways. Everything here that says "side by side" holds for quarters too, except where they are named.
+// View 0 is at the top left, 1 at the top right, 2 and 3 below them.
 #pragma once
 
 #include <cstdint>
 
 namespace rc::split {
 
-// The half being drawn: 0 none (full screen, the overlay), 1 player 1's, 2 player 2's (gRdrPolyPlayer, set by
+// The picture being drawn: 0 none (full screen, the overlay), else the view's number and 1 (gRdrPolyPlayer, set by
 // SetFrameWindow).
 int view();
-// Side by side for the half being drawn: the setting is on and a half is being drawn.
+// This race is drawn in quarters.
+bool quarters();
+// Side by side for the picture being drawn: it is a half and the setting is on, or it is a quarter.
 bool sideBySide();
+// SetFrameWindow's number of a view and back: 0 and 1, then 3 and 4 (2 is the whole screen).
+constexpr int windowOf(int view) { return view < 2 ? view : view + 1; }
+constexpr int viewOfWindow(int window) { return window < 2 ? window : window - 1; }
 // The game is in the Track Editor (mainVarG's running mode). Its Multiplayer Race sets the split-screen byte while its own
 // car menus, which are whole-screen, are still to come.
 bool inTrackEditor();
@@ -40,6 +50,11 @@ bool raceSideBySide();
 float zoom();
 // The GS x of the current view's centre: 2048, or 2048 -/+ 160 for a half drawn side by side.
 float centreX();
+// The GS y of its centre: 2048, or a quarter of the screen's lines above or below for a quarter. (The halves one above the
+// other have the PS2's own numbers.)
+float centreY();
+// A point of the whole screen, in the GS's 1/16 pixels, where a quarter's picture of it has it: half the size about its centre.
+void quarterPlace(int view, float &centreX16, float &centreY16);
 // The limit of a VU1 shape program's screen test for the current view (the w beside the centre in its packet: a corner
 // further than this from the centre sends its triangle to the program's clipper), from the PS2's (1980, Rdr_VUShape's
 // 2046). The PS2's limits keep the GS's 12.4 coordinates inside 0-4096 for a centre at 2048 (and 1980 for its split
@@ -74,7 +89,7 @@ constexpr float kSecondViewDown = RC_VERSION_EU ? 64.0f : 56.0f;
 // View3dInitViewconeReject: the view cone's half width and height (negative, in the window's units: 160 pixels across
 // half a 4:3 screen at the projection distance) for a half side by side, from the window's width.
 void viewCone(int16_t windowWidth, int16_t &halfX, int16_t &halfY);
-// SetFrameWindow: the scissor of a window (0, 1, 2) side by side; returns false if the setting is off or not split.
+// SetFrameWindow: the scissor of a window (0, 1, 2; 3 and 4) side by side; returns false if the setting is off or not split.
 bool scissor(int window, int &x1, int &y1, int &x2, int &y2);
 // Called by SetFrameWindow each time a window is made current: notices the setting changing mid-race (the view cone
 // is cached per window and must be rebuilt).

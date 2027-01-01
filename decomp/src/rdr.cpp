@@ -19,6 +19,7 @@ RC_VERSION_VARIANT(RdrState_Init)
 RC_VERSION_VARIANT(RdrPolyInitCamera)
 #include "../rc_frame_tick.h"
 #include "../rc_draw3d.h"
+#include "../rc_players.h"
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "display_fuzz.h"
@@ -59,6 +60,69 @@ u32 Rdr_WhichProg()
 }
 
 // RDR.c
+
+namespace {
+
+// The state packets' ring of three or four pictures, where the packets are used (OpenGL).
+constexpr uint32_t kLongStateBlocks = 4u * kStateBlocks;
+ptr32<anon_9d38028c> g_stateRing;
+void fillStateRing(ptr32<anon_9d38028c> blocks, uint32_t count);
+
+// The frame's list of draws: two halves (even and odd frames) of 1000 entries, which the original never checks. Three or four
+// pictures (rc_players.h) have a longer one from the level's memory while the race lasts.
+constexpr int32_t kListCalls = 1000, kLongListCalls = 4000;
+int32_t g_listCalls = kListCalls;
+ptr32<sDmaTag> g_shortList;
+int32_t listStart() { return (G(gRdr).frameNumber & 1) == 0 ? 0 : g_listCalls; }
+
+void longListBegin()
+{
+    sRdr &rdr = G(gRdr);
+    if (g_listCalls != kListCalls)
+        return;
+    g_shortList = rdr.pDmaTag;
+    constexpr uint32 kBytes = 2u * kLongListCalls * 16u;
+    if (!MemBlockAllocLo(ptr32<memHandle>(guest_addr(&rdr.pDmaTag)), kBytes))
+    {
+        rdr.pDmaTag = g_shortList;
+        return;
+    }
+    std::memset(guest_host(rdr.pDmaTag.address), 0, kBytes);
+    g_listCalls = kLongListCalls;
+    rdr.currDmaTag = listStart();
+    if (draw3d::nativeRace())
+        return;
+    const ptr32<ptr32<anon_9d38028c>> handle(players::kExtraChannelsEnd - 0x10u);
+    *handle = nullptr;
+    if (MemBlockAllocLo(handle.cast<memHandle>(), kLongStateBlocks * sizeof(anon_9d38028c)))
+    {
+        g_stateRing = *handle;
+        fillStateRing(g_stateRing, kLongStateBlocks);
+        G(g_RdrStateCurrBlock) = 0;
+    }
+}
+
+void longListEnd()
+{
+    if (g_listCalls == kListCalls)
+        return;
+    sRdr &rdr = G(gRdr);
+    MemBlockFree(ptr32<memHandle>(guest_addr(&rdr.pDmaTag)));
+    rdr.pDmaTag = g_shortList;
+    g_listCalls = kListCalls;
+    rdr.currDmaTag = listStart();
+    if (g_stateRing)
+    {
+        MemBlockFree(ptr32<memHandle>(players::kExtraChannelsEnd - 0x10u));
+        g_stateRing = nullptr;
+        G(g_RdrStateCurrBlock) = 0;
+    }
+}
+
+} // namespace
+
+int32_t shapePackets(); // shape.cpp: the packets in the shape ring
+int32_t listCalls() { return g_listCalls; }
 
 // Adds a call to a packet to this frame's DMA chain.
 void Rdr_AddDmaCall(ptr32<void> pPacket)
@@ -288,7 +352,7 @@ void Rdr_Init()
     RdrState_Init();
 }
 
-int32_t g_mostListCalls = 0; // the longest chain so far, of its 1000 (RC_HEAP_CHECK reports it)
+int32_t g_mostListCalls = 0; // the longest chain so far, of its 1000, or 4000 (RC_HEAP_CHECK reports it)
 
 // Ends the frame: closes the GS packet, swaps the buffers (waiting for the vertical blank), ends this frame's tag chain
 // and starts VIF1 on it (the chains of even and odd frames are 1000 tags apart).
@@ -303,7 +367,7 @@ void Rdr_EndFrame()
     const int32_t n = rdr.currDmaTag;
     const uint32_t tags = rdr.pDmaTag.address;
     rdr.currDmaTag = n + 1;
-    g_mostListCalls = std::max(g_mostListCalls, n - ((rdr.frameNumber & 1u) == 0 ? 0 : 1000));
+    g_mostListCalls = std::max(g_mostListCalls, n - listStart());
     sDmaTag &end = *ptr32<sDmaTag>(tags + static_cast<uint32_t>(n) * 16u);
     end.id = 0x70; // end
     end.qwc = 0;
@@ -315,7 +379,7 @@ void Rdr_EndFrame()
     G(framecount) = G(framecount) + present - 1u; // GfxTex_Update adds the 1
     GfxTex_Update();
     guest_call(kSceGsSyncPath, 0, 0);
-    startVif1Chain((rdr.frameNumber & 1u) == 0 ? rdr.pDmaTag.address : rdr.pDmaTag.address + 1000u * 16u);
+    startVif1Chain(rdr.pDmaTag.address + static_cast<uint32_t>(listStart()) * 16u);
     rdr.frameNumber = rdr.frameNumber + 1u;
     frametick::frameEnded(); // enhancement: frameNumber counted in logic ticks (the shield shimmer's clock)
 }
@@ -448,7 +512,7 @@ void Rdr_StartFrame()
 {
     sRdr &rdr = G(gRdr);
     _sRdrCamera &camera = *rdr.pCamera;
-    rdr.currDmaTag = (rdr.frameNumber & 1) == 0 ? 0 : 1000;
+    rdr.currDmaTag = listStart();
     draw3d::startFrame(static_cast<uint32_t>(rdr.frameNumber) & 1u, rdr.pDmaTag.address + static_cast<uint32_t>(rdr.currDmaTag) * 16u);
     const auto rotate = [&camera](const sVec3 &n, sVec3 &out)
     {
@@ -509,6 +573,16 @@ void GfxP2_Scissor(int32_t x1, int32_t y1, int32_t x2, int32_t y2)
     q[5] = 0x14;
     q[7] = 0x47;
     q[6] = 0x70000;
+}
+
+// The 2D's scissor and nothing else (GfxP2_Scissor also sets the texture filter and the tests).
+void GfxP2_ScissorOnly(int32_t x1, int32_t y1, int32_t x2, int32_t y2)
+{
+    uint64_t *q = gifQuadwords(G(gGfxP2), 2);
+    q[0] = 0x1000000000000001ull;
+    q[1] = 0xe;
+    q[2] = scissorValue(static_cast<u32>(x1), static_cast<u32>(y1), static_cast<u32>(x2), static_cast<u32>(y2));
+    q[3] = 0x40;
 }
 
 void GfxP2_ZWriteEnable()
@@ -690,9 +764,9 @@ void RdrState_ForceApplyStateBlock(ptr32<sRdrStateBlock> block)
         return;
     }
     int32_t next = G(g_RdrStateCurrBlock) + 1;
-    if (static_cast<int32_t>(kStateBlocks - 1) < next)
+    if (static_cast<int32_t>(g_stateRing ? kLongStateBlocks : kStateBlocks) <= next)
         next = 0;
-    const ptr32<anon_9d38028c> packetPtr = G(g_RdrStateDmaBlocks) + G(g_RdrStateCurrBlock);
+    const ptr32<anon_9d38028c> packetPtr = (g_stateRing ? g_stateRing : G(g_RdrStateDmaBlocks)) + G(g_RdrStateCurrBlock);
     G(g_RdrStateCurrBlock) = next;
     anon_9d38028c &packet = *packetPtr;
     packet.reg1_value = block->alpha;
@@ -742,7 +816,15 @@ void RdrState_Init()
     hardware.test = ~0ull;
     hardware.zbuf = ~0ull;
     const ptr32<anon_9d38028c> blocks = G(g_RdrStateDmaBlocks);
-    for (uint32_t i = 0; i < kStateBlocks; ++i)
+    fillStateRing(blocks, kStateBlocks);
+    RdrState_SetStateBlockToDefaults(ptr32<sRdrStateBlock>(guest_addr(&G(g_RdrDefaultRenderState))));
+    G(gRdrStateScissorOverride) = screenScissor();
+}
+
+namespace {
+void fillStateRing(ptr32<anon_9d38028c> blocks, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; ++i)
     {
         anon_9d38028c &packet = blocks[i];
         packet.dmaHeader = 0x60000008;           // ret, 8 quadwords
@@ -754,9 +836,8 @@ void RdrState_Init()
         packet.vifMscal = 0x1400040a;
         packet.vifFlusha = 0x13000000;
     }
-    RdrState_SetStateBlockToDefaults(ptr32<sRdrStateBlock>(guest_addr(&G(g_RdrDefaultRenderState))));
-    G(gRdrStateScissorOverride) = screenScissor();
 }
+} // namespace
 
 // RENDER.c
 
@@ -824,9 +905,13 @@ namespace {
 
 const uint32_t kPolyOne = (sym::fConst_450 + 0x4u), kTriOne = (sym::fConst_454 + 0x4u); // Each holds the vertex w (1.0) the packets carry.
 
+bool g_extraChannels = false; // channels 4 to 7 (views 3 and 4, then their overlays) are set up for this level
+
 int32_t polyChannel(int32_t channel)
 {
     const int32_t player = G(gRdrPolyPlayer);
+    if (player > 2 && g_extraChannels && (channel == 0 || channel == 2)) // views 3 and 4 have their own (rc_players.h)
+        return 4 + channel + player - 3;
     if (channel == 0)
         channel = player == 2 ? 1 : 0;
     if (channel == 2 && player == 2)
@@ -837,6 +922,9 @@ int32_t polyChannel(int32_t channel)
 // The channel number is not checked; past the four channels the original reads and writes whatever follows.
 sRdrPolyChannel &channelAt(int32_t channel)
 {
+    static_assert(4u * sizeof(sRdrPolyChannel) <= players::kExtraChannelsEnd - players::kExtraChannels);
+    if (channel >= 4 && channel < 8 && g_extraChannels)
+        return *static_cast<sRdrPolyChannel *>(guest_host(players::kExtraChannels + static_cast<uint32_t>(channel - 4) * sizeof(sRdrPolyChannel)));
     return *static_cast<sRdrPolyChannel *>(guest_host(guest_addr(&G(gRdrPolyClass)) + static_cast<uint32_t>(channel) * sizeof(sRdrPolyChannel)));
 }
 
@@ -1024,6 +1112,15 @@ void RdrPolyTerm()
         MemBlockFree(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[0])));
         MemBlockFree(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[1])));
     }
+    if (g_extraChannels)
+    {
+        for (int32_t i = 4; i < 8; ++i)
+            for (auto &buffer : channelAt(i).pDmaBuffer)
+                if (buffer)
+                    MemBlockFree(ptr32<memHandle>(guest_addr(&buffer)));
+        g_extraChannels = false;
+    }
+    longListEnd();
 }
 
 void RdrZedsWriteOff(int32_t channel)
@@ -1047,10 +1144,17 @@ void RdrPolyInit()
 {
     sRdrPolyClass &polys = G(gRdrPolyClass);
     polys.dmaVIF1 = ptr32<anon_0db2ace9>(guest_call<uint32_t>(sym::sceDmaGetChan, 1)); // sceDmaGetChan(1)
-    for (int32_t i = 0; i < 4; ++i)
+    const bool quarters = players::quarters(); // enhancement: three or four pictures (rc_players.h)
+    if (quarters)
     {
-        sRdrPolyChannel &c = polys.channels[i];
-        const uint32 size = static_cast<uint32>(G(channelSizes)[i]);
+        g_extraChannels = true;
+        std::memset(guest_host(players::kExtraChannels), 0, 4u * sizeof(sRdrPolyChannel));
+        longListBegin();
+    }
+    for (int32_t i = 0; i < (quarters ? 8 : 4); ++i)
+    {
+        sRdrPolyChannel &c = i < 4 ? polys.channels[i] : channelAt(i);
+        const uint32 size = static_cast<uint32>(G(channelSizes)[i & 3]);
         MemBlockAllocLo(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[0])), size);
         MemBlockAllocLo(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[1])), size);
         c.buffToUse = 0;
@@ -1072,7 +1176,7 @@ void RdrPolyInitCamera(int32_t channel)
     sRdr &rdr = G(gRdr);
     const int32_t index = rdr.currShapeData;
     rdr.currShapeData = rdr.currShapeData + 1;
-    if (0x167 < rdr.currShapeData)
+    if (shapePackets() <= rdr.currShapeData)
         rdr.currShapeData = 0;
     const ptr32<u8> packet = rdr.pShapeData + index * rdr.shapeDataSz;
     uint8_t *p = packet.get();
@@ -1113,7 +1217,7 @@ void RdrPolyInitCamera(int32_t channel)
     putf(0x110, ee_float(rc::split::centreX()));
     putf(0x11c, ee_float(rc::split::clipLimit(1980.0f))); // and the screen test's limit, 160 less side by side
     if (rc::split::sideBySide())
-        put(0x114, 0x45000000u);
+        putf(0x114, ee_float(rc::split::centreY()));
     Rdr_UploadProg(ptr32<u32>(kShapeProgram));
     Rdr_AddConstantsCall(packet.cast<void>(), sym::gTRdr_ShapeData__1);
 }

@@ -10,8 +10,10 @@ namespace rc::draw3d {
 // The draws written now go to the renderer as records. RC_DRAW3D=packets: never (to compare the two).
 #if RC_GFX_TAGS
 bool native();
+bool nativeRace(); // the same before the first frame is begun: what a level's buffers are sized by
 #else
 constexpr bool native() { return false; }
+constexpr bool nativeRace() { return false; }
 #endif
 
 // The frame's list starts at this entry (even frames' half 0, odd ones' 1).

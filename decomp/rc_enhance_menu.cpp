@@ -47,6 +47,7 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_check_log.h"
 #include "rc_padfx.h"
+#include "rc_players.h"
 #include "rc_speaker.h"
 #include "rc_settings.h"
 #include "rc_unlock.h"
@@ -79,6 +80,7 @@ constexpr uint32_t kDebugMenusTag = 0x10000208u;
 // The Quit Game page's Yes: an item tag in none of the game's tables (ParseSelectionTags and SelectionTest ignore it),
 // left by the menu code as the execute code until its next pass; poll() acts on it.
 constexpr uint32_t kQuitTag = 0x10000ff0u;
+constexpr uint32_t kMultiplayerTag = 0x10000200u; // the game's multiplayer race
 constexpr uint32_t kTextBytes = 96, kDeviceChoicesBytes = 768;
 constexpr int kPadFirst = 4; // the Controls page's first controller effect row (after two vibration items, two links)
 
@@ -232,9 +234,10 @@ bool &cheatOf(settings::Settings &s, int i)
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
 // RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
-enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer };
+// RolePlayers: the Local page's rows, each the game's own Multiplayer Race item for that many players (control).
+enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer, RolePlayers };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
 // The controls of the two control pages, in the order shown.
@@ -289,6 +292,9 @@ struct Built
     uint32_t quitText = 0;                      // "Quit Game" in the four languages
     uint32_t frontQuitLink = 0;                 // Quit Game at the end of the front end's main menu
     uint32_t mainMenu = 0;                      // that menu (this front end's)
+    uint32_t raceMenu = 0, raceLink = 0;        // the Race Menu, and the car menu its Multiplayer Race opened
+    int8_t raceSelection = 0;                   // its highlighted row, as last seen
+    int8_t localSelection = 0;                  // and the Local page's: 2, 3 or 4 players
     int8_t mainSelection = 0;                   // its highlighted row, as last seen
     uint32_t optionsMenu = 0;                   // the current Game Options: the front end's menu, or the pause menu's page
     int8_t optionsSelection = 0;                // its highlighted row, as last seen
@@ -580,6 +586,20 @@ bool makeDefs()
     q.title = textGroup4({"Are you sure?", "Etes-vous s\xbcr?", "Bist Du sicher?", "\xc1Seguro?"}, 32);
     q.items.push_back({textGroup4({"No", "Non", "Nein", "No"}, 16), 0, 0, -1, RoleAnswer, 0, 0});
     q.items.push_back({textGroup4({"Yes", "Oui", "Ja", "S\xad"}, 16), 0, 0, -1, RoleAnswer, 0, 1});
+    // Multiplayer Race (the Race Menu): on this PC, for 2 to 4 players, or online.
+    const uint32_t localText = textGroup4({"Local", "Local", "Lokal", "Local"}, 16), onlineText = textGroup4({"Online", "En ligne", "Online", "En l\xadnea"}, 16);
+    PageDef &mp = g.defs[PageMultiplayer];
+    mp.title = textGroup4({"Multiplayer Race", "Multiplayer Race", "Multiplayer Race", "Multiplayer Race"}, kCopiedBytes); // the game's own, copied at install
+    mp.items.push_back({localText, 0, 0, PageLocal});
+    mp.items.push_back({onlineText, 0, 0, PageOnline});
+    PageDef &local = g.defs[PageLocal];
+    local.title = localText;
+    local.items.push_back({textGroup4({"2 Players", "2 joueurs", "2 Spieler", "2 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 2});
+    local.items.push_back({textGroup4({"3 Players", "3 joueurs", "3 Spieler", "3 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 3});
+    local.items.push_back({textGroup4({"4 Players", "4 joueurs", "4 Spieler", "4 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 4});
+    PageDef &online = g.defs[PageOnline]; // (MULTIPLAYER_DESIGN.md stage 4 puts the lobby here; not released before it works)
+    online.title = onlineText;
+    online.items.push_back({textGroup("Not ready yet"), 0, 0, -1, RoleAnswer, 0, 0});
     for (int player = 0; player < 2; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -602,7 +622,7 @@ bool makeDefs()
         if (!d.title)
             return false;
         for (const Item &item : d.items)
-            if (!item.text || (item.link < 0 && item.role != RoleMoved && item.role != RoleAnswer && !item.choices))
+            if (!item.text || (item.link < 0 && item.role != RoleMoved && item.role != RoleAnswer && item.role != RolePlayers && !item.choices))
                 return false;
         d.feedback = alloc(static_cast<uint32_t>(d.items.size()) * 4u);
         d.last.assign(d.items.size(), 0);
@@ -632,8 +652,8 @@ bool allocate(Instance &inst, const PageDef &d)
         return false;
     for (size_t i = 0; i < d.items.size(); ++i)
     {
-        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved && d.items[i].role != RoleAnswer;
-        const bool plain = d.items[i].link >= 0 || d.items[i].role == RoleAnswer; // an item without a variable
+        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved && d.items[i].role != RoleAnswer && d.items[i].role != RolePlayers;
+        const bool plain = d.items[i].link >= 0 || d.items[i].role == RoleAnswer || d.items[i].role == RolePlayers; // an item without a variable
         inst.items.push_back(choice || plain ? alloc(kItemBytes) : 0u);
         inst.vars.push_back(choice ? alloc(kVarBytes) : 0u);
         if ((choice || plain) && !inst.items.back())
@@ -713,6 +733,12 @@ void fill(Instance (&set)[PageCount], int id, ptr32<sAMenuHeader> modelPage, ptr
         if (it.link >= 0)
         {
             makeLink(inst.items[i], linkItem, it.text, set[it.link].header);
+            continue;
+        }
+        if (it.role == RolePlayers)
+        {
+            makeLink(inst.items[i], linkItem, it.text, g.raceLink); // player 1's car menu
+            ptr32<sMenuItemStd>(inst.items[i])->selectionTag = kMultiplayerTag;
             continue;
         }
         if (it.role == RoleAnswer)
@@ -1205,6 +1231,21 @@ void install(ptr32<sUIgroup> pUIGroup)
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
         }
+        // Multiplayer Race (the Race Menu) opens Local and Online; Local's rows do what it did, for 2, 3 or 4 players.
+        g.raceMenu = g.raceLink = 0;
+        for (ptr32<sUIgroup> grp = pUIGroup; grp->pSourceHeader.address != 0xffffffffu && !g.raceMenu; grp = grp + 1)
+            if (const ptr32<sAMenuHeader> h = grp->pSourceHeader)
+                for (ptr32<sMenuItemStd> p = h->pMenuStart; p && !g.raceMenu; p = p->pNext)
+                    if (p->selectionTag == kMultiplayerTag && p->pLinkMenu)
+                    {
+                        g.raceMenu = h.address;
+                        g.raceLink = p->pLinkMenu.address;
+                        copyText4(g.defs[PageMultiplayer].title, p->pTextGroup, kCopiedBytes);
+                        for (const int id : {PageLocal, PageOnline, PageMultiplayer})
+                            fill(set, id, h, choiceItem, linkItem, id == PageMultiplayer ? h : ptr32<sAMenuHeader>(set[PageMultiplayer].header));
+                        p->pLinkMenu = ptr32<sAMenuHeader>(set[PageMultiplayer].header);
+                        p->selectionTag = 0;
+                    }
         // Quit Game, the last item of the main menu (after Game Options): its page, in the main menu's look, asks
         // "Are you sure?"; No goes back, Yes ends the game as the window's close button does (poll()).
         g.mainMenu = 0;
@@ -1267,6 +1308,22 @@ void install(ptr32<sUIgroup> pUIGroup)
         showBackHints(ptr32<sAMenuHeader>(cupMenu), seen);
 }
 
+// The Local page's row for an item: how many players it is for, 0 for any other item.
+int localPlayers(uint32_t item)
+{
+    const PageDef &d = g.defs[PageLocal];
+    for (size_t i = 0; g.front[PageLocal].made && i < d.items.size(); ++i)
+        if (g.front[PageLocal].items[i] == item)
+            return d.items[i].control;
+    return 0;
+}
+
+// How many players the Local page's row chosen last is for.
+int localPlayersChosen()
+{
+    return g.front[PageLocal].made ? std::clamp(g.localSelection + 2, 2, players::kMaxViews) : 2; // (the game clears a row as its menu closes)
+}
+
 // The active menu is one of the players' PC Controls pages. Their rows name the DualShock 2's controls ("L2 - Look
 // backwards: Pad LS"): names, which the button prompts leave as they are (amenu_prompts.cpp).
 bool namesControls()
@@ -1324,6 +1381,25 @@ void poll()
         }
         else
             page->selection = 0; // No again the next time the page opens
+    }
+    // The Race Menu: back from Local and Online to Multiplayer Race (as above).
+    if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms && g.raceMenu)
+    {
+        const ptr32<sAMenuHeader> race(g.raceMenu);
+        if (ms->pActiveMenu == race)
+            g.raceSelection = race->selection;
+        else if (g.front[PageLocal].made)
+        {
+            // The Local page keeps its row, from one race to the next too.
+            const ptr32<sAMenuHeader> local(g.front[PageLocal].header);
+            if (ms->pActiveMenu == local)
+                g.localSelection = local->selection;
+            else
+                local->selection = g.localSelection;
+            for (const int id : {PageMultiplayer, PageLocal, PageOnline})
+                if (g.front[id].made && ms->pActiveMenu.address == g.front[id].header)
+                    race->selection = g.raceSelection;
+        }
     }
     // Game Options: back from one of these pages to its row, not the first (as above).
     if (const ptr32<sMenuSystem> ms = G(pMenuSystemG); ms && g.optionsMenu)
