@@ -6,7 +6,7 @@
 
 each player is a virtual DualShock 2 read from the keyboard and/or a gamepad. In **Game Options >
 Controls** (the game's own Controller configuration page, which keeps its button layouts and vibration settings) the
-items **Player 1 PC Controls...** and **Player 2 PC Controls...** were added; in a race, **Pause Menu > Game Options >
+items **Player 1 PC Controls...** to **Player 4 PC Controls...** were added; in a race, **Pause Menu > Game Options >
 Controls** leads to the same pages. Each has the player's device (Auto, Keyboard, Gamepad 1-4, Keyboard + Gamepad 1/2, None, with the
 connected gamepads' names; gamepads that are not connected are marked and skipped), **Buttons...** and **D-pad and
 sticks...** pages, and Reset to defaults. **Auto** (the default for both players): player 1 reads the keyboard and every
@@ -94,8 +94,8 @@ tick on each move and changed value (a volume slider's too) and on each turn of 
 confirm, a lighter one on back, a soft one when a page opens by itself, in the front end and the pause menu, on the pad
 that pressed only; merged with the game's own vibration (per motor the stronger), off for a player whose Vibration is
 Off. Changing the Menu haptics row plays a tick at the new strength. The light bar (DualSense and DualShock 4, through
-SDL's LED call, only on gamepads that report one) shows each player's car colour in a race (player 2 in the same car as
-player 1: the alternative paint's), a white pulse while boosting, a cyan flash for a pickup, a red flash when hit (a
+SDL's LED call, only on gamepads that report one) shows each player's car colour in a race (several players in the same
+car: each their own paint's), a white pulse while boosting, a cyan flash for a pickup, a red flash when hit (a
 red strobe for a rocket, shockwave, mega blast or dump), a white flash each lap (two on the last), the start lights
 (red, red, amber, green), gold, silver or bronze for 3 s at the finish, the colour dimmed while paused; in the menus
 the menus' lime, a short white flash on the pad that confirmed, and on a car select page the colour of the car on the

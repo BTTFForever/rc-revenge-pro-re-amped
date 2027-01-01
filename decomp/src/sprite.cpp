@@ -360,8 +360,15 @@ void SpriteRenderFont(ptr32<_sSprite> pSprite, ptr32<_sSpriteParams> pSpritePara
         return sb | (static_cast<uint64_t>(tb) << 32);
     };
     const uint64_t rgbaLow = red | (static_cast<uint64_t>(green) << 32), rgbaHigh = blue | 0x8000000000ull;
-    const uint64_t x0 = gsCoord(px + 0x6c0), x1 = gsCoord(right + 0x6c0), y0 = gsCoord(py + 0x780), y1 = gsCoord(bottom + 0x780);
-    const uint64_t far = 0xffffff;
+    uint64_t x0 = gsCoord(px + 0x6c0), x1 = gsCoord(right + 0x6c0), y0 = gsCoord(py + 0x780), y1 = gsCoord(bottom + 0x780);
+    uint64_t far = 0xffffff;
+    if (const draw2d::TextStyle *style = draw2d::TextStyle::now()) // enhancement: names above cars, the map's letters
+    {
+        const auto at = [&](int value, float about, int origin)
+        { return static_cast<uint64_t>(((about + (static_cast<float>(value) - about) * style->scale) + static_cast<float>(origin)) * 16.0f) & 0xffffu; };
+        x0 = at(px, style->x, 0x6c0), x1 = at(right, style->x, 0x6c0), y0 = at(py, style->y, 0x780), y1 = at(bottom, style->y, 0x780);
+        far = style->z;
+    }
     SpriteStrip strip;
     strip.vertex(texel(s0, t0), rgbaLow, rgbaHigh, xy(x0, y0), far);
     strip.vertex(texel(s0, t1), rgbaLow, rgbaHigh, xy(x0, y1), far);

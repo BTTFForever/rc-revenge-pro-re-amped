@@ -36,6 +36,26 @@ private:
     float m_x, m_y;
 };
 
+// While one is alive the font's letters are drawn at a depth (the scene in front hides them; the front by default) and in a
+// size, about a point of the text's own 640-wide screen.
+class TextStyle
+{
+public:
+    explicit TextStyle(uint32_t z, float scale = 1.0f, float x = 0.0f, float y = 0.0f) : m_before(s_now), z(z), scale(scale), x(x), y(y) { s_now = this; }
+    ~TextStyle() { s_now = m_before; }
+    TextStyle(const TextStyle &) = delete;
+    TextStyle &operator=(const TextStyle &) = delete;
+    static const TextStyle *now() { return s_now; }
+
+private:
+    static inline const TextStyle *s_now = nullptr;
+    const TextStyle *m_before;
+
+public:
+    const uint32_t z;
+    const float scale, x, y;
+};
+
 // widescreen::AnchorScope: an element's vertices from begin() on share a place, given once their box is known.
 struct Box
 {

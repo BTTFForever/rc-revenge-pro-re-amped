@@ -245,8 +245,11 @@ void sharedMap(Walker &w, float hs, float s)
     const bool free = players::views() == 3;
     float x = 2048.0f * 16.0f, y = 2048.0f * 16.0f;
     if (free)
+    {
         split::quarterPlace(3, x, y);
-    const float size = s * (free ? 1.5f : 1.0f);
+        x += 74.0f * 16.0f; // the race's order is at its left (hud.cpp)
+    }
+    const float size = s * (free ? 1.4f : 1.0f);
     w.kx = hs * size;
     w.bx = x - static_cast<float>(w.minX + w.maxX) * 0.5f * w.kx;
     w.ky = size * pictureTall();
@@ -310,7 +313,7 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
         m_sideBySide = sideBySide && race && kind == Ui;
         m_menuRow = race ? 0 : g_menuRow;
     }
-    if (!m_widescreen && m_scale >= 1.0f && !m_sideBySide && m_quarter < 0 && pictureTall() == 1.0f)
+    if (kind != Point && !m_widescreen && m_scale >= 1.0f && !m_sideBySide && m_quarter < 0 && pictureTall() == 1.0f)
         return;
     if (anchorX(anchor) == 0)
         return;
@@ -394,6 +397,15 @@ void AnchorScope::apply()
     const float hs = m_widescreen ? settings::hscale() : 1.0f;
     // A bar across the whole screen (the split screen's divider, say) keeps its width; only the widescreen scale.
     const float s = m_kind == Ui && wide ? 1.0f : m_scale;
+    if (m_kind == Point)
+    {
+        w.kx = m_point[2] * hs;
+        w.ky = m_point[2] * pictureTall();
+        w.bx = m_point[0] * 16.0f - w.kx * (static_cast<float>(w.minX) + static_cast<float>(w.maxX - w.minX) * m_point[3]);
+        w.by = m_point[1] * 16.0f - w.ky * (static_cast<float>(w.minY) + static_cast<float>(w.maxY - w.minY) * m_point[4]);
+        putInPlace();
+        return;
+    }
     if (m_sideBySide)
     {
         sideBySideMap(w, m_kind == Hud, m_half, m_anchor, hs, s);

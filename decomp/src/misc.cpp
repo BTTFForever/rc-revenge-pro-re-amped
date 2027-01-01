@@ -12,6 +12,7 @@
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_split.h"
 #include "rc_decomp.h"
+#include "rc_paints.h"
 
 // Europe variants (NOTES.md "Europe version"): LsFrameInit (the split-screen offset 64 lines instead of 56).
 RC_VERSION_VARIANT(LsFrameInit)
@@ -445,6 +446,16 @@ void CarListConstructDaemon(ptr32<memHandle> pHandle)
     uint32_t total = static_cast<uint32_t>(G(mainVarG).noHuman) + G(mainVarG).noAI;
     list.altRendObjResource = nullptr;
     list.altRendObjResourceBoat = nullptr;
+    // RC_BOOT_CARTYPES=4,4,12 (a test aid): the race's first cars' types.
+    if (const char *types = std::getenv("RC_BOOT_CARTYPES"))
+        for (uint32_t i = 0; i < total && *types != 0; ++i)
+        {
+            char *end = nullptr;
+            list.car[i].type = static_cast<eObjectType>(std::strtol(types, &end, 10));
+            types = *end != 0 ? end + 1 : end;
+        }
+    // Enhancement: the third and fourth of a kind have paints of their own (rc_paints.h), after them the second's again.
+    const auto nextPaint = [](int32_t paint) { return paint + 1 < paints::kPaints ? paint + 1 : 1; };
     const auto modelOf = [&](int32_t type) { return *static_cast<uint32_t *>(guest_host(resource + static_cast<uint32_t>(type) * 4u)); };
     for (uint32_t i = 0; i < total; ++i)
     {
@@ -464,7 +475,7 @@ void CarListConstructDaemon(ptr32<memHandle> pHandle)
                 if (type == list.car[j].type)
                 {
                     list.alternativeRendObj = 1;
-                    list.car[j].altRendObj = 1;
+                    list.car[j].altRendObj = nextPaint(list.car[j].altRendObj);
                 }
             const uint32_t level = G(mainVarG).level % 12u;
             if (level == 5 || level == 0 || level == 8)
@@ -483,8 +494,9 @@ void CarListConstructDaemon(ptr32<memHandle> pHandle)
                     if (boat == list.boat[j].type)
                     {
                         list.alternativeRendObj = 2;
-                        list.car[j].altRendObj = 1;
-                        list.boat[j].altRendObj = 1;
+                        list.boat[j].altRendObj = nextPaint(list.boat[j].altRendObj);
+                        if (list.car[j].altRendObj == 0)
+                            list.car[j].altRendObj = 1;
                     }
                 list.boat[i].pDef = ptr32<_sObjectDef>(guest_call<uint32_t>(kResLoad, modelOf(boat)));
             }

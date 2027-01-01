@@ -207,3 +207,4 @@ eavy token use. |
 | 2026-12-19 | Opus 5.5 | 0.5: the Track Editor's whole view back after a side-by-side race | ~ | ~5 | ~1.5 h | The editor kept a half screen's camera; in earlier releases too |
 | 2026-12-26 | Opus 5.6 | Before 1.0: four read-only reviews (renderer; game additions; saves, settings and launcher; sound, input and window) | ~1.17 M (4 agents) | 240 | ~7 min each, at once | 13 open findings in NOTES, two fixed at once (split-screen rain, more than 16 tracks); the main ones checked again in the code or by a test |
 | 2026-12-26 | Opus 5.6 | Before 1.0: the 13 findings fixed (no subagents) | ~ | ~40 | ~2 h | Not tried: the focus pause, the new keys, track names in capitals, the launcher's message boxes, AMD and Intel cards |
+| 2027-01-01 | Opus 5.6 | Multiplayer stage 3: paints, map markers, names, race order, Track Editor races, control pages (no subagents) | ~ | ~60 | ~3 h | One crash at a race start not repeated in 111 tries |

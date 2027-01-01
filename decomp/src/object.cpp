@@ -9,6 +9,7 @@
 #include "object.h"
 #include "object_fuzz.h"
 
+#include "rc_paints.h"
 #include "rc_decomp.h"
 #include <cstdlib>
 #include "../rc_realtime.h"
@@ -454,6 +455,14 @@ void ObjectDeleteAll()
             at<uint32_t>(boat) = 0;
         }
     }
+    paints::release();
+}
+
+// Enhancement: the tipper's second part in the third or fourth paint (the first two take turns in ObjectInitObject).
+static void paintPart(ptr32<_sObject> pObject, int32_t paint)
+{
+    if (paint >= 2 && (pObject->pDef->memFlags & 0x80u))
+        pObject->pRendObj2->pRendObjHead = paints::part(*pObject->pDef, G(objectVarG).pDumperRendObjHead2, G(objectVarG).pDumperRendObjHeadAlt2, paint);
 }
 
 // The race's cars, made from the car list on the level's start grid (as boats on the water levels), each given to a
@@ -498,9 +507,10 @@ void ObjectCreateCars(tTime time)
         const ptr32<_sObject> o = ObjectCreate(def, time, i);
         if (at<int32_t>(carAt(i) + 8u) != 0) // altRendObj
         {
-            const ptr32<_sRendObjHead> alt = o->pDef->pRendObjHeadAlt;
+            const ptr32<_sRendObjHead> alt = paints::model(*o->pDef, at<int32_t>(carAt(i) + 8u));
             o->uiRibbonColour = def->uiRibbonColourAlt;
             o->pRendObj->pRendObjHead = alt;
+            paintPart(o, at<int32_t>(carAt(i) + 8u));
         }
         if (i < static_cast<int32_t>(G(mainVarG).noHuman))
         {
@@ -547,9 +557,10 @@ void ObjectCreateCars(tTime time)
         const ptr32<_sObject> boat = *slot;
         if (at<int32_t>(carAt(i) + 0xf8u) != 0)
         {
-            const ptr32<_sRendObjHead> alt = boat->pDef->pRendObjHeadAlt;
+            const ptr32<_sRendObjHead> alt = paints::model(*boat->pDef, at<int32_t>(carAt(i) + 0xf8u));
             boat->uiRibbonColour = def->uiRibbonColourAlt;
             boat->pRendObj->pRendObjHead = alt;
+            paintPart(boat, at<int32_t>(carAt(i) + 0xf8u));
         }
         at<uint32_t>(store) = boat.address;
         if (G(mainVarG).splitScreen == 0)

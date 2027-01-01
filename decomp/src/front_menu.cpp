@@ -8,6 +8,7 @@
 // Europe: BuildKeyDefinitions leaves the page's y alone, ProcessRewardMessage flies the camera to the menus when the
 // "game loaded" message (14) is dismissed, and DisplayRCRevengeBanner's logo comes 6 lines further down (PAL).
 
+#include "tedit.h"
 #include "front.h"
 #include "front_fuzz.h"
 #include "../rc_ui_pace.h"
@@ -1208,10 +1209,10 @@ void MenuItemDisabler(ptr32<sAMenuHeader> pHeader)
     for (ptr32<sMenuItemStd> p = pHeader->pMenuStart; p; p = p->pNext, ++index)
     {
         const uint32_t tag = p->selectionTag;
-        if (tag == 0x10000200u || tag == 0x1000022fu || tag == 0x1000061au || tag == 0x10000078u)
+        if (tag == 0x10000200u || tag == 0x1000022fu || tag == tedit::kEditorRace3 || tag == tedit::kEditorRace4 || tag == 0x1000061au || tag == 0x10000078u)
         {
             // Three or four players (rc_enhance_menu.cpp, Local): the keyboard and a gamepad for each of the others.
-            const int people = enhance::localPlayers(p.address);
+            const int people = tag == tedit::kEditorRace3 ? 3 : tag == tedit::kEditorRace4 ? 4 : enhance::localPlayers(p.address);
             if (InputPadPresent(static_cast<eInputPad>(5)) ? people < 3 || ps2_input_bindings::gamepadCount() + 1 >= people : ps2_input_bindings::gamepadCount() + 1 >= std::max(people, 2))
                 p->statusFlags = static_cast<uint8>(p->statusFlags & 0xfeu);
             else

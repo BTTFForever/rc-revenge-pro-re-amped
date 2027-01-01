@@ -76,7 +76,8 @@ keep theirs in settings.ini.
   copies of the two paints' textures made as the race loads, turning the hue of the painted parts and leaving tyres, glass and metal; chosen
   for each of the 19 cars (black and white ones need a colour put in, not turned) and for their boats. No new files from the disc's
   art are shipped. People get the free paints first, the computer's cars after them. The light bar, the map's dots and the names take
-  the same colours **(check: how a car's textures are named to the renderer, and the texture memory on OpenGL)**.
+  the same colours. Built in stage 3 (NOTES.md "Four paints a car"): the pixels are shared and only the palettes are new, so a paint costs
+  a copy of the model and a few hundred bytes of texture memory.
 - Gamepads: one per player, the keyboard for one of them. The pause menu answers whoever paused. An unplugged gamepad pauses.
 
 **Speed (measured at the end of stage 2).** Four pictures with 8 cars at 1920x1080 on an RTX 2070 SUPER: 145 pictures a second or more on levels 5, 6
@@ -140,7 +141,7 @@ Each ends with the corpus passing in both versions (one and two players unchange
    tests replaced by "is it a person", the sound numbers mapped. Done when the corpus is unchanged.
 2. **3 and 4 player split screen, playable.** Quarters, race end and results for everyone, car choice, gamepads. Then the speed is
    measured.
-3. **Split screen finished.** A third and fourth paint for every car (section 3), the fourth quarter for 3 players, names above cars, the map's markers, rumble and
+3. **Split screen finished.** Built 2027-01-01 (NOTES.md "Split screen finished, stage 3"). A third and fourth paint for every car (section 3), the fourth quarter for 3 players, names above cars, the map's markers, rumble and
    lights, Track Editor races, documents.
 4. **Online on a home network.** Ticks from the count, seeds, the lockstep, a lobby, names, checksums. Tested first as two to four
    games on one PC with planned delay and loss.
@@ -151,7 +152,7 @@ Online needs two real PCs, in two homes, before it is called done; one PC cannot
 
 ## 6. Decisions for the user
 
-- Before stage 3: what fills the fourth quarter with 3 players (planned: the map and the race order).
+- What fills the fourth quarter with 3 players: built as planned, the map and the race order; for the user to look at.
 - Decided 2027-01-01: the map's markers (section 2): lettered badges for people, dots in the car's own colour for the
   computer's cars. Built in stage 3.
 - Before stage 4: whether online is up to 4 or up to 8 people (planned: 8, as many as there are cars).

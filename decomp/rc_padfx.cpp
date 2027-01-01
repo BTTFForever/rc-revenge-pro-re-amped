@@ -15,6 +15,7 @@
 //
 // Player n is pad port n-1 (as the game's own vibration); the runtime sends a port's colour and its menu ticks to the
 // gamepad that plays that port's rumble, the ticks merged with the game's own vibration (ps2_host_gamepad.cpp).
+#include "rc_paints.h"
 #include "rc_padfx.h"
 #include "rc_decomp.h"
 #include "rc_players.h"
@@ -100,14 +101,16 @@ constexpr uint32_t kMenuColour = 0xb0ff40;
 constexpr uint32_t kWhite = 0xffffff, kRed = 0xff0000, kAmber = 0xff8000, kGreen = 0x00ff00, kCyan = 0x00ffff;
 constexpr uint32_t kGold = 0xffb000, kSilver = 0xa0a8c0, kBronze = 0xc05010;
 
-uint32_t carColour(int type, bool alt)
+uint32_t carColour(int type, int paint)
 {
     if (type > OBJECT_TYPE_ROCKETCAR)
         type -= OBJECT_TYPE_ROCKETCAR; // a boat: its car's
     if (type < OBJECT_TYPE_BADDRC || type > OBJECT_TYPE_ROCKETCAR)
         return kMenuColour;
-    return (alt ? kAltColour : kCarColour)[type - 1];
+    return paint >= 2 ? paints::lightOf(type, paint) : (paint != 0 ? kAltColour : kCarColour)[type - 1];
 }
+// The paint of one more car of a kind, after so many before it (CarListConstructDaemon).
+int paintAfter(int before) { return before < paints::kPaints ? before : 1 + (before - 1) % (paints::kPaints - 1); }
 
 // The weapons whose hit is a strobe rather than a flash: rocket, shockwave, mega blast, dump tug (weapon.cpp's
 // numbers).
@@ -158,7 +161,7 @@ void event(int port, const char *what, int value)
         std::fprintf(stderr, "[padfx] port %d event: %s %d\n", port + 1, what, value);
 }
 
-void racePort(int port, const _sObject &car, bool alt)
+void racePort(int port, const _sObject &car, int paint)
 {
     const mainClass &m = G(mainVarG);
     Seen &seen = g_seen[port];
@@ -169,8 +172,8 @@ void racePort(int port, const _sObject &car, bool alt)
         seen = Seen{address, laps, car.weaponAffect, car.skidOil != 0, car.pickupSpinning};
     const bool paused = m.pauseMenu != 0;
     const uint64_t now = ps2_padfx::nowMs();
-    uint32_t base = carColour(car.pDef ? static_cast<int>(car.pDef->type) : 0, alt);
-    const char *reason = alt ? "car, alternative paint" : "car";
+    uint32_t base = carColour(car.pDef ? static_cast<int>(car.pDef->type) : 0, paint);
+    const char *reason = paint != 0 ? "car, alternative paint" : "car";
     unsigned mode = 0;
 
     if (!fresh && !paused)
@@ -268,10 +271,10 @@ void race()
             continue;
         }
         // Player 2 in the same car as player 1 drives it in the alternative paint (and so a later player in an earlier one's).
-        bool alt = false;
+        int before = 0;
         for (int k = 0; k < port; ++k)
-            alt = alt || (cars[k] && cars[k]->pDef && cars[port]->pDef && cars[k]->pDef->type == cars[port]->pDef->type);
-        racePort(port, *cars[port], alt);
+            before += cars[k] && cars[k]->pDef && cars[port]->pDef && cars[k]->pDef->type == cars[port]->pDef->type ? 1 : 0;
+        racePort(port, *cars[port], paintAfter(before));
     }
     // The ground under each player's car while it races (not paused, not in the countdown, not after its finish):
     // kept for the trigger effects. Player 1's (and the demo's first car's, logged only) for the grouping.
@@ -322,13 +325,13 @@ void front()
         const int chose = seats.on && port < players::kMaxViews ? seats.car[port] : 0;
         if (chose >= OBJECT_TYPE_BADDRC && chose <= OBJECT_TYPE_ROCKETCAR)
         {
-            bool alt = false;
+            int before = 0;
             for (int k = 0; k < port; ++k)
-                alt = alt || seats.car[k] == chose;
-            ps2_padfx::setLight(port, carColour(chose, alt), 0, kCarSelect[chose - 1]);
+                before += seats.car[k] == chose ? 1 : 0;
+            ps2_padfx::setLight(port, carColour(chose, paintAfter(before)), 0, kCarSelect[chose - 1]);
         }
         else if (port == carPort && carType >= OBJECT_TYPE_BADDRC && carType <= OBJECT_TYPE_ROCKETCAR)
-            ps2_padfx::setLight(port, carColour(carType, false), 0, kCarSelect[carType - 1]);
+            ps2_padfx::setLight(port, carColour(carType, 0), 0, kCarSelect[carType - 1]);
         else
             ps2_padfx::setLight(port, kMenuColour, 0, "menu");
     }
@@ -966,6 +969,12 @@ const char *surfaceName(Surface s)
     case Surface::Air: return "air";
     }
     return "?";
+}
+
+uint32_t colourOf(const _sObject &car)
+{
+    const uint32_t list = sym::carListVarG + car.playerNo * 12u + 8u; // car[].altRendObj
+    return carColour(car.pDef ? static_cast<int>(car.pDef->type) : 0, *static_cast<const int32_t *>(guest_host(list)));
 }
 
 } // namespace rc::padfx

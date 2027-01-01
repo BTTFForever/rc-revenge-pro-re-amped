@@ -196,7 +196,7 @@ Useful settings (environment variables): `PS2X_GS_HW_SCALE=<n>` fixes the intern
 multiple of the PS2's instead of the window's size (a test aid);
 `RC_BOOT_LEVEL=<n>` starts the attract-mode demo on level n; with `RC_BOOT_RACE=1` a race there instead, `RC_BOOT_SPLIT=1` the
 split-screen one, `RC_BOOT_SPLIT=2` a split race player 2 can pause (as the menus set it up), `RC_BOOT_PLAYERS=3` or `4` with either that many
-people in the race (a quarter of the screen each; a `.pad` recording takes ports 0 to 3); `RC_SKIP_INTRO=1` skips the intro movies;
+people in the race (a quarter of the screen each; a `.pad` recording takes ports 0 to 3), `RC_BOOT_CARTYPES=4,4,12` the first cars' types (1 to 19, boats add 19 by themselves); `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
 
 ## Vulkan validation layer

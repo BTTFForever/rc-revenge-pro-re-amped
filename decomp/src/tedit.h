@@ -144,6 +144,8 @@ namespace tedit {
 // own code, so it stays false (the game's 7 x 7 window round the cursor) wherever the host does not run, as in the
 // oracle.
 inline bool wholeView = false;
+// Play Track's races for 3 and 4 people (rc_enhance_menu.cpp editorRaces): their codes.
+inline constexpr uint32_t kEditorRace3 = 0x7fff6003u, kEditorRace4 = 0x7fff6004u;
 
 template <typename T>
 T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }

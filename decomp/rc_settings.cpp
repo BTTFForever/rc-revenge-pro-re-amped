@@ -178,8 +178,9 @@ int setenv(const char *name, const char *value, int overwrite)
 // the new defaults where they were the old ones (migrateThrottle).
 constexpr int kControlsVersion = 3;
 int g_controlsVersion = 0;
-bool g_sawDevice[2] = {false, false};
-bool g_sawPad[2] = {false, false};
+constexpr int kControlPlayers = 4; // p1_ to p4_
+bool g_sawDevice[kControlPlayers] = {};
+bool g_sawPad[kControlPlayers] = {};
 
 // A file from before the analog throttle (controls_version < 3), one player's gamepad bindings. Then the triggers
 // were L2 and R2 and the stick clicks L3 and R3; now the triggers are the analog throttle, L2 and R2 are on the stick
@@ -237,10 +238,10 @@ void migrateThrottle(B::Player &p, int player)
                       : "");
 }
 
-// A controls line: p1_device=..., p1_key_<control>=..., p1_pad_<control>=... (players 1 and 2).
-bool readControl(const std::string &key, const std::string &value, B::Player players[2])
+// A controls line: p1_device=..., p1_key_<control>=..., p1_pad_<control>=... (players 1 to 4).
+bool readControl(const std::string &key, const std::string &value, B::Player players[kControlPlayers])
 {
-    if (key.size() < 4 || key[0] != 'p' || (key[1] != '1' && key[1] != '2') || key[2] != '_')
+    if (key.size() < 4 || key[0] != 'p' || key[1] < '1' || key[1] >= '1' + kControlPlayers || key[2] != '_')
         return false;
     B::Player &p = players[key[1] - '1'];
     const std::string rest = key.substr(3);
@@ -339,6 +340,8 @@ void readFile(Settings &s)
             s.teditWholeView = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
+        else if (key == "player_names")
+            s.playerNames = number != 0;
         else if (key == "renderer")
         {
             s.renderer = rendererFromText(value);
@@ -384,7 +387,7 @@ void writeControls(std::ofstream &out)
         << "# start, back, +righttrigger, -leftx, ...); none unbinds. These are the race controls: outside a race\n"
         << "# every device has a fixed standard mapping. analog_accelerate and analog_brake: the analog throttle\n"
         << "controls_version=" << kControlsVersion << "\n";
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < kControlPlayers; ++i)
     {
         const B::Player p = B::player(i);
         out << "p" << i + 1 << "_device=" << B::deviceKey(p.device) << "\n";
@@ -430,6 +433,7 @@ void writeFile(const Settings &s)
         << "menu_scale=" << kUiScales[s.menuScale] << "\n"
         << "button_prompts=" << kPromptNames[s.prompts] << "\n"
         << "split=" << kSplitNames[s.split] << "\n"
+        << "player_names=" << (s.playerNames ? 1 : 0) << "\n"
         << "# Sound delay: normal or low (5 ms less queued; with audio_engine=emu about 21 ms buffered instead of 43,\n"
         << "# where a stall may cut the sound briefly)\n"
         << "audio_latency=" << (s.lowLatencyAudio ? "low" : "normal") << "\n"
@@ -508,7 +512,7 @@ __attribute__((constructor(101))) void load()
 {
     g_path = defaultPath();
     Settings s;
-    B::Player players[2] = {B::defaults(0), B::defaults(1)};
+    B::Player players[kControlPlayers] = {B::defaults(0), B::defaults(1), B::defaults(2), B::defaults(3)};
     g_loadPlayers = players;
     readFile(s);
     if (g_controlsVersion < 2)
@@ -523,7 +527,7 @@ __attribute__((constructor(101))) void load()
             }
     }
     if (g_controlsVersion < kControlsVersion)
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < kControlPlayers; ++i)
             if (g_sawPad[i])
                 migrateThrottle(players[i], i);
     const char *v = nullptr;
@@ -588,9 +592,9 @@ __attribute__((constructor(101))) void load()
         s.vsync = vsyncFromText(v);
     if (envSet("PS2X_VRR", v))
         s.vrr = *v != '0';
-    // Controls: the file's, then PS2X_PAD1_DEVICE / PS2X_PAD2_DEVICE and PS2X_BIND_<button> (player 1's keyboard).
-    for (int i = 0; i < 2; ++i)
-        if (envSet(i == 0 ? "PS2X_PAD1_DEVICE" : "PS2X_PAD2_DEVICE", v))
+    // Controls: the file's, then PS2X_PAD1_DEVICE to PS2X_PAD4_DEVICE and PS2X_BIND_<button> (player 1's keyboard).
+    for (int i = 0; i < kControlPlayers; ++i)
+        if (envSet(("PS2X_PAD" + std::to_string(i + 1) + "_DEVICE").c_str(), v))
         {
             if (const int d = B::parseDevice(v); d >= 0)
                 g_loadPlayers[i].device = d;
@@ -602,7 +606,7 @@ __attribute__((constructor(101))) void load()
         if (envSet(("PS2X_BIND_" + std::string(kBind[c])).c_str(), v))
             if (const int source = B::parseKeySource(v); source >= 0)
                 g_loadPlayers[0].key[c] = source;
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < kControlPlayers; ++i)
         B::setPlayer(i, g_loadPlayers[i]);
     g_loadPlayers = nullptr;
     // NVIDIA's driver allows G-SYNC/VRR for the window only when told so before the GL context is made (it matters

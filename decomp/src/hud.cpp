@@ -15,6 +15,7 @@
 #include "../rc_players.h"
 #include "../rc_split.h"
 #include "rc_draw2d.h"
+#include "rc_padfx.h"
 #include "rc_widescreen.h"
 #include "hud_fuzz.h"
 #include "runtime/ps2_input_bindings.h"
@@ -72,6 +73,7 @@ void HudWrongWayX(int32 iX, int32 iY, int32 iD);
 void HudLost(int32 iX, int32 iY, int32 iD);
 void HudFormatNumFont(ptr32<char> pString, int32 lapTime);
 void GfxP2_ScissorOnly(int32_t x1, int32_t y1, int32_t x2, int32_t y2); // rdr.cpp
+ptr32<char> GetCarText(int32_t carType); // amenu.cpp
 void HudTopLeft(ptr32<_sObject> pObj, int8 size, int8 player);
 void HudTopRight(ptr32<_sObject> pObj, int8 size, int8 player);
 void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player);
@@ -593,6 +595,118 @@ void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player)
     HudSpriteHI(ptr32<_sSprite>(speedSpr1), x1, digitsY, rgb, ee_float(0.0f)); // a tail call
 }
 
+// A person on the map: the blip's picture larger, in the player's colour, with the player's number on it.
+static void mapBadge(ptr32<_sSprite> pSpr, float fX, float fY, int who)
+{
+    constexpr float kSize = 1.7f;
+    const float w = static_cast<float>((static_cast<uint32_t>(pSpr->width) << 1) & 0xffu), h = static_cast<float>(pSpr->height & 0x7fu);
+    const float cx = fX + w * 0.5f, cy = fY + h * 0.5f;
+    {
+        const float textY = cy + kScreenTopF.v - 1920.0f; // (the font counts from there)
+        GuestFrame frame(0x20);
+        const ptr32<char> number = frame.local<char>(0);
+        number[0] = static_cast<char>('1' + who);
+        number[1] = 0;
+        const int x = static_cast<int>(cx - static_cast<float>(FontLength(number)) * 0.5f), y = static_cast<int>(textY) - G(fontVarG).pFont->chHeight / 4;
+        const draw2d::TextStyle style(0xffffff, 0.6f, cx, textY);
+        FontSetColour(0x10, 0x10, 0x10);
+        print(x, y, number.address);
+        FontSetColour(0x64, 0x64, 0x64);
+    }
+    const rc::widescreen::AnchorScope uiScope(rc::gfx::AnchorCentre, rc::widescreen::AnchorScope::Ui);
+    const players::Colour c = players::colourOf(who);
+    GfxP2_TexFX(pSpr->pTextureHandle, 0);
+    const float left = cx - w * 0.5f * kSize + 1728.0f, top = cy - h * 0.5f * kSize + kScreenTopF.v;
+    const uint64_t x0 = coord(ee_float(left)), y0 = coord(ee_float(top)), x1 = coord(ee_float(left + w * kSize)), y1 = coord(ee_float(top + h * kSize));
+    quad(xy(x0, y0), xy(x1, y0), xy(x0, y1), xy(x1, y1), colour(c.r, c.g, c.b), kFarZ);
+}
+
+// Enhancement: in the picture of one of several people, the others' names above their cars (Display > Names above cars). A name
+// is as deep in the scene as its car, so what hides the car hides it, and grows smaller with the distance down to a readable size.
+static void HudCarNames(int view, int32_t own)
+{
+    const sRdrCamera &cam = G(rdrCameraG);
+    int x1 = 0, y1 = 0, x2 = 0x27f, y2 = kScreenLines - 1;
+    if (!split::scissor(split::windowOf(view), x1, y1, x2, y2))
+        (view == 0 ? y2 : y1) = view == 0 ? kScreenLines / 2 - 1 : kScreenLines / 2;
+    GfxP2_ScissorOnly(x1, y1, x2, y2);
+    const auto deepOf = [&cam](const _sObject &car)
+    {
+        const auto &p = car.pRendObj->pos;
+        return (static_cast<float>(p.x) / 256.0f - cam.pos.x.v) * cam.mat.Zx.v + (static_cast<float>(p.y) / 256.0f - cam.pos.y.v) * cam.mat.Zy.v +
+               (static_cast<float>(p.z) / 256.0f - cam.pos.z.v) * cam.mat.Zz.v;
+    };
+    const ptr32<_sObject> mine = at<ptr32<_sObject>>(kObjectList + static_cast<uint32_t>(own) * 4u);
+    const float mineDeep = mine && mine->pRendObj ? deepOf(*mine) : 0.0f;
+    for (int who = 0; who < players::humans(); ++who)
+    {
+        const ptr32<_sObject> car = at<ptr32<_sObject>>(kObjectList + static_cast<uint32_t>(who) * 4u);
+        if (who == own || !car || !car->pRendObj || !car->pRendObj->pRendObjHead)
+            continue;
+        const auto axis = [](int32_t place, ee_float eye) { return static_cast<float>(place) / 256.0f - eye.v; };
+        const float dx = axis(car->pRendObj->pos.x, cam.pos.x), dy = axis(car->pRendObj->pos.y, cam.pos.y), dz = axis(car->pRendObj->pos.z, cam.pos.z);
+        const float deep = dx * cam.mat.Zx.v + dy * cam.mat.Zy.v + dz * cam.mat.Zz.v, radius = static_cast<float>(car->pRendObj->pRendObjHead->radius);
+        static const bool log = std::getenv("RC_NAMES_LOG") != nullptr;
+        if (log)
+            std::fprintf(stderr, "[names] view %d car %d deep %.1f radius %.1f dval %.1f %.1f down %.1f\n", view, who, deep, radius, cam.dValX.v, cam.dValY.v, cam.vertDrawOffset.v);
+        if (!(deep > std::max({radius, mineDeep * 0.7f, 1.0f}))) // (no camera yet, behind, or between the camera and this player's own car)
+            continue;
+        const float sx = (dx * cam.mat.Xx.v + dy * cam.mat.Xy.v + dz * cam.mat.Xz.v) / deep * cam.dValX.v;
+        const float sy = (dx * cam.mat.Yx.v + dy * cam.mat.Yy.v + dz * cam.mat.Yz.v + radius * 0.8f) / deep * cam.dValY.v;
+        if (!(std::fabs(sx) <= 400.0f) || !(std::fabs(sy) <= 300.0f) || radius * cam.dValX.v / deep < 2.5f) // (a speck)
+            continue;
+        const float size = std::clamp(radius * cam.dValX.v / deep / 40.0f, 0.55f, 1.0f);
+        rc::widescreen::AnchorScope scope(rc::gfx::AnchorCentre, rc::widescreen::AnchorScope::Point);
+        scope.toPoint(split::centreX() + sx, 2048.0f + cam.vertDrawOffset.v - sy, size, 0.5f, 1.0f);
+        const float front = std::max(deep - radius, 1.0f);
+        const draw2d::TextStyle style(static_cast<uint32_t>(std::min(at<ee_float>(sym::lit4_32796c).v / front, 16777215.0f)));
+        GuestFrame frame(0x20);
+        const ptr32<char> name = frame.local<char>(0);
+        std::snprintf(name.get(), 0x10, "P%d", who + 1);
+        const players::Colour c = players::colourOf(who);
+        FontSetColour(c.r, c.g, c.b);
+        print(300, 100, name.address);
+    }
+    FontSetColour(0x64, 0x64, 0x64);
+    GfxP2_ScissorOnly(0, 0, 0x27f, kScreenLines - 1);
+}
+
+// Enhancement: the fourth quarter with three players: the race's order beside the map.
+static void HudRaceOrder()
+{
+    float x, y;
+    split::quarterPlace(3, x, y);
+    rc::widescreen::AnchorScope scope(rc::gfx::AnchorCentre, rc::widescreen::AnchorScope::Point);
+    scope.toPoint(x / 16.0f - 140.0f, y / 16.0f, 0.62f, 0.0f, 0.5f);
+    GuestFrame frame(0x20);
+    const ptr32<char> line = frame.local<char>(0);
+    const int cars = static_cast<int>(at<uint32_t>(kNoObjects));
+    for (int i = 0; i < cars && i < cars::kMaxCars; ++i)
+    {
+        const ptr32<_sObject> car = at<ptr32<_sObject>>(cars::kRaceOrderEntry(i));
+        if (!car)
+            continue;
+        const int row = 30 + i * 19;
+        std::snprintf(line.get(), 0x10, "%d", i + 1);
+        FontSetColour(0x64, 0x64, 0x64);
+        print(100, row, line.address);
+        if (players::isHuman(car->playerType))
+        {
+            const int who = players::indexOf(car->playerType);
+            const players::Colour c = players::colourOf(who);
+            std::snprintf(line.get(), 0x10, "P%d", who + 1);
+            FontSetColour(c.r, c.g, c.b);
+            print(126, row, line.address);
+        }
+        else if (const ptr32<char> name = GetCarText(static_cast<int32_t>(car->pDef->type)))
+        {
+            FontSetColour(0x50, 0x50, 0x50);
+            print(126, row, name.address);
+        }
+    }
+    FontSetColour(0x64, 0x64, 0x64);
+}
+
 // The map (mirrored in mirror mode) with a blip per car: the computer's cars green, others white, the players
 // flashing by their state at +0x48. The level's bounds scale the positions (level 'a' has fixed ones).
 void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
@@ -632,12 +746,18 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
     {
         GuestFrame frame(0xb0);
         const ee_float fx0 = ee_itof(x0), fy0 = ee_itof(y0);
-        for (uint32_t i = 0; i < at<uint32_t>(kNoObjects); ++i)
+        // Enhancement (user, 2027-01-01): several people are numbered badges in their own colours, and the computer's cars dots in
+        // their paint's. What is drawn first is on top, so the people come first.
+        const uint32_t cars = at<uint32_t>(kNoObjects), people = at<uint8_t>(kMainSplit) != 0 ? std::min<uint32_t>(static_cast<uint32_t>(players::humans()), cars) : 0u;
+        for (uint32_t i = 0; i < cars; ++i)
         {
             const uint32_t car = at<uint32_t>(kObjectList + i * 4u);
             uint32_t rgb;
             if (at<uint8_t>(car + 0x44u) == 2)
-                rgb = 0xd000;
+            {
+                const uint32_t paint = padfx::colourOf(*ptr32<_sObject>(car));
+                rgb = (paint >> 17 & 0x7fu) | (paint >> 1 & 0x7f00u) | (paint & 0xfeu) << 15; // (0x80 is the picture's own brightness)
+            }
             else if ((at<uint8_t>(kHudFlash) & 8) == 0)
                 rgb = 0xe0e0;
             else
@@ -658,7 +778,11 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
             fy = fy + ee_itof(slide());
             fy = fy - ee_float(3.0f);
             fy = fy - ee_float(8.0f);
-            HudSprite(ptr32<_sSprite>(at<uint32_t>(res + 0xccu)), fx, fy, rgb);
+            const ptr32<_sSprite> dot(at<uint32_t>(res + 0xccu));
+            if (i < people)
+                mapBadge(dot, fx.v, fy.v, static_cast<int>(i));
+            else
+                HudSprite(dot, fx, fy, rgb);
         }
     }
     const ee_float mapX = ee_itof(x0 - slide()), mapY = ee_itof(y0 + slide() - 0x40);
@@ -894,12 +1018,20 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             }
             HudMiddle(pObj, size, whose);
             if (at<uint8_t>(kMainSplit) != 0)
+            {
                 HudPlayerTag(size, whose);
+                if (settings::get().playerNames)
+                    HudCarNames(player, player);
+            }
             if (quarters)
             {
                 GfxP2_ScissorOnly(0, 0, 0x27f, kScreenLines - 1);
                 if (player == players::views() - 1 && at<int32_t>(kMainVars) != 0x20)
+                {
                     HudBottomLeft(pObj, size, 0); // over every picture (and it marks the depth, which would hide panels drawn after it)
+                    if (players::views() == 3)
+                        HudRaceOrder();
+                }
             }
             FontSet(ptr32<font>(saved));
             return;

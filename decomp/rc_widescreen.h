@@ -33,7 +33,8 @@ class AnchorScope
 public:
     // Panel: a menu page's own panel at a side of the screen (the Track Editor's): Ui's settings (the menus' correction
     // and scale), placed toward its anchor as the HUD is.
-    enum Kind : uint8_t { Hud, Ui, Panel };
+    // Point: something of the scene (a name above a car), wherever toPoint says.
+    enum Kind : uint8_t { Hud, Ui, Panel, Point };
     // An anchor (render/gfx/tags.h HudAnchor), or kAuto: the HUD scale toward the screen's (or the half's) edge or
     // corner nearest the element, the widescreen scale about the centre.
     static constexpr uint32_t kAuto = 11;
@@ -50,6 +51,8 @@ public:
     }
     // In a quarter: at the whole screen's size, from its anchor at the quarter's top edge.
     void fullSize() { m_fullSize = m_quarter >= 0; }
+    // A Point: this much of the element's box (0 its left or top, 1 its right or bottom) goes to this place (GS pixels), at this scale.
+    void toPoint(float x, float y, float scale, float partX, float partY) { m_point[0] = x, m_point[1] = y, m_point[2] = scale, m_point[3] = partX, m_point[4] = partY; }
     // In a quarter: an element of the right side moved by dx pixels to the left side, and anchored there.
     void toLeft(float dx) { m_toLeft = m_quarter >= 0, m_leftDx = dx * 16.0f; }
 
@@ -67,7 +70,7 @@ private:
     uint32_t m_anchor = 0, m_buffer = 0;
     int32_t m_tag = -1, m_start = 0;
     bool m_hasOwn = false, m_toLeft = false, m_fullSize = false;
-    float m_leftDx = 0.0f;
+    float m_leftDx = 0.0f, m_point[5] = {2048.0f, 2048.0f, 1.0f, 0.5f, 0.5f};
     int32_t m_own[4] = {};
 };
 

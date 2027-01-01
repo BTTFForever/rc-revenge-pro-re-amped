@@ -4,6 +4,8 @@
 // the extra rumble is only the menus' ticks.
 #pragma once
 
+#include "rc_decomp.h"
+
 namespace rc::padfx {
 
 enum class Where { Front, Race };
@@ -34,5 +36,8 @@ void menuHapticsChanged();
 enum class Surface { Road, Loose, Deep, Slippery, ShallowWater, RumbleStrip, BoatWater, Air, Bumpy };
 Surface surface(int port);
 const char *surfaceName(Surface s);
+
+// A race's car in one bright colour (rrggbb), its paint's: the light bar's, and the map's dots.
+uint32_t colourOf(const _sObject &car);
 
 } // namespace rc::padfx

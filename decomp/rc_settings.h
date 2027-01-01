@@ -92,6 +92,7 @@ struct Settings
     int menuScale = 0;        // index into kUiScales: the menus (front end, pause menu, results)
     int prompts = PromptsPs2; // button prompts
     int split = SplitHorizontal; // two-player split screen
+    bool playerNames = true;  // races of several people: a name above the others' cars
     bool lowLatencyAudio = false; // audio_latency=low: less sound queued (native: the lead; emu: PS2AudioBackend::setLowLatency)
     bool nativeAudio = true;  // audio_engine: the native sound path (overrides/rc_audio_native.cpp) unless emu; at start-up
     bool hostIop = true;      // iop=: the host IOP mode (overrides/rc_revenge_pro_overrides.cpp) unless emu; at start-up

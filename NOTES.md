@@ -7900,12 +7900,52 @@ User, after playing with four devices: hard to tell who is who, and everyone mov
   was 8 lines too high), so a small HUD was cut off at the top, slightly in single player and badly in quarters: now toward the visible edges;
   at 100% nothing moves.
 
-Still to come: the order of the race beside the map with 3 players, markers that tell the cars apart, names, the Track Editor's races for
-3 and 4, PC Controls pages for players 3 and 4 (stage 3).
-
 Checked: the quick corpus unchanged in both versions; the whole way from the menus into a 4-player race on four devices (keyboard and three virtual
 gamepads) in both versions; Back between the players; pausing, going on, restarting, quitting; the results; a gamepad unplugged; 3 players; level 14
 with 4 players on OpenGL. Not checked: real third and fourth gamepads, the sound of four listeners by ear, Europe and 3 players on OpenGL.
 
 Speed with 4 players and 8 cars, 1920x1080, RTX 2070 SUPER, at the 240 setting, pictures a second over the first 40 s: level 5 176 - 248, level 6 158 - 206,
 level 18 145 - 193, level 14 mostly 120 with about 10 s between 80 and 250. At the 120 setting level 14 holds 120 but for one second at 112.
+
+## Split screen finished, stage 3 (2027-01-01)
+
+`MULTIPLAYER_DESIGN.md`, stage 3. What happens in a race is unchanged; the map's dots are not, in single player too (the corpus's pictures were
+recorded again after the races had passed against the old recordings).
+
+### Four paints a car
+
+The disc has two paints a car. The third and fourth car of a kind have their own now (`rc_paints.cpp`), a fifth has the second's again.
+
+- **How.** Nearly all textures of the cars have a palette, so a paint is new palettes over the same pixels. `GfxTex_ManageTexture`
+  hands each palette to `remember` (the game frees them after the load). A model is one piece of memory, so `copyOf` copies it, moves its addresses
+  and puts the new textures' TEX0 in the places its fix-up list names. Both renderers see an ordinary model.
+- **Which colours.** `kPaint`: per car, for each paint, the source (the disc's first or second) and up to four changes: a range of hue, saturation
+  and value, and what it becomes. Lamps, tyres, glass, faces and wood are outside the ranges. Chosen on pictures of all 19 cars and 19 boats.
+- **When.** Made as the race creates its cars (`paints::model`), freed in `ObjectDeleteAll`; the palettes stay in texture memory until another level's
+  load. Out of memory, the car has the disc's paint.
+- The same number gives the light bar and the map's dot their colour (`padfx::colourOf`). `RC_BOOT_CARTYPES=4,4,4,4` chooses a test race's cars.
+
+### The map, names, the race's order
+
+- **Map** (`HudBottomLeft`). The computer's cars are dots in their paint's bright colour; in split screen people are bigger badges in the player's colour with
+  the player's number (`mapBadge`). What is drawn first is on top, so the number comes before its badge and people before the computer.
+- **Names** (`HudCarNames`): "P2" above every other person's car, never one's own, nor a car behind or between the camera and one's own. Drawn with the
+  car's depth (`draw2d::TextStyle`), so what hides the car hides the name. `AnchorScope::Point` puts a text at a place of the scene. Display > Names above cars
+  (`player_names`, on).
+- **3 players** (`HudRaceOrder`): the race's order at the left of the free quarter, the map at its right.
+
+### Track Editor, controls
+
+- **Play Track** has 2, 3 and 4 Player Race (`editorRaces`; the 3 and 4 rows are copies of the game's two-player one with tags of their own). The cars are chosen as in
+  the front end: player 2's page serves 3 and 4, each with their own controller, Back goes to the player before (`tedit_mainmenu.cpp`). A built track has
+  no drawn map, as before: only the markers show.
+- **PC Controls** pages for players 3 and 4, `p3_` and `p4_` in settings.ini, `PS2X_PAD3_DEVICE` and `PS2X_PAD4_DEVICE`. On the keyboard both start with
+  player 2's keys.
+
+Checked: every race of the corpus unchanged in both versions before its pictures were recorded again; the whole way through the Track Editor into a
+4-player race in both versions, Back between the players; the control pages; 2, 3 and 4 players with names, markers and the order; 4 players on
+OpenGL; a race restarted on a level where cars turn into boats.
+
+**Open: one crash not explained.** One test race of four Yella boats on level 17 (USA, Vulkan) crashed as the race began, and its report was lost before it
+was read. 111 more starts of the same and its neighbours did not repeat it. One weak spot found by reading was closed (`HudCarNames` with a camera that
+is not set yet), without proof that it was the cause. Look here first if a report shows a crash at a race's start.

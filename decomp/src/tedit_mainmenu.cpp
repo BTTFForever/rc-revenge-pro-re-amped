@@ -5,8 +5,14 @@
 #include "tedit.h"
 #include "tedit_fuzz.h"
 #include "../rc_cars.h"
+#include "../rc_players.h"
+#include "runtime/ps2_input_bindings.h"
+
+#include <algorithm>
 
 namespace rc {
+
+void DisplaySeats(); // front_menu.cpp
 
 using namespace tedit;
 
@@ -124,6 +130,44 @@ void saveOrIncomplete()
     linkItems(menu, 0, 0x7fff3000u);
 }
 
+// Enhancement: a test race of two or more people. Each has a controller and chooses with it, players 3 and 4 on player 2's car
+// menu one after the other (as the front end's: front_menu.cpp carchoice).
+int g_person = 1; // who is choosing on the second car menu
+uint32_t g_cars[players::kMaxViews]{};
+
+void choosing(int person) // -1: nobody, the menus are everyone's again
+{
+    players::Seats &s = players::seats();
+    if (person < 0)
+        s = players::Seats{};
+    s.choosing = person;
+    players::setMenuPad(1, person > 1 ? person : -1);
+    ps2_input_bindings::setPlayers(person < 0 ? 1 : players::humans());
+    ps2_input_bindings::setMenuOwner(person);
+}
+
+// The second car menu for a person: its title's number, and the car they had.
+void secondCarMenu(int person)
+{
+    g_person = person;
+    const ptr32<sAMenuHeader> menu = te().pTrackPlayer2CarSelectMenu;
+    setActiveMenu(menu.address);
+    fillCarMenu(menu.address);
+    const uint32_t car = person == 1 ? at<uint8_t>(sym::mainVarG + 0x3e0u) : g_cars[person];
+    at<uint8_t>(menu.address + 0x63u) = static_cast<uint8_t>(carPosition(car));
+    for (const ptr32<sTextGroup> text : {menu->pTitleText, menu->pDialogTxt})
+        for (int language = 0; text && language < 4; ++language)
+            if (const ptr32<char> line = text->pText[language])
+                for (char *c = line.get(); *c; ++c)
+                    if (*c >= '2' && *c <= '4')
+                    {
+                        *c = static_cast<char>('1' + person);
+                        break;
+                    }
+    executeCode() = 0;
+    choosing(person);
+}
+
 // Leaves the editor for a test race on the track.
 void startRace()
 {
@@ -239,6 +283,8 @@ bool mainMenuCode(uint32_t code)
     case 0x1000022du: // a single race, a time trial, a two-player race: the first player's car menu
     case 0x1000022eu:
     case 0x1000022fu:
+    case kEditorRace3: // enhancement
+    case kEditorRace4:
     {
         fillCarMenu(activeMenu());
         const uint32_t position = carPosition(at<uint8_t>(main + 0x3dfu));
@@ -269,8 +315,13 @@ bool mainMenuCode(uint32_t code)
             t.trackState.menuCurrentState = 7;
             at<uint32_t>(main + 0x34cu) = 0x10000200u;
             at<uint8_t>(main + 0x368u) = 1;
-            at<uint8_t>(main + 0x369u) = 2;
-            at<uint8_t>(main + 0x36au) = static_cast<uint8_t>(cars::multiCount(at<uint8_t>(front + 0x194u)) - 2); // enhancement: rc_cars.h
+            const int people = code == kEditorRace3 ? 3 : code == kEditorRace4 ? 4 : 2;
+            executeCode() = 0x1000022fu;
+            at<uint8_t>(main + 0x369u) = static_cast<uint8_t>(people);
+            at<uint8_t>(main + 0x36au) = static_cast<uint8_t>(std::max(cars::multiCount(at<uint8_t>(front + 0x194u)) - people, 0)); // enhancement: rc_cars.h
+            players::seats() = players::Seats{true};
+            ps2_input_bindings::takeSeats();
+            choosing(0);
             at<uint32_t>(main + 0x3b4u) = at<uint32_t>(front + 0x18cu);
             at<uint32_t>(main + 0x3a8u) = at<uint32_t>(front + 0x188u);
             return false;
@@ -412,7 +463,11 @@ void TEditDisplayMainMenus(tTime, uint32 frameCnt)
     case 7: // the first player's car menu of a two-player race: on to the second's
     {
         if (!carMenuChosen(0))
+        {
+            if (t.trackState.menuCurrentState == 0)
+                choosing(-1);
             break;
+        }
         sfx(0x45);
         const uint32_t car = carOfSelection(at<int8_t>(activeMenu() + 0x63u));
         at<uint8_t>(main + 0x3dfu) = static_cast<uint8_t>(car);
@@ -421,31 +476,55 @@ void TEditDisplayMainMenus(tTime, uint32 frameCnt)
         setActiveMenu(second);
         at<uint32_t>(second) = first;
         at<uint32_t>(front + 0x280u) = tag;
-        const uint32_t header = activeMenu();
         at<uint32_t>(sym::carListVarG) = at<uint8_t>(main + 0x3dfu);
-        fillCarMenu(header);
-        const uint32_t position = carPosition(at<uint8_t>(main + 0x3e0u));
-        at<uint8_t>(activeMenu() + 0x63u) = static_cast<uint8_t>(position);
+        players::seats().car[0] = static_cast<uint8_t>(car);
+        secondCarMenu(1);
         t.trackState.menuCurrentState = 8;
-        executeCode() = 0;
         break;
     }
     case 8: // the second player's car menu
         if (!carMenuChosen(7))
+        {
+            if (t.trackState.menuCurrentState == 7)
+            {
+                if (g_person > 1)
+                {
+                    secondCarMenu(g_person - 1);
+                    t.trackState.menuCurrentState = 8;
+                }
+                else
+                    choosing(0);
+            }
             break;
+        }
+        {
+            const uint32_t car = carOfSelection(at<int8_t>(activeMenu() + 0x63u));
+            g_cars[g_person] = car;
+            players::seats().car[g_person] = static_cast<uint8_t>(car);
+            at<uint32_t>(sym::carListVarG + 12u * static_cast<uint32_t>(g_person)) = car;
+            if (g_person == 1)
+                at<uint8_t>(main + 0x3e0u) = static_cast<uint8_t>(car);
+            if (g_person + 1 < players::humans())
+            {
+                sfx(0x45);
+                secondCarMenu(g_person + 1);
+                break;
+            }
+        }
         TEditSaveTrackDescToPermSaveBuffer();
         t.loadSaveFlags |= 6u;
         {
-            const uint32_t car = carOfSelection(at<int8_t>(activeMenu() + 0x63u));
-            at<uint8_t>(main + 0x3e0u) = static_cast<uint8_t>(car);
+            const uint32_t car = g_cars[1];
             at<uint32_t>(front + 0x284u) = carTag(car);
             at<uint32_t>(sym::carListVarG + 0xcu) = at<uint8_t>(main + 0x3e0u);
         }
+        choosing(-1);
         startRace();
         break;
     default:
         break;
     }
+    DisplaySeats(); // enhancement: who plays with what (nothing while nobody chooses)
     finish();
 }
 

@@ -5,6 +5,7 @@
 
 #include "ee_math.h"
 #include "rc_decomp.h"
+#include "rc_paints.h"
 
 // Europe variants: GfxTex_ManageTexture and GfxTex_Update store the counters and nextTexAddr in another order (the
 // same body).
@@ -65,6 +66,7 @@ uint64_t mipBase(const _sGfxTexture &tex, int first)
 
 void GfxTex_Init()
 {
+    paints::forget();
     G(gNumAnimTextures) = 0;
     G(nextTexAddr) = kFirstTexAddr;
     G(framecount) = 0;
@@ -184,6 +186,7 @@ void GfxTex_ManageTexture(ptr32<_sGfxTexture> pTexture)
             guest_call(kExecLoadImage, image, tex.pClut);
         }
         tex.clutVramAddr = static_cast<s32>(G(nextTexAddr) >> 8);
+        paints::remember(tex); // enhancement: the cars' third and fourth paints
         G(nextTexAddr) += eightBit ? 0x400 : 0x100;
     }
     if (1 < tex.frames)

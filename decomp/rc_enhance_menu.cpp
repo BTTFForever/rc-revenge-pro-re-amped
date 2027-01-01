@@ -82,7 +82,7 @@ constexpr uint32_t kDebugMenusTag = 0x10000208u;
 constexpr uint32_t kQuitTag = 0x10000ff0u;
 constexpr uint32_t kMultiplayerTag = 0x10000200u; // the game's multiplayer race
 constexpr uint32_t kTextBytes = 96, kDeviceChoicesBytes = 768;
-constexpr int kPadFirst = 4; // the Controls page's first controller effect row (after two vibration items, two links)
+constexpr int kPadFirst = 6; // the Controls page's first controller effect row (after two vibration items, four links)
 
 // ---- Display and Graphics ----
 // Where an option goes: Display is what is on the screen and how it is laid out; Graphics is how the picture is drawn, its
@@ -98,7 +98,7 @@ struct Choice
 enum Setting
 {
     SetAspect, SetHud, SetScreenMode, SetAntiAlias, SetHudFilter, SetTextureFilter, SetFrameRate, SetSmoothMotion, SetVsync,
-    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, kEnhanceCount
+    SetVrr, SetHudScale, SetMenuScale, SetPrompts, SetSplit, SetLoading, SetRenderer, SetResolution, SetNames, kEnhanceCount
 };
 constexpr Choice kChoices[] = {
     {"Aspect ratio: %s", "4:3*16:9*16:10*21:9*Auto", 5},
@@ -119,9 +119,10 @@ constexpr Choice kChoices[] = {
     // (Vulkan as the default, 2026-12-10) settings key renderer; read once before main, so it applies at the next start
     {"Renderer (next start): %s", "Vulkan (Native)*OpenGL (Emulated)", 2},
     {"Resolution: %s", "Auto*2160p*1440p*1080p*720p*480p*Original PS2", 7}, // Auto: the window's; with Screen mode, whose window or monitor takes it
+    {"Names above cars: %s", "Off*On", 2}, // races of several people (hud.cpp)
 };
 static_assert(sizeof(kChoices) / sizeof(kChoices[0]) == kEnhanceCount);
-constexpr Setting kDisplayRows[] = {SetScreenMode, SetResolution, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetPrompts, SetLoading};
+constexpr Setting kDisplayRows[] = {SetScreenMode, SetResolution, SetAspect, SetHud, SetHudScale, SetMenuScale, SetSplit, SetNames, SetPrompts, SetLoading};
 constexpr Setting kGraphicsRows[] = {SetRenderer, SetFrameRate, SetSmoothMotion, SetVsync, SetVrr, SetAntiAlias, SetTextureFilter, SetHudFilter};
 static_assert(std::size(kDisplayRows) + std::size(kGraphicsRows) == kEnhanceCount); // each setting on one page (makeDefs checks which)
 
@@ -144,6 +145,7 @@ int value(const settings::Settings &s, int i)
     case SetMenuScale: return s.menuScale;
     case SetPrompts: return s.prompts;
     case SetSplit: return s.split;
+    case SetNames: return s.playerNames ? 1 : 0;
     case SetLoading: return s.loadingHold ? 1 : 0;
     default: return s.renderer; // SetRenderer
     }
@@ -168,6 +170,7 @@ void apply(settings::Settings &s, int i, int v)
     case SetMenuScale: s.menuScale = v; break;
     case SetPrompts: s.prompts = v; break;
     case SetSplit: s.split = v; break;
+    case SetNames: s.playerNames = v != 0; break;
     case SetLoading: s.loadingHold = v != 0; break;
     default: s.renderer = v; break; // SetRenderer
     }
@@ -234,7 +237,8 @@ bool &cheatOf(settings::Settings &s, int i)
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PagePlayer1, PagePlayer2, PageButtons1, PageButtons2, PageSticks1, PageSticks2, PageCount };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PagePlayer1, PageButtons1 = PagePlayer1 + 4, PageSticks1 = PageButtons1 + 4, PageCount = PageSticks1 + 4 };
+constexpr int kControlPlayers = PageButtons1 - PagePlayer1;
 // RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
 // RolePlayers: the Local page's rows, each the game's own Multiplayer Race item for that many players (control).
 enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer, RolePlayers };
@@ -288,7 +292,7 @@ struct Built
     uint32_t frontCheatsLink = 0;               // Cheats... at the end of the front end's Game Options
     int choicePage[kEnhanceCount]{}, choiceRow[kEnhanceCount]{}; // where each Display setting is (Display or Graphics)
     uint32_t cheatsText = 0;                    // "Cheats..."              // Display after the front end's last item, should Screen Adjust not be found
-    uint32_t frontPlayerLinks[2]{};             // the player pages' links in the game's Controller configuration page
+    uint32_t frontPlayerLinks[kControlPlayers]{};             // the player pages' links in the game's Controller configuration page
     uint32_t quitText = 0;                      // "Quit Game" in the four languages
     uint32_t frontQuitLink = 0;                 // Quit Game at the end of the front end's main menu
     uint32_t mainMenu = 0;                      // that menu (this front end's)
@@ -480,7 +484,7 @@ bool deviceAvailable(int d) { const int slot = B::deviceGamepad(d); return d >= 
 // The player pages' texts from the bindings (and the capture in progress).
 void refreshControlTexts()
 {
-    const B::Player players[2] = {B::player(0), B::player(1)};
+    const B::Player players[kControlPlayers] = {B::player(0), B::player(1), B::player(2), B::player(3)};
     for (int id = PagePlayer1; id < PageCount; ++id)
     {
         PageDef &d = g.defs[id];
@@ -563,8 +567,9 @@ bool makeDefs()
     c.title = g.copied[CopiedControlsTitle];
     c.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedVibration1});
     c.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedVibration2});
-    c.items.push_back({textGroup("Player 1 PC Controls..."), 0, 0, PagePlayer1});
-    c.items.push_back({textGroup("Player 2 PC Controls..."), 0, 0, PagePlayer2});
+    const auto named = [](int player, const char *what) { return textGroup(("Player " + std::to_string(player + 1) + what).c_str()); };
+    for (int player = 0; player < kControlPlayers; ++player)
+        c.items.push_back({named(player, " PC Controls..."), 0, 0, PagePlayer1 + player});
     // The controller effects, after the links (items kPadFirst on; the front end chains them into its own page too).
     for (int k = 0; k < kPadCount; ++k)
         c.items.push_back({textGroup(kPadChoices[k].text), textGroup(kPadChoices[k].choices), kPadChoices[k].count, -1,
@@ -600,10 +605,10 @@ bool makeDefs()
     PageDef &online = g.defs[PageOnline]; // (MULTIPLAYER_DESIGN.md stage 4 puts the lobby here; not released before it works)
     online.title = onlineText;
     online.items.push_back({textGroup("Not ready yet"), 0, 0, -1, RoleAnswer, 0, 0});
-    for (int player = 0; player < 2; ++player)
+    for (int player = 0; player < kControlPlayers; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
-        d.title = textGroup(player == 0 ? "Player 1 PC Controls" : "Player 2 PC Controls");
+        d.title = named(player, " PC Controls");
         Item device{textGroup("Device: %s"), textGroup("", kDeviceChoicesBytes), B::DeviceCount, -1, RoleDevice, player};
         d.items.push_back(device);
         d.items.push_back({textGroup("Buttons..."), 0, 0, PageButtons1 + player, RoleLink, player});
@@ -612,7 +617,7 @@ bool makeDefs()
         for (int page = 0; page < 2; ++page)
         {
             PageDef &sub = g.defs[(page == 0 ? PageButtons1 : PageSticks1) + player];
-            sub.title = textGroup(page == 0 ? (player == 0 ? "Player 1 Buttons" : "Player 2 Buttons") : (player == 0 ? "Player 1 D-pad and Sticks" : "Player 2 D-pad and Sticks"));
+            sub.title = named(player, page == 0 ? " Buttons" : " D-pad and Sticks");
             for (const int c : page == 0 ? std::vector<int>(std::begin(kButtonsPage), std::end(kButtonsPage)) : std::vector<int>(std::begin(kSticksPage), std::end(kSticksPage)))
                 sub.items.push_back({textGroup("", kTextBytes), textGroup("", kTextBytes * 2u), 2, -1, RoleControl, player, c});
         }
@@ -1142,7 +1147,7 @@ void install(ptr32<sUIgroup> pUIGroup)
         fill(set, PageDisplay, model, choiceItem, linkItem, menu);
         fill(set, PageGraphics, model, choiceItem, linkItem, menu);
         fill(set, PageControls, model, choiceItem, linkItem, menu);
-        for (int player = 0; player < 2; ++player)
+        for (int player = 0; player < kControlPlayers; ++player)
         {
             fill(set, PagePlayer1 + player, model, choiceItem, linkItem, playersFrom);
             const ptr32<sAMenuHeader> back(set[PagePlayer1 + player].header);
@@ -1151,22 +1156,23 @@ void install(ptr32<sUIgroup> pUIGroup)
         }
         if (config)
         {
-            for (int i = 0; i < 2; ++i)
+            for (int i = 0; i < kControlPlayers; ++i)
                 if (!g.frontPlayerLinks[i] && !(g.frontPlayerLinks[i] = alloc(kItemBytes)))
                     return;
-            for (int i = 0; i < 2; ++i)
+            for (int i = 0; i < kControlPlayers; ++i)
                 makeLink(g.frontPlayerLinks[i], linkItem, g.defs[PageControls].items[static_cast<size_t>(2 + i)].text, set[PagePlayer1 + i].header);
-            ptr32<sMenuItemStd>(g.frontPlayerLinks[0])->pNext = ptr32<sMenuItemStd>(g.frontPlayerLinks[1]);
+            for (int i = 1; i < kControlPlayers; ++i)
+                ptr32<sMenuItemStd>(g.frontPlayerLinks[i - 1])->pNext = ptr32<sMenuItemStd>(g.frontPlayerLinks[i]);
             // Then the controller effects' rows: our Controls page's items (filled above in this menu system's look,
             // and already chained one to the next to the end).
             const Instance &rows = set[PageControls];
-            ptr32<sMenuItemStd>(g.frontPlayerLinks[1])->pNext = ptr32<sMenuItemStd>(rows.items[kPadFirst]);
+            ptr32<sMenuItemStd>(g.frontPlayerLinks[kControlPlayers - 1])->pNext = ptr32<sMenuItemStd>(rows.items[kPadFirst]);
             const uint32_t tail = rows.items[static_cast<size_t>(kPadFirst + kPadCount - 1)];
             const ptr32<sMenuItemStd> last = lastItem(config);
             if (last && last.address != tail)
             {
                 last->pNext = ptr32<sMenuItemStd>(g.frontPlayerLinks[0]);
-                config->menuItems = static_cast<uint8>(config->menuItems + 2 + kPadCount);
+                config->menuItems = static_cast<uint8>(config->menuItems + kControlPlayers + kPadCount);
             }
         }
         // Screen Adjust (moving the PS2's picture) becomes Display.
@@ -1294,7 +1300,7 @@ void install(ptr32<sUIgroup> pUIGroup)
     fill(set, PageDisplay, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageGraphics, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
     fill(set, PageControls, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageOptions].header));
-    for (int player = 0; player < 2; ++player)
+    for (int player = 0; player < kControlPlayers; ++player)
     {
         fill(set, PagePlayer1 + player, model, choiceItem, linkItem, ptr32<sAMenuHeader>(set[PageControls].header));
         const ptr32<sAMenuHeader> back(set[PagePlayer1 + player].header);
@@ -1506,10 +1512,53 @@ struct EditorView
 } g_editorView;
 } // namespace
 
+// Play Track: the game's two-player race (tag 0x1000022f), and after it the same for 3 and 4 people (kEditorRace3, kEditorRace4:
+// tedit_mainmenu.cpp).
+void editorRaces()
+{
+    static uint32_t items[2]{}, texts[2]{}, two = 0;
+    const ptr32<sAMenuHeader> main = G(tEditVarG).pTrackMainMenu;
+    if (!main)
+        return;
+    for (ptr32<sMenuItemStd> top = main->pMenuStart; top; top = top->pNext)
+        for (ptr32<sMenuItemStd> p = top->pLinkMenu ? top->pLinkMenu->pMenuStart : nullptr; p; p = p->pNext)
+        {
+            if (static_cast<uint32_t>(p->selectionTag) != 0x1000022fu)
+                continue;
+            if (p->pNext && p->pNext.address == items[0])
+                return;
+            for (int i = 0; i < 2; ++i)
+            {
+                if (!items[i])
+                {
+                    items[i] = alloc(kItemBytes);
+                    texts[i] = i == 0 ? textGroup4({"3 Player Race", "Course 3 joueurs", "3-Spieler-Rennen", "Carrera 3 jugadores"}, 32)
+                                      : textGroup4({"4 Player Race", "Course 4 joueurs", "4-Spieler-Rennen", "Carrera 4 jugadores"}, 32);
+                }
+                if (!items[i] || !texts[i])
+                    return;
+                std::memcpy(guest_host(items[i]), guest_host(p.address), kItemBytes);
+                const ptr32<sMenuItemStd> item(items[i]);
+                item->pTextGroup = ptr32<sTextGroup>(texts[i]);
+                item->selectionTag = static_cast<uint32>(i == 0 ? tedit::kEditorRace3 : tedit::kEditorRace4);
+            }
+            if (!two) // (the game's own says Multiplayer Race)
+                two = textGroup4({"2 Player Race", "Course 2 joueurs", "2-Spieler-Rennen", "Carrera 2 jugadores"}, 32);
+            if (two)
+                p->pTextGroup = ptr32<sTextGroup>(two);
+            ptr32<sMenuItemStd>(items[1])->pNext = p->pNext;
+            ptr32<sMenuItemStd>(items[0])->pNext = ptr32<sMenuItemStd>(items[1]);
+            p->pNext = ptr32<sMenuItemStd>(items[0]);
+            top->pLinkMenu->menuItems = static_cast<uint8>(top->pLinkMenu->menuItems + 2u);
+            return;
+        }
+}
+
 void editorPass()
 {
     if (!g.made)
         return;
+    editorRaces();
     EditorView &e = g_editorView;
     const ptr32<sAMenuHeader> options = G(tEditVarG).pTrackOptionsMenu;
     if (options && e.item == 0u)
