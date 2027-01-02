@@ -6,6 +6,7 @@
 // its own, made at start and asleep since, from static buffers and with system calls only; the crashed thread just wakes
 // it and waits, for a limited time. tools/crash_lookup.py turns the report's offsets back into functions.
 #ifdef _WIN32
+#include "../decomp/rc_disc.h"
 #include "../decomp/rc_decomp.h" // (before windows.h, whose macros are some of its names)
 
 #define WIN32_LEAN_AND_MEAN
@@ -419,11 +420,7 @@ void writeReport()
     number(t.wYear, 4); put("-"); number(t.wMonth, 2); put("-"); number(t.wDay, 2); put(" ");
     number(t.wHour, 2); put(":"); number(t.wMinute, 2); put(":"); number(t.wSecond, 2);
     endLine();
-#if RC_VERSION_EU
-    line("Version: " RC_BUILD_VERSION ", Europe");
-#else
-    line("Version: " RC_BUILD_VERSION ", USA");
-#endif
+    line(rc::disc::europe() ? "Version: " RC_BUILD_VERSION ", Europe" : "Version: " RC_BUILD_VERSION ", USA");
     put("Program: stamp ");
     hex(g_moduleStamp, 8);
     put(", size ");
@@ -592,7 +589,9 @@ void findFolder()
         if (n == 0 || n >= ARRAYSIZE(base))
             return; // (the working folder)
         wcscpy(g_folder, base);
-        for (const wchar_t *part : {L"\\rc-revenge-pro", RC_VERSION_EU ? L"\\eu" : L"\\usa", L"\\logs"})
+        // Before the executable is loaded, so its name on the command line says which disc this is.
+        const bool europe = rc::disc::europe() || wcsstr(GetCommandLineW(), L"SLES_500.77") != nullptr;
+        for (const wchar_t *part : {L"\\rc-revenge-pro", europe ? L"\\eu" : L"\\usa", L"\\logs"})
             wcscat(g_folder, part);
         if (GetFileAttributesW(g_folder) == INVALID_FILE_ATTRIBUTES) // a run without the launcher: the working folder
         {

@@ -8,6 +8,7 @@
 
 Options: --version usa|eu|both (default both), --build FOLDER (a build folder or an .exe; default build-decomp / build-eu),
 --only game,picture,movie,sound,card (what to compare; leave movie out for a release build: another FFmpeg), --set NAME=VALUE (an extra environment variable, to try a difference),
+--like usa (run --version's disc with the other one's input against its expected results: one program for both discs, ONE_VERSION_DESIGN.md),
 --data FOLDER (the local data; default $RC_CORPUS or ../corpus beside the repository), --jobs N (runs at once),
 --keep (keep every run's folder, not only the failed ones').
 
@@ -161,7 +162,7 @@ def end_game(game):
         return f'hung: process {game.pid} ignored a normal close for a minute and is still running (not killed)'
 
 
-def run_game(entry, version, exe, data, folder, extra, dump=False):
+def run_game(entry, version, exe, data, folder, extra, dump=False, like=None):
     """Runs an entry in its own folder; returns (check lines by kind, problem or '', seconds)."""
     elf = VERSIONS[version][0]
     if os.path.exists(folder):
@@ -185,10 +186,11 @@ def run_game(entry, version, exe, data, folder, extra, dump=False):
         f.write(''.join(f'{k}={v}\n' for k, v in {**DEFAULT_SETTINGS, **entry.get('settings', {})}.items()))
     pad = os.path.join(folder, 'input.pad')
     plan = entry.get('plan', 'none')
-    plan = plan.get(version) if isinstance(plan, dict) else plan
+    like = like or version  # whose input and end
+    plan = plan.get(like) if isinstance(plan, dict) else plan
     with open(pad, 'w', newline='\n') as f:
         f.write(compile_plan(os.path.join(HERE, 'plans', plan + '.plan')))
-    end = entry['end'][version] if isinstance(entry['end'], dict) else entry['end']
+    end = entry['end'][like] if isinstance(entry['end'], dict) else entry['end']
     env = {k: v for k, v in os.environ.items() if not re.match(r'(PS2X|RC|ICO|SDL|VK)_', k)}
     msys = os.environ.get('RC_MSYS2', r'C:\msys64')
     env['PATH'] = os.path.join(msys, 'mingw64', 'bin') + os.pathsep + env.get('PATH', '')
@@ -368,6 +370,7 @@ def main():
     parser.add_argument('command', choices=['list', 'run', 'record', 'compare'])
     parser.add_argument('names', nargs='*')
     parser.add_argument('--version', default='both', choices=['usa', 'eu', 'both'])
+    parser.add_argument('--like', choices=['usa', 'eu'])
     parser.add_argument('--build')
     parser.add_argument('--only', default=','.join(KINDS))
     parser.add_argument('--set', action='append', default=[])
@@ -409,7 +412,7 @@ def main():
             if args.command == 'record' and entry.get('card') and (version, entry['card']) in waiting:
                 with ready:
                     ready.wait_for(lambda: (version, entry['card']) in done)
-            checks, problem, seconds = run_game(entry, version, exe, data, folder, extra)
+            checks, problem, seconds = run_game(entry, version, exe, data, folder, extra, like=args.like)
             if args.command == 'record':
                 if not problem:
                     again, problem, more = run_game(entry, version, exe, data, folder + '-2', extra, dump=True)  # (the clip: the same pictures)
@@ -424,12 +427,15 @@ def main():
                     with open(path, 'w', newline='\n') as f:
                         f.write('\n'.join(short(checks)) + '\n')
             elif not problem:
-                path = expected_path(version, name)
+                path = expected_path(args.like or version, name)
                 if not os.path.exists(path):
                     problem = 'nothing recorded to compare with'
                 else:
                     with open(path, encoding='ascii') as f:
                         expected = f.read().splitlines()
+                    if args.like and args.like != version:  # the sound's requests hold the disc's own file places; the samples count
+                        requests = lambda lines: [' '.join(l.split()[:-1]) if l[:1] == 'A' else l for l in lines]
+                        expected, checks = requests(expected), {**checks, 'A': requests(checks['A'])}
                     log = os.path.join(kept, 'check.log.gz')
                     problem = '; '.join(compare(expected, checks, only, read_log(log) if os.path.exists(log) else None))
         except Exception as error:  # one entry's trouble never stops the others

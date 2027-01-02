@@ -1,7 +1,8 @@
 # One game for both discs
 
 Asked for by the user on 2027-01-02: stop building a USA game and a Europe game; one program that plays from either disc, and
-where the two differ, one way for everybody. Status: plan, nothing built.
+where the two differ, one way for everybody. Status: stage 1 built
+(2027-01-02, NOTES.md "The Europe disc in the USA program").
 
 ## What the discs have in common (measured 2027-01-02)
 
@@ -12,7 +13,7 @@ Every file of the two discs was compared, the level files (`BB/*/*.BBK`) unpacke
 | Menus, podium, Track Editor (levels 97 to 101) | The same size at the same address. Level 101 is identical; 97 to 99 differ in 16 to 25 words. All four languages are on both discs |
 | Race levels, sounds | Identical |
 | Race levels, textures | Small differences, or one or more 16 KB tiles fewer in Europe |
-| Race levels, data | 32 bytes shorter in Europe, except levels 5, 8, 11, 17, 20, 23 and the same six 24 higher: 98 to 480 KB shorter. Not yet known what was taken out |
+| Race levels, data | 32 bytes shorter in Europe, except levels 5, 8, 11, 17, 20, 23 and the same six 24 higher: 98 to 480 KB shorter: the track's models are packed again, 0.2 to 2% less is drawn, nothing seen missing, races identical |
 | Music, films, effects code | Identical (Europe has one unused picture more; the music module differs in 4 bytes, a clock time) |
 | Executable's code | 101 of 2,486 functions differ, all native and read already (NOTES.md "All changed functions native in Europe") |
 | Executable's data | The same objects; from `.data` on 0x280 later, a few in another order; a handful of values differ |

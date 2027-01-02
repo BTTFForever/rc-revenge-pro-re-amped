@@ -1,6 +1,7 @@
 # Plays the game on Windows (the counterpart of tools/play.sh), optionally recording or replaying the controller.
 #   tools\play.ps1                          plays USA (no recording)
 #   tools\play.ps1 -Version eu              plays Europe ($env:RC_VERSION=eu does the same)
+#   tools\play.ps1 -Version eu -One      plays the Europe disc in the USA program (ONE_VERSION_DESIGN.md)
 #   tools\play.ps1 record <name>            writes decomp\recordings\<name>.pad
 #   tools\play.ps1 replay <name>            plays it back (<name> with a \ or / in it: that .pad file)
 # The memory cards are kept between runs in %LOCALAPPDATA%\rc-revenge-pro\<version>\game\mc0, mc1 (the launcher's;
@@ -13,13 +14,15 @@ param(
     [ValidateSet('play', 'record', 'replay')][string]$Mode = 'play',
     [string]$Name = '',
     [ValidateSet('', 'usa', 'eu')][string]$Version = '',
-    [int]$Wait = 1
+    [int]$Wait = 1,
+    [switch]$One
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'version.ps1')
 $v = Get-RcVersion $Version
 if ($Mode -ne 'play' -and -not $Name) { throw "$Mode needs a recording name" }
 
+if ($One) { $v.GameBuild = (Get-RcVersion 'usa').GameBuild } # one program for both discs
 $exe = Join-Path $v.GameBuild 'rc_revenge_pro.exe'
 if (-not (Test-Path $exe)) { throw "no game build at $($v.GameBuild): run tools\setup.ps1 first" }
 $image = Get-RcDiscImage $v

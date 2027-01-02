@@ -7959,3 +7959,23 @@ OpenGL; a race restarted on a level where cars turn into boats.
 **Open: one crash not explained.** One test race of four Yella boats on level 17 (USA, Vulkan) crashed as the race began, and its report was lost before it
 was read. 111 more starts of the same and its neighbours did not repeat it. One weak spot found by reading was closed (`HudCarNames` with a camera that
 is not set yet), without proof that it was the cause. Look here first if a report shows a crash at a race's start.
+
+## The Europe disc in the USA program (2027-01-02)
+
+Stage 1 of ONE_VERSION_DESIGN.md. The USA build also plays SLES_500.77: `tools\play.ps1 -Version eu -One`. The launcher and the release still
+start the Europe build for it until stage 3.
+
+- **How:** `loadELF` gives the file's bytes to a transform (`ps2_game_overrides::setElfTransform`, game_overrides.h) before it reads them.
+  `decomp/rc_disc.cpp` makes a file in the USA layout from Europe's: 4 runs of data copied to their USA places, then 1,936 words that still differ (1,931
+  addresses, 5 values). The code is left out: nothing runs it. The table, `decomp/rc_disc_table.inc`, is made by `tools/disc_table.py`, which also checks that the
+  result is the USA executable's data byte for byte. The exception is the card names (`revolt2*Id`), which stay Europe's `BESLES-50077`, so a
+  Europe player's saves and tracks are found.
+- `rc::disc::europe()` says which disc it is: the image's name, the crash report. A crash before the executable is loaded goes by the command line.
+- **Check:** `corpus.py run ... --version eu --like usa --build build-decomp` plays the Europe disc with USA's input against USA's results. Of 41 entries
+  34 were the same in race, films and sound samples. The other 7 come from the level files:
+  - editor-race: the same finishing times; the hash holds the cars' addresses, which that level file places elsewhere (it is the value the Europe build recorded).
+  - levels 5, 11, 17, 20, 23 and drive-split (level 11): the same race, small differences in the sound. These tracks' models are packed differently on the Europe
+    disc (see the design's table); that the sound follows from that is likely, not proven.
+- Pictures: levels 4, the editor and the card entries the same draw for draw; level 9 and the six repacked levels are not, and the six draw 0.2 to 2% less. Levels 5, 8 and 11
+  looked at side by side for the first 16 s of a race: nothing missing. In the menus the one lasting difference is a text: Europe's disc says "Surround", USA's "Dolby Surround".
+- Saves made by the Europe build load and are written over under their own name.

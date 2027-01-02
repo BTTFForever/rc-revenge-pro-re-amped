@@ -119,6 +119,17 @@ namespace ps2_game_overrides
         return runtime.replaceFunction(address, resolved.value());
     }
 
+    namespace
+    {
+        TransformFn &transformSlot()
+        {
+            static TransformFn slot = nullptr;
+            return slot;
+        }
+    }
+    void setElfTransform(TransformFn transform) { transformSlot() = transform; }
+    TransformFn elfTransform() { return transformSlot(); }
+
     void applyMatching(PS2Runtime &runtime,
                        const std::string &elfPath,
                        uint32_t entry,

@@ -44,6 +44,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../decomp/rc_disc.h"
+
 namespace ps2_host_input
 {
     void requestLiveQuit();
@@ -107,11 +109,7 @@ namespace
 
     constexpr uint32_t kSceCdSearchFileAddr = sym::sceCdSearchFile;
     constexpr uint32_t kSectorSize = 2048u;
-#if RC_VERSION_EU
-    constexpr const char *kIsoName = "RC Revenge Pro (Europe).iso";
-#else
-    constexpr const char *kIsoName = "RC Revenge Pro (USA).iso";
-#endif
+    const char *isoName() { return rc::disc::europe() ? "RC Revenge Pro (Europe).iso" : "RC Revenge Pro (USA).iso"; }
 
     struct IsoFile
     {
@@ -872,7 +870,7 @@ namespace
         const char *imageOverride = std::getenv("RC_DISC_IMAGE");
         const std::filesystem::path isoPath = imageOverride && *imageOverride
                                                   ? std::filesystem::path(imageOverride)
-                                                  : paths.elfDirectory.parent_path() / kIsoName;
+                                                  : paths.elfDirectory.parent_path() / isoName();
         if (!indexIso(isoPath))
         {
             std::cerr << "[rc_revenge_pro] could not read " << isoPath
@@ -917,3 +915,6 @@ namespace
 
 // The executable this build was made for (CMake RC_VERSION): its name, as the runtime matches it, and its entry point.
 PS2_REGISTER_GAME_OVERRIDE("RC Revenge Pro disc access", RC_ELF_NAME, sym::_start, 0u, &applyRcRevengePro)
+#if !RC_VERSION_EU
+PS2_REGISTER_GAME_OVERRIDE("RC Revenge Pro disc access (Europe)", rc::disc::kEuropeElf, sym::_start, 0u, &applyRcRevengePro) // rc_disc.h
+#endif

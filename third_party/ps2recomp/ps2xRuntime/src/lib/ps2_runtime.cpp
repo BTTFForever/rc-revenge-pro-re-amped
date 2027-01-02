@@ -1512,8 +1512,20 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
 {
     configureIoPathsFromElf(elfPath);
 
-    std::ifstream file(elfPath, std::ios::binary);
-    if (!file)
+    std::vector<uint8_t> bytes;
+    {
+        std::ifstream disk(elfPath, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(disk), std::istreambuf_iterator<char>());
+    }
+    if (!bytes.empty())
+        if (const auto transform = ps2_game_overrides::elfTransform()) // RC: another release's executable, in this program's layout
+            if (const std::string problem = transform(bytes); !problem.empty())
+            {
+                std::cerr << problem << std::endl;
+                return false;
+            }
+    std::istringstream file(std::string(bytes.begin(), bytes.end()), std::ios::binary);
+    if (bytes.empty())
     {
         std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
         return false;

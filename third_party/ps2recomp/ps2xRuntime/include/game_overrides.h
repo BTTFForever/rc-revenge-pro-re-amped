@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class PS2Runtime;
 
@@ -25,6 +26,12 @@ namespace ps2_game_overrides
     public:
         explicit AutoRegister(const Descriptor &descriptor);
     };
+
+    // RC: one program for several releases of a game. Called by loadELF with the file's bytes before they are loaded; may replace
+    // them with an image in the layout the program was compiled for. Returns an error text, empty if all is well.
+    using TransformFn = std::string (*)(std::vector<uint8_t> &elf);
+    void setElfTransform(TransformFn transform);
+    TransformFn elfTransform();
 
     void registerDescriptor(const Descriptor &descriptor);
     void applyMatching(PS2Runtime &runtime, const std::string &elfPath, uint32_t entry, uint32_t crc32, bool crc32Valid);
