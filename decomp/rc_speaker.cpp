@@ -189,17 +189,18 @@ g_clips.erase(static_cast<uint32_t>(ef.dwAddr)); // decoded again below, for its
 // The human players' cars, as rc_padfx.cpp's race(): the first noHuman of the object list, player n's playerType n-1.
 unsigned humanPorts()
 {
-    const int humans = G(mainVarG).noHuman;
+    const int humans = players::pads();
     return humans <= 0 ? 0u : (1u << std::min(humans, ps2_padfx::kPorts)) - 1u;
 }
 int carPortAt(uint32_t position)
 {
     const mainClass &m = G(mainVarG);
     const sObjectClass &objects = G(objectVarG);
-    for (int port = 0; port < ps2_padfx::kPorts && port < m.noHuman; ++port)
+    for (int port = 0; port < ps2_padfx::kPorts && port < players::pads(); ++port)
     {
-        const ptr32<_sObject> car = objects.list[port];
-        if (!car || car->playerType != players::typeOf(port))
+        const int player = players::playerOf(port);
+        const ptr32<_sObject> car = objects.list[player];
+        if (!car || car->playerType != players::typeOf(player))
             continue;
         // The car's own position, or one inside its render object (its pos, the usual one).
         const uint32_t object = car.address, rend = car->pRendObj.address;

@@ -1,5 +1,6 @@
 // Players and views (rc_players.h).
 #include "rc_players.h"
+#include "rc_online.h"
 
 #include <algorithm>
 
@@ -61,13 +62,18 @@ int cameraIndex(uint32_t address)
     return -1;
 }
 
-int views() { return G(mainVarG).splitScreen == 0 ? 1 : std::clamp(humans(), 2, kMaxViews); }
+int views() { return online::on() ? online::locals() : G(mainVarG).splitScreen == 0 ? 1 : std::clamp(humans(), 2, kMaxViews); }
 bool quarters() { return views() > 2; }
 int viewOf(int player)
 {
+    if (online::on())
+        return online::viewOf(player);
     // The first two as the game has them: player n's picture is picture n.
     return player < 2 || player < views() ? player : -1;
 }
+
+int playerOf(int view) { return online::on() ? online::playerAt(view) : view; }
+int pads() { return online::on() ? online::locals() : humans(); }
 
 uint32_t rainCamera(uint32_t view) { return view < 2u ? sym::visFxVarG + 0xdc0u + view * 0x10u : kExtraRainCameras + ((view - 2u) & 1u) * 0x10u; }
 uint32_t rainMatrix(uint32_t view) { return view < 2u ? sym::visFxVarG + 0xde0u + view * 0x40u : kExtraRainMatrices + ((view - 2u) & 1u) * 0x40u; }
@@ -75,7 +81,7 @@ uint32_t glintSpot(uint32_t view) { return view < 2u ? sym::visFxVarG + 0x26f0u 
 
 int32_t soundFlags(uint32_t playerType, int32_t base)
 {
-    if (!isExtra(playerType))
+    if (!isExtra(playerType) && (!online::on() || playerType == kComputer))
         return static_cast<int32_t>(playerType) + base;
     const int view = viewOf(indexOf(playerType));
     return view < 0 ? base + kComputer : base + (view & 1) + (view >= 2 ? kSecondPair : 0);

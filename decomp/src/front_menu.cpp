@@ -5,6 +5,7 @@
 // Written from the instructions (Ghidra's C as a first reading). The functions that test a car tag call TagToCar,
 // which returns its caller's $a1 for a tag it does not know: the natives pass what the original holds there.
 
+#include "../rc_online_menu.h"
 #include "tedit.h"
 #include "front.h"
 #include "front_fuzz.h"
@@ -133,6 +134,30 @@ Code classify(uint32_t code)
 }
 
 } // namespace
+
+// A race of several people is being set up, this many here (Multiplayer Race > Local's rows; Online's, where it may be one).
+void takePlayers(int people)
+{
+    mainClass &m = mainVars();
+    const auto &config = fe().gameStateData.gameConfig;
+    m.splitScreen = 1;
+    m.noHuman = static_cast<uint8>(people);
+    m.noAI = static_cast<uint8>(std::max(cars::multiCount(config.multiCarCount) - m.noHuman, 0));
+    m.iNumberOfLaps = config.iNumberOfLaps;
+    m.pickupsOnOff = config.pickupsOnOff;
+    m.raceType = 0x10000200u;
+    players::seats() = players::Seats{true};
+    ps2_input_bindings::takeSeats();
+}
+
+// For the online lobby (rc_enhance_menu.cpp).
+std::string trackName(int level) { return levelName(level).get(); }
+std::string carName(int type)
+{
+    uint32_t a1 = G(pCarSelectMenu).address;
+    const ptr32<sMenuItemStd> item = carItem(static_cast<eObjectType>(type), a1);
+    return item ? AMenuGetText(item->pTextGroup).get() : "";
+}
 
 // Enhancement: players 3 and 4 choose their cars on player 2's car menu, one after the other, each with their own pad
 // (players::setMenuPad); Back goes to the player before. mainVarG.p2Car is the menu's car meanwhile, so it is player 2's again
@@ -303,6 +328,8 @@ int32_t ParseSelectionTags()
             carchoice::g_player = 1;
         else
             carchoice::chosen(static_cast<uint8>(type));
+        if (enhance::onlineCar(player, static_cast<int>(type)))
+            CarouselMoveTo(type); // (the next menu's car was on its way)
         break;
     }
     case Code::Cup:
@@ -446,14 +473,7 @@ int32_t ParseSelectionTags()
         m.raceType = ms.executeCode;
         break;
     case Code::TwoPlayer:
-        m.splitScreen = 1;
-        m.noHuman = static_cast<uint8>(enhance::localPlayersChosen());
-        m.noAI = static_cast<uint8>(std::max(cars::multiCount(f.gameStateData.gameConfig.multiCarCount) - m.noHuman, 0));
-        m.iNumberOfLaps = f.gameStateData.gameConfig.iNumberOfLaps;
-        m.pickupsOnOff = f.gameStateData.gameConfig.pickupsOnOff;
-        m.raceType = ms.executeCode;
-        players::seats() = players::Seats{true};
-        ps2_input_bindings::takeSeats();
+        takePlayers(enhance::localPlayersChosen());
         break;
     case Code::GameLoad:
     case Code::GameSave:
@@ -525,9 +545,11 @@ int32_t ParseSelectionTags()
     else if (f.flagPTT == 0 && f.cupsWonMessage == 0)
     {
         ptr32<sUIgroup> g = pGroups + 1;
-        while (g->pSourceHeader != menuSystem().pActiveMenu)
+        const uint32_t like = enhance::pageView(menuSystem().pActiveMenu.address); // (the online pages are seen from where the main menu is)
+        while (g->pSourceHeader.address != like && g->pSourceHeader.address != 0xffffffffu)
             g = g + 1;
-        f.viewTag = g->viewPosTag;
+        if (g->pSourceHeader.address != 0xffffffffu) // (a page of ours has no view: the camera stays)
+            f.viewTag = g->viewPosTag;
     }
     if ((memoryCardDontCare == 1 && G(haveGotLanguageRecently) == 1) || G(flyTheBleedinCameraG) != 0)
     {
@@ -1210,9 +1232,55 @@ void MenuItemDisabler(ptr32<sAMenuHeader> pHeader)
     }
 }
 
+// The online pages (rc_enhance_menu.cpp): the race at the top left, and who is there with which car at the top right.
+void DisplayOnline(const std::vector<enhance::PanelLine> &info, const std::vector<enhance::PanelLine> &people)
+{
+    GuestFrame frame(0x80);
+    const ptr32<char> text = frame.local<char>(0x10);
+    const auto length = [&](const std::string &t)
+    {
+        std::snprintf(text.get(), 0x60, "%s", t.c_str());
+        return static_cast<int32_t>(FontLength(text));
+    };
+    {
+        const widescreen::AnchorScope panel(rc::gfx::AnchorTopLeft, widescreen::AnchorScope::Panel);
+        int16 y = 14;
+        for (const enhance::PanelLine &l : info)
+        {
+            length(l.left);
+            FontSetColour(l.colour.r, l.colour.g, l.colour.b);
+            FontPrint(22, y, text);
+            y = static_cast<int16>(y + 13);
+        }
+    }
+    {
+        const widescreen::AnchorScope panel(rc::gfx::AnchorTopRight, widescreen::AnchorScope::Panel);
+        int32_t names = 0, cars = 0;
+        for (const enhance::PanelLine &l : people)
+            names = std::max(names, length(l.left)), cars = std::max(cars, length(l.right));
+        const int32_t x = 618 - names - 14 - cars;
+        int16 y = 14;
+        for (const enhance::PanelLine &l : people)
+        {
+            length(l.left);
+            FontSetColour(l.colour.r, l.colour.g, l.colour.b);
+            FontPrint(static_cast<int16>(x), y, text);
+            length(l.right);
+            FontSetColour(0x60, 0x60, 0x60);
+            FontPrint(static_cast<int16>(x + names + 14), y, text);
+            y = static_cast<int16>(y + 13);
+        }
+    }
+    FontSetColour(0x7f, 0x7f, 0x7f);
+}
+
 // Who plays with what, and who is choosing, at the bottom right of the menus (every page leaves that free) once the number of players is chosen.
 void DisplaySeats()
 {
+    static std::vector<enhance::PanelLine> info, there;
+    enhance::onlinePanel(info, there);
+    if (!info.empty() || !there.empty())
+        return DisplayOnline(info, there);
     const players::Seats &s = players::seats();
     if (!s.on)
         return;

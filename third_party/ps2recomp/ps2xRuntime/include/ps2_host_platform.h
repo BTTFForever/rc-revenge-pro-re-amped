@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ps2_host_platform
@@ -66,6 +67,12 @@ namespace ps2_host_platform
     inline std::atomic<float> g_frameSeconds{1.0f / 60.0f};
     // The window's first size (ps2_host_display::setInitialWindowSize; 0: the host's default), set before open.
     inline int g_initialWidth = 0, g_initialHeight = 0;
+
+    // What the keyboard typed since the host loop last took it (printable ASCII, in the keyboard's own layout), for text a menu asks for.
+    inline std::string g_typed;
+
+    // RC: called once when the game ends (main.cpp leaves with _Exit, so atexit functions do not run).
+    inline void (*g_atEnd)() = nullptr;
 
     // RC (Vulkan R2, platform/gs_off.h): VU1 microprograms are not run (MSCAL / MSCNT only move the VIF1 registers).
     // Set by a host whose renderer reads the game's DMA kicks itself and has given the emulated GS a backend that

@@ -40,6 +40,7 @@ uint32_t raceHz();             // the frame-rate setting (Hz) when it is above t
 bool beginPass(bool paused = false);
 bool logicPass();              // the current pass is a tick (true outside the fast loops)
 float blend();
+int32_t sinceTickMs();         // game ms from the last tick to this pass (0 on a tick and when not fast)
 void resync();                 // the next pass is a tick (after a rate change or a pause in the passes)
 uint64_t ticks();              // ticks since start (diagnostics)
 uint64_t passes();

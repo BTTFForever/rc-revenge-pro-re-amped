@@ -50,6 +50,8 @@
 // tinted green, to check the marking).
 #pragma once
 
+#include <string>
+
 #include <cstdint>
 
 namespace rc::settings {
@@ -96,6 +98,11 @@ struct Settings
     int menuScale = 0;        // index into kUiScales: the menus (front end, pause menu, results)
     int prompts = PromptsPs2; // button prompts
     int split = SplitHorizontal; // two-player split screen
+    std::string onlineName = "Player"; // this PC's name in an online race, and where it last joined one
+    std::string onlineAddress;
+    int onlinePeople = 1;     // people who play here
+    int onlineCars = 8;       // the races this PC hosts: cars in all, and laps
+    int onlineLaps = 3;
     bool playerNames = true;  // races of several people: a name above the others' cars
     bool lowLatencyAudio = false; // audio_latency=low: less sound queued (native: the lead; emu: PS2AudioBackend::setLowLatency)
     bool nativeAudio = true;  // audio_engine: the native sound path (overrides/rc_audio_native.cpp) unless emu; at start-up

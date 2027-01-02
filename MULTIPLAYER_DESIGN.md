@@ -132,6 +132,26 @@ ready starts the race. A player who leaves is driven by the computer to the end.
    and some home ones) the race must also pass through a server. That costs a little money and upkeep and is the user's
    decision then. Library candidates are looked at then, with their licences.
 
+**As built (2027-01-02, `decomp/rc_net.*`, `rc_online.*`, `rc_online_menu.h`).** Step 1, lockstep, as a star: everyone talks to the
+host over UDP (port 5510, `RC_NET_PORT`), the host passes the presses on.
+- What travels is one `net::Drive` a player a tick: the buttons as the game reads them, before Mirror and the weapon keys, and the sticks.
+  Each packet repeats what has not been confirmed, so a lost one costs nothing when the next arrives in time.
+- A press is used `delay` ticks later: 2, more by the round trips of the two slowest guests and their unevenness, measured in the lobby.
+- The race's clock is 59.94 ticks a second on every PC (`online::due`); up to 8 ticks in one picture to catch up, the pace within 5% to stay
+  together. A PC that draws slower than that gives its presses for several ticks at once, so the others do not wait for it.
+- Car n is player n's on every PC. The fly-by ends for all at one tick. A player who is gone is driven by the computer from a tick the
+  host names. When the host goes the race is over.
+- Every 64 ticks the PCs compare the cars' places and the random numbers; "The PCs disagree about this race" when they differ.
+- Joining needs the same program file (its checksum) and the same disc region.
+
+**What made two PCs differ**, found by comparing every tick of two games:
+- New blocks of the game's memory held what was there before, and a car's object has fields nobody sets but the computer's driving reads.
+  Online a block starts empty (`mem.cpp` `onlineClear`). Offline it is as it was.
+- The cars' sound routine also ends the oil under a car, and did not run while paused: a PC with its pause menu open kept a car slipping.
+- The trigger boxes, the camera and the vibration asked for "player 1" and "player 2" where they meant a picture or a pad.
+- The animated scenery moved on in the draw (`TSORender`), and on tracks 5, 6, 12, 17, 18 and 24 cars can hit a part of it. A PC that left
+  out a picture to catch up had it one tick behind. A tick without a picture now moves it too (`RcSceneryUndrawn`, `tso.cpp`).
+
 **Safety.** Everything from the network is treated as hostile: fixed sizes, checked ranges, no files accepted, names cut to length
 and to the font's letters. Track Editor tracks are left out at first, because they would mean loading a stranger's file. The host sees
 players' addresses, as in any direct game; the menus say so.
@@ -146,7 +166,7 @@ Each ends with the corpus passing in both versions (one and two players unchange
    measured.
 3. **Split screen finished.** Built 2027-01-01 (NOTES.md "Split screen finished, stage 3"). A third and fourth paint for every car (section 3), the fourth quarter for 3 players, names above cars, the map's markers, rumble and
    lights, Track Editor races, documents.
-4. **Online on a home network.** Ticks from the count, seeds, the lockstep, a lobby, names, checksums. Tested first as two to four
+4. **Online on a home network.** Built 2027-01-02 (above, and NOTES.md "Online races"). Ticks from the count, seeds, the lockstep, a lobby, names, checksums. Tested first as two to four
    games on one PC with planned delay and loss.
 5. **Online over longer distances.** By address or a virtual LAN; not waiting (rollback) if the measurements allow.
 6. **Polish.** Leaving and rejoining the lobby, cups online, Track Editor tracks if wanted.

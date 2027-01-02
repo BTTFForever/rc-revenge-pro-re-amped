@@ -7,6 +7,7 @@
 // on a second line), a number, a slider, or a tabbed line.
 
 #include "rc_prompts.h" // enhanced recomp: button prompts
+#include "rc_online.h"
 #include "rc_widescreen.h" // enhanced recomp: menu scale
 #include "amenu.h"
 #include "amenu_fuzz.h"
@@ -118,7 +119,18 @@ int32_t AMenuDisplayMIT(ptr32<sAMenuHeader> pHeader, ptr32<sMenuItemStd> pMenuIt
         pMITString = p1p2Buffer;
         std::strcat(p1p2Buffer.get(), ptr32<char>(suffix).get());
     };
-    if ((menuItem.statusFlags & 0x30u) == 0x30u) // enhancement: players 3 and 4 (main2.cpp markPlayer)
+    if (const int who = (menuItem.statusFlags & 0x30u) != 0 ? online::lineOf(pMenuItem.address) : -1; who >= 0)
+    {
+        // (the results: the player's name where the car's is)
+        std::string line = text(menuItem.pTextGroup).get();
+        const ptr32<char> name = GetCarText(static_cast<int32_t>((*ptr32<ptr32<_sObject>>(sym::objectVarG + 4u * static_cast<uint32_t>(who)))->pDef->type));
+        const std::string car = name ? name.get() : "";
+        const size_t at = car.empty() ? std::string::npos : line.find(car);
+        line = at == std::string::npos ? line + " - " + online::nameOf(who) : line.substr(0, at) + online::nameOf(who);
+        std::snprintf(p1p2Buffer.get(), 0x70, "%s", line.c_str());
+        pMITString = p1p2Buffer;
+    }
+    else if ((menuItem.statusFlags & 0x30u) == 0x30u) // enhancement: players 3 and 4 (main2.cpp markPlayer)
     {
         mark(kTextP1);
         *std::strrchr(p1p2Buffer.get(), '1') = (menuItem.statusFlags & 0x40u) != 0 ? '4' : '3';

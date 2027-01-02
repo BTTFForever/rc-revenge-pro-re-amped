@@ -15,6 +15,7 @@
 #include "rc_decomp.h"
 #include "sfx_fuzz.h"
 #include "../rc_speaker.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
@@ -85,7 +86,7 @@ uint32_t remu(uint32_t a, uint32_t b) { return b == 0 ? a : a % b; }
 // The game is paused, quitting or over: no sounds are placed.
 bool soundsHeld()
 {
-    return at<uint16_t>(kPauseMenu) == 1 || at<int32_t>(kStatus) == 4 || at<uint32_t>(kGameEndPos) >= 2u;
+    return (at<uint16_t>(kPauseMenu) == 1 && !online::on()) || at<int32_t>(kStatus) == 4 || at<uint32_t>(kGameEndPos) >= 2u;
 }
 
 // A pan from a dot product of 16-bit vectors: its top byte (after a shift of 4 or 5) plus 15, as a signed byte,

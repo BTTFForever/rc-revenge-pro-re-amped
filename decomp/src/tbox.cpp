@@ -9,6 +9,7 @@
 #include "physics_fuzz.h"
 #include "weapon.h"
 #include "../rc_cars.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 #include "../rc_frame_tick.h"
 
@@ -44,7 +45,7 @@ uint32_t cameraFor(ptr32<void> pData)
     const int camera = players::cameraIndex(pData.address);
     if (camera >= 2)
         return pData.address;
-    if (const uint8_t type = camera < 0 ? at<uint8_t>(pData.address + 0x44u) : 0; players::isExtra(type))
+    if (const uint8_t type = camera < 0 ? at<uint8_t>(pData.address + 0x44u) : 0; players::isExtra(type) || (camera < 0 && online::on() && type < 2))
     {
         const int view = players::viewOf(players::indexOf(type));
         return view < 0 ? 0u : players::cameraAddr(view);

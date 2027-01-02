@@ -47,6 +47,9 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_check_log.h"
 #include "rc_padfx.h"
+#include "rc_disc.h"
+#include "rc_online.h"
+#include "rc_online_menu.h"
 #include "rc_players.h"
 #include "rc_speaker.h"
 #include "rc_settings.h"
@@ -238,11 +241,16 @@ bool &cheatOf(settings::Settings &s, int i)
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PageLanguage, PagePlayer1, PageButtons1 = PagePlayer1 + 4, PageSticks1 = PageButtons1 + 4, PageCount = PageSticks1 + 4 };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PageJoin, PageLobby, PageGuest, PageLanguage, PagePlayer1, PageButtons1 = PagePlayer1 + 4, PageSticks1 = PageButtons1 + 4, PageCount = PageSticks1 + 4 };
 constexpr int kControlPlayers = PageButtons1 - PagePlayer1;
 // RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
 // RolePlayers: the Local page's rows, each the game's own Multiplayer Race item for that many players (control).
-enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer, RolePlayers };
+enum Role { RoleSetting, RoleLink, RoleDevice, RoleControl, RoleReset, RoleMoved, RolePadFx, RoleAnswer, RolePlayers, RoleOnline, RoleStep };
+// RoleOnline: a row that does something (kOnlineTag + its control). RoleStep: a row changed with left and right whose text is written
+// here; its value is always the middle one of three (control: an OnlineStep).
+constexpr uint32_t kOnlineTag = 0x10000fd0u; // in none of the game's tables, as kQuitTag
+enum OnlineRow { OnHost, OnName, OnFound, OnAddress = OnFound + 3, OnJoin, OnStart, OnCar, OnLeave, OnRows };
+enum OnlineStep { StepPeople, StepTrack, StepDirection, StepLaps, StepCars, StepPickups, StepCount };
 // The pause menu's items that move into its Game Options pages.
 enum Moved { MovedMusic, MovedSfx, MovedVibration1, MovedVibration2, MovedDebug, MovedCount };
 // The controls of the two control pages, in the order shown.
@@ -619,9 +627,34 @@ bool makeDefs()
     local.items.push_back({textGroup4({"2 Players", "2 joueurs", "2 Spieler", "2 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 2});
     local.items.push_back({textGroup4({"3 Players", "3 joueurs", "3 Spieler", "3 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 3});
     local.items.push_back({textGroup4({"4 Players", "4 joueurs", "4 Spieler", "4 jugadores"}, 16), 0, 0, -1, RolePlayers, 0, 4});
-    PageDef &online = g.defs[PageOnline]; // (MULTIPLAYER_DESIGN.md stage 4 puts the lobby here; not released before it works)
+    PageDef &online = g.defs[PageOnline];
     online.title = onlineText;
-    online.items.push_back({textGroup("Not ready yet"), 0, 0, -1, RoleAnswer, 0, 0});
+    const auto row = [](PageDef &d, int control, const char *text) { d.items.push_back({textGroup(text, kTextBytes), 0, 0, -1, RoleOnline, 0, control}); };
+    const auto step = [](PageDef &d, int control, const char *text) { d.items.push_back({textGroup(text), textGroup("", kTextBytes * 3u), 3, -1, RoleStep, 0, control}); };
+    row(online, OnHost, "Host a Race");
+    online.items.push_back({textGroup("Join a Race"), 0, 0, PageJoin});
+    step(online, StepPeople, "Players on this PC: %s");
+    row(online, OnName, "");
+    PageDef &join = g.defs[PageJoin];
+    join.title = textGroup("Join a Race");
+    for (int i = 0; i < OnAddress - OnFound; ++i)
+        row(join, OnFound + i, "");
+    row(join, OnAddress, "");
+    row(join, OnJoin, "Join this address");
+    PageDef &lobby = g.defs[PageLobby];
+    lobby.title = textGroup("Online Race");
+    row(lobby, OnStart, "Start the Race");
+    step(lobby, StepTrack, "Track: %s");
+    step(lobby, StepDirection, "Direction: %s");
+    step(lobby, StepLaps, "Laps: %s");
+    step(lobby, StepCars, "Cars: %s");
+    step(lobby, StepPickups, "Weapon pick-ups: %s");
+    row(lobby, OnCar, "Change car");
+    row(lobby, OnLeave, "Leave");
+    PageDef &guest = g.defs[PageGuest];
+    guest.title = lobby.title;
+    row(guest, OnCar, "Change car");
+    row(guest, OnLeave, "Leave");
     for (int player = 0; player < kControlPlayers; ++player)
     {
         PageDef &d = g.defs[PagePlayer1 + player];
@@ -644,7 +677,7 @@ bool makeDefs()
         if (!d.title)
             return false;
         for (const Item &item : d.items)
-            if (!item.text || (item.link < 0 && item.role != RoleMoved && item.role != RoleAnswer && item.role != RolePlayers && !item.choices))
+            if (!item.text || (item.link < 0 && item.role != RoleMoved && item.role != RoleAnswer && item.role != RolePlayers && item.role != RoleOnline && !item.choices))
                 return false;
         d.feedback = alloc(static_cast<uint32_t>(d.items.size()) * 4u);
         d.last.assign(d.items.size(), 0);
@@ -675,8 +708,8 @@ bool allocate(Instance &inst, const PageDef &d)
         return false;
     for (size_t i = 0; i < d.items.size(); ++i)
     {
-        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved && d.items[i].role != RoleAnswer && d.items[i].role != RolePlayers;
-        const bool plain = d.items[i].link >= 0 || d.items[i].role == RoleAnswer || d.items[i].role == RolePlayers; // an item without a variable
+        const bool choice = d.items[i].link < 0 && d.items[i].role != RoleMoved && d.items[i].role != RoleAnswer && d.items[i].role != RolePlayers && d.items[i].role != RoleOnline;
+        const bool plain = d.items[i].link >= 0 || d.items[i].role == RoleAnswer || d.items[i].role == RolePlayers || d.items[i].role == RoleOnline; // an item without a variable
         inst.items.push_back(choice || plain ? alloc(kItemBytes) : 0u);
         inst.vars.push_back(choice ? alloc(kVarBytes) : 0u);
         if ((choice || plain) && !inst.items.back())
@@ -762,6 +795,12 @@ void fill(Instance (&set)[PageCount], int id, ptr32<sAMenuHeader> modelPage, ptr
         {
             makeLink(inst.items[i], linkItem, it.text, g.raceLink); // player 1's car menu
             ptr32<sMenuItemStd>(inst.items[i])->selectionTag = kMultiplayerTag;
+            continue;
+        }
+        if (it.role == RoleOnline)
+        {
+            makeLink(inst.items[i], linkItem, it.text, 0u);
+            ptr32<sMenuItemStd>(inst.items[i])->selectionTag = kOnlineTag + static_cast<uint32_t>(it.control);
             continue;
         }
         if (it.role == RoleAnswer)
@@ -996,6 +1035,8 @@ void shortenPauseMenu(ptr32<sAMenuHeader> h, bool keep)
         if (p.address == g.pauseLink)
             continue;
         const int kind = movedKind(p);
+        if (online::on() && p->selectionTag == 0x10000218u) // Restart: the race is everybody's
+            continue;
         if (kind < 0)
             list.push_back(p.address);
         else if (keep && !g.moved[kind])
@@ -1269,8 +1310,8 @@ void install(ptr32<sUIgroup> pUIGroup)
                         g.raceMenu = h.address;
                         g.raceLink = p->pLinkMenu.address;
                         copyText4(g.defs[PageMultiplayer].title, p->pTextGroup, kCopiedBytes);
-                        for (const int id : {PageLocal, PageOnline, PageMultiplayer})
-                            fill(set, id, h, choiceItem, linkItem, id == PageMultiplayer ? h : ptr32<sAMenuHeader>(set[PageMultiplayer].header));
+                        for (const int id : {PageLocal, PageOnline, PageMultiplayer, PageJoin, PageLobby, PageGuest})
+                            fill(set, id, h, choiceItem, linkItem, id == PageMultiplayer ? h : ptr32<sAMenuHeader>(set[id == PageLocal || id == PageOnline ? PageMultiplayer : PageOnline].header));
                         p->pLinkMenu = ptr32<sAMenuHeader>(set[PageMultiplayer].header);
                         p->selectionTag = 0;
                     }
@@ -1351,7 +1392,7 @@ bool beforePlayers(uint32_t menu)
 {
     if (menu == g.mainMenu || menu == g.raceMenu)
         return true;
-    for (const int id : {PageMultiplayer, PageLocal, PageOnline})
+    for (const int id : {PageMultiplayer, PageLocal, PageOnline, PageJoin})
         if (g.front[id].made && menu == g.front[id].header)
             return true;
     return false;
@@ -1375,6 +1416,388 @@ bool namesControls()
         if ((g.front[id].made && g.front[id].header == active) || (g.pause[id].made && g.pause[id].header == active))
             return true;
     return false;
+}
+
+// ---- Online (rc_online.h, rc_net.h) ----
+namespace lobby {
+enum Edit { EditNone, EditName, EditAddress };
+struct
+{
+    bool parked = false; // the join page waits on Address for a race to turn up
+    bool flow = false, hosts = false; // the car menus lead to the lobby; of a race hosted here, or to join at:
+    std::string address;
+    int cars[net::kPerPc] = {1, 2, 3, 4};
+    net::Config config;
+    bool configured = false, racing = false; // a race has started: its end comes back to the lobby
+    int edit = EditNone;
+    std::string typed, message;
+    std::vector<net::Found> found;
+    std::vector<std::string> own; // this PC's addresses
+} o;
+
+int activePage()
+{
+    const ptr32<sMenuSystem> ms = G(pMenuSystemG);
+    if (ms && ms->pActiveMenu)
+        for (const int id : {PageOnline, PageJoin, PageLobby, PageGuest})
+            if (g.front[id].made && ms->pActiveMenu.address == g.front[id].header)
+                return id;
+    return -1;
+}
+
+void show(uint32_t menu)
+{
+    sMenuSystem &ms = *G(pMenuSystemG);
+    ms.pLastActiveMenu = ms.pActiveMenu;
+    ms.pActiveMenu = ptr32<sAMenuHeader>(menu);
+    ms.newMenuFlag = 1;
+    ms.executeCode = 0;
+}
+
+const char *why(net::Why w)
+{
+    switch (w)
+    {
+    case net::Why::NoAnswer: return "Nobody hosts a race at that address";
+    case net::Why::Full: return "That race has no room for more players";
+    case net::Why::OtherBuild: return "The host has another version of the game";
+    case net::Why::OtherDisc: return "The host plays from the other region's disc";
+    case net::Why::InRace: return "That race is on; try again when it is over";
+    case net::Why::HostLeft: return "The host has left";
+    case net::Why::Lost: return "The connection was lost";
+    case net::Why::NoSocket: return "The network can't be used (is another copy hosting?)";
+    case net::Why::BadAddress: return "That address was not found";
+    default: return "";
+    }
+}
+
+void seats(bool ready)
+{
+    const settings::Settings &s = settings::get();
+    net::Seat seat[net::kPerPc];
+    for (int i = 0; i < s.onlinePeople; ++i)
+    {
+        std::string name = s.onlineName;
+        if (i > 0)
+            name = name.substr(0, static_cast<size_t>(net::kNameBytes - 2)) + " " + std::to_string(i + 1);
+        seat[i] = {name, static_cast<uint8_t>(o.cars[i]), ready};
+    }
+    if (net::view().phase == net::Phase::Off || net::view().phase == net::Phase::Failed)
+    {
+        if (o.hosts)
+            net::host(net::port(), online::build(), disc::europe() ? 1 : 0, seat, s.onlinePeople);
+        else
+            net::join(o.address, online::build(), disc::europe() ? 1 : 0, seat, s.onlinePeople);
+    }
+    else
+        net::setSeats(seat, s.onlinePeople);
+}
+
+// To player 1's car menu, and from the last player's here to the lobby.
+void chooseCars(int page)
+{
+    o.flow = true;
+    o.message.clear();
+    ptr32<sAMenuHeader>(g.raceLink)->pLinkMenuReturn = ptr32<sAMenuHeader>(g.front[page].header);
+    takePlayers(settings::get().onlinePeople);
+    show(g.raceLink);
+}
+
+bool unlocked(int level, int direction) { return (G(mainVarG).rewards.lvlAvailability[(level - 1) % 24] & (1u << direction)) != 0; }
+
+void stepped(int step, int by)
+{
+    settings::Settings s = settings::get();
+    net::Config &c = o.config;
+    const auto turn = [by](int v, int low, int high) { return v + by > high ? low : v + by < low ? high : v + by; };
+    int direction = c.reverse + 2 * c.mirror;
+    switch (step)
+    {
+    case StepPeople: s.onlinePeople = turn(s.onlinePeople, 1, net::kPerPc); break;
+    case StepTrack:
+        for (int k = 0, level = c.level; k < 24; ++k)
+            if (level = turn(level, 1, 24), c.level = static_cast<uint8_t>(level); unlocked(level, 0))
+                break;
+        if (!unlocked(c.level, direction))
+            c.reverse = c.mirror = 0;
+        break;
+    case StepDirection:
+        for (int k = 0; k < 4; ++k)
+            if (direction = turn(direction, 0, 3); unlocked(c.level, direction))
+                break;
+        if (unlocked(c.level, direction))
+            c.reverse = direction & 1, c.mirror = static_cast<uint8_t>(direction >> 1);
+        break;
+    case StepLaps: s.onlineLaps = c.laps = static_cast<uint8_t>(turn(c.laps, 1, 9)); break;
+    case StepCars: s.onlineCars = c.cars = static_cast<uint8_t>(turn(c.cars, std::max(net::view().people, 2), net::kPeople)); break;
+    case StepPickups: c.pickups = c.pickups ? 0 : 1; break;
+    default: break;
+    }
+    settings::set(s);
+    net::setConfig(c);
+}
+
+void texts()
+{
+    const settings::Settings &s = settings::get();
+    const net::Config &c = o.config;
+    static constexpr const char *kDirections[4] = {"Normal", "Reversed", "Mirrored", "Mirrored, reversed"};
+    for (const int id : {PageOnline, PageJoin, PageLobby})
+        for (size_t i = 0; i < g.defs[id].items.size(); ++i)
+        {
+            const Item &it = g.defs[id].items[i];
+            if (it.role == RoleStep)
+            {
+                const std::string v = it.control == StepPeople      ? std::to_string(s.onlinePeople)
+                                      : it.control == StepTrack     ? trackName(c.level)
+                                      : it.control == StepDirection ? kDirections[c.reverse + 2 * c.mirror]
+                                      : it.control == StepLaps      ? std::to_string(c.laps)
+                                      : it.control == StepCars      ? std::to_string(std::max<int>(c.cars, net::view().people))
+                                                                    : c.pickups ? "On" : "Off";
+                setText(it.choices, v + "*" + v + "*" + v, kTextBytes * 3u);
+            }
+            else if (it.role == RoleOnline && it.control == OnName)
+                setText(it.text, "Your name: " + (o.edit == EditName ? o.typed + "_" : s.onlineName), kTextBytes);
+            else if (it.role == RoleOnline && it.control == OnAddress)
+                setText(it.text, "Address: " + (o.edit == EditAddress ? o.typed + "_" : s.onlineAddress.empty() ? "type one" : s.onlineAddress), kTextBytes);
+            else if (it.role == RoleOnline && it.control >= OnFound && it.control < OnAddress)
+            {
+                const size_t k = static_cast<size_t>(it.control - OnFound);
+                setText(it.text, k < o.found.size() ? o.found[k].name + (o.found[k].racing ? " (racing)" : " (" + std::to_string(o.found[k].people) + (o.found[k].people == 1 ? " player)" : " players)"))
+                                 : k == 0           ? "Looking on this network..."
+                                                    : "-",
+                        kTextBytes);
+            }
+        }
+}
+
+void chosen(int row)
+{
+    const settings::Settings &s = settings::get();
+    const net::View v = net::view();
+    switch (row)
+    {
+    case OnHost:
+        o.hosts = true;
+        chooseCars(PageOnline);
+        break;
+    case OnName:
+    case OnAddress:
+        o.edit = row == OnName ? EditName : EditAddress;
+        o.typed = row == OnAddress ? s.onlineAddress : s.onlineName == settings::Settings{}.onlineName ? "" : s.onlineName; // (the first name is typed anew)
+        B::beginText(o.typed, row == OnName ? net::kNameBytes : 40);
+        break;
+    case OnJoin:
+        if (s.onlineAddress.empty())
+            return chosen(OnAddress);
+        o.hosts = false;
+        o.address = s.onlineAddress;
+        chooseCars(PageJoin);
+        break;
+    case OnStart:
+    {
+        bool all = v.people >= 2;
+        for (int i = 0; i < v.people; ++i)
+            all = all && v.person[i].ready != 0;
+        if (all)
+            net::start();
+        break;
+    }
+    case OnCar:
+        seats(false);
+        chooseCars(v.host ? PageLobby : PageGuest);
+        break;
+    case OnLeave:
+        net::leave();
+        show(g.front[PageOnline].header);
+        break;
+    default:
+        if (const size_t k = static_cast<size_t>(row - OnFound); k < o.found.size())
+        {
+            o.hosts = false;
+            o.address = o.found[k].address;
+            chooseCars(PageJoin);
+        }
+    }
+}
+
+void openLobby()
+{
+    o.flow = false;
+    if (!o.configured)
+    {
+        o.configured = true;
+        o.config.laps = static_cast<uint8_t>(settings::get().onlineLaps);
+        o.config.cars = static_cast<uint8_t>(settings::get().onlineCars);
+        if (!unlocked(o.config.level, 0))
+            stepped(StepTrack, 1);
+    }
+    seats(true);
+    if (o.hosts)
+    {
+        net::setConfig(o.config);
+        o.own = net::addresses();
+        o.own.resize(std::min<size_t>(o.own.size(), 4));
+    }
+    show(g.front[o.hosts ? PageLobby : PageGuest].header);
+}
+
+void poll()
+{
+    if (!g.raceMenu || !g.front[PageLobby].made)
+        return;
+    sMenuSystem &ms = *G(pMenuSystemG);
+    const net::View v = net::view();
+    if (o.racing && static_cast<uint32_t>(G(mainVarG).toDo) == 1u && ms.pActiveMenu && G(frontEndVarG).active == 2 && G(mainVarG).status == static_cast<eMain>(0)) // back from a race
+    {
+        o.racing = false;
+        takePlayers(settings::get().onlinePeople);
+        if (v.phase == net::Phase::Failed || v.phase == net::Phase::Off)
+        {
+            o.message = why(v.why);
+            net::leave();
+            show(g.front[PageOnline].header);
+        }
+        else
+            openLobby();
+        return;
+    }
+    const int page = activePage();
+    if (page >= 0 || v.phase != net::Phase::Off)
+        G(frontEndVarG).uiDemoLoopWait = 0; // no demo race while somebody waits for the others
+    net::find(page == PageJoin);
+    if (page == PageJoin)
+    {
+        o.found = net::found();
+        // The places without a race are passed over (the status bit the menu code itself uses for that).
+        const ptr32<sAMenuHeader> h(g.front[PageJoin].header);
+        int i = 0;
+        for (ptr32<sMenuItemStd> p = h->pMenuStart; p && i < OnAddress - OnFound; p = p->pNext, ++i)
+            p->statusFlags = static_cast<uint8>((p->statusFlags & 0xfeu) | (static_cast<size_t>(i) < o.found.size() ? 0u : 1u));
+        if (h->selection < OnAddress - OnFound && static_cast<size_t>(h->selection) >= o.found.size())
+            h->selection = static_cast<int8>(o.found.empty() ? OnAddress - OnFound : 0), o.parked = true;
+        else if (h->selection != OnAddress - OnFound || o.edit != EditNone)
+            o.parked = false; // (the player moved)
+        else if (o.parked && !o.found.empty())
+            h->selection = 0, o.parked = false; // the first race that turns up
+    }
+    if (o.edit != EditNone)
+    {
+        const int result = B::textResult(o.typed);
+        if (result != B::CaptureWaiting)
+        {
+            settings::Settings s = settings::get();
+            const size_t first = o.typed.find_first_not_of(' '), last = o.typed.find_last_not_of(' ');
+            const std::string text = first == std::string::npos ? "" : o.typed.substr(first, last - first + 1);
+            if (o.edit == EditName && !text.empty())
+                s.onlineName = text;
+            else if (o.edit == EditAddress)
+                s.onlineAddress = text;
+            settings::set(s);
+            o.edit = EditNone;
+        }
+    }
+    // Left and right on a row.
+    for (const int id : {PageOnline, PageLobby})
+        for (size_t i = 0; i < g.defs[id].items.size(); ++i)
+            if (g.defs[id].items[i].role == RoleStep)
+            {
+                int32_t &value = feedback(g.defs[id], static_cast<int>(i));
+                if (page == id && value != 1)
+                    stepped(g.defs[id].items[i].control, value == 0 ? -1 : 1);
+                value = 1;
+                ptr32<sMenuItemVar>(g.front[id].vars[i])->value = 1;
+            }
+    if (page >= 0)
+        texts();
+    if (page == PageLobby || page == PageGuest)
+    {
+        if (v.phase == net::Phase::Failed)
+        {
+            o.message = why(v.why);
+            net::leave();
+            return show(g.front[PageOnline].header);
+        }
+        if (v.phase == net::Phase::Race)
+        {
+            o.racing = true;
+            online::setUpRace();
+            std::snprintf(static_cast<char *>(guest_host(guest_addr(G(mainVarG).trackNames[0]))), sizeof G(mainVarG).trackNames[0], "%s", trackName(v.config.level).c_str());
+            guest_call<void>(sym::RCMusicPause, 0xf);
+            return;
+        }
+    }
+    else if (ms.pActiveMenu && v.phase != net::Phase::Off && !(o.flow && (ms.pActiveMenu->moreFlags & 0x20u) != 0))
+        net::leave(); // Back from the lobby
+    if (o.flow && page >= 0)
+        o.flow = false; // Back from the cars
+    if (page >= 0 && ms.executeCode >= kOnlineTag && ms.executeCode < kOnlineTag + OnRows)
+    {
+        const int row = static_cast<int>(ms.executeCode - kOnlineTag);
+        ms.executeCode = 0;
+        o.message.clear();
+        chosen(row);
+    }
+}
+} // namespace lobby
+
+uint32_t pageView(uint32_t menu)
+{
+    for (const int id : {PageOnline, PageJoin})
+        if (g.front[id].made && menu == g.front[id].header && g.raceMenu)
+            return g.raceMenu;
+    return menu;
+}
+
+bool onlineCar(int player, int type)
+{
+    if (!lobby::o.flow || player < 0 || player >= net::kPerPc)
+        return false;
+    lobby::o.cars[player] = type;
+    if (player + 1 < settings::get().onlinePeople)
+        return false;
+    lobby::openLobby();
+    return true;
+}
+
+void onlinePanel(std::vector<PanelLine> &info, std::vector<PanelLine> &people)
+{
+    info.clear();
+    people.clear();
+    const int page = lobby::activePage();
+    constexpr players::Colour plain{0x7f, 0x7f, 0x7f}, quiet{0x60, 0x60, 0x60};
+    if ((page == PageOnline || page == PageJoin) && !lobby::o.message.empty())
+        info.push_back({plain, lobby::o.message, ""});
+    if (page != PageLobby && page != PageGuest)
+        return;
+    const net::View v = net::view();
+    if (v.phase == net::Phase::Joining)
+        info.push_back({plain, "Joining...", ""});
+    if (v.phase == net::Phase::Race)
+        info.push_back({plain, "The race starts...", ""});
+    if (v.phase != net::Phase::Lobby)
+        return;
+    if (v.host)
+    {
+        info.push_back({quiet, "Others join at", ""});
+        for (const std::string &a : lobby::o.own)
+            info.push_back({plain, a, ""});
+        if (v.people < 2)
+            info.push_back({quiet, "Waiting for players", ""});
+    }
+    else
+    {
+        const net::Config &c = v.config;
+        info.push_back({plain, trackName(c.level), ""});
+        if (c.reverse || c.mirror)
+            info.push_back({plain, c.reverse && c.mirror ? "Mirrored, reversed" : c.reverse ? "Reversed" : "Mirrored", ""});
+        info.push_back({quiet, std::to_string(c.laps) + (c.laps == 1 ? " lap, " : " laps, ") + std::to_string(std::max<int>(c.cars, v.people)) + " cars", ""});
+        if (!c.pickups)
+            info.push_back({quiet, "No weapon pick-ups", ""});
+        info.push_back({quiet, "Waiting for " + std::string(v.person[0].name), ""});
+    }
+    for (int i = 0; i < v.people; ++i)
+        people.push_back({players::colourOf(i), v.person[i].name, v.person[i].ready ? carName(v.person[i].car) : "choosing..."});
 }
 
 // Each front-end frame and each paused race frame: a choice the player changed becomes the setting (applied live where
@@ -1435,7 +1858,7 @@ void poll()
                 g.localSelection = local->selection;
             else
                 local->selection = g.localSelection;
-            for (const int id : {PageMultiplayer, PageLocal, PageOnline})
+            for (const int id : {PageMultiplayer, PageLocal, PageOnline, PageJoin})
                 if (g.front[id].made && ms->pActiveMenu.address == g.front[id].header)
                     race->selection = g.raceSelection;
         }
@@ -1531,6 +1954,8 @@ void poll()
         std::fprintf(stderr, "[enhance] settings changed and saved to %s\n", settings::filePath());
     }
     pollControls();
+    if (!online::racing())
+        lobby::poll();
 }
 
 // Track Editor > Options (2026-12-13): "View range" (the view distance), Original (the grid and the track drawn 3

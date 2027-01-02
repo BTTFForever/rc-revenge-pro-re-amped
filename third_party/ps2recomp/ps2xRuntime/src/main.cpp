@@ -1,3 +1,4 @@
+#include "ps2_host_platform.h"
 #include "runtime/ps2_check_log.h"
 #include "ps2_runtime.h"
 #include "games_database.h"
@@ -228,6 +229,8 @@ int main(int argc, char *argv[])
         }
 
         runtime.run();
+        if (ps2_host_platform::g_atEnd)
+            ps2_host_platform::g_atEnd();
 
 #ifdef _DEBUG
         ps2_log::print_saved_location();

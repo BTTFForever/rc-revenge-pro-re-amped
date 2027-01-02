@@ -35,7 +35,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 - HUD and menu scale, split screen side by side, and the intro and movies kept at 4:3.
 
 **Controls**
-- Keyboard and gamepads through SDL3, with hot-plugging and full rebinding for both players. Menus always use the
+- Keyboard and gamepads through SDL3, with hot-plugging and full rebinding for every player. Menus always use the
   standard layout, so a driving binding never confirms a menu.
 - Analog throttle and brake on the triggers, through the game's own throttle curve.
 - Button prompts that match your controller (PlayStation, Xbox or keyboard), or the original PS2 ones.
@@ -44,7 +44,8 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 
 **Game**
 - English, French, German and Spanish from either disc (**Game Options > Language**; Windows' language until you choose).
-- Up to 8 cars in two-player races, the developers' hidden debug menus, and a Cheats page with the game's own cheats
+- Split screen for up to 4 players, and [online races](docs/ONLINE.md) for up to 8 people (home network, virtual network or by address).
+- Up to 8 cars in multiplayer races, the developers' hidden debug menus, and a Cheats page with the game's own cheats
   as separate switches (never written to your memory card).
 - Native sound: the game's sound drivers and mixer rebuilt for the PC, the same sound with about a third of the
   delay (about 115 ms down to 35-45).
@@ -62,6 +63,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 | [Display and game settings](docs/DISPLAY.md) | Every Display and Graphics setting, the pause menu, car counts, cheats |
 | [Sound](docs/AUDIO.md) | Native sound and what it changes, the Audio latency setting |
 | [Controls and controller features](docs/CONTROLS.md) | Devices, bindings, analog triggers, light bar, adaptive triggers, haptics, speaker |
+| [Online races](docs/ONLINE.md) | Hosting, joining, what is needed |
 | [Environment variables and test aids](docs/TESTING.md) | One-run overrides, logs and the test hooks |
 | [Building from source](docs/BUILDING.md) | How the port works, building, the launcher, release builds, checking the decompilation, repository layout |
 | [NOTES.md](NOTES.md) | The working notes: how everything works, findings and history |

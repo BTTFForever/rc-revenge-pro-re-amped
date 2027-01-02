@@ -15,6 +15,7 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_input_bindings.h"
 #include "../rc_cars.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 #include "../rc_realtime.h"
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
@@ -574,7 +575,7 @@ void AINodeCreateLinkInfo()
 {
     sAINodeClass &ai = G(aiNodeVarG);
     // PS2X_TEST_CLOCK: a fixed seed, so that a load that takes another number of fields leaves the race the same.
-    srand(ps2x::testclock::on() ? 1u : static_cast<uint32_t>(G(sysTimerVarG).tickTime));
+    srand(online::on() ? online::seed() : ps2x::testclock::on() ? 1u : static_cast<uint32_t>(G(sysTimerVarG).tickTime));
     if (std::getenv("RC_HASH_PARTS") != nullptr) // pacing B1's checks: the seed of the AI's route choices
         std::fprintf(stderr, "[rand-seed] AINodeCreateLinkInfo srand(%u)\n", G(sysTimerVarG).tickTime);
     ai.iMinZ = 0x7fff;
@@ -990,10 +991,10 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
                     {
                         if (main.raceType != kTimeTrialRace)
                             VfxAddNew(pObj, obj.iRacePos, 0, 0x2b);
-                        if (players::isExtra(player))
-                            players::extra(players::indexOf(player)).vibrationFlag = 0;
-                        else
-                            InputSetVibrationFlags(player == 0 ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2, 0);
+                        if (const int pad = players::viewOf(players::indexOf(player)); pad >= 2)
+                            players::extra(pad).vibrationFlag = 0;
+                        else if (pad >= 0)
+                            InputSetVibrationFlags(pad == 0 ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2, 0);
                     }
                 }
             }
@@ -1413,6 +1414,13 @@ namespace {
 // the neighbouring fields, and the compiler must not assume they don't overlap.
 void raiseVibration(uint32_t player, uint8 left, uint8 right)
 {
+    if (online::on()) // the pad of a player here
+    {
+        const int pad = players::viewOf(static_cast<int>(player));
+        if (pad < 0)
+            return;
+        player = static_cast<uint32_t>(pad);
+    }
     if (players::isExtraNo(static_cast<int32_t>(player)))
     {
         sMotors &shock = players::extra(static_cast<int>(player)).shock;
@@ -1608,7 +1616,7 @@ void PlayerInit(int32 noPlayers)
         InputSetVibrationFlags(INPUT_MULTITAP_2, frontEnd.gameStateData.playerConfig[1].vibrationOnOff == 0 ? 1 : 0);
     players::setMenuPad(0, -1);
     players::setMenuPad(1, -1);
-    ps2_input_bindings::setPlayers(noPlayers);
+    ps2_input_bindings::setPlayers(online::on() ? online::locals() : noPlayers);
     ps2_input_bindings::setMenuOwner(-1);
 }
 
@@ -1838,42 +1846,28 @@ void throttleLog(const _sObject &obj, const sPlayerInput &input, int32_t throttl
 
 } // namespace
 
-// Reads a player's pad into their input: the buttons of their controller layout (keys) as responses, the sticks, and
-// the pressure of the accelerate and handbrake buttons on a pad that reports it (hard presses). The previous input is
-// kept. With the track mirrored, left and right swap; the weapon that reverses the steering (13) swaps them back, and
-// flips the stick.
-ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
+// What a player asks of their car, from the pad of that number: the buttons of their controller layout (keys) as responses, the
+// sticks, and the pressure of the accelerate and handbrake buttons on a pad that reports it (hard presses). Left and right are the
+// pad's own; the track's mirror and the weapons come after (PlayerGetInput), so that in an online race (rc_online.h) this is
+// what travels.
+net::Drive RcReadDrive(int pad)
 {
     sPlayerClass &pair = G(playerVarG);
-    const bool isExtra = player >= 2 && player < static_cast<uint32_t>(players::kMaxPlayers);
-    sPlayer &p = isExtra ? players::player(static_cast<int>(player)) : pair.player[player];
-    const int32 layout = G(frontEndVarG).gameStateData.playerConfig[isExtra ? 0 : player].controllerConfig;
-    const bool_ mirrored = G(mirrorVarG).bMirrored;
-    sPlayerInput &input = p.input;
-    p.prevInput = input;
-    input.lastResponse = input.response;
-    input.response = PLAYER_INPUT_NONE;
-    const auto add = [&](uint32_t bits) { input.response = static_cast<ePlayerInput>(input.response | bits); };
-    const uint8 *keys = p.keys;
-
+    const bool isExtra = pad >= 2 && pad < players::kMaxPlayers;
+    const uint8 *keys = (isExtra ? players::player(pad) : pair.player[pad]).keys;
+    const int32 layout = G(frontEndVarG).gameStateData.playerConfig[isExtra ? 0 : pad].controllerConfig;
+    net::Drive drive;
+    const auto add = [&](uint32_t bits) { drive.bits |= bits; };
     if (keys[0] != 0xff && InputHeld(keys[0]))
-        add(mirrored == 0 ? PLAYER_INPUT_LEFT : PLAYER_INPUT_RIGHT);
+        add(PLAYER_INPUT_LEFT);
     else if (keys[1] != 0xff && InputHeld(keys[1]))
-        add(mirrored == 0 ? PLAYER_INPUT_RIGHT : PLAYER_INPUT_LEFT);
-    if (p.pObject->weaponAffect == 0xd)
-    {
-        const uint32_t r = static_cast<uint32_t>(input.response);
-        if ((r & PLAYER_INPUT_LEFT) != 0)
-            input.response = static_cast<ePlayerInput>((r & 0xfffffffeu) | PLAYER_INPUT_RIGHT);
-        else if ((r & PLAYER_INPUT_RIGHT) != 0)
-            input.response = static_cast<ePlayerInput>((r & 0xfffffffdu) | PLAYER_INPUT_LEFT);
-    }
-    const eInputPad pad = player == 0 || isExtra ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2;
+        add(PLAYER_INPUT_RIGHT);
+    const eInputPad port = pad == 0 || isExtra ? INPUT_MULTITAP_1 : INPUT_MULTITAP_2;
     if (keys[2] != 0xff && InputHeld(keys[2]))
     {
         add(PLAYER_INPUT_ACCELERATE);
         // No pressure pad: never a hard press.
-        const int32_t pressure = guest_call<int32_t>(kInputPressureModePadPresent, pad) != 0 ? InputPressureHit(keys[2]) : 0;
+        const int32_t pressure = guest_call<int32_t>(kInputPressureModePadPresent, port) != 0 ? InputPressureHit(keys[2]) : 0;
         if (!(pressure < 0x5b))
             add(PLAYER_INPUT_ACCELERATE_HARD);
     }
@@ -1883,7 +1877,7 @@ ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
     {
         add(PLAYER_INPUT_HANDBRAKE);
         // No pressure pad: always a hard press.
-        const int32_t pressure = guest_call<int32_t>(kInputPressureModePadPresent, pad) != 0 ? InputPressureHit(keys[4]) : 0xff;
+        const int32_t pressure = guest_call<int32_t>(kInputPressureModePadPresent, port) != 0 ? InputPressureHit(keys[4]) : 0xff;
         if (!(pressure < 0x3d))
             add(PLAYER_INPUT_HANDBRAKE_HARD);
     }
@@ -1895,49 +1889,74 @@ ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
 
     // The sticks: four signed bytes per pad.
     const inputClass &in = G(inputVarG);
-    if (player == 0)
-        std::memcpy(&input.x0, &in.analog1A, 4);
-    else if (player == 1)
-        std::memcpy(&input.x0, &in.analog2A, 4);
+    if (pad == 0)
+        std::memcpy(drive.sticks, &in.analog1A, 4);
+    else if (pad == 1)
+        std::memcpy(drive.sticks, &in.analog2A, 4);
     else if (isExtra)
-        std::memcpy(&input.x0, players::extra(static_cast<int>(player)).sticks, 4);
+        std::memcpy(drive.sticks, players::extra(pad).sticks, 4);
     if ((layout & ~2) == 0) // Layouts 0 and 2 do not use the right stick.
-    {
-        input.x1 = 0;
-        input.y1 = 0;
-    }
+        drive.sticks[2] = drive.sticks[3] = 0;
     // Enhancement (PC controls): the analog throttle, by default a gamepad's triggers (right accelerates, left
     // brakes and reverses). It goes in as the game's own analogue throttle, the right stick's forward and back
     // axis, so PlayerControl's response curve, start boost (armed with the throttle released, fired by a pull past
     // 0x27) and brake lights work as they do for a stick, in every layout. The Accelerate and Reverse responses are
-    // not set: they would switch ProcessControlInput to its digital ramp, full throttle at any pull. dataY marks
+    // not set: they would switch ProcessControlInput to its digital ramp, full throttle at any pull. dataY (kThrottle) marks
     // the control analogue at once (a stick has to pass 60 of 127 first, which would leave a light pull dead). A
     // held Accelerate or Reverse button still wins, as it does over the stick. With the triggers at rest nothing
     // here runs and the input is the PS2's.
+    float accelerate = 0.0f, brake = 0.0f;
+    if (ps2_input_bindings::throttle(pad, &accelerate, &brake))
     {
-        float accelerate = 0.0f, brake = 0.0f;
-        if (ps2_input_bindings::throttle(static_cast<int>(player), &accelerate, &brake))
-        {
-            const float net = (accelerate - brake) * 127.0f;
-            const int32_t pull = static_cast<int32_t>(net + (net < 0.0f ? -0.5f : 0.5f));
-            input.y1 = static_cast<int8>(-pull);
-            input.dataY[0] = 1;
-            // A hard press, as the PS2 took from the Accelerate button's pressure: here past 70% of the trigger.
-            if (accelerate >= 0.7f)
-                add(PLAYER_INPUT_ACCELERATE_HARD);
-        }
+        const float net = (accelerate - brake) * 127.0f;
+        const int32_t pull = static_cast<int32_t>(net + (net < 0.0f ? -0.5f : 0.5f));
+        drive.sticks[3] = static_cast<int8>(-pull);
+        add(net::kThrottle);
+        // A hard press, as the PS2 took from the Accelerate button's pressure: here past 70% of the trigger.
+        if (accelerate >= 0.7f)
+            add(PLAYER_INPUT_ACCELERATE_HARD);
     }
+    return drive;
+}
+
+// A player's input: what they ask (their pad, or what arrived from it in an online race). The previous input is kept. With the track
+// mirrored, left and right swap; the weapon that reverses the steering (13) swaps them back, and flips the stick.
+ptr32<sPlayerInput> PlayerGetInput(uint32 player, tTime)
+{
+    sPlayerClass &pair = G(playerVarG);
+    const bool isExtra = player >= 2 && player < static_cast<uint32_t>(players::kMaxPlayers);
+    sPlayer &p = isExtra ? players::player(static_cast<int>(player)) : pair.player[player];
+    const bool_ mirrored = G(mirrorVarG).bMirrored;
+    sPlayerInput &input = p.input;
+    p.prevInput = input;
+    input.lastResponse = input.response;
+    const net::Drive drive = online::on() ? online::drive(static_cast<int>(player)) : RcReadDrive(static_cast<int>(player));
+    uint32_t response = drive.bits & 0xffffffu;
+    const auto swapSides = [&response]
+    {
+        constexpr uint32_t kSides = PLAYER_INPUT_LEFT | PLAYER_INPUT_RIGHT;
+        if ((response & kSides) != 0 && (response & kSides) != kSides)
+            response ^= kSides;
+    };
+    if (mirrored != 0)
+        swapSides();
+    if (p.pObject->weaponAffect == 0xd)
+        swapSides();
+    std::memcpy(&input.x0, drive.sticks, 4);
+    if ((drive.bits & net::kThrottle) != 0)
+        input.dataY[0] = 1;
     if (mirrored != 0)
     {
         input.x0 = static_cast<int8>(~input.x0);
         input.x1 = static_cast<int8>(~input.x1);
     }
     if (input.y0 < -0x78)
-        add(PLAYER_INPUT_UP);
+        response |= PLAYER_INPUT_UP;
     if (!(input.y0 < 0x79))
-        add(PLAYER_INPUT_DOWN);
+        response |= PLAYER_INPUT_DOWN;
     if (p.pObject->weaponAffect == 0xd)
         input.x0 = static_cast<int8>(~input.x0);
+    input.response = static_cast<ePlayerInput>(response);
     return ptr32<sPlayerInput>(guest_addr(&input));
 }
 
@@ -2023,6 +2042,22 @@ void PlayerControl(ptr32<void> pData, tTime time)
     const ptr32<_sTask> task = obj.pTask;
     task->time = time + 0x14;
     guest_call(kTaskCachedInsert, task);
+}
+
+// Online: the computer drives the car of a player who left, from where it is (as it drives a car home after its race).
+void RcComputerDrives(int player)
+{
+    const ptr32<_sObject> pObj = players::player(player).pObject;
+    if (!pObj || pObj->pTask->pFnCallback.address == kAIControlAddress)
+        return;
+    _sCar_AI &carAI = pObj->carAI;
+    pObj->pPhysics->inputBrake = 0;
+    pObj->pTask->pFnCallback.address = kAIControlAddress;
+    carAI.sStuckOnNodeCount = 0x6e;
+    carAI.sAIStateCount = 0;
+    carAI.bAIState = 0;
+    carAI.iSlowSpeedAccum = 0;
+    carAI.pStuckOnNode = nullptr;
 }
 
 // One frame of a computer-driven car, run by its task every 100 time units.
@@ -2183,7 +2218,7 @@ void AIDoRaceOrder()
     {
         uint32_t finished = 0;
         for (int32_t k = 0; k < main.noHuman; ++k)
-            if (players::player(k).pObject->carAI.iTimeFinishedRace != 0)
+            if (players::player(k).pObject->carAI.iTimeFinishedRace != 0 || online::gone(k))
                 ++finished;
         if (finished == main.noHuman)
         {
@@ -2257,7 +2292,10 @@ uint32_t RcRaceStateHash()
     for (uint32_t u = 0; u < objects.noObjects; ++u)
     {
         const _sObject &obj = *raceOrderAt(u).pObject;
-        mix(guest_addr(&obj));
+        if (online::on()) // (PCs with other numbers of pictures have it elsewhere in memory)
+            mix(static_cast<uint32_t>(obj.playerType == players::kComputer ? 100 : obj.playerType));
+        else
+            mix(guest_addr(&obj));
         mix(static_cast<uint32_t>(obj.iRacePos));
         mix(static_cast<uint32_t>(obj.carAI.iTotalRacedDist));
         mix(obj.carAI.bOvertaking);

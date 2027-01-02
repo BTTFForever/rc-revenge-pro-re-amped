@@ -1,4 +1,15 @@
 
+## Online races (2027-01-02)
+
+How it works and what made two PCs differ: MULTIPLAYER_DESIGN.md section 4; for players: docs/ONLINE.md; trying it on one PC: docs/TESTING.md.
+
+- `rc_net.*` knows nothing of the game: people, lobby, presses by tick, checksums. `rc_online.*` is the race's side: the tick clock, the
+  presses in and out, seeds, who is gone. `rc_online_menu.h` is what the front end draws.
+- Anything in a race that asks `splitScreen`, `playerType`, the pause menu or a pad differs between the PCs of one race. It may decide what is
+  drawn, heard or felt, never what happens.
+- The pause menu opens over the running race. The game's own "paused" (`mainVarG.pauseMenu`) is set then, so code that stops a race must
+  ask `!online::on()` too.
+
 ## Labels at the start and in the pause, an even split (2027-01-02)
 
 - P1 to P4 with the device's name: until the countdown is over, and again while the race is paused (the panels are away then, so

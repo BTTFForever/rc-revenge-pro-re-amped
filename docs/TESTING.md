@@ -199,6 +199,16 @@ split-screen one, `RC_BOOT_SPLIT=2` a split race player 2 can pause (as the menu
 people in the race (a quarter of the screen each; a `.pad` recording takes ports 0 to 3), `RC_BOOT_CARTYPES=4,4,12` the first cars' types (1 to 19, boats add 19 by themselves); `RC_SKIP_INTRO=1` skips the intro movies;
 `RC_DECOMP=0` runs the recompiled original of every function instead of the native code. More in `NOTES.md`.
 
+## Online races on one PC
+
+Two or more copies of the game can race each other (docs/ONLINE.md, NOTES.md "Online races"). From the menus, or at once:
+`RC_NET=host` or `RC_NET=join:127.0.0.1` starts a race with the host's `RC_BOOT_LEVEL`, `RC_BOOT_LAPS`, `RC_NET_CARS`, `RC_NET_REVERSE=1` and
+`RC_NET_MIRROR=1` as soon as `RC_NET_PEOPLE` (2) are there; `RC_NET_SEATS` is how many of them sit at this copy, `RC_NET_CAR` its first
+car. `RC_NET_PORT` is the port (5510), `RC_NET_LAG` and `RC_NET_JITTER` hold this copy's packets back by milliseconds and `RC_NET_LOSS` drops a
+percentage of them, `RC_NET_DELAY` fixes the ticks between a press and its use, `RC_NET_SEED` the race's seed, `RC_NET_LOG=1` writes who came and
+left and how often the race waited. With `RC_CHECK_LOG` on, the R lines and the first hash of the P lines must be the same on
+every copy, tick for tick.
+
 ## Vulkan validation layer
 
 The Khronos validation layer checks every Vulkan call the renderer makes. On Windows it comes from MSYS2

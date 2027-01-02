@@ -357,6 +357,16 @@ void readFile(Settings &s)
             s.teditWholeView = value != "original";
         else if (key == "split")
             s.split = splitFromText(value);
+        else if (key == "online_name")
+            s.onlineName = value.empty() ? "Player" : value.substr(0, 12);
+        else if (key == "online_address")
+            s.onlineAddress = value.substr(0, 40);
+        else if (key == "online_people")
+            s.onlinePeople = std::clamp(number, 1, 4);
+        else if (key == "online_cars")
+            s.onlineCars = std::clamp(number, 2, 8);
+        else if (key == "online_laps")
+            s.onlineLaps = std::clamp(number, 1, 9);
         else if (key == "player_names")
             s.playerNames = number != 0;
         else if (key == "renderer")
@@ -452,6 +462,11 @@ void writeFile(const Settings &s)
         << "menu_scale=" << kUiScales[s.menuScale] << "\n"
         << "button_prompts=" << kPromptNames[s.prompts] << "\n"
         << "split=" << kSplitNames[s.split] << "\n"
+        << "online_name=" << s.onlineName << "\n"
+        << "online_address=" << s.onlineAddress << "\n"
+        << "online_people=" << s.onlinePeople << "\n"
+        << "online_cars=" << s.onlineCars << "\n"
+        << "online_laps=" << s.onlineLaps << "\n"
         << "player_names=" << (s.playerNames ? 1 : 0) << "\n"
         << "# Sound delay: normal or low (5 ms less queued; with audio_engine=emu about 21 ms buffered instead of 43,\n"
         << "# where a stall may cut the sound briefly)\n"

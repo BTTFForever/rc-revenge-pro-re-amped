@@ -11,6 +11,7 @@
 #include "runtime/ps2_check_log.h"
 #include "../decomp/rc_frame_tick.h"
 #include "../decomp/rc_front_interp.h"
+#include "../decomp/rc_online.h"
 #include "../decomp/rc_settings.h"
 #include "game_overrides.h"
 #include "ps2_recompiled_functions.h"
@@ -280,6 +281,12 @@ namespace
 
     void bootFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (rc::online::testWanted()) // RC_NET (a test aid): straight into an online race
+        {
+            rc::online::testLobby();
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
         if (bootLevel() <= 0)
         {
             static const auto frontProcess = rc::decompOr(rc::fns::MainFrontProcess);

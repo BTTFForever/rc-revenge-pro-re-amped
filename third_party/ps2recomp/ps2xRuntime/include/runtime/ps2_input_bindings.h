@@ -139,4 +139,8 @@ namespace ps2_input_bindings
     void beginCapture(bool keyboard, int pad, int timeoutMs);
     int captureResult(int *source);
     void cancelCapture();
+    // Text from the keyboard, the same way (the game sees released pads): start is what is there already, at most max characters.
+    // Enter or a gamepad's button ends it (CaptureKey), Escape puts the old text back (CaptureCancelled). textResult gives the text so far.
+    void beginText(const std::string &start, int max);
+    int textResult(std::string &text);
 }

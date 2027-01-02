@@ -362,6 +362,17 @@ void boned(uint32_t tso, uint32_t ref, uint32_t now, bool inView)
     mem<uint32_t>(control + 4u) = now;
 }
 
+void moved(uint32_t tso, uint32_t ref, uint32_t now)
+{
+    const uint32_t control = mem<uint32_t>(ref + 0x38u), anim = mem<uint32_t>(control), frames = mem<uint32_t>(anim + 4u);
+    Object &o = g_objects[ref];
+    if (o.cut.size() != frames)
+        findCuts(o, mem<uint32_t>(anim + 0x10u), mem<uint32_t>(anim), frames);
+    o.tso = tso;
+    o.drawn = true;
+    mem<uint32_t>(control + 4u) = now;
+}
+
 void poseForGame()
 {
     if (!frametick::logicPass())

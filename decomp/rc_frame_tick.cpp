@@ -2,6 +2,7 @@
 #include "rc_frame_tick.h"
 
 #include "rc_decomp.h"
+#include "rc_online.h"
 #include "rc_realtime.h"
 #include "rc_settings.h"
 #include "rc_vfx_pace.h"
@@ -157,6 +158,14 @@ bool beginPass(bool paused)
     g_ftSeconds += g_ftDt;
     g_ftMaxDt = std::max(g_ftMaxDt, g_ftDt);
     ++g_ftFrames;
+    if (online::on() && online::racing() && g_owner == Owner::Race && !paused) // the race waits for its players, and keeps the real time
+    {
+        g_logic = online::due();
+        g_blend = online::blend();
+        g_started = false;
+        g_ticks += g_logic ? 1u : 0u;
+        return g_logic;
+    }
     if (!fast() || (g_owner == Owner::Race && !raceGating()))
     {
         g_logic = true;
@@ -190,6 +199,7 @@ bool beginPass(bool paused)
 
 bool logicPass() { return g_logic; }
 float blend() { return g_blend; }
+int32_t sinceTickMs() { return g_logic && !online::on() ? 0 : static_cast<int32_t>(g_blend * static_cast<float>(logicPeriodUs()) * 1e-3f); }
 uint64_t ticks() { return g_ticks; }
 uint64_t passes() { return g_passes; }
 

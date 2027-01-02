@@ -386,7 +386,9 @@ void shapePlace(uint32_t tso, uint32_t shape)
 // shape that is not version 3 ends the whole pass (the objects after it are not drawn and the clearing pass is
 // skipped). Objects with flag 0x20 are skipped; each drawn one gets 0x10. Last, every vertex-animated object's "blended"
 // bit (0x400) is cleared for the next frame.
-void TSORender(tTime time)
+// `draw` false (enhancement, online races): a tick without a picture. The objects' time and matrices move on as they do in a
+// draw, as the animated scenery's collision reads them (rc_scenery_anim.h); nothing is drawn or heard.
+static void renderObjects(tTime time, bool draw)
 {
     GuestFrame frame(0xc0);
     const uint32_t header = mem<uint32_t>(kTsoVars);
@@ -432,7 +434,8 @@ void TSORender(tTime time)
             // Vertex animation: ref is the instance, *ref the shape with its animation fields.
             if (hundred < utof(now - mem<uint32_t>(ref + 0x10u)))
                 mem<uint32_t>(ref + 0x10u) = now;
-            TSOPlaySfxVert(ptr32<_sVertAnimInstance>(ref), ptr32<vec32_>(tso + 0x10u));
+            if (draw)
+                TSOPlaySfxVert(ptr32<_sVertAnimInstance>(ref), ptr32<vec32_>(tso + 0x10u));
             const uint32_t shape = mem<uint32_t>(ref);
             const uint32_t shapeFlags = mem<uint32_t>(shape + 0x7cu);
             const ee_float shapeFrame = mem<ee_float>(shape + 0x78u);
@@ -533,7 +536,8 @@ void TSORender(tTime time)
             if (!(mem<ee_float>(shape) == ee_float(3.0f)))
                 return;
             shapePlace(tso, shape);
-            guest_call(sym::TRdr_VUShape, shape, kRdrCamera, 0);
+            if (draw)
+                guest_call(sym::TRdr_VUShape, shape, kRdrCamera, 0);
             mem<uint32_t>(ref + 0x10u) = now;
         }
         else if ((flags & 0x80) != 0)
@@ -609,6 +613,12 @@ void TSORender(tTime time)
                     }
                 }
             }
+            if (!draw)
+            {
+                sceneryanim::moved(tso, ref, now);
+                mem<uint16>(tso + 0x22u) = static_cast<uint16>(mem<uint16>(tso + 0x22u) | 0x10);
+                continue;
+            }
             TSOPlaySfxBoned(ptr32<_sRSRef>(ref), ptr32<vec32_>(tso + 0x10u));
             const uint32_t place = ref + 0x24u;
             const ee_float radius = mem<ee_float>(mem<uint32_t>(mem<uint32_t>(ref + 0x34u) + 8u) + 0x40u);
@@ -640,9 +650,10 @@ void TSORender(tTime time)
             if (!(mem<ee_float>(ref) == ee_float(3.0f)))
                 return;
             shapePlace(tso, ref);
-            guest_call(sym::Rdr_Water, ref, kRdrCamera);
+            if (draw)
+                guest_call(sym::Rdr_Water, ref, kRdrCamera);
         }
-        else
+        else if (draw)
             guest_call(sym::RendObjRender, tso + 0xcu, 0, 0, 0);
         mem<uint16>(tso + 0x22u) = static_cast<uint16>(mem<uint16>(tso + 0x22u) | 0x10);
     }
@@ -657,6 +668,9 @@ void TSORender(tTime time)
         }
     }
 }
+
+void TSORender(tTime time) { renderObjects(time, true); }
+void RcSceneryUndrawn(tTime time) { renderObjects(time, false); }
 
 } // namespace rc
 

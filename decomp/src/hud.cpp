@@ -12,6 +12,7 @@
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "../rc_vfx_pace.h"
 #include "../rc_ui_pace.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 #include "../rc_split.h"
 #include "rc_draw2d.h"
@@ -578,7 +579,7 @@ static void mapBadge(ptr32<_sSprite> pSpr, float fX, float fY, int who)
         const float textY = cy + kScreenTopF.v - 1920.0f; // (the font counts from there)
         GuestFrame frame(0x20);
         const ptr32<char> number = frame.local<char>(0);
-        number[0] = static_cast<char>('1' + who);
+        number[0] = online::on() ? online::nameOf(who)[0] : static_cast<char>('1' + who);
         number[1] = 0;
         const int x = static_cast<int>(cx - static_cast<float>(FontLength(number)) * 0.5f), y = static_cast<int>(textY) - G(fontVarG).pFont->chHeight / 4;
         const draw2d::TextStyle style(0xffffff, 0.6f, cx, textY);
@@ -600,7 +601,7 @@ static void HudCarNames(int view, int32_t own)
 {
     const sRdrCamera &cam = G(rdrCameraG);
     int x1 = 0, y1 = 0, x2 = 0x27f, y2 = kScreenLines - 1;
-    if (!split::scissor(split::windowOf(view), x1, y1, x2, y2))
+    if (!split::scissor(split::windowOf(view), x1, y1, x2, y2) && at<uint8_t>(kMainSplit) != 0)
         (view == 0 ? y2 : y1) = view == 0 ? kScreenLines / 2 - 1 : kScreenLines / 2;
     GfxP2_ScissorOnly(x1, y1, x2, y2);
     const auto deepOf = [&cam](const _sObject &car)
@@ -635,7 +636,10 @@ static void HudCarNames(int view, int32_t own)
         const draw2d::TextStyle style(static_cast<uint32_t>(std::min(at<ee_float>(sym::lit4_32796c).v / front, 16777215.0f)));
         GuestFrame frame(0x20);
         const ptr32<char> name = frame.local<char>(0);
-        std::snprintf(name.get(), 0x10, "P%d", who + 1);
+        if (online::on())
+            std::snprintf(name.get(), 0x10, "%s", online::nameOf(who).c_str());
+        else
+            std::snprintf(name.get(), 0x10, "P%d", who + 1);
         const players::Colour c = players::colourOf(who);
         FontSetColour(c.r, c.g, c.b);
         print(300, 100, name.address);
@@ -667,7 +671,7 @@ static void HudRaceOrder()
         {
             const int who = players::indexOf(car->playerType);
             const players::Colour c = players::colourOf(who);
-            std::snprintf(line.get(), 0x10, "P%d", who + 1);
+            std::snprintf(line.get(), 0x10, "%s", online::on() ? online::nameOf(who).c_str() : ("P" + std::to_string(who + 1)).c_str());
             FontSetColour(c.r, c.g, c.b);
             print(126, row, line.address);
         }
@@ -720,9 +724,21 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
         const ee_float fx0 = ee_itof(x0), fy0 = ee_itof(y0);
         // Enhancement (user, 2027-01-01): several people are numbered badges in their own colours, and the computer's cars dots in
         // their paint's. What is drawn first is on top, so the people come first.
-        const uint32_t cars = at<uint32_t>(kNoObjects), people = at<uint8_t>(kMainSplit) != 0 ? std::min<uint32_t>(static_cast<uint32_t>(players::humans()), cars) : 0u;
-        for (uint32_t i = 0; i < cars; ++i)
+        const uint32_t cars = at<uint32_t>(kNoObjects), people = at<uint8_t>(kMainSplit) != 0 || online::on() ? std::min<uint32_t>(static_cast<uint32_t>(players::humans()), cars) : 0u;
+        for (uint32_t k = 0; k < cars; ++k)
         {
+            // (online, this PC's own before the others)
+            const uint32_t here = online::on() ? static_cast<uint32_t>(players::pads()) : 0u;
+            uint32_t i = k;
+            if (k < here)
+                i = static_cast<uint32_t>(players::playerOf(static_cast<int>(k)));
+            else if (here != 0u && k < people)
+            {
+                i = k - here; // the k-th of those who are not
+                for (uint32_t v = 0; v < here; ++v) // (this PC's are next to each other, in order)
+                    if (static_cast<uint32_t>(players::playerOf(static_cast<int>(v))) <= i)
+                        ++i;
+            }
             const uint32_t car = at<uint32_t>(kObjectList + i * 4u);
             uint32_t rgb;
             if (at<uint8_t>(car + 0x44u) == 2)
@@ -776,7 +792,11 @@ void HudPlayerTag(int8 size, int8 player)
     scope.fullSize(); // (a quarter's panels are half as large)
     GuestFrame frame(0x90);
     const ptr32<char> tag = frame.local<char>(0x10), device = frame.local<char>(0x20);
-    std::snprintf(tag.get(), 0x10, "P%d", who + 1);
+    const int player0 = players::playerOf(who);
+    if (online::on())
+        std::snprintf(tag.get(), 0x10, "%s", online::nameOf(player0).c_str());
+    else
+        std::snprintf(tag.get(), 0x10, "P%d", who + 1);
     std::snprintf(device.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
     const int32_t tagWidth = static_cast<int32_t>(FontLength(tag)), deviceWidth = device[0] != 0 ? static_cast<int32_t>(FontLength(device)) + 8 : 0;
     // From the edge, past the number (which is away while paused).
@@ -784,7 +804,7 @@ void HudPlayerTag(int8 size, int8 player)
     const int32_t y = (quarter ? 14 : 26) + (size == 2 && player != 0 ? split::kSecondHalfTop : 0);
     const bool tagFirst = left || mirrored; // the tag is next to the number, the device further in
     const int32_t start = left ? in : 640 - in - tagWidth - deviceWidth;
-    const players::Colour c = players::colourOf(who);
+    const players::Colour c = players::colourOf(player0);
     FontSetColour(c.r, c.g, c.b);
     print(tagFirst ? start : start + deviceWidth, y, tag.address);
     if (deviceWidth != 0)
@@ -960,13 +980,13 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
         }
         else
         {
-            if (at<int32_t>(kHud + 0x78u) == 0 && at<uint32_t>(kCameraRSG) != 0)
+            if (at<int32_t>(kHud + 0x78u) == 0 && at<uint32_t>(kCameraRSG) != 0 && !online::on())
                 at<int32_t>(kHud + 0x78u) = 1;
             if (!pObj || res == 0)
                 return;
             const bool paused = at<uint16_t>(kMainPauseMenu) != 0;
             const bool tags = at<uint8_t>(kMainSplit) != 0 && (paused || G(hudVarG).iReadySteadyGo != 0);
-            if (paused && !tags)
+            if (paused && !tags && !online::on())
                 return;
             // Three or four pictures (rc_split.h): each quarter has the single player's panels, which AnchorScope puts at half
             // size into it; the map is one for all, drawn with the last.
@@ -976,6 +996,18 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             saved = at<uint32_t>(kFontPtr); // read in the call's delay slot
             FontSet(ptr32<font>(at<uint32_t>(res + 0x4cu)));
             FontSetColour(0x64, 0x64, 0x64);
+            if (const std::string message = player == 0 ? online::message() : std::string(); !message.empty())
+            {
+                GuestFrame inner(0x40);
+                const ptr32<char> line = inner.local<char>(0);
+                std::snprintf(line.get(), 0x40, "%s", message.c_str());
+                FontCentre(0x10, line);
+            }
+            if (paused && !tags)
+            {
+                FontSet(ptr32<font>(saved));
+                return;
+            }
             if (paused) // the panels are away; who is who stays
             {
                 HudPlayerTag(size, whose);
@@ -1002,9 +1034,9 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             {
                 if (tags)
                     HudPlayerTag(size, whose);
-                if (settings::get().playerNames)
-                    HudCarNames(player, player);
             }
+            if ((at<uint8_t>(kMainSplit) != 0 || online::on()) && settings::get().playerNames)
+                HudCarNames(player, players::playerOf(player));
             if (quarters)
             {
                 GfxP2_ScissorOnly(0, 0, 0x27f, kScreenLines - 1);

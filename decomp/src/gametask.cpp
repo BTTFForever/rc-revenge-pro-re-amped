@@ -9,6 +9,7 @@
 #include "physics_fuzz.h"
 #include "weapon.h"
 #include "rc_settings.h"
+#include "../rc_online.h"
 #include "../rc_scenery_anim.h"
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "rc_decomp.h"
@@ -480,6 +482,27 @@ void RcCarStateHash(uint32_t &place, uint32_t &all)
         return h;
     };
     place = all = 2166136261u;
+    // RC_CAR_DUMP=<from>-<to> (a test aid): the blocks themselves at those ticks, "D <tick> <car> <hex>", to see which field differs.
+    static const std::pair<unsigned, unsigned> dump = []
+    {
+        std::pair<unsigned, unsigned> r{1, 0};
+        if (const char *v = std::getenv("RC_CAR_DUMP"))
+            std::sscanf(v, "%u-%u", &r.first, &r.second);
+        return r;
+    }();
+    static unsigned calls = 0;
+    if (const unsigned tick = calls++; dump.first <= tick && tick <= dump.second)
+        for (int32_t i = 0; i < at<int32_t>(kNoObjects); ++i)
+            if (const uint32_t obj = objectAt(i); obj && at<uint32_t>(obj + 0x20u))
+            {
+                std::string hex;
+                char word[10];
+                for (uint32_t o = 0; o < interp::kPhysBytes; o += 4u)
+                    hex.append(word, static_cast<size_t>(std::snprintf(word, sizeof word, "%08x", at<uint32_t>(at<uint32_t>(obj + 0x20u) + o))));
+                for (uint32_t o = 0; o < 0x220u; o += 4u) // the object itself
+                    hex.append(word, static_cast<size_t>(std::snprintf(word, sizeof word, "%08x", at<uint32_t>(obj + o))));
+                std::fprintf(stderr, "[car-dump] %u %d %s\n", tick, i, hex.c_str());
+            }
     for (int32_t i = 0; i < at<int32_t>(kNoObjects); ++i)
         if (const uint32_t obj = objectAt(i))
             if (const uint32_t phys = at<uint32_t>(obj + 0x20u))
@@ -881,6 +904,24 @@ static void placeEveryCarsWheels()
     }
 }
 
+// Enhancement (the tick clock, rc_online.h): the game reads where a car points from its drawn model (the computer's steering, the
+// weapons), which the draw leaves blended by however far the picture was between two steps. Each car's real place and turn go back.
+static void poseEveryCar()
+{
+    if (!online::racing())
+        return;
+    for (int32_t i = at<int32_t>(kNoObjects) - 1; i >= 0; --i)
+        if (const uint32_t obj = objectAt(i))
+        {
+            const _sObject &object = *ptr32<_sObject>(obj);
+            const uint32_t state = object.pPhysics ? object.pPhysics->pInteger.address : 0u;
+            if (!object.pRendObj || state == 0u)
+                continue;
+            std::memcpy(guest_host(object.pRendObj.address + 4u), guest_host(state + 4u), 12);
+            std::memcpy(guest_host(object.pRendObj.address + 0x18u), guest_host(state + 0x28u), 32);
+        }
+}
+
 static void endDraw();
 
 // Called after drawing: the current state goes back exactly as the physics left it.
@@ -889,6 +930,7 @@ void RcInterpEndDraw()
     endDraw();
     sceneryanim::poseForGame();
     placeEveryCarsWheels();
+    poseEveryCar();
 }
 
 static void endDraw()

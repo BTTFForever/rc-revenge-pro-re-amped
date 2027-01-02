@@ -10,6 +10,7 @@
 #include "main.h"
 #include "runtime/ps2_check_log.h"
 #include "main_fuzz.h"
+#include "../rc_online.h"
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
 #include "../rc_split.h"
@@ -37,6 +38,7 @@ void RcRaceResultLog(bool all); // ai.cpp: RC_TICK_LOG
 
 void RcInterpBeginDraw(int32_t time); // gametask.cpp
 void RcInterpEndDraw();
+void RcSceneryUndrawn(tTime time); // tso.cpp
 void RcCarStateHash(uint32_t &place, uint32_t &all);   // gametask.cpp: the corpus
 void RcInterpBeginCamera(int32_t time);
 void RcCameraFrame(int32_t time);  // gametask.cpp (pacing B1)
@@ -510,7 +512,7 @@ void MainGameLevelInit()
         guest_call(kDepthCueSet, 0x61a8, splitScreen());
         guest_call(kMeshSetQuality, splitScreen() == 0 ? 2 : 0);
         call(kAnimReinit);
-        guest_call(kRandomSetSeed, at<uint32_t>((sym::sysTimerVarG + 0x8u)));
+        guest_call(kRandomSetSeed, online::on() ? online::seed() : at<uint32_t>((sym::sysTimerVarG + 0x8u)));
         if (at<uint32_t>(kMain + 0x3a8u) != 0)
         {
             guest_call(kPrintf, (sym::sec_rodata + 0xff0u));
@@ -542,6 +544,7 @@ void MainGameProcess()
     GuestFrame frame(0xf0);
     const uint32_t temp = frame.local<uint8_t>(0x40).address;
     frames() = 0;
+    online::raceBegin();
     frameTime() = guest_call<uint32_t>(kTimerGet, kTimer);
     guest_call(kFontSet, at<uint32_t>(at<uint32_t>(at<uint32_t>(kLevel) + 0x40u) + 0x4cu));
     call(kInputReset);
@@ -574,6 +577,33 @@ void MainGameProcess()
     // target are held from before the boxes and put back after the draw; the target then builds up once per tick.
     std::vector<uint32_t> tintHold; // per object: its address, current tints, target tints
     uint32_t raceTicks = 0;         // RC_TICK_LOG=2
+    // An online race on a PC that draws fewer pictures than there are ticks: a tick whose picture is left out. What a pass below does
+    // to the race, in its order.
+    const auto tickUndrawn = [&]
+    {
+        online::tick();
+        const uint32_t time = guest_call<uint32_t>(kTimerGet, kTimer);
+        guest_call(kVertAnimFrameUpdate, time);
+        gameTime() = time;
+        guest_call(kTaskProcess, time);
+        call(kTBoxProcess);
+        call(kRdrParticleProcess);
+        call(kAIDoRaceOrder);
+        if (ps2x::checklog::on())
+            ps2x::checklog::line("R %u %d %08x", raceTicks, static_cast<int>(gameTime()), RcRaceStateHash());
+        RcSceneryUndrawn(static_cast<tTime>(gameTime())); // (some of the scenery that cars can hit sits on its animation)
+        call(kObjectResetAllTint);
+        RcInterpEndDraw();
+        if (ps2x::checklog::on())
+        {
+            uint32_t place = 0, all = 0;
+            RcCarStateHash(place, all);
+            ps2x::checklog::line("P %u %08x %08x", raceTicks, place, all);
+        }
+        ++raceTicks;
+        online::check();
+        guest_call(kObjectSfxDoAll, splitScreen(), gameTime()); // (the oil on the computer's cars ends here)
+    };
     const auto holdTints = [&tintHold]()
     {
         tintHold.clear();
@@ -600,14 +630,24 @@ void MainGameProcess()
     };
     do
     {
-        const bool logic = frametick::beginPass((at<uint32_t>(kTimer) & 1u) != 0u); // paused: the race timer stopped
+        const bool stopped = (at<uint32_t>(kTimer) & 1u) != 0u; // paused: the race timer stopped
+        const bool logic = frametick::beginPass(stopped);
+        // (an online race that waits for somebody's inputs still has logic passes, for the pause menu: the race stands still in them)
+        const bool steps = logic && !stopped && online::simulates();
+        if (steps)
+        {
+            for (int k = online::extraTicks(); k > 0; --k)
+                tickUndrawn();
+            online::tick();
+        }
         frametick::logSecond();
         call(kRdrStartFrame);
         call(kApplyDefaultState);
-        if (logic)
+        if (logic && !(online::on() && !stopped)) // (an online race has read the pads already)
             call(kInputSnapshot);
         const uint32_t time = guest_call<uint32_t>(kTimerGet, kTimer);
-        presenttime::update(static_cast<int32_t>(time)); // the draw-time blends' even presentation time (rc_frame_tick.h)
+        // (with the tick clock the time stands still between ticks: what has passed since the last one is added for the picture)
+        presenttime::update(static_cast<int32_t>(time) + (online::racing() && !stopped ? frametick::sinceTickMs() : 0)); // the draw-time blends' even presentation time (rc_frame_tick.h)
         guest_call(kVertAnimFrameUpdate, time);
         gameTime() = time;
         guest_call(kTaskProcess, time);
@@ -633,7 +673,7 @@ void MainGameProcess()
         // Enhancement (pacing B0a): the race order on logic ticks only, as at the video rate. It does one bubble-sort
         // pass per call and toggles bOvertaking, so every pass made the order, overtaking flags and race end depend
         // on the frame rate.
-        if (logic)
+        if (logic && (steps || !online::on()))
         {
             frametick::countRaceOrder();
             call(kAIDoRaceOrder);
@@ -698,9 +738,9 @@ void MainGameProcess()
             if (view + 1 < players::viewCount(splitScreen()))
                 call(kGfxP2RenderDmaSend); // as after the first picture
         }
-        if (logic && ps2x::checklog::on())
+        if (logic && (steps || !online::on()) && ps2x::checklog::on())
             ps2x::checklog::line("R %u %d %08x", raceTicks, static_cast<int>(gameTime()), RcRaceStateHash()); // the corpus
-        if (logic && (frametick::logLevel() > 0 || ps2x::checklog::on()))
+        if (logic && (steps || !online::on()) && (frametick::logLevel() > 0 || ps2x::checklog::on()))
         {
             // RC_TICK_LOG: the largest target tint byte this tick's draw stepped towards, and RC_TICK_LOG=2 the race state
             uint32_t most = 0;
@@ -719,12 +759,14 @@ void MainGameProcess()
         else
             releaseTints();
         RcInterpEndDraw();
-        if (logic && ps2x::checklog::on())
+        if (logic && (steps || !online::on()) && ps2x::checklog::on())
         {
             uint32_t place = 0, all = 0;
             RcCarStateHash(place, all);
             ps2x::checklog::line("P %u %08x %08x", raceTicks - 1u, place, all); // the corpus: each car exactly
         }
+        if (steps)
+            online::check();
         if (!logic)
             randState() = randHeld;
         SetFrameWindow(2, static_cast<tTime>(gameTime()));
@@ -762,7 +804,7 @@ void MainGameProcess()
                 if (keep2d)
                     frontinterp::k1Begin(1); // kept for the passes between ticks
                 const uipace::Pass uiPass(uipace::Loop::Pause); // pacing B4: the menus' counters step this tick's time
-                if (CheckPads(noHuman()) == 0)
+                if (online::on() || CheckPads(noHuman()) == 0)
                     PauseMenuProcess(ptr32<mainClass>(kMain));
                 if (keep2d)
                     frontinterp::k1End(1);
@@ -772,6 +814,13 @@ void MainGameProcess()
         }
         if (logic && status() == 0x10 && guest_call<uint32_t>(kInputTestAnyKeyHeld) != 0)
             MainDemoEndTask(ptr32<void>(at<uint32_t>(kMain + 0x388u)), static_cast<tTime>(at<uint32_t>(kMain + 0x380u)));
+        if (online::on() && online::over() && (status() == 1 || status() == 0x20)) // the host left, or the connection is lost
+        {
+            toDo() = 1;
+            at<uint16_t>(kMain + 0x366u) = 0;
+            status() = 4;
+            guest_call(kRevSfxStopAll, 1);
+        }
         countFrames(time, true);
         guest_call(kDisplayRenderFrameProfile, splitScreen());
         if (at<uint32_t>(kTimerResumed) == 0)
@@ -789,6 +838,7 @@ void MainGameProcess()
     if (frametick::logLevel() > 0 || ps2x::checklog::on())
         RcRaceResultLog(true);
     RcRefreshRace(false);
+    online::raceEnd();
     call(kSfxDoSfx);
     if (status() != 2)
         MainScreenGameInit(0);
@@ -1006,7 +1056,10 @@ void MainLoop()
                 call(sym::MainFrontProcess);
                 const uint32_t next = toDo();
                 if (next != 2)
+                {
                     guest_call(sym::MainSetCars, next == 4 ? 2 : 3);
+                    online::setUpCars();
+                }
                 call(sym::MainFrontTerm);
                 guest_call(kLoadingInit, toDo());
             }

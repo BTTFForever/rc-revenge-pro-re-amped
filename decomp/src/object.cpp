@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 
 namespace rc {
@@ -617,7 +618,8 @@ void ObjectRenderAll()
 void ObjectSfxDoAll(int32 flags, tTime time)
 {
     const mainClass &main = G(mainVarG);
-    if (at<uint16_t>(sym::mainVarG + 0x366u) == 1 || static_cast<uint32_t>(main.status) == 4u ||
+    // (Online the race goes on behind the pause menu, and this is also where the oil under a car ends.)
+    if ((at<uint16_t>(sym::mainVarG + 0x366u) == 1 && !online::on()) || static_cast<uint32_t>(main.status) == 4u ||
         static_cast<uint32_t>(main.gameEndPos) >= 2u)
         return;
     GuestFrame frame(0x70);
@@ -1017,7 +1019,7 @@ void ObjectCarChangeOver(ptr32<_sObject> pObj, int32 iToWhat)
         pObj->ShadowRes = boat->ShadowRes;
         boat->ShadowRes = temp;
     }
-    if (main.toDo != 1 && main.gameEndPos == 0 && pObj->playerType == 0 && main.splitScreen == 0)
+    if (main.toDo != 1 && main.gameEndPos == 0 && pObj->playerType == players::typeOf(players::playerOf(0)) && main.splitScreen == 0)
     {
         if (static_cast<uint32_t>(pObj->pDef->type) >= 0x14u)
         {

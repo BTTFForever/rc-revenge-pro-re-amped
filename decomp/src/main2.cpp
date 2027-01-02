@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "../rc_cars.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 #include "runtime/ps2_input_bindings.h"
 
@@ -45,6 +46,8 @@ uint32_t firstLine(uint32_t menuGlobal) { return at<uint32_t>(at<uint32_t>(at<ui
 void markPlayer(uint32_t item, uint32_t car)
 {
     const uint8_t type = at<uint8_t>(car + 0x44u);
+    if (online::on() && players::isHuman(type))
+        online::markLine(item, players::indexOf(type));
     if (type == 0)
         at<uint8_t>(item + 0x17u) |= 0x10;
     else if (type == 1)
@@ -291,6 +294,8 @@ namespace {
 
 // PauseMenuProcess's body, in the original's frame. Returns the options menu to draw (a tail call made outside the
 // frame), or 0 for none.
+int pausedBy = 0; // the player whose pause menu it is
+
 uint32_t pauseMenuStep(uint32_t pm)
 {
     GuestFrame frame(0x70);
@@ -300,17 +305,16 @@ uint32_t pauseMenuStep(uint32_t pm)
         at<uint16_t>(kPauseDelay) = static_cast<uint16_t>(std::max<int32_t>(0, at<uint16_t>(kPauseDelay) - static_cast<int32_t>(uipace::ticks())));
     if (pmWord(0) != 0x20)
     {
-        const uint32_t car0 = at<uint32_t>(kObjectList);
+        const uint32_t car0 = at<uint32_t>(kObjectList + 4u * static_cast<uint32_t>(players::playerOf(0)));
         if (car0 && (at<uint32_t>(car0) & 0x8000000u) == 0)
             guest_call(kInputSetVibrationFlags, 0, at<uint32_t>((sym::frontEndVarG + 0x154u)) == 0 ? 1 : 0);
         if (guest_call<uint32_t>(kInputPadPresent, 5) != 0 && at<uint32_t>(kMain + 0x34cu) == 0x10000200u)
         {
-            const uint32_t car1 = at<uint32_t>(kObjectList + 4u);
+            const uint32_t car1 = at<uint32_t>(kObjectList + 4u * static_cast<uint32_t>(players::playerOf(1)));
             if (car1 && (at<uint32_t>(car1) & 0x8000000u) == 0)
                 guest_call(kInputSetVibrationFlags, 4, at<uint32_t>((sym::frontEndVarG + 0x174u)) == 0 ? 1 : 0);
         }
     }
-    static int pausedBy = 0; // the player whose pause menu it is
     int32_t showOptions = 0;
     if (pmWord(0x174) < 2)
     {
@@ -328,7 +332,7 @@ uint32_t pauseMenuStep(uint32_t pm)
             hit1 = hit2 = 0, extraHit = 0;
         // Enhancement: a controller that dropped out, or the window left, pauses as player 1's Start would (their pause menu
         // takes the keyboard and any controller, so it can always be left).
-        if (paused == 0 && status() == 1 && ps2_input_bindings::takePauseRequest())
+        if (paused == 0 && status() == 1 && ps2_input_bindings::takePauseRequest() && !online::on())
             hit1 = 1;
         if (status() != 0x10 && (hit1 != 0 || hit2 != 0 || extraHit != 0))
         {
@@ -354,9 +358,12 @@ uint32_t pauseMenuStep(uint32_t pm)
                 pmHalf(0x366) = 1;
                 at<uint32_t>(menu) = options;
                 guest_call(kInputResetAllHit);
-                guest_call(kTimerPause, pm + 0x10u);
-                guest_call(kRevSfxPauseFade, 1);
-                guest_call(kRCMusicPause, 0xf);
+                if (!online::on()) // (online the race goes on behind the menu: user, 2027-01-01)
+                {
+                    guest_call(kTimerPause, pm + 0x10u);
+                    guest_call(kRevSfxPauseFade, 1);
+                    guest_call(kRCMusicPause, 0xf);
+                }
                 paused = pmHalf(0x366);
             }
             else if ((hit1 != 0 && at<int16_t>(kMain + 0x364u) == 1) || (hit2 != 0 && at<int16_t>(kMain + 0x364u) == 2))
@@ -369,8 +376,11 @@ uint32_t pauseMenuStep(uint32_t pm)
                     guest_call(kTimerResume, pm + 0x10u);
                     pmHalf(0x366) = 0;
                 }
-                guest_call(kRCMusicResume, 0xf);
-                guest_call(kRevSfxPauseFade, 2);
+                if (!online::on())
+                {
+                    guest_call(kRCMusicResume, 0xf);
+                    guest_call(kRevSfxPauseFade, 2);
+                }
                 guest_call(kRevSfxStopPauseSfx);
                 pmHalf(0x366) = 0;
                 paused = 0;
@@ -411,9 +421,9 @@ uint32_t pauseMenuStep(uint32_t pm)
             else
                 pauseMenuMusic();
             const uint32_t chosen = at<uint32_t>(at<uint32_t>(kPauseMenu) + 0x68u);
-            if (chosen == 0x10000223u)
+            if (chosen == 0x10000223u && !online::on()) // (nobody starts the others' race again)
             {
-                // Quit.
+                // Restart.
                 pmHalf(0x366) = 0;
                 pmWord(0) = 2;
                 guest_call(kRCMusicStop);
@@ -427,14 +437,16 @@ uint32_t pauseMenuStep(uint32_t pm)
                     menuSfxBack();
                     InputHoldMenuBack();
                 }
-                guest_call(kRCMusicResume, 0x19);
+                if (!online::on())
+                    guest_call(kRCMusicResume, 0x19);
                 if (pmWord(0x10) & 1u)
                     guest_call(kTimerResume, pm + 0x10u);
                 pmHalf(0x366) = 0;
             }
             else if (chosen == 0x10000224u)
             {
-                // Restart.
+                // Quit.
+                online::quit();
                 if (at<uint32_t>(kMain + 0xcu) == 1)
                     toDo() = 2;
                 else
@@ -518,6 +530,9 @@ uint32_t pauseMenuStep(uint32_t pm)
 }
 
 } // namespace
+
+// Online the others here drive on while one of them has the menu.
+bool RcPadHasMenu(int pad) { return at<uint16_t>(kMain + 0x366u) != 0 && pausedBy == pad; }
 
 void PauseMenuProcess(ptr32<mainClass> pMainVar)
 {

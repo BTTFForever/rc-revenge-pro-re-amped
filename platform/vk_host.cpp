@@ -612,6 +612,8 @@ namespace
                 h.mouseY += event.motion.yrel;
                 break;
             case SDL_EVENT_KEY_DOWN:
+                if (const SDL_Keycode key = SDL_GetKeyFromScancode(event.key.scancode, event.key.mod, false); key >= 0x20 && key < 0x7f && ps2_host_platform::g_typed.size() < 64)
+                    ps2_host_platform::g_typed += static_cast<char>(key);
                 // RC_VK_PICTURE=native's toggle: an F7 key-down event (not a repeat), named with its keyboard, so a press
                 // can be told from a stray one (the keyboard state can change across a focus change).
                 if (h.native && event.key.scancode == SDL_SCANCODE_F7 && !event.key.repeat)

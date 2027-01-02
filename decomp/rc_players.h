@@ -41,6 +41,10 @@ inline int viewCount(int32_t split) { return split == 0 ? 1 : views(); } // for 
 inline int cameraSlots() { const int n = views(); return n < 2 ? 2 : n; } // for the state kept for both cameras, split or not
 bool quarters(); // three or four pictures, each a quarter of the screen (rc_split.h)
 int viewOf(int player);                                                   // the view that follows a player, -1 if none here
+// The player a view follows, whose pad is the one of the view's number. Not the same number in an online race (rc_online.h), where
+// the players are everybody's and the views and pads this PC's.
+int playerOf(int view);
+int pads(); // how many people play on this PC
 
 // What the rain and the glints keep per view (visFxVarG's two, then the block): the camera, its matrix, the last spot.
 uint32_t rainCamera(uint32_t view);

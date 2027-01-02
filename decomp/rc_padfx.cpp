@@ -18,6 +18,7 @@
 #include "rc_paints.h"
 #include "rc_padfx.h"
 #include "rc_decomp.h"
+#include "rc_online.h"
 #include "rc_players.h"
 #include "rc_settings.h"
 #include "rc_speaker.h"
@@ -30,6 +31,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+
+namespace rc { bool RcPadHasMenu(int pad); } // main2.cpp
 
 namespace rc::padfx {
 
@@ -258,8 +261,9 @@ void race()
     const bool demo = static_cast<uint32_t>(m.status) == 0x10u && m.noHuman == 0;
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
     {
-        const ptr32<_sObject> p = objects.list[port];
-        if (p && ((port < m.noHuman && p->playerType == players::typeOf(port)) || (demo && port == 0)))
+        const int player = players::playerOf(port);
+        const ptr32<_sObject> p = objects.list[player];
+        if (p && ((port < players::pads() && p->playerType == players::typeOf(player)) || (demo && port == 0)))
             cars[port] = &*p;
     }
     for (int port = 0; port < ps2_padfx::kPorts; ++port)
@@ -290,11 +294,12 @@ void race()
         // Race controls and menu controls are separate (runtime/ps2_input_bindings.h): the player's own bindings and
         // the analog throttle apply only while their car is theirs to drive, the countdown included (the start
         // boost); paused, finished, in the demo and everywhere outside a race every device has the standard mapping.
-        const bool driving = cars[port] && !demo && static_cast<uint32_t>(m.status) == 1u && m.pauseMenu == 0 &&
+        const bool driving = cars[port] && !demo && static_cast<uint32_t>(m.status) == 1u &&
+                             (online::on() ? !RcPadHasMenu(port) : m.pauseMenu == 0) &&
                              cars[port]->carAI.iTimeFinishedRace == 0;
         setDriving(port, driving);
     }
-    ps2_input_bindings::setOnePlayer(m.noHuman == 1);
+    ps2_input_bindings::setOnePlayer(players::pads() == 1);
 }
 
 void front()

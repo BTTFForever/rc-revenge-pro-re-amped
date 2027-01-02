@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include "mem_fuzz.h"
+#include "rc_online.h"
 
 namespace rc {
 
@@ -112,6 +113,14 @@ bool_ MemOutOfMemory()
     return 0;
 }
 
+// Online: a block starts empty. The original leaves what was there before, and the race reads some of it (a new car's object has
+// fields nobody sets), so PCs that were doing different things before the race would run different races. Offline it stays as it was.
+static void onlineClear(memHandle block, uint32_t bytes)
+{
+    if (online::on())
+        std::memset(guest_host(block.address), 0, bytes);
+}
+
 // Allocates from the first free block that is large enough, which is the lowest in memory.
 bool_ MemBlockAllocLo(ptr32<memHandle> pHandle, uint32 size)
 {
@@ -160,6 +169,7 @@ bool_ MemBlockAllocLo(ptr32<memHandle> pHandle, uint32 size)
     *pHandle = memHandle(block.address + kHeaderBytes);
     mem.memUsed = mem.memUsed + block->size;
     mem.memFree = mem.memFree - block->size;
+    onlineClear(*pHandle, block->size - kHeaderBytes);
     return 1;
 }
 
@@ -589,6 +599,7 @@ bool_ MemBlockAllocHi(ptr32<memHandle> pHandle, uint32 size)
     *pHandle = memHandle(used.address + kHeaderBytes);
     mem.memUsed = memUsed + used->size;
     mem.memFree = memFree - used->size;
+    onlineClear(*pHandle, used->size - kHeaderBytes);
     return 1;
 }
 

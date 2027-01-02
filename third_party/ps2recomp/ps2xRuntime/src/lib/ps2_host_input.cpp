@@ -1130,6 +1130,9 @@ namespace ps2_host_input
         struct Capture
         {
             bool active = false, fresh = false, keyboard = false;
+            bool text = false, padHeld = true; // a text instead of one key
+            std::string typed, before;
+            size_t max = 0;
             int pad = -1, result = B::CaptureWaiting, source = 0;
             std::chrono::steady_clock::time_point deadline{}, releaseUntil{};
             std::array<bool, 32> buttonArmed{};
@@ -1144,6 +1147,8 @@ namespace ps2_host_input
             std::lock_guard<std::mutex> lock(g_captureMutex);
             Capture &c = g_capture;
             const auto now = std::chrono::steady_clock::now();
+            std::string keys;
+            keys.swap(ps2_host_platform::g_typed);
             if (!c.active)
             {
                 g_suppress.store(now < c.releaseUntil, std::memory_order_relaxed);
@@ -1157,6 +1162,41 @@ namespace ps2_host_input
                 c.source = source;
                 c.releaseUntil = now + std::chrono::milliseconds(300); // the press that bound it is not seen by the game
             };
+            if (c.text)
+            {
+                if (!platform())
+                    for (int k = GetCharPressed(); k > 0; k = GetCharPressed())
+                        if (k >= 0x20 && k < 0x7f)
+                            keys += static_cast<char>(k);
+                for (int k = 32; k < 96; ++k) // (a test's keys)
+                    if (liveKeyPressed(k))
+                        keys += static_cast<char>(k >= 'A' && k <= 'Z' ? k + 32 : k);
+                bool padDown = false;
+                for (int slot = 0; slot < ps2_host_gamepad::kSlots; ++slot)
+                    for (int b = 0; b < 20; ++b)
+                        padDown = padDown || (ps2_host_gamepad::present(slot) && ps2_host_gamepad::button(slot, b));
+                if (c.fresh) // what was pressed to get here
+                {
+                    c.fresh = false;
+                    return;
+                }
+                if (hostKeyPressed(KEY_ESCAPE))
+                {
+                    c.typed = c.before;
+                    return finish(B::CaptureCancelled, 0);
+                }
+                if (hostKeyPressed(KEY_ENTER) || hostKeyPressed(KEY_KP_ENTER) || (padDown && !c.padHeld))
+                    return finish(B::CaptureKey, 0);
+                c.padHeld = padDown;
+                if (hostKeyPressed(KEY_BACKSPACE) && !c.typed.empty())
+                    c.typed.pop_back();
+                if (hostKeyPressed(KEY_DELETE))
+                    c.typed.clear();
+                for (const char k : keys)
+                    if (c.typed.size() < c.max)
+                        c.typed += k;
+                return;
+            }
             const bool padOk = c.pad >= 0 && ps2_host_gamepad::present(c.pad);
             if (c.fresh)
             {
@@ -2088,11 +2128,35 @@ namespace ps2_input_bindings
         g_capture.active = true;
         g_capture.fresh = true;
         g_capture.keyboard = keyboard;
+        g_capture.text = false;
         g_capture.pad = pad;
         g_capture.result = CaptureWaiting;
         g_capture.source = 0;
         g_capture.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         g_suppress.store(true, std::memory_order_relaxed);
+    }
+
+    void beginText(const std::string &start, int max)
+    {
+        using namespace ps2_host_input;
+        std::lock_guard<std::mutex> lock(g_captureMutex);
+        g_capture.active = g_capture.fresh = g_capture.text = g_capture.padHeld = true;
+        g_capture.typed = g_capture.before = start;
+        g_capture.max = static_cast<size_t>(std::max(max, 1));
+        g_capture.result = CaptureWaiting;
+        g_suppress.store(true, std::memory_order_relaxed);
+    }
+
+    int textResult(std::string &text)
+    {
+        using namespace ps2_host_input;
+        std::lock_guard<std::mutex> lock(g_captureMutex);
+        text = g_capture.typed;
+        if (g_capture.active)
+            return CaptureWaiting;
+        const int r = g_capture.result;
+        g_capture.result = CaptureWaiting;
+        return r;
     }
 
     int captureResult(int *source)

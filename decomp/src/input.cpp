@@ -221,7 +221,7 @@ void InputHandler()
     InputSetPadMainMode(1);
 
     // Players 3 and up (rc_players.h): their pads straight from the host's snapshot of this frame.
-    const int humans = std::min(players::humans(), players::kMaxPlayers);
+    const int humans = std::min(players::pads(), players::kMaxPlayers);
     for (int p = 2; p < humans; ++p)
     {
         players::Extra &e = players::extra(p);
@@ -517,7 +517,7 @@ void InputSnapshot()
     std::memcpy(v.inactiveBuffer, v.activeBuffer, 32);
     for (uint8 &key : v.activeBuffer)
         key = static_cast<uint8>(key & 0xfd);
-    for (int p = 2; p < players::kMaxPlayers && p < players::humans(); ++p)
+    for (int p = 2; p < players::kMaxPlayers && p < players::pads(); ++p)
     {
         players::Extra &e = players::extra(p);
         for (uint32_t key = 0; g_extraWait[p] != 0 && key < 16; ++key)

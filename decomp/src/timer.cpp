@@ -12,6 +12,7 @@
 
 #include "rc_decomp.h"
 #include "runtime/ps2_test_clock.h"
+#include "../rc_online.h"
 
 namespace rc {
 
@@ -242,6 +243,9 @@ void TimerReset(ptr32<_sTimer> pTimer)
 tTime TimerGet(ptr32<_sTimer> pTimer)
 {
     _sTimer &timer = *pTimer;
+    // Enhancement: an online race's time is its tick count (rc_online.h).
+    if (online::racing() && pTimer.address == sym::mainVarG + 0x10u)
+        return online::raceTime();
     if ((timer.flags & 1u) == 0u)
         catchUp(timer);
     return timer.time;

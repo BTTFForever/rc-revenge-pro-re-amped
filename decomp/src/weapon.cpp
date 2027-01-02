@@ -147,11 +147,12 @@ void CameraWeaponShake(int32 cameraNo, int32 shake, int32 time); // camera.cpp (
 void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime time)
 {
     const int32_t owner = pWeapon->owner;
-    if (owner >= 2 && !(players::isExtraNo(owner) && players::viewOf(owner) >= 0))
+    const int view = owner < players::humans() || owner < 2 ? players::viewOf(owner) : -1;
+    if (view < 0)
         return;
     const uint16_t misc = static_cast<uint16_t>(pWeapon->misc);
     const int32_t amount = static_cast<int16_t>(misc);
-    const uint32_t camera = players::cameraAddr(owner); // player n's picture is picture n
+    const uint32_t camera = players::cameraAddr(view);
     int32_t &y = at<int32_t>(camera + 0x3c);
     int32_t &z = at<int32_t>(camera + 0x40);
     if (misc & 1u)
@@ -167,7 +168,7 @@ void WeaponShockwaveShake(ptr32<_sWeapon> pWeapon, tTime time)
     // Pacing loose ends (2026-12-15): a camera run once a drawn frame (pacing B1) rebuilds its translation after this,
     // so with RC_REALTIME on the shake is also handed to the camera, which adds it to each frame until the next run.
     if (realtime())
-        CameraWeaponShake(owner, (misc & 1u) ? amount : -amount, static_cast<int32>(time));
+        CameraWeaponShake(view, (misc & 1u) ? amount : -amount, static_cast<int32>(time));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

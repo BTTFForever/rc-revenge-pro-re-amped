@@ -13,6 +13,7 @@
 #include "rc_decomp.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
+#include "../rc_online.h"
 #include "../rc_players.h"
 
 #define F(value) ::rc::ee_float(value##f)
@@ -113,6 +114,7 @@ T &at(uint32_t address) { return *static_cast<T *>(guest_host(address)); }
 
 // objectVarG.list[n] and copyCamG[n] for any n, as the original indexes them (a guest address, wrapped into RAM).
 ptr32<_sObject> objectAt(int32_t n) { return at<ptr32<_sObject>>(kObjectList + static_cast<uint32_t>(n) * 4u); }
+ptr32<_sObject> carOf(uint32_t cameraNo) { return objectAt(players::playerOf(static_cast<int>(cameraNo))); } // whom a picture follows
 ptr32<_sCamera> copyCamAt(int32_t n) { return ptr32<_sCamera>(players::copyCamAddr(n)); }
 
 void copyVec(vec32_ &dst, const vec32_ &src)
@@ -285,7 +287,7 @@ void CameraReset(ptr32<_sCamera> pCamera) { resetAngles(*pCamera); }
 void CameraModeDefaultsFollowPlayer(ptr32<_sCamera> pCamera)
 {
     resetAngles(*pCamera);
-    pCamera->pTarget = objectAt(pCamera->cameraNo);
+    pCamera->pTarget = carOf(pCamera->cameraNo);
 }
 
 int32 Linear_Interpolate(int32 a, int32 b, int32 x)
@@ -515,7 +517,7 @@ void CameraSetModeDefaults(ptr32<_sCamera> pCamera)
     case 7: // CAMERA_MODE_SIDE
         camera.hasChanged = 1;
         resetAngles(camera);
-        camera.pTarget = objectAt(camera.cameraNo);
+        camera.pTarget = carOf(camera.cameraNo);
         break;
     case 1: // CAMERA_MODE_FRONT_END
         camera.path.numNodesOnPath = 0;
@@ -533,7 +535,7 @@ void CameraSetModeDefaults(ptr32<_sCamera> pCamera)
         break;
     case 3: // CAMERA_MODE_TRACK
     {
-        const ptr32<_sObject> target = objectAt(camera.cameraNo);
+        const ptr32<_sObject> target = carOf(camera.cameraNo);
         camera.pTarget = target;
         const ptr32<vec32_> lookAt = frame.local<vec32_>(0x10);
         targetPosition(*target->pPhysics, *lookAt);
@@ -544,13 +546,13 @@ void CameraSetModeDefaults(ptr32<_sCamera> pCamera)
     {
         resetAngles(camera);
         const _matAngles orbit = at<_matAngles>(kOrbitAngles);
-        camera.pTarget = objectAt(camera.cameraNo);
+        camera.pTarget = carOf(camera.cameraNo);
         camera.rotAngles = orbit;
         break;
     }
     case 8: // CAMERA_MODE_TRACK_ZOOM
     {
-        const ptr32<_sObject> target = objectAt(camera.cameraNo);
+        const ptr32<_sObject> target = carOf(camera.cameraNo);
         camera.pTarget = target;
         const ptr32<vec32_> lookAt = frame.local<vec32_>(0);
         targetPosition(*target->pPhysics, *lookAt);
@@ -563,7 +565,7 @@ void CameraSetModeDefaults(ptr32<_sCamera> pCamera)
     }
     case 10: // CAMERA_MODE_STATIC_ZOOM
     {
-        const ptr32<_sObject> target = objectAt(camera.cameraNo);
+        const ptr32<_sObject> target = carOf(camera.cameraNo);
         camera.pTarget = target;
         const ptr32<vec32_> toCar = frame.local<vec32_>(0);
         towardsCar(camera, *target->pPhysics, *toCar);
@@ -572,7 +574,7 @@ void CameraSetModeDefaults(ptr32<_sCamera> pCamera)
     }
     case 11: // CAMERA_MODE_START_GRID
         G(cameraVarG).readySteadyGo = 0;
-        camera.pTarget = objectAt(camera.cameraNo);
+        camera.pTarget = carOf(camera.cameraNo);
         break;
     default: // 6, 9, 12, 13, 14
         break;
@@ -714,8 +716,9 @@ void CameraEndOfStartGridPathCallBack(ptr32<_sCamera> pCamera)
 {
     copyCamera(pCamera.address, copyCamAt(pCamera->cameraNo).address);
     pCamera->mode = static_cast<eCameraMode>(0);
-    G(cameraVarG).readySteadyGo = 1;
-    pCamera->pTarget = objectAt(pCamera->cameraNo);
+    if (!online::on()) // (there the countdown starts at one tick for everyone: RcStartCountdown)
+        G(cameraVarG).readySteadyGo = 1;
+    pCamera->pTarget = carOf(pCamera->cameraNo);
 }
 
 // The fly-by's first node reached: the last four nodes (the path's end) become the follow camera's current view.
@@ -1155,7 +1158,12 @@ void processCamera(const GuestFrame &frame, ptr32<_sCamera> pCamera, int32 split
         bool skip = guest_call<bool_>(kInputHit, 0xe) != 0 || guest_call<bool_>(kInputHit, 0x1e) != 0;
         for (int p = 2; p < players::views(); ++p)
             skip = InputHit(static_cast<uint8>(16 * p + 0xe)) != 0 || skip;
-        if (skip && camera.path.curNodeOnPath >= 2)
+        if (skip && camera.path.curNodeOnPath >= 2 && online::on())
+        {
+            online::skipFlyBy(); // for everyone, when they have heard of it
+            CameraStartGrid(pCamera);
+        }
+        else if (skip && camera.path.curNodeOnPath >= 2)
         {
             if (G(mainVarG).splitScreen == 1)
                 for (int32_t view = 0; view < players::views(); ++view) // every other picture's camera too
@@ -1262,6 +1270,24 @@ void CameraProcessStep(int32 time, int32 split)
             processCamera(frame, pCamera, split);
     }
     setFov(pCamera);
+}
+
+// Online races (rc_online.h): whether this PC's first picture still flies over the start; and the countdown, which everyone starts
+// at the same tick: who still flies is set down behind their car, as the button does.
+bool RcFlyingBy() { return at<int32_t>(players::cameraAddr(0)) == 11; }
+void RcStartCountdown()
+{
+    for (int32_t view = 0; view < players::views(); ++view)
+    {
+        const ptr32<_sCamera> camera(players::cameraAddr(view));
+        if (camera->mode != 11)
+            continue;
+        CameraSetMode(camera, 0);
+        copyVec(camera->oldPos, camera->pos);
+        CameraFollowPlayer(camera, 1, 0);
+    }
+    G(cameraVarG).readySteadyGo = 1;
+    at<int32_t>(sym::hudVarG + 0x78u) = 1; // (HudPanel sets it when it is drawn)
 }
 
 void CameraProcessFrame(int32 time, int32 split, float dt)

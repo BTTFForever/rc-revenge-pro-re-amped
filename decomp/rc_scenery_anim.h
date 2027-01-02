@@ -16,6 +16,9 @@ bool smooth();
 // test's result.
 void boned(uint32_t tso, uint32_t ref, uint32_t now, bool inView);
 
+// The same on a tick without a picture (online races, tickUndrawn in main.cpp): the time is taken, nothing is drawn.
+void moved(uint32_t tso, uint32_t ref, uint32_t now);
+
 // After the race's drawing, the scenery back at its real places: the pose the collision reads, for every boned object.
 void poseForGame();
 
