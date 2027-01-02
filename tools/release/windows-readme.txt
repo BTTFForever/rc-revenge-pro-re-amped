@@ -12,14 +12,15 @@ Playing
 1. Unzip this folder anywhere (keep the files together).
 2. Start rc-launcher.exe. On the first run it asks for your disc image, checks it is the USA or Europe
    release, and copies only the game's executable from it. A .bin is converted to an .iso once.
-3. Later runs go straight into the game. To use another image or release: rc-launcher.exe --choose-disc
-   (or --version usa / --version eu once both are set up).
+3. Later runs go straight into the game. Both releases play the same, each with its own saves. To use another
+   image: rc-launcher.exe --choose-disc (or --version usa / --version eu once both are set up).
 
 Settings are in the game's own menus, and in a race under the pause menu's Game Options:
 - Game Options > Display: window or fullscreen, aspect ratio (Auto follows your window or monitor), HUD and menu size,
   split screen, button prompts, loading screens
 - Game Options > Graphics: renderer (Vulkan (Native), or OpenGL (Emulated) if Vulkan gives trouble; applies at the next
   start), frame rate, smooth motion, V-Sync, variable refresh, anti-aliasing, texture filters
+- Game Options > Language: English, French, German or Spanish (Windows' language until you choose)
 - Game Options > Controls: keyboard and gamepads for each player, light bar, trigger effects, menu haptics, controller
   speaker
 - Game Options > Audio Setup: volume, audio latency

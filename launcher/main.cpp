@@ -422,13 +422,14 @@ constexpr const char *kExe = ".exe";
 constexpr const char *kExe = "";
 #endif
 
-std::optional<fs::path> gameBinary(const Release &r)
+// The game: one program for either disc.
+std::optional<fs::path> gameBinary()
 {
     if (const char *v = std::getenv("RC_GAME_BINARY"); v && *v)
         return fs::path(v);
     const fs::path here = exeDir();
     const fs::path candidates[] = {
-        here / (std::string("rc_revenge_pro_") + r.id + kExe), // a release
+        here / (std::string("rc_revenge_pro") + kExe), // a release
         here.parent_path() / "build-decomp" / (std::string("rc_revenge_pro") + kExe), // the source tree
     };
     for (const fs::path &p : candidates)
@@ -689,11 +690,10 @@ int runGame(const Release &r, const fs::path &binary, const fs::path &logFile)
 
 int play(const Release &r)
 {
-    const auto binary = gameBinary(r);
+    const auto binary = gameBinary();
     if (!binary)
     {
-        tell(SDL_MESSAGEBOX_ERROR, std::string("The game program for the ") + r.label + " release is missing (rc_revenge_pro_" + r.id +
-                                       " beside the launcher). Reinstalling should bring it back.");
+        tell(SDL_MESSAGEBOX_ERROR, std::string("The game program is missing (rc_revenge_pro") + kExe + " beside the launcher). Unzipping the download again should bring it back.");
         return 1;
     }
 #if defined(__x86_64__)

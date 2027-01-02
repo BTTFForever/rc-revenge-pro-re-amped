@@ -2,7 +2,7 @@
 
 A native PC port of the PlayStation 2 game *RC Revenge Pro* (2000), built from a static recompilation of the PS2
 executable with all of the game's own code decompiled into C++. It runs at high frame rates and resolutions, in
-widescreen, with modern controllers. The USA (SLUS-20153) and Europe (SLES-50077) releases are both supported.
+widescreen, with modern controllers. It plays from a USA (SLUS-20153) or a Europe (SLES-50077) disc, the same game from either.
 **Windows 10 or 11, 64-bit.**
 
 ## Getting started
@@ -43,6 +43,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
   Controller's speaker playing the game's sound effects.
 
 **Game**
+- English, French, German and Spanish from either disc (**Game Options > Language**; Windows' language until you choose).
 - Up to 8 cars in two-player races, the developers' hidden debug menus, and a Cheats page with the game's own cheats
   as separate switches (never written to your memory card).
 - Native sound: the game's sound drivers and mixer rebuilt for the PC, the same sound with about a third of the
@@ -68,7 +69,7 @@ Everything is set up in the game's own menus, under **Game Options**, and applie
 
 ## Status
 
-All of the game's own code (1,730 functions) is native C++, checked against the original on both versions. What
+All of the game's own code (1,730 functions) is native C++, checked against the original on both discs' versions. What
 remains recompiled is the console SDK and C library. The PS2's I/O processor is no longer emulated in normal play:
 pads, memory card and sound are PC code (development builds keep the emulated one as a reference; the releases from 0.5 leave it out). The picture is drawn by
 a native Vulkan renderer by default; the
@@ -100,7 +101,7 @@ The Windows release zip also ships these DLLs, unmodified, from MSYS2:
 - `libiconv-2.dll`: GNU libiconv, LGPL-2.1-or-later.
 - `libwinpthread-1.dll`: the mingw-w64 winpthreads library, MIT and BSD 3-clause.
 
-The game executables link a minimal FFmpeg 7.1.1 statically (only the MPEG-2 decoder the movies need), under the
+The game executable links a minimal FFmpeg 7.1.1 statically (only the MPEG-2 decoder the movies need), under the
 LGPL-2.1-or-later, built unmodified from the signature-checked source release by `tools/release/ffmpeg-windows.sh`.
 The release zip includes `THIRD-PARTY-NOTICES.txt` (sources, build options, how to rebuild with a modified FFmpeg)
 and a `licenses` folder with the LGPL-2.1 text and the DLLs' licences.

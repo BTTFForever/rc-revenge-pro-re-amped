@@ -1,8 +1,8 @@
 # One game for both discs
 
 Asked for by the user on 2027-01-02: stop building a USA game and a Europe game; one program that plays from either disc, and
-where the two differ, one way for everybody. Status: stages 1 and 2
-built (2027-01-02, NOTES.md "The Europe disc in the USA program", "One way for both discs").
+where the two differ, one way for everybody. Status: all three stages
+built (2027-01-02, NOTES.md "The Europe disc in the USA program", "One way for both discs", "One game file in the package").
 
 ## What the discs have in common (measured 2027-01-02)
 

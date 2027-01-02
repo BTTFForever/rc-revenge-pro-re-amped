@@ -7958,6 +7958,19 @@ OpenGL; a race restarted on a level where cars turn into boats.
 was read. 111 more starts of the same and its neighbours did not repeat it. One weak spot found by reading was closed (`HudCarNames` with a camera that
 is not set yet), without proof that it was the cause. Look here first if a report shows a crash at a race's start.
 
+## One game file in the package (2027-01-02)
+
+Stage 3 of ONE_VERSION_DESIGN.md: the package holds `rc-launcher.exe` and one `rc_revenge_pro.exe` (16 MB zipped, 29 MB for v0.5.1).
+
+- The launcher starts that program with the executable of the disc set up last. `launcher.ini`, `--version usa|eu`, `--choose-disc` and each
+  disc's folder for saves and logs are as before. `rc_revenge_pro.exe` started with no arguments hands over to the launcher without naming a
+  version, so it also plays the last disc.
+- Unzipped over an older release, the old `rc_revenge_pro_usa.exe` and `_eu.exe` stay beside it, unused; started by hand they still hand over to the launcher.
+- `tools\release\build.ps1` has no `-Versions` any more; its game build folder is `build-release-win-game`.
+- **Checks**, with a package built from nothing and a player's empty profile plus one card of each disc: set up from the USA image and
+  from Europe's, and the program started on its own, each to the main menu and closed normally. `setup.ps1` with the Europe disc in a fresh clone.
+  Not run: `setup.ps1` with the USA disc since stage 2, the Linux scripts, the offline oracle.
+
 ## One way for both discs (2027-01-02)
 
 Stage 2 of ONE_VERSION_DESIGN.md: the Europe build is gone. `RC_VERSION_EU`, `RC_VERSION_VARIANT`, CMake's `RC_VERSION`, `config_eu.toml`,

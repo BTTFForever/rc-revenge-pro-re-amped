@@ -1,19 +1,18 @@
 # Builds the Windows release (the counterpart of tools/release/build.sh) and packs it:
-#   dist\rc-revenge-pro-windows\  rc-launcher.exe, rc_revenge_pro_usa.exe, rc_revenge_pro_eu.exe (each version set up),
+#   dist\rc-revenge-pro-windows\  rc-launcher.exe, rc_revenge_pro.exe (one program for both discs),
 #                                 the DLLs they need (SDL3, zlib, iconv, winpthread), README.txt, LICENSE.txt,
 #                                 THIRD-PARTY-NOTICES.txt and licenses\ (FFmpeg's LGPL and the DLLs' licences)
 #   dist\RC_Revenge_Pro_Re-Amped-<git describe>-windows-x86_64.zip and its .sha256
 #   dist\symbols-<git describe>\ the same programs with their symbols, for crash reports: keep it, not part of the package
 # Needs MSYS2 as for tools\setup.ps1 (plus make and diffutils: pacman -S --needed make diffutils), and tools\setup.ps1
-# run for each version to include (the recompiled code and generated headers come from your own disc; the release
+# run with the USA disc (the recompiled code and generated headers come from your own disc; the release
 # contains the compiled game code, never the disc's files).
-#   tools\release\build.ps1 [-Versions usa,eu] [-NoZip] [-Jobs <n>] [-Name v<x.y.z>]   (-Jobs: at most n compile jobs; default: ninja's own.
+#   tools\release\build.ps1 [-NoZip] [-Jobs <n>] [-Name v<x.y.z>]   (-Jobs: at most n compile jobs; default: ninja's own.
 #   -Name: the version in the file names and crash reports, for a package built before its tag; default: git describe)
 # FFmpeg: a static build with only the movies' decoder (tools/release/ffmpeg-windows.sh, signature-checked) in
 # C:\msys64\opt\rc-ffmpeg-7.1.1 ($env:RC_FFMPEG_PREFIX: another folder, with no spaces), made on the first run.
-# libstdc++ and libgcc are linked statically. Build folders: build-release-win-<usa|eu|launcher> (ignored by git).
+# libstdc++ and libgcc are linked statically. Build folders: build-release-win-game and build-release-win-launcher (ignored by git).
 param(
-    [string[]]$Versions = @(),
     [switch]$NoZip,
     [int]$Jobs = 0,
     [string]$Name = ''
@@ -34,11 +33,7 @@ function Run {
     if ($code -ne 0) { throw "$exe $($arguments -join ' ') failed (exit $code)" }
 }
 
-if ($Versions.Count -eq 0) {
-    if ((Test-Path output) -and (Test-Path decomp\generated\usa\rc_addrs.h)) { $Versions += 'usa' }
-    if ($Versions.Count) { $Versions += 'eu' } # the same program (ONE_VERSION_DESIGN.md)
-}
-if ($Versions.Count -eq 0) { throw 'no version set up: run tools\setup.ps1 with your disc first' }
+if (-not ((Test-Path output) -and (Test-Path decomp\generated\usa\rc_addrs.h))) { throw 'not set up: run tools\setup.ps1 with your USA disc first' }
 
 # FFmpeg (once).
 $ffmpegUnix = if ($env:RC_FFMPEG_PREFIX) { $env:RC_FFMPEG_PREFIX } else { '/c/msys64/opt/rc-ffmpeg-7.1.1' }
@@ -61,14 +56,14 @@ Write-Host '== building the game'
 # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static, no save states (a
 # development aid: NOTES.md, "Save states: development builds only") and no IOP emulator (only the reference for
 # RC_IOP=emu and RC_AUDIO=emu: NOTES.md, "The IOP emulator out of the releases").
-Run cmake @('-S', '.', '-B', "build-release-win-usa", '-G', 'Ninja', '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
-Run ninja (@('-C', "build-release-win-usa", 'rc_revenge_pro') + $jobArgs)
+Run cmake @('-S', '.', '-B', 'build-release-win-game', '-G', 'Ninja', '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
+Run ninja (@('-C', 'build-release-win-game', 'rc_revenge_pro') + $jobArgs)
 
 $dist = Join-Path $root 'dist\rc-revenge-pro-windows'
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item build-release-win-launcher\rc-launcher.exe $dist
-foreach ($v in $Versions) { Copy-Item build-release-win-usa\rc_revenge_pro.exe (Join-Path $dist "rc_revenge_pro_$v.exe") }
+Copy-Item build-release-win-game\rc_revenge_pro.exe $dist
 # The programs with their symbols, beside the package and never in it: tools\crash_lookup.py turns a crash report's offsets
 # into functions with them. Keep the folder of every release.
 $symbols = Join-Path $root "dist\symbols-$describe"
@@ -92,7 +87,7 @@ do {
 foreach ($d in Get-ChildItem $dist -Filter *.dll) {
     if ((& objdump -p $d.FullName | Select-String 'DLL Name: av|DLL Name: sw')) { throw "$($d.Name) needs a shared FFmpeg" }
 }
-foreach ($f in Get-ChildItem $dist -Filter rc_revenge_pro_*.exe) {
+foreach ($f in Get-ChildItem $dist -Filter rc_revenge_pro.exe) {
     if ((& objdump -p $f.FullName | Select-String 'DLL Name: (av|sw)')) { throw "$($f.Name) links a shared FFmpeg, not the static one" }
 }
 Copy-Item LICENSE (Join-Path $dist 'LICENSE.txt')

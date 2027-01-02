@@ -9,7 +9,7 @@ FFmpeg 7.1.1 (https://ffmpeg.org/)
   Licence: GNU Lesser General Public License version 2.1 or later (licenses\LGPL-2.1.txt).
   Used for: decoding the game's movies (MPEG-2 video).
   How it is included: built from the official, signature-checked source release and linked statically into
-  rc_revenge_pro_usa.exe and rc_revenge_pro_eu.exe, unmodified, configured with only what the movies need:
+  rc_revenge_pro.exe, unmodified, configured with only what the movies need:
     --enable-static --disable-shared --disable-programs --disable-doc --disable-autodetect --disable-network
     --disable-everything --disable-x86asm --enable-decoder=mpeg2video --enable-parser=mpegvideo --enable-swscale
     --enable-swresample

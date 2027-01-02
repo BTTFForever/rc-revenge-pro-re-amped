@@ -79,8 +79,8 @@ tools\play.ps1 record <name>    # record the controller; replay <name> plays it 
 `rc-launcher` is what a release starts. It contains no game code and builds on its own (it needs only SDL3):
 `cmake -S launcher -B build-launcher -G Ninja && ninja -C build-launcher`. On the first run it asks for your disc image
 (`.iso`, or `.bin`/`.cue`; a raw `.bin` is converted to an `.iso` once), checks it is the USA or Europe release with the
-expected executable, copies only that executable, and starts the matching game binary: `rc_revenge_pro_usa.exe` or
-`rc_revenge_pro_eu.exe` beside it, or in this source tree `build-decomp\`. Later runs go straight into
+expected executable, copies only that executable, and starts the game with it: `rc_revenge_pro.exe`
+(one program for both discs) beside it, or in this source tree `build-decomp\`. Later runs go straight into
 the game. Its choice is kept in `%APPDATA%\rc-revenge-pro\launcher.ini`, everything else in
 `%LOCALAPPDATA%\rc-revenge-pro\<usa|eu>\` (`game\` with the executable and the memory cards, `logs\` with
 `session.log` and the previous run's `session.prev.log`, `shaders\`); an `.iso` is read where it is. After a crash the
@@ -91,14 +91,14 @@ The window and taskbar icon is the game save's memory card icon (the van the PS2
 the game from the player's disc once the front end has loaded and kept as `icon.ico` in that folder (nothing from the
 game ships); from the next start the window has it at once, and the launcher adds a Start menu shortcut
 (`RC Revenge Pro Re-Amped`) with it. The `.exe` files keep a plain icon.
-A disc image as the only argument (`rc-launcher.exe "<image>"`, as a launcher such as Quiver may pass the player's game copy) plays it, setting it up first if it is not the one set up already. On Windows a game executable started with no arguments (`rc_revenge_pro_usa.exe`) hands over to `rc-launcher.exe` beside it.
+A disc image as the only argument (`rc-launcher.exe "<image>"`, as a launcher such as Quiver may pass the player's game copy) plays it, setting it up first if it is not the one set up already. On Windows `rc_revenge_pro.exe` started with no arguments hands over to `rc-launcher.exe` beside it.
 Options: `--choose-disc` (another image or release), `--version usa|eu`, `--disc <image> [--setup-only]` (no dialogs,
 for scripts). `RC_GAME_BINARY=<path>` starts another game binary.
 
 
 ## Release builds
 
-`tools\release\build.ps1 [-Versions usa,eu]` (MSYS2 as for `setup.ps1`, plus `make` and `diffutils`) builds the
+`tools\release\build.ps1` (MSYS2 as for `setup.ps1`, plus `make` and `diffutils`) builds the
 launcher and the game (one program for both discs) with a minimal static FFmpeg (built once from ffmpeg.org into `C:\msys64\opt\rc-ffmpeg-7.1.1`)
 and static libstdc++, collects them with the few DLLs they need in `dist\rc-revenge-pro-windows\`, and zips that folder
 (`dist\RC_Revenge_Pro_Re-Amped-<version>-windows-x86_64.zip` and its `.sha256`). These files contain the compiled game
