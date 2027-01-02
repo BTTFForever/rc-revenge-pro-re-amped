@@ -26,6 +26,7 @@ std::string nameOf(int player);
 void setUpRace();
 void setUpCars();
 uint32_t seed();
+void seedRace(); // the race loop sets its random numbers: the second sequence too, which the original never sets
 uint64_t build(); // this program: only the same one runs the same race
 // Test aid, without the menus: RC_NET=host or join:<address>, RC_NET_PEOPLE=<n> (the host starts with that many),
 // RC_NET_SEATS=<n> (people here), RC_NET_CARS=<n> (cars in all), with RC_BOOT_LEVEL and RC_BOOT_LAPS. Waits for the race.
@@ -46,6 +47,7 @@ void tick();        // takes the tick's inputs and steps the time
 bool racing();      // between raceBegin() and raceEnd(), with the tick clock on
 uint32_t ticks();   // ticks run so far in this race
 int32_t raceTime(); // game ms at this tick (TimerGet of the race's timer)
+bool recording();   // RC_TEST_RECORD (a test aid, rc_online.cpp): shots and car hits go to the log too
 void check();       // after a tick: the checksum the PCs compare
 
 const net::Drive &drive(int player); // this tick's

@@ -10,6 +10,9 @@ How it works and what made two PCs differ: MULTIPLAYER_DESIGN.md section 4; for 
 - The pause menu opens over the running race. The game's own "paused" (`mainVarG.pauseMenu`) is set then, so code that stops a race must
   ask `!online::on()` too.
 
+- The PCs of the user's first race drifted apart, and a race of eight froze (2027-01-03): the game's second random sequence, and a packet of effects
+  that ran over the heap. MULTIPLAYER_DESIGN.md section 4.
+
 ## Labels at the start and in the pause, an even split (2027-01-02)
 
 - P1 to P4 with the device's name: until the countdown is over, and again while the race is paused (the panels are away then, so

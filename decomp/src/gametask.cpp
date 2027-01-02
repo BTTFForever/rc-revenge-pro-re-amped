@@ -472,6 +472,21 @@ void logDrawn(int32_t time, float t)
 // The corpus's P line: every car's physics block after the logic tick's draw has been undone (positions, rotation,
 // speeds, wheels, the surface under them), and apart from it the positions and rotation. RcRaceStateHash holds the race order
 // and distances only.
+// RC_TEST_RECORD (rc_online.cpp): every car's physics block and object, each after its number and size in words.
+void RcCarBlocks(std::vector<uint32_t> &out)
+{
+    for (int32_t i = 0; i < at<int32_t>(kNoObjects); ++i)
+        if (const uint32_t obj = objectAt(i); obj && at<uint32_t>(obj + 0x20u))
+        {
+            const size_t from = out.size(), phys = interp::kPhysBytes / 4u, own = 0x220u / 4u;
+            out.resize(from + 2 + phys + own);
+            out[from] = static_cast<uint32_t>(i);
+            out[from + 1] = static_cast<uint32_t>(phys + own);
+            std::memcpy(&out[from + 2], guest_host(at<uint32_t>(obj + 0x20u)), phys * 4u);
+            std::memcpy(&out[from + 2 + phys], guest_host(obj), own * 4u);
+        }
+}
+
 void RcCarStateHash(uint32_t &place, uint32_t &all)
 {
     const auto mix = [](uint32_t h, uint32_t from, uint32_t bytes)

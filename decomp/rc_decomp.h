@@ -278,12 +278,32 @@ R guest_call(uint32_t address, A... args)
         return static_cast<R>(getRegU32(&ctx, 2));
 }
 
+// Online races (rc_online.cpp): the original reads stack and registers it never set in places (a fired weapon's radius, a car's
+// push from a touch without depth), and what is there depends on what each PC drew. While this is set every frame starts empty
+// and such words are 0, so that the PCs of a race agree. Offline they are what the original had.
+inline bool g_cleanStack = false;
+inline uint32_t g_stackFill = 0; // what it starts with: 0, but for a test aid (rc_online.cpp, RC_NET_CLEAN=2)
+inline void fillStack(void *to, uint32_t bytes)
+{
+    if (g_stackFill == 0)
+        std::memset(to, 0, bytes);
+    else
+        for (uint32_t i = 0; i + 4u <= bytes; i += 4u)
+            std::memcpy(static_cast<uint8_t *>(to) + i, &g_stackFill, 4);
+}
+
 // A word the original reads from its own stack frame without writing it first, so it holds whatever an earlier call
 // left there. frameSize is the original's frame size and offset the word's place in that frame. A native function
 // does not move $sp, so the original's frame starts frameSize below the caller's $sp.
 template <typename T>
 T stale_stack(uint32_t frameSize, uint32_t offset)
 {
+    if (g_cleanStack)
+    {
+        T filled{};
+        std::memcpy(&filled, &g_stackFill, std::min(sizeof filled, sizeof g_stackFill));
+        return filled;
+    }
     const uint32_t sp = getRegU32(&g_runtime->eeScheduler().runningContext(), 29);
     T value;
     std::memcpy(&value, guest_host(sp - frameSize + offset), sizeof(T));
@@ -321,6 +341,8 @@ public:
         : m_ctx(g_runtime->eeScheduler().runningContext()), m_sp(getRegU32(&m_ctx, 29) - size), m_size(size)
     {
         SET_GPR_S32((&m_ctx), 29, static_cast<int32_t>(m_sp));
+        if (g_cleanStack)
+            fillStack(guest_host(m_sp), m_size);
     }
     ~GuestFrame() { SET_GPR_S32((&m_ctx), 29, static_cast<int32_t>(m_sp + m_size)); }
     GuestFrame(const GuestFrame &) = delete;

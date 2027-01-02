@@ -37,7 +37,7 @@ struct Config // the host's choices
     uint8_t level = 1, laps = 3, cars = 8, pickups = 1, reverse = 0, mirror = 0;
 };
 enum class Phase : uint8_t { Off, Joining, Lobby, Race, Failed };
-enum class Why : uint8_t { None, NoAnswer, Full, OtherBuild, OtherDisc, InRace, HostLeft, Lost, Left, NoSocket, BadAddress };
+enum class Why : uint8_t { None, NoAnswer, Full, OtherBuild, OtherDisc, InRace, HostLeft, Lost, Left, NoSocket, BadAddress, HostStuck };
 
 struct View // a copy of where things stand
 {

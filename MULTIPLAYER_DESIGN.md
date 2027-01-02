@@ -151,6 +151,23 @@ host over UDP (port 5510, `RC_NET_PORT`), the host passes the presses on.
 - The trigger boxes, the camera and the vibration asked for "player 1" and "player 2" where they meant a picture or a pad.
 - The animated scenery moved on in the draw (`TSORender`), and on tracks 5, 6, 12, 17, 18 and 24 cars can hit a part of it. A PC that left
   out a picture to catch up had it one tick behind. A tick without a picture now moves it too (`RcSceneryUndrawn`, `tso.cpp`).
+- The game has a second random sequence (`RandomGetND`) that it never starts again for a race. It decides the rockets in a pickup (1 or 3), when
+  the computer fires a bouncy bomb, the swapped steering and when the pickups appear. A copy left at the main menu for half a minute plays the
+  demo race, which moves it on, so that PC raced another race against computer cars that fired other weapons (the user's first try, 2027-01-02;
+  repeated through the menus 2027-01-03). Online the race's seed starts it too (`online::seedRace`), and the checksum every 64 ticks holds it.
+- Stack words, registers and memory fragments the original reads without setting them (a touch without depth between two cars, a weapon's radius):
+  online they start as 0 (`g_cleanStack`, rc_decomp.h). Junk put there on one PC changed no race tried, so this is a precaution.
+- Players 1 and 2 kept the steering and throttle ramps of their last race. Online `PlayerInit` clears them.
+
+One difference is left on purpose: a car near this PC's camera can have its wheels' shadow heights (wheel +0x40) from a moment later for a tick
+or two. Only the drawing reads them; the second hash of the P lines shows it.
+
+**What eight people found** (2027-01-03, eight copies on one PC that rammed each other and fired all the time, with delay and loss): the host froze
+after 13 seconds. The packet the effects' triangles go into (`gRdrPolyClass`, 512 KB) has no check of its end in the original, and what did not
+fit went over the heap behind it. It can happen in any race with enough effects in front of one camera. Now a packet three quarters full is replaced by
+one of twice the size, and a triangle that does not fit is not drawn (`rdr.cpp` `bufferHasRoom`; `RC_TEST_POLY_KB` plays a smaller one). A game that stops
+while its network goes on also kept everyone waiting for good: the host gives a guest's car to the computer after 20 seconds, and now a guest whose host
+stopped leaves after 25 (`Why::HostStuck`).
 
 **Safety.** Everything from the network is treated as hostile: fixed sizes, checked ranges, no files accepted, names cut to length
 and to the font's letters. Track Editor tracks are left out at first, because they would mean loading a stranger's file. The host sees

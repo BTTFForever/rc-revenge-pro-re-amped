@@ -18,6 +18,8 @@
 #include "vifpk.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <initializer_list>
 
 namespace rc {
@@ -942,12 +944,57 @@ void closePolyCount(sRdrPolyChannel &c)
     }
 }
 
+// Enhancement: the original never looks where a buffer ends. Eight cars that fire at once in front of one camera draw more effects
+// than fit, and the rest went over the heap behind it (a game that froze or crashed later). A buffer that gets three quarters full
+// is replaced by one of twice its size, and what does not fit is not drawn. At most 1 MB: a DMA tag counts 65535 quadwords.
+struct PolyBuffer
+{
+    uint32_t bytes = 0;
+    bool grow = false;
+};
+PolyBuffer g_polyBuffers[8][2];
+std::vector<uint32_t> g_smallBuffers; // the ones replaced: a renderer may still read them, so they go with the level
+constexpr uint32_t kPolyBufferMost = 0x100000u, kPolyRoom = 0x800u; // room for the longest polygon and the packet's end
+
+bool bufferHasRoom(int32_t channel, sRdrPolyChannel &c)
+{
+    if (channel < 0 || channel >= 8)
+        return true;
+    PolyBuffer &b = g_polyBuffers[channel][c.buffToUse & 1];
+    if (b.bytes == 0)
+        return true;
+    if (c.vifPktInUse == 0)
+    {
+        if (b.grow && b.bytes < kPolyBufferMost)
+        {
+            const uint32_t bytes = std::min(2u * b.bytes, kPolyBufferMost);
+            const uint32_t small = c.pDmaBuffer[c.buffToUse].address;
+            if (MemBlockAllocLo(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[c.buffToUse])), bytes))
+            {
+                g_smallBuffers.push_back(small);
+                b.bytes = bytes;
+            }
+            else
+                c.pDmaBuffer[c.buffToUse] = ptr32<ee_uint128>(small);
+            static const bool log = std::getenv("RC_HEAP_CHECK") != nullptr;
+            if (log)
+                std::fprintf(stderr, "[heap-check] polygon buffer %d.%d is %u KB now\n", channel, c.buffToUse, b.bytes >> 10);
+        }
+        b.grow = false;
+        return true;
+    }
+    const uint32_t used = c.vifDataPkt.pCurrent.address - c.pDmaBuffer[c.buffToUse].address;
+    if (used > b.bytes / 4u * 3u)
+        g_polyBuffers[channel][0].grow = g_polyBuffers[channel][1].grow = true;
+    return used + kPolyRoom <= b.bytes;
+}
+
 // Starts a polygon: closes the UNPACK if it is getting long, opens the packet and an UNPACK if needed, and emits the
 // render state and texture when they changed. Returns false if the channel has no texture.
 bool beginPolygon(int32_t channel, int32_t maxQuadwords)
 {
     sRdrPolyChannel &c = channelAt(channel);
-    if (!c.pCurrTexture)
+    if (!c.pCurrTexture || !bufferHasRoom(channel, c))
         return false;
     const ptr32<sceVif1Packet> packet = packetOf(c);
     const int32_t sinceCode = static_cast<int32_t>(c.vifDataPkt.pCurrent.address + 0xf - c.vifDataPkt.pVifCode.address);
@@ -1109,6 +1156,16 @@ void RdrPolyTerm()
                     MemBlockFree(ptr32<memHandle>(guest_addr(&buffer)));
         g_extraChannels = false;
     }
+    for (uint32_t small : g_smallBuffers)
+    {
+        GuestFrame frame(0x10);
+        const ptr32<memHandle> handle = frame.local<memHandle>(0);
+        *handle = memHandle(small);
+        MemBlockFree(handle);
+    }
+    g_smallBuffers.clear();
+    for (auto &channel : g_polyBuffers)
+        channel[0] = channel[1] = PolyBuffer{};
     longListEnd();
 }
 
@@ -1146,6 +1203,8 @@ void RdrPolyInit()
         const uint32 size = static_cast<uint32>(G(channelSizes)[i & 3]);
         MemBlockAllocLo(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[0])), size);
         MemBlockAllocLo(ptr32<memHandle>(guest_addr(&c.pDmaBuffer[1])), size);
+        static const uint32_t test = [] { const char *v = std::getenv("RC_TEST_POLY_KB"); return v ? static_cast<uint32_t>(std::atoi(v)) << 10 : 0u; }();
+        g_polyBuffers[i][0] = g_polyBuffers[i][1] = PolyBuffer{test != 0u ? std::min(size, test) : size, false}; // (a test aid: as if smaller)
         c.buffToUse = 0;
         c.pCurrTexture = nullptr;
         c.currTexAttrib = 0xffffffffu;

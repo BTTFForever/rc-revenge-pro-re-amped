@@ -88,8 +88,19 @@ void MemFragPoolDelete(ptr32<ptr32<_sMemFragPool>> ppPool)
     MemBlockFree(ppPool.cast<memHandle>()); // A tail call, after the frame is gone.
 }
 
-// A fragment from the first block with a freed one or one never handed out, else from a new block.
+static memFragHandle takeFragment(ptr32<_sMemFragPool> pPool);
+
+// (Online a fragment starts empty, as a block does: mem.cpp onlineClear.)
 memFragHandle MemFragCreate(ptr32<_sMemFragPool> pPool)
+{
+    const memFragHandle frag = takeFragment(pPool);
+    if (g_cleanStack && frag)
+        fillStack(guest_host(frag.address), pPool->fragSize);
+    return frag;
+}
+
+// A fragment from the first block with a freed one or one never handed out, else from a new block.
+static memFragHandle takeFragment(ptr32<_sMemFragPool> pPool)
 {
     for (ptr32<_sMemFragBlock> block = pPool->pFirstBlock; block; block = block->pNextBlock)
     {

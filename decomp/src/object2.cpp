@@ -496,7 +496,7 @@ void ObjectSfxFrontEnd(int32 which)
 
 void ObjectUpdateOvertaking(ptr32<_sObject> pObject, int32, tTime time)
 {
-    const uint32_t incomingA3 = getRegU32(&g_runtime->eeScheduler().runningContext(), 7);
+    const uint32_t incomingA3 = g_cleanStack ? pObject.address : getRegU32(&g_runtime->eeScheduler().runningContext(), 7);
     if (at<int32_t>((sym::hudVarG + 0x70u)) != 0) // hudVarG.iReadySteadyGo
         return;
     GuestFrame frame(0x40);

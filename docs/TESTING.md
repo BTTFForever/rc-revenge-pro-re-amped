@@ -209,6 +209,13 @@ percentage of them, `RC_NET_DELAY` fixes the ticks between a press and its use, 
 left and how often the race waited. With `RC_CHECK_LOG` on, the R lines and the first hash of the P lines must be the same on
 every copy, tick for tick.
 
+To find out why two copies of an online race differ: `RC_TEST_RECORD=<path>` writes what everyone pressed to `<path>.drives`, and at a difference
+every car's state of the last 256 ticks to `<path>.cars` (`RC_TEST_RECORD_ALL=1`: every tick to `<path>.all`); shots and hits go to the log.
+`RC_TEST_REPLAY=<path>.drives` races it again with the same seed, level and cars. `RC_TEST_PERSON=<n>` drives this copy's person (1 up: random
+buttons and weapons, 1000 up: rams the nearest person, 2000 up: stands still). `RC_NET_SPEED=1` to `8` runs the race faster. `RC_NET_SEED2=0` leaves
+the second random sequence as it was and `RC_NET_CLEAN=0` the leftover memory (the old behaviour); `RC_NET_CLEAN=2` fills it with junk. Give the
+copies different pasts too: one left at the main menu until its demo race has played.
+
 ## Vulkan validation layer
 
 The Khronos validation layer checks every Vulkan call the renderer makes. On Windows it comes from MSYS2

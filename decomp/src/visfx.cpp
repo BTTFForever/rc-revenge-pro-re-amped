@@ -11,6 +11,7 @@
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_frame_tick.h"
+#include "../rc_online.h"
 #include "../rc_split.h"
 
 #include <emmintrin.h>
@@ -330,6 +331,14 @@ void VfxDelete(ptr32<_sVfx_Object> pFX)
     const ptr32<memHandle> handle = frame.local<memHandle>(0);
     *handle = memHandle(pFX.address);
     visFxClass &fx = G(visFxVarG);
+    if (online::recording()) // (a test aid: an effect that has ended already)
+    {
+        ptr32<_sVfx_Object> k = fx.vfxHeader;
+        while (k && k != pFX)
+            k = k->Next;
+        if (!k)
+            std::fprintf(stderr, "[stale] an effect at %08x that is not in the list is deleted\n", pFX.address);
+    }
     if (pFX->Prev)
         pFX->Prev->Next = pFX->Next;
     if (pFX->Next)

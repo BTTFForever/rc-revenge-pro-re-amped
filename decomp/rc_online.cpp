@@ -22,11 +22,14 @@ namespace ps2_host_input { void requestLiveQuit(); } // the runtime's
 
 namespace rc {
 net::Drive RcReadDrive(int pad); // ai.cpp: what a pad here asks of its car
+net::Drive RcTestPerson(int player, uint32_t seed); // ai.cpp (a test aid)
+void RcTestArm(uint32_t tick);                         // (every weapon in turn for everyone)
 bool RcPadHasMenu(int pad);      // main2.cpp: its player has the pause menu
 bool RcFlyingBy();               // camera.cpp: the first picture still flies over the start
 void RcStartCountdown();         // camera.cpp
 void RcComputerDrives(int player); // ai.cpp
 void RcCarStateHash(uint32_t &place, uint32_t &all); // gametask.cpp
+void RcCarBlocks(std::vector<uint32_t> &out);        // gametask.cpp (a test aid)
 uint32_t &randState();
 } // namespace rc
 
@@ -64,6 +67,43 @@ int envInt(const char *name, int fallback)
     const char *v = std::getenv(name);
     return v && *v ? std::atoi(v) : fallback;
 }
+// Test aids for a race that came out differently on two PCs. RC_TEST_RECORD=<path>: what everyone asked at every tick goes to
+// <path>.drives when the race ends or differs, and the cars of the last ticks to <path>.cars when it differs.
+// RC_TEST_REPLAY=<a .drives file>: the race gets those inputs (with the same track, cars and seed: the log has them).
+struct Record
+{
+    const char *path = std::getenv("RC_TEST_RECORD");
+    std::vector<net::Drive> drives, replay;
+    std::array<std::vector<uint32_t>, 256> cars; // of the last ticks, each after the tick and the two random numbers
+    bool written = false;
+    Record()
+    {
+        if (const char *v = std::getenv("RC_TEST_REPLAY"); v && *v)
+        {
+            std::ifstream file(v, std::ios::binary);
+            net::Drive d;
+            while (file.read(reinterpret_cast<char *>(&d), sizeof d))
+                replay.push_back(d);
+            std::fprintf(stderr, "[online] replaying %zu ticks\n", replay.size() / net::kPeople);
+        }
+    }
+    void save()
+    {
+        if (path && *path)
+            std::ofstream(std::string(path) + ".drives", std::ios::binary).write(reinterpret_cast<const char *>(drives.data()), static_cast<std::streamsize>(drives.size() * sizeof(net::Drive)));
+    }
+    void saveCars()
+    {
+        std::ofstream file(std::string(path) + ".cars", std::ios::binary);
+        for (const auto &c : cars)
+        {
+            const uint32_t words = static_cast<uint32_t>(c.size());
+            file.write(reinterpret_cast<const char *>(&words), 4).write(reinterpret_cast<const char *>(c.data()), words * 4);
+        }
+    }
+};
+Record &record() { static Record r; return r; }
+
 bool raceOver() { return static_cast<uint32_t>(G(mainVarG).status) == 0x20u; } // everyone is home: nothing anyone presses matters
 
 } // namespace
@@ -105,6 +145,17 @@ std::string nameOf(int player)
 }
 uint32_t seed() { return g_race.seed; }
 
+// RandomGetND: the game calls it "non-deterministic" and carries it on from whatever came before, but it decides things: when the
+// computer fires a bouncy bomb, how many rockets a pickup holds, the swapped steering, when the pickups start.
+void seedRace()
+{
+    if (!g_on)
+        return;
+    std::fprintf(stderr, "[online] the second random sequence stood at %08x\n", static_cast<uint32_t>(G(randomVarG).seedND));
+    if (const int test = envInt("RC_NET_SEED2", 1); test != 0) // test aids: 0 leaves it as it was, others start it elsewhere
+        G(randomVarG).seedND = (g_race.seed ^ 0x5bd1e995u) + static_cast<uint32_t>(test - 1);
+}
+
 void setUpRace()
 {
     g_race = net::view();
@@ -115,6 +166,9 @@ void setUpRace()
             g_here[g_locals++] = i;
     if (g_locals == 0)
         g_on = false, g_locals = 1;
+    g_cleanStack = g_on && envInt("RC_NET_CLEAN", 1) != 0;
+    // (Test aids: 0 leaves it as it was; 2 fills it with something else, so that against a PC with 1 whatever reads it shows.)
+    g_stackFill = envInt("RC_NET_CLEAN", 1) == 2 ? 0x42c842c8u : 0u; // 100.13 as a float, 17096 as a short
     if (!g_on)
         return;
     mainClass &m = G(mainVarG);
@@ -237,6 +291,19 @@ void raceBegin()
     g_passMs = 0.0f;
     for (net::Drive &d : g_drives)
         d = net::Drive{};
+    Record &r = record();
+    r.drives.clear();
+    for (auto &c : r.cars)
+        c.clear();
+    r.written = false;
+    if (g_on && r.path)
+    {
+        std::fprintf(stderr, "[online] recording: level %d laps %d cars %d pickups %d reverse %d mirror %d seed %u, people's cars", g_race.config.level, g_race.config.laps,
+                     g_race.config.cars, g_race.config.pickups, g_race.config.reverse, g_race.config.mirror, g_race.seed);
+        for (int i = 0; i < g_race.people; ++i)
+            std::fprintf(stderr, " %d", g_race.person[i].car);
+        std::fprintf(stderr, "\n");
+    }
 }
 
 static void report()
@@ -250,10 +317,12 @@ void raceEnd()
 {
     if (g_on && g_racing && envInt("RC_NET_LOG", 0) != 0)
         report();
+    if (g_on && g_racing)
+        record().save();
     g_racing = false;
     if (g_on)
         net::backToLobby();
-    g_on = false;
+    g_on = g_cleanStack = false;
 }
 
 static void readPads()
@@ -263,6 +332,9 @@ static void readPads()
     {
         if (!RcPadHasMenu(v))
             drives[v] = RcReadDrive(v);
+        // RC_TEST_PERSON=<n> (a test aid): a driver who presses every button, by the same way as a pad's presses.
+        if (static const int person = envInt("RC_TEST_PERSON", 0); person != 0)
+            drives[v] = RcTestPerson(g_here[v], static_cast<uint32_t>(person));
         if (g_skip || !RcFlyingBy())
             drives[v].bits |= net::kReady;
     }
@@ -285,7 +357,8 @@ bool due()
     int count = 0;
     const bool alone = raceOver() || over(); // what the others press no longer matters
     const float off = alone ? 0.0f : std::clamp(net::ahead(), -4.0f, 4.0f);
-    const auto period = std::chrono::microseconds(static_cast<int64_t>(static_cast<float>(kTickUs) * (1.0f + off * 0.0125f)));
+    static const float speed = static_cast<float>(std::clamp(envInt("RC_NET_SPEED", 1), 1, 8)); // a test aid: the race sooner over
+    const auto period = std::chrono::microseconds(static_cast<int64_t>(static_cast<float>(kTickUs) / speed * (1.0f + off * 0.0125f)));
     while (now >= g_next && count < kMostTicks)
     {
         const uint32_t tick = g_ticks + static_cast<uint32_t>(count);
@@ -352,6 +425,13 @@ void tick()
         if (raceOver() || over() || !net::take(g_ticks, g_drives))
             for (net::Drive &d : g_drives)
                 d.bits &= net::kGone, d.sticks[0] = d.sticks[1] = d.sticks[2] = d.sticks[3] = 0;
+        Record &r = record();
+        if (const size_t at = static_cast<size_t>(g_ticks) * net::kPeople; at + net::kPeople <= r.replay.size())
+            std::copy_n(r.replay.begin() + static_cast<std::ptrdiff_t>(at), net::kPeople, g_drives);
+        if (r.path)
+            r.drives.insert(r.drives.end(), g_drives, g_drives + net::kPeople);
+        if (static const int person = envInt("RC_TEST_PERSON", 0); person != 0 && g_ticks % 120 == 119)
+            RcTestArm(g_ticks);
         for (int i = 0; i < g_race.people; ++i)
         {
             if ((g_drives[i].bits & net::kGone) != 0 && (g_gone & (1u << i)) == 0)
@@ -372,16 +452,34 @@ void tick()
 }
 
 bool racing() { return g_racing; }
+bool recording() { return g_on && record().path; }
 uint32_t ticks() { return g_ticks; }
 int32_t raceTime() { return static_cast<int32_t>(g_ticks * kTickUs / 1000u); }
 
 void check()
 {
+    if (Record &r = record(); g_on && r.path && !r.written)
+    {
+        std::vector<uint32_t> &c = r.cars[g_ticks % r.cars.size()];
+        c.assign({g_ticks, randState(), static_cast<uint32_t>(G(randomVarG).seed), static_cast<uint32_t>(G(randomVarG).seedND)});
+        RcCarBlocks(c);
+        static const bool every = envInt("RC_TEST_RECORD_ALL", 0) != 0; // every tick (about 9 KB each) to <path>.all
+        if (every)
+        {
+            static std::ofstream all(std::string(r.path) + ".all", std::ios::binary);
+            const uint32_t words = static_cast<uint32_t>(c.size());
+            all.write(reinterpret_cast<const char *>(&words), 4).write(reinterpret_cast<const char *>(c.data()), words * 4);
+        }
+        if (g_ticks % 300 == 0)
+            r.save();
+        if (net::differs() != 0)
+            r.written = true, r.saveCars(), r.save();
+    }
     if (!g_on || raceOver() || g_ticks % net::kCheckEvery != 0)
         return;
     uint32_t place = 0, all = 0;
     RcCarStateHash(place, all);
-    net::check(g_ticks, (place ^ randState()) * 16777619u ^ G(randomVarG).seed);
+    net::check(g_ticks, ((place ^ randState()) * 16777619u ^ G(randomVarG).seed) * 16777619u ^ G(randomVarG).seedND);
 }
 
 const net::Drive &drive(int player) { return g_drives[player & 7]; }

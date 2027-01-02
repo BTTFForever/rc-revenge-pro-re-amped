@@ -1465,6 +1465,7 @@ const char *why(net::Why w)
     case net::Why::InRace: return "That race is on; try again when it is over";
     case net::Why::HostLeft: return "The host has left";
     case net::Why::Lost: return "The connection was lost";
+    case net::Why::HostStuck: return "The host's game has stopped";
     case net::Why::NoSocket: return "The network can't be used (is another copy hosting?)";
     case net::Why::BadAddress: return "That address was not found";
     default: return "";

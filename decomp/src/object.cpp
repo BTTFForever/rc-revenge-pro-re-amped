@@ -787,6 +787,14 @@ void ObjectWeaponAffect(ptr32<_sObject> pObject, tTime time)
     {
         const uint32_t fx = squirt.address;
         const int32_t stage = at<int32_t>(fx + 0x1d4u);
+        if (online::recording()) // (a test aid: is that effect still the car's oil?)
+        {
+            ptr32<_sVfx_Object> k = G(visFxVarG).vfxHeader;
+            while (k && k != squirt)
+                k = k->Next;
+            if (!k || at<uint32_t>(fx + 8u) != sym::VfxHandler_OilDump)
+                std::fprintf(stderr, "[stale] player %d's oil at %08x has ended, stage %d\n", o.playerNo, fx, stage);
+        }
         if (stage == 1)
         {
             const uint32_t def = frame.local<uint8_t>(0).address; // specialFire (+2) is left as the stack has it

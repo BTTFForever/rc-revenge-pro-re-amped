@@ -5,6 +5,7 @@
 // physics timestep. Each wheel is also a collision sphere: the first four spheres are the wheels.
 
 #include "ai_fuzz.h"
+#include "../rc_online.h"
 #include "physics_fuzz.h"
 #include "ee_math.h"
 
@@ -680,6 +681,8 @@ void FCollisionResponseCarCar(ptr32<_sFPhysLibCar> pCar)
     normal.y = stale_stack<ee_float>(0x50, 4);
     normal.z = stale_stack<ee_float>(0x50, 8);
     ptr32<_sFPhysLibCar> other(getRegU32(&g_runtime->eeScheduler().runningContext(), 14));
+    if (g_cleanStack) // (online every PC takes the same: no push)
+        other = pCar;
     int32_t bestSphere = -1;
     ee_float best = -1.0f;
     const sFVec startPos = car.pos;
@@ -709,6 +712,8 @@ void FCollisionResponseCarCar(ptr32<_sFPhysLibCar> pCar)
         }
     }
 
+    if (online::recording())
+        std::fprintf(stderr, "[hit] %u car %x other %x%s\n", online::ticks(), pCar.address, other.address, bestSphere < 0 ? " without depth" : "");
     const ee_float push = best * kS;
     car.pos.y = startPos.y + normal.y * push * F(0.25);
     car.pos.x = startPos.x + normal.x * push * F(0.25);

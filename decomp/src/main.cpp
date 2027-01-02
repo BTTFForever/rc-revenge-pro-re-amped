@@ -513,6 +513,7 @@ void MainGameLevelInit()
         guest_call(kMeshSetQuality, splitScreen() == 0 ? 2 : 0);
         call(kAnimReinit);
         guest_call(kRandomSetSeed, online::on() ? online::seed() : at<uint32_t>((sym::sysTimerVarG + 0x8u)));
+        online::seedRace();
         if (at<uint32_t>(kMain + 0x3a8u) != 0)
         {
             guest_call(kPrintf, (sym::sec_rodata + 0xff0u));

@@ -1597,6 +1597,9 @@ void PlayerInit(int32 noPlayers)
         if (layout < 5)
             std::memcpy(pair.player[p].keys, (p == 0 ? kPlayer1 : kPlayer2)[layout == 4 ? 0 : layout], 12);
     }
+    if (online::on()) // (the last race's steering and throttle ramps stay in the original; each PC's last race was another)
+        for (int p = 0; p < 2; ++p)
+            pair.player[p].input = pair.player[p].prevInput = sPlayerInput{};
     pair.noPlayers = noPlayers;
     InputSetVibrationFlags(INPUT_MULTITAP_1, frontEnd.gameStateData.playerConfig[0].vibrationOnOff == 0 ? 1 : 0);
     if (noPlayers == 2)
@@ -1917,6 +1920,71 @@ net::Drive RcReadDrive(int pad)
             add(PLAYER_INPUT_ACCELERATE_HARD);
     }
     return drive;
+}
+
+// RC_TEST_PERSON (rc_online.cpp): steers along the track's nodes and now and then does one of everything a person can. Only reads the race.
+net::Drive RcTestPerson(int player, uint32_t seed)
+{
+    static uint32_t dice[players::kMaxPlayers] = {}, doing[players::kMaxPlayers] = {};
+    static int left[players::kMaxPlayers] = {};
+    const int p = player & 7;
+    if (dice[p] == 0)
+        dice[p] = seed * 7919u + static_cast<uint32_t>(p) * 104729u + 1u;
+    const auto roll = [&](uint32_t n) { dice[p] = dice[p] * 1664525u + 1013904223u; return (dice[p] >> 16) % n; };
+    net::Drive drive;
+    const ptr32<_sObject> pObj = players::player(p).pObject;
+    if (seed >= 2000 || !pObj || !pObj->pPhysics) // 2000 and more: stands still
+        return drive;
+    const _sFPhysLibCar &car = *pObj->pPhysics;
+    ptr32<_sAINode> node = pObj->carAI.pCurNode;
+    for (int k = 0; k < 3 && node && node->next[0]; ++k)
+        node = node->next[0];
+    // Half of the time (from seed 1000 on always) the nearest other person is the aim instead, to run into them.
+    ptr32<_sObject> victim;
+    float nearest = 1500.0f;
+    for (int other = 0; other < players::humans(); ++other)
+        if (const ptr32<_sObject> o = players::player(other).pObject; other != p && o && (seed >= 1000 || (online::ticks() / 300 + static_cast<uint32_t>(p)) % 2 == 0))
+            if (const float d = std::hypot(o->pos16.x.v - pObj->pos16.x.v, o->pos16.z.v - pObj->pos16.z.v); d < nearest)
+                nearest = d, victim = o;
+    if (node || victim)
+    {
+        const float x = (victim ? victim->pos16.x.v : static_cast<float>(node->centre.vx)) - pObj->pos16.x.v;
+        const float z = (victim ? victim->pos16.z.v : static_cast<float>(node->centre.vz)) - pObj->pos16.z.v;
+        const float side = (car.mat.Xx.v * x + car.mat.Zx.v * z) / (4096.0f * std::max(std::sqrt(x * x + z * z), 1.0f));
+        drive.sticks[0] = static_cast<int8_t>(std::clamp(side * 200.0f, -127.0f, 127.0f));
+    }
+    const bool keyboard = seed % 2 != 0 && seed < 2000; // odd seeds: steers by the arrow keys
+    const uint32_t arrows = !keyboard ? 0u : drive.sticks[0] < -25 ? PLAYER_INPUT_LEFT : drive.sticks[0] > 25 ? PLAYER_INPUT_RIGHT : 0u;
+    if (keyboard)
+        drive.sticks[0] = 0;
+    if (--left[p] < 0)
+    {
+        static constexpr uint32_t kMoves[] = {PLAYER_INPUT_FIRE, PLAYER_INPUT_FIRE, PLAYER_INPUT_FIRE, PLAYER_INPUT_FIRE | PLAYER_INPUT_UP, PLAYER_INPUT_FIRE | PLAYER_INPUT_DOWN,
+                                              PLAYER_INPUT_HANDBRAKE, PLAYER_INPUT_HANDBRAKE | PLAYER_INPUT_HANDBRAKE_HARD, PLAYER_INPUT_RIGHT_CAR, PLAYER_INPUT_RESET_CAR,
+                                              PLAYER_INPUT_CAMERA_MODE, PLAYER_INPUT_LOOK_BACKWARDS, PLAYER_INPUT_REVERSE, PLAYER_INPUT_LEFT, PLAYER_INPUT_RIGHT};
+        doing[p] = doing[p] != 0 ? 0u : kMoves[roll(static_cast<uint32_t>(std::size(kMoves)))];
+        left[p] = static_cast<int>(roll(25)) + 2;
+    }
+    drive.bits = doing[p] | arrows;
+    if ((drive.bits & (PLAYER_INPUT_REVERSE | PLAYER_INPUT_RESET_CAR)) == 0)
+    {
+        if (!keyboard)
+            drive.sticks[3] = -120, drive.bits |= net::kThrottle; // a trigger
+        else
+            drive.bits |= PLAYER_INPUT_ACCELERATE;
+    }
+    return drive;
+}
+
+// The same on every PC of the test.
+void RcTestArm(uint32_t tick)
+{
+    for (int p = 0; p < players::humans(); ++p)
+        if (const ptr32<_sObject> pObj = players::player(p).pObject; pObj && pObj->weaponsHeldNext == 0 && pObj->weaponType == 0)
+        {
+            pObj->weaponsHeldNext = static_cast<decltype(pObj->weaponsHeldNext)>(1);
+            pObj->weaponsHeldTypeNext = static_cast<decltype(pObj->weaponsHeldTypeNext)>((tick / 120 * 7 + static_cast<uint32_t>(p) * 5) % 19 + 1);
+        }
 }
 
 // A player's input: what they ask (their pad, or what arrived from it in an online race). The previous input is kept. With the track

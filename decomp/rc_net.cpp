@@ -664,7 +664,8 @@ void service(State &s)
     if (s.v.phase == Phase::Race)
     {
         // The host: a player whose inputs everyone has waited for too long is driven by the computer from here on.
-        if (s.v.host && !s.raceDone)
+        // A guest whose host does not do that: the host's game itself has stopped (its network goes on by itself), and the race is over.
+        if (!s.raceDone)
         {
             int missing = -1;
             for (int i = 0; i < s.v.people && missing < 0; ++i)
@@ -674,7 +675,9 @@ void service(State &s)
                 s.waitSince = 0;
             else if (s.waitSince == 0)
                 s.waitSince = now;
-            else if (now - s.waitSince > (s.tick <= static_cast<uint32_t>(s.v.delay) ? kStuckLoading : kStuck))
+            else if (const int64_t most = s.tick <= static_cast<uint32_t>(s.v.delay) ? kStuckLoading : kStuck; !s.v.host && now - s.waitSince > most + 5000)
+                return fail(s, Why::HostStuck);
+            else if (s.v.host && now - s.waitSince > most)
             {
                 for (size_t i = s.peers.size(); i-- > 0;)
                     if (s.peers[i].pc == s.v.person[missing].pc)

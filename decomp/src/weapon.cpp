@@ -9,6 +9,7 @@
 
 #include "weapon.h"
 #include "../rc_frame_tick.h"
+#include "../rc_online.h"
 #include "../rc_realtime.h"
 #include "../rc_vfx_pace.h"
 #include <algorithm>
@@ -554,6 +555,8 @@ ptr32<_sWeapon> WeaponCreate(ptr32<vec16_> pPos, tTime time, ptr32<_sWeaponDef> 
     w.no = def.no;
     w.oColrad = rad;
     w.pAINode = ptr32<_sAINode>(nullptr);
+    if (online::recording())
+        std::fprintf(stderr, "[shot] %u player %d weapon %d target %d radius %d\n", online::ticks(), owner, def.no, def.target, def.rad);
     w.target = def.target;
     w.sfxHandle2 = -1;
     w.specialFire = def.specialFire;
