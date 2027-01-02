@@ -1,4 +1,14 @@
 
+## Labels at the start and in the pause, an even split (2027-01-02)
+
+- P1 to P4 with the device's name: until the countdown is over, and again while the race is paused (the panels are away then, so
+  they sit at the edge). Gone during the race (user).
+- **Player 1's picture was smaller than player 2's** one above the other (user): the USA game cuts at line 112 of 240 with the
+  centres 56 from the middle, 109 lines against 126. Its map, wrong-way signs and unused frame offset are placed for a cut at 120. Now
+  the middle in both versions (`rc_split.h` `kSecondHalfTop`, `kSecondViewDown`); Europe's numbers are the same as before.
+- The split-screen recordings of both versions passed without pictures (races, films, sound, cards), then were recorded again.
+- `RC_HUD_TEST=1` shows a black weapon box: it skips the pickup, which loads the picture. Real pickups are right.
+
 ## Shader preparation (2026-12-29)
 
 Planned for the loading screens, not needed there: both renderers make what a race draws with at the start (`Gs2dVk::create`, every

@@ -131,9 +131,9 @@ void viewTag(uint32_t index)
     tag.index = index;
     const int32_t isSplit = splitScreen() != 0 ? 1 : 0;
     tag.scissor[0] = 3;
-    tag.scissor[1] = isSplit && index == 1 ? 0x70 : 3;
+    tag.scissor[1] = isSplit && index == 1 ? split::kSecondHalfTop : 3;
     tag.scissor[2] = 0x27d;
-    tag.scissor[3] = isSplit && index == 0 ? 0x6f : 0xed;
+    tag.scissor[3] = isSplit && index == 0 ? split::kSecondHalfTop - 1 : scissorBottom();
     int x1, y1, x2, y2;
     if (isSplit && split::scissor(split::windowOf(static_cast<int>(index)), x1, y1, x2, y2)) // vertical split screen
     {
@@ -925,7 +925,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
                 if (sideBySide) // the left half, no vertical offset
                     guest_call(kRdrStateSetScissor, 0, sx1, sy1, sx2, sy2);
                 else
-                    guest_call(kRdrStateSetScissor, 0, scissorLeft(), scissorTop(), scissorRight(), RC_VERSION_EU ? 0x7f : 0x6f);
+                    guest_call(kRdrStateSetScissor, 0, scissorLeft(), scissorTop(), scissorRight(), split::kSecondHalfTop - 1);
                 at<uint32_t>(kFrameSplit) = 1;
                 send(sideBySide ? 0u : RC_VERSION_EU ? 0xc2800000u : 0xc2700000u); // -64.0f, USA -60.0f
             }
@@ -943,7 +943,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
             if (sideBySide) // the right half
                 guest_call(kRdrStateSetScissor, 0, sx1, sy1, sx2, sy2);
             else
-                guest_call(kRdrStateSetScissor, 0, scissorLeft(), RC_VERSION_EU ? 0x80 : 0x70, scissorRight(), scissorBottom());
+                guest_call(kRdrStateSetScissor, 0, scissorLeft(), split::kSecondHalfTop, scissorRight(), scissorBottom());
             at<uint32_t>(kFrameSplit) = static_cast<uint32_t>(split::viewOfWindow(windowId) + 1);
             send(sideBySide ? 0u : RC_VERSION_EU ? 0x42800000u : 0x42700000u); // 64.0f, USA 60.0f
         }

@@ -52,9 +52,9 @@ float widenHalfAngle(float half)
 namespace {
 // GS coordinates in 12.4 fixed point: the screen's left edge, centre and right edge (the 2D offset is 2048 - 320), and
 // its top (the menus' 2D origin and the frame's first line: the HUD's origin is 8 lines lower in USA), vertical centre
-// (the line between a split screen's halves: the 3D scissors end the top half at line 0x70, Europe 0x80) and half height.
+// and half height; and the line between a split screen's halves, the frame's own middle (rc_split.h kSecondHalfTop).
 constexpr int32_t kLeftX = 0x6c0 << 4, kCentreX = 0x800 << 4, kRightX = (0x6c0 + 640) << 4;
-constexpr int32_t kScreenTopY = 0x780 << 4, kHalfLines = (kScreenLines / 2) << 4, kCentreY = kScreenTopY + kHalfLines;
+constexpr int32_t kScreenTopY = 0x780 << 4, kHalfLines = (kScreenLines / 2) << 4, kCentreY = kScreenTopY + kHalfLines, kSplitY = 2048 << 4;
 constexpr uint32_t kAuto = 11; // AnchorScope::kAuto
 
 int32_t anchorX(uint32_t anchor)
@@ -170,10 +170,7 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
     // Player 1's half on the PS2: the HUD's by the player it is drawn for (a panel sliding in at the start crosses the
     // line), other 2D by where it is.
     const bool first = half >= 0 ? half == 0 : midY < kCentreY;
-    // Player 2's HUD: in USA 8 lines higher in its half than player 1's in its own (the HUD's origin is 8 lines below
-    // the frame's top, player 2's panel 0x70 lines below that, the halves meet 0x78 down); Europe's 0x80 is the half.
-    constexpr int32_t kSecondLift = RC_VERSION_EU ? 0 : 8 << 4;
-    const int32_t srcTop = first ? top : kCentreY - kSecondLift, srcBottom = first ? kCentreY : bottom - kSecondLift;
+    const int32_t srcTop = first ? top : kCentreY, srcBottom = first ? kCentreY : bottom;
     const int32_t left = first ? kLeftX : kCentreX + gap, right = first ? kCentreX - gap : kRightX;
     float dx, dy, ax, ay;
     if (across)
@@ -425,9 +422,9 @@ void AnchorScope::apply()
     // line between them, as the map is, toward that line).
     int32_t top = kCentreY - kHalfLines, bottom = kCentreY + kHalfLines;
     const int32_t midY = (w.minY + w.maxY) / 2;
-    const bool across = m_split && w.minY < kCentreY - (8 << 4) && w.maxY > kCentreY + (8 << 4);
+    const bool across = m_split && w.minY < kSplitY - (8 << 4) && w.maxY > kSplitY + (8 << 4);
     if (m_split && !across)
-        (midY < kCentreY ? bottom : top) = kCentreY;
+        (midY < kSplitY ? bottom : top) = kSplitY;
     float ax, ay, seenX = 0.0f, seenY = 0.0f;
     if (m_kind == Ui)
     {

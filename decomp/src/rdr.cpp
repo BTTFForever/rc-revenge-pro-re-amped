@@ -1207,11 +1207,7 @@ void RdrPolyInitCamera(int32_t channel)
     putf(0x168, eye[2]);
     put(0x16c, 0x3f800000); // 1.0
     const int32_t player = G(gRdrPolyPlayer);
-#if RC_VERSION_EU
-    put(0x114, player == 1 ? 0x44f80000u : player == 2 ? 0x45040000u : 0x45000000u); // 1984, 2112 or 2048
-#else
-    put(0x114, player == 1 ? 0x44f90000u : player == 2 ? *static_cast<uint32_t *>(guest_host(sym::lit4_327bf8)) : 0x45000000u);
-#endif
+    putf(0x114, ee_float(player == 1 ? 2048.0f - rc::split::kSecondViewDown : player == 2 ? 2048.0f + rc::split::kSecondViewDown : 2048.0f));
     // Vertical split screen (rc_split.h): the half's x centre, the screen's y centre. The ring's packets keep what was
     // written last, so the x centre is always written.
     putf(0x110, ee_float(rc::split::centreX()));

@@ -6,6 +6,9 @@ game was run for it. Points marked **(check)** are expectations to be tested, no
 Asked for by the user: split screen for up to 4 players, then online play "done properly so each player only sees their
 screen the same way they do in single player", with the players' names floating above the cars in races.
 
+**Paused by the user on 2027-01-02** after stage 3, for one game from both discs (`ONE_VERSION_DESIGN.md`). Decided: up to 8 people in an
+online race. Stage 4 is next when it goes on.
+
 ## 1. What the game has today
 
 **Two players, in fixed pairs.** Nearly everything about a second player is an array of two or an "if player 1 else player 2":

@@ -83,8 +83,11 @@ public:
 private:
     bool m_before;
 };
-// The y centre of player 2's view one above the other, from the screen's (RdrPolyInitCamera).
-constexpr float kSecondViewDown = RC_VERSION_EU ? 64.0f : 56.0f;
+// One above the other, the halves meet in the screen's middle, and their y centres are a quarter of its lines from it: Europe's own
+// numbers (128; 64). The USA game cut at line 112 of 240, with centres at 56, which left player 1 the smaller picture (109 lines
+// against 126; user report, 2027-01-02), while its map, signs and frame offset were already placed for a cut at 120.
+constexpr int kSecondHalfTop = kScreenLines / 2;
+constexpr float kSecondViewDown = static_cast<float>(kScreenLines) / 4.0f;
 
 // View3dInitViewconeReject: the view cone's half width and height (negative, in the window's units: 160 pixels across
 // half a 4:3 screen at the projection distance) for a half side by side, from the window's width.

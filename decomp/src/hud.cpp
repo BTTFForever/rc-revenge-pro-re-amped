@@ -30,9 +30,9 @@
 
 // Europe variants (NOTES.md "Europe version"): the PAL screen is 256 lines, so the 2D origin's y is 0x780 instead of
 // 0x788 (HudSprite*, HudWrongWayX, HudLost, HudMenuBorder; kScreenTop), and the panel's layout moves: HudCreate (the
-// second player's weapon 0xe8 down instead of 200), HudTopRight (the second player's panel 0x80 lower instead of
-// 0x70, the position 8 to the right), HudBottomRight (the speedometer 0x20 lower, 12 to the right; in a split screen
-// no 8-line lift for the second player), HudBottomLeft (the map 0x10 from the left, 0xf6 or 0xa0 down), HudMiddle
+// second player's weapon 0xe8 down instead of 200), HudTopRight (the position 8 to the right), HudBottomRight (the
+// speedometer 0x20 lower, 12 to the right; the second player's panels are half a screen down in both versions now,
+// rc_split.h kSecondHalfTop), HudBottomLeft (the map 0x10 from the left, 0xf6 or 0xa0 down), HudMiddle
 // (the second half's signs at 0xb0, the weapon count 4 below its icon's top instead of 12), HudPanel ("DEMO" at 0xdc).
 RC_VERSION_VARIANT(HudCreate)
 RC_VERSION_VARIANT(HudSprite)
@@ -476,7 +476,7 @@ void HudTopRight(ptr32<_sObject> pObj, int8 arg1, int8 player)
         anchorScope.toLeft(leftBy(0x212, 25));
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudTopRight, static_cast<uint32_t>(player)}, &hud);
     const uint32_t car = pObj.address;
-    const int32_t down = player == 0 ? 0 : (RC_VERSION_EU ? 0x80 : 0x70);
+    const int32_t down = player == 0 ? 0 : split::kSecondHalfTop;
     const rc::draw2d::Nudge nudge(g_slideRest, -g_slideRest);
     const uint32_t res = hudRes();
     {
@@ -561,13 +561,7 @@ void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player)
         if (size == 2)
         {
             const int32_t half = y / 2;
-#if RC_VERSION_EU
-            y = player == 1 ? half + 0x70 : half - 0x10;
-#else
-            y = player == 1 ? half + 0x68 : half - 0x10;
-            if (player != 0)
-                y -= 8;
-#endif
+            y = half - 0x10 + (player == 1 ? split::kSecondHalfTop : 0);
         }
         else
         {
@@ -792,8 +786,8 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
         HudSpriteMirror(ptr32<_sSprite>(at<uint32_t>(res + 8u)), mapX, mapY, 0x2282828);
 }
 
-// Enhancement: whose picture it is, beside the position when several people play on this PC (user, 2027-01-01): "P1", and before the
-// start what they play with.
+// Enhancement: whose picture it is and what they play with ("P1 DualSense"), beside the position when several people play on this
+// PC (user, 2027-01-02): until the countdown is over, and again while the race is paused.
 void HudPlayerTag(int8 size, int8 player)
 {
     const int who = at<int32_t>(kMainWhichSplit);
@@ -805,12 +799,11 @@ void HudPlayerTag(int8 size, int8 player)
     GuestFrame frame(0x90);
     const ptr32<char> tag = frame.local<char>(0x10), device = frame.local<char>(0x20);
     std::snprintf(tag.get(), 0x10, "P%d", who + 1);
-    device[0] = 0;
-    if (G(hudVarG).iReadySteadyGo != 0)
-        std::snprintf(device.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
+    std::snprintf(device.get(), 0x40, "%s", ps2_input_bindings::seatName(who).c_str());
     const int32_t tagWidth = static_cast<int32_t>(FontLength(tag)), deviceWidth = device[0] != 0 ? static_cast<int32_t>(FontLength(device)) + 8 : 0;
-    const int32_t in = quarter ? 50 : mirrored ? 122 : 96; // from the edge, past the number
-    const int32_t y = (quarter ? 14 : 26) - (RC_VERSION_EU ? 6 : 0) + (size == 2 && player != 0 ? (RC_VERSION_EU ? 0x80 : 0x70) : 0);
+    // From the edge, past the number (which is away while paused).
+    const int32_t in = at<uint16_t>(kMainPauseMenu) != 0 ? 24 : quarter ? 50 : mirrored ? 122 : 96;
+    const int32_t y = (quarter ? 14 : 26) - (RC_VERSION_EU ? 6 : 0) + (size == 2 && player != 0 ? split::kSecondHalfTop : 0);
     const bool tagFirst = left || mirrored; // the tag is next to the number, the device further in
     const int32_t start = left ? in : 640 - in - tagWidth - deviceWidth;
     const players::Colour c = players::colourOf(who);
@@ -991,7 +984,11 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
         {
             if (at<int32_t>(kHud + 0x78u) == 0 && at<uint32_t>(kCameraRSG) != 0)
                 at<int32_t>(kHud + 0x78u) = 1;
-            if (!pObj || res == 0 || at<uint16_t>(kMainPauseMenu) != 0)
+            if (!pObj || res == 0)
+                return;
+            const bool paused = at<uint16_t>(kMainPauseMenu) != 0;
+            const bool tags = at<uint8_t>(kMainSplit) != 0 && (paused || G(hudVarG).iReadySteadyGo != 0);
+            if (paused && !tags)
                 return;
             // Three or four pictures (rc_split.h): each quarter has the single player's panels, which AnchorScope puts at half
             // size into it; the map is one for all, drawn with the last.
@@ -1001,6 +998,12 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             saved = at<uint32_t>(kFontPtr); // read in the call's delay slot
             FontSet(ptr32<font>(at<uint32_t>(res + 0x4cu)));
             FontSetColour(0x64, 0x64, 0x64);
+            if (paused) // the panels are away; who is who stays
+            {
+                HudPlayerTag(size, whose);
+                FontSet(ptr32<font>(saved));
+                return;
+            }
             const SlideAtFrame slideAtFrame; // pacing B4: the slide drawn where it is at the frame's game time
             if (quarters)
             {
@@ -1019,7 +1022,8 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             HudMiddle(pObj, size, whose);
             if (at<uint8_t>(kMainSplit) != 0)
             {
-                HudPlayerTag(size, whose);
+                if (tags)
+                    HudPlayerTag(size, whose);
                 if (settings::get().playerNames)
                     HudCarNames(player, player);
             }
