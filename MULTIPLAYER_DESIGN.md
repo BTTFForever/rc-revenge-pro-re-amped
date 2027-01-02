@@ -119,8 +119,8 @@ views stay two different things everywhere: a player has a place in the whole ra
 players. `players::views()` and `viewOf()` count every person as local today and must ask which are here; the lobby gives each
 PC as many places as it brings players, and the count of 8 cars holds for everyone together.
 
-**Who can play together.** The same build and the same disc version: USA with USA, Europe with Europe (their data differ). This is
-checked on joining, with a plain message. The game sends no disc data.
+**Who can play together.** The same build, checked on joining with a plain message. Either disc: a USA and a Europe copy
+race each other, because what the race reads from the discs is the same (2027-01-03; NOTES.md "One game, whichever disc"). The game sends no disc data.
 
 **Joining.** The host picks the track, laps, pickups, Reverse / Mirror and computer cars; everyone picks a car and a name; all
 ready starts the race. A player who leaves is driven by the computer to the end. After the race, back to the lobby.
@@ -142,7 +142,7 @@ host over UDP (port 5510, `RC_NET_PORT`), the host passes the presses on.
 - Car n is player n's on every PC. The fly-by ends for all at one tick. A player who is gone is driven by the computer from a tick the
   host names. When the host goes the race is over.
 - Every 64 ticks the PCs compare the cars' places and the random numbers; "The PCs disagree about this race" when they differ.
-- Joining needs the same program file (its checksum) and the same disc region.
+- Joining needs the same program file (its checksum); either disc.
 
 **What made two PCs differ**, found by comparing every tick of two games:
 - New blocks of the game's memory held what was there before, and a car's object has fields nobody sets but the computer's driving reads.

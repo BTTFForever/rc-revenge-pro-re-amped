@@ -41,6 +41,8 @@ inline int viewCount(int32_t split) { return split == 0 ? 1 : views(); } // for 
 inline int cameraSlots() { const int n = views(); return n < 2 ? 2 : n; } // for the state kept for both cameras, split or not
 bool quarters(); // three or four pictures, each a quarter of the screen (rc_split.h)
 int viewOf(int player);                                                   // the view that follows a player, -1 if none here
+// A person who plays on this PC: for a sound without a position and the music, which everybody in front of this PC hears.
+inline bool isHere(uint32_t playerType) { return isHuman(playerType) && viewOf(indexOf(playerType)) >= 0; }
 // The player a view follows, whose pad is the one of the view's number. Not the same number in an online race (rc_online.h), where
 // the players are everybody's and the views and pads this PC's.
 int playerOf(int view);

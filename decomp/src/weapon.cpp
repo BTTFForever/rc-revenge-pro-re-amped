@@ -112,7 +112,7 @@ void WeaponRocketTestLockon(ptr32<_sObject> pObject)
         objectAt(me.weaponLock - 1)->lockOnMe = 0;
     if (pTarget->carAI.iTotalRacedDist - me.carAI.iTotalRacedDist < 8000)
     {
-        if (me.weaponLock == 0 && players::isHuman(me.playerType))
+        if (me.weaponLock == 0 && players::isHere(me.playerType))
             me.weaponsHeldSfx = static_cast<int16>(guest_call<int32_t>(kSfxPlay, 0x1b, 0x80, 0xf, 0xf, 0xff, 0, 0));
         me.weaponLock = static_cast<uint8>(pTarget->playerNo + 1);
         pTarget->lockOnMe = static_cast<int8>(me.playerNo + 1);

@@ -954,7 +954,7 @@ int32 AINodeUpdateFinishDistance(ptr32<_sObject> pObj)
             {
                 if (playerType == 0)
                     G(pickupVarG).ultimatesGiven = laps;
-                if (carAI.iLapsCompleted == main.iNumberOfLaps - 1)
+                if (carAI.iLapsCompleted == main.iNumberOfLaps - 1 && players::isHere(playerType))
                 {
                     guest_call(kRCMusicSwitchLastLap, carAI.iLapsCompleted); // $a0 still holds the lap count
                     speaker::placed(guest_addr(&obj)); // enhancement, read-only: whose last lap (the speaker)
@@ -2302,7 +2302,9 @@ void AIDoRaceOrder()
             }
             if (main.status != MAIN_RACE_OVER)
             {
-                guest_call(kRCMusicChain, (ai.player1CameIn == 1 || ai.player2CameIn == 1 || players::anExtraWon()) ? 0x67 : 0x66, 5);
+                const bool won = online::on() ? players::isHere(raceOrderAt(0).pObject->playerType)
+                                              : ai.player1CameIn == 1 || ai.player2CameIn == 1 || players::anExtraWon();
+                guest_call(kRCMusicChain, won ? 0x67 : 0x66, 5);
                 guest_call(kObjectAllRemoveWeapons);
             }
             main.status = MAIN_RACE_OVER;

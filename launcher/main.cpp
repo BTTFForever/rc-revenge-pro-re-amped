@@ -328,8 +328,7 @@ const Release *prepare(const std::string &chosen, Config &config)
     const auto elf = image.readFile(release->elf);
     if (!elf || launcher::sha1Hex(elf->data(), elf->size()) != release->sha1)
     {
-        tell(SDL_MESSAGEBOX_ERROR, std::string("This is RC Revenge Pro ") + release->label +
-                                       ", but its executable differs from the release this port is made for (a different printing, or a damaged or modified image).");
+        tell(SDL_MESSAGEBOX_ERROR, "This is RC Revenge Pro, but its executable differs from the release this port is made for (a different printing, or a damaged or modified image).");
         return nullptr;
     }
     const fs::path dir = dataDir(*release);
@@ -867,7 +866,7 @@ int run(int argc, char **argv)
                             "a disc image (.iso, or .bin/.cue) of the USA or Europe release.\nNothing is copied from it except the game's "
                             "executable, kept with your saves.";
         if (release && !chooseDisc)
-            intro = std::string("The ") + release->label + " disc image set up before is missing or has changed:\n" +
+            intro = std::string("The disc image set up before is missing or has changed:\n") +
                     config[std::string("disc_") + release->id] + "\n\nChoose it again, or another image.";
         for (release = nullptr; !release;)
         {
@@ -877,7 +876,7 @@ int run(int argc, char **argv)
             if (chosen.empty())
                 continue;
             release = prepare(chosen, config);
-            intro = "Choose your RC Revenge Pro disc image (.iso, or .bin/.cue), USA or Europe release.";
+            intro = "Choose your RC Revenge Pro disc image (.iso, or .bin/.cue).";
         }
     }
     return play(*release);

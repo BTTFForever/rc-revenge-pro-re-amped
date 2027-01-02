@@ -388,7 +388,7 @@ void CarHitPickup(ptr32<_sObject> pCar, ptr32<_sPickup> pPickup)
         const int32_t weaponNo = testWeapon(PickupGiveWeapon(pPickup, at<uint8_t>(car + 0x44u), at<int16_t>(car + 0x13cu)));
         VfxAddNew(pCar, static_cast<int32>(p), weaponNo, 0x15);
         at<uint8_t>(car + 0x196u) = 1;
-        if (at<uint8_t>(car + 0x44u) != 2)
+        if (players::isHere(at<uint8_t>(car + 0x44u)))
         {
             speaker::placed(car); // enhancement, read-only: whose pickup it is, for the Steam Controller speaker
             guest_call(weapon::kSfxPlay, 0x1a, 0xc4, 0xf, 0xf, 0x100, 0, 0);

@@ -3,7 +3,6 @@
 
 #include "rc_cars.h"
 #include "rc_decomp.h"
-#include "rc_disc.h"
 #include "rc_players.h"
 #include "runtime/ps2_test_clock.h"
 
@@ -229,9 +228,9 @@ void testLobby()
             seats[i] = {(how == "host" ? "Host " : "Guest ") + std::to_string(i + 1), static_cast<uint8_t>(car + i), true};
         const uint16_t port = net::port();
         if (how == "host")
-            net::host(port, build(), disc::europe() ? 1 : 0, seats, count);
+            net::host(port, build(), seats, count);
         else // (the host may be started after this one)
-            while (net::join(how.substr(how.find(':') + 1), build(), disc::europe() ? 1 : 0, seats, count))
+            while (net::join(how.substr(how.find(':') + 1), build(), seats, count))
             {
                 while (net::view().phase == net::Phase::Joining)
                     pause();

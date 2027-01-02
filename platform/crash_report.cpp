@@ -420,7 +420,7 @@ void writeReport()
     number(t.wYear, 4); put("-"); number(t.wMonth, 2); put("-"); number(t.wDay, 2); put(" ");
     number(t.wHour, 2); put(":"); number(t.wMinute, 2); put(":"); number(t.wSecond, 2);
     endLine();
-    line(rc::disc::europe() ? "Version: " RC_BUILD_VERSION ", Europe" : "Version: " RC_BUILD_VERSION ", USA");
+    line(rc::disc::europe() ? "Version: " RC_BUILD_VERSION ", disc SLES-50077" : "Version: " RC_BUILD_VERSION ", disc SLUS-20153");
     put("Program: stamp ");
     hex(g_moduleStamp, 8);
     put(", size ");

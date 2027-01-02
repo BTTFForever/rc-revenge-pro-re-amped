@@ -37,7 +37,7 @@ struct Config // the host's choices
     uint8_t level = 1, laps = 3, cars = 8, pickups = 1, reverse = 0, mirror = 0;
 };
 enum class Phase : uint8_t { Off, Joining, Lobby, Race, Failed };
-enum class Why : uint8_t { None, NoAnswer, Full, OtherBuild, OtherDisc, InRace, HostLeft, Lost, Left, NoSocket, BadAddress, HostStuck };
+enum class Why : uint8_t { None, NoAnswer, Full, OtherBuild, InRace, HostLeft, Lost, Left, NoSocket, BadAddress, HostStuck };
 
 struct View // a copy of where things stand
 {
@@ -62,8 +62,8 @@ struct Seat
 };
 
 uint16_t port(); // kPort, or RC_NET_PORT (a test aid)
-bool host(uint16_t port, uint64_t build, uint8_t disc, const Seat *seats, int count);
-bool join(const std::string &address, uint64_t build, uint8_t disc, const Seat *seats, int count); // "192.168.1.20" or "name:5510"
+bool host(uint16_t port, uint64_t build, const Seat *seats, int count);
+bool join(const std::string &address, uint64_t build, const Seat *seats, int count); // "192.168.1.20" or "name:5510"
 void leave();                                // tells the others
 View view();
 void setSeats(const Seat *seats, int count); // in the lobby

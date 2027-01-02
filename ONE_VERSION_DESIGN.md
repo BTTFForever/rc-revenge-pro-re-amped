@@ -40,7 +40,7 @@ program. Only that table goes into the release: no game data, as now.
 | Split screen | The line in the middle (Europe's) | Done 2027-01-02 |
 | A damaged save | Asks whether to overwrite it, with No chosen | USA's wrote over it as if there were none, Europe's refused to save: this loses nothing unasked and nobody is stuck |
 | A loaded track | USA's "loaded" message | Says what happened |
-| Level files | Each disc's own | They are the player's disc. Online play will have to check that both have the same |
+| Level files | Each disc's own | They are the player's disc. A race is the same with either, so the two can meet online (2027-01-03) |
 
 ## Saves
 

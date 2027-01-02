@@ -108,7 +108,6 @@ struct State
     std::atomic<bool> stop{false};
     uint32_t session = 0;
     uint64_t build = 0, nonce = 0;
-    uint8_t disc = 0;
     View v;
     std::vector<Seat> seats; // this PC's
     std::vector<Peer> peers;
@@ -394,7 +393,6 @@ bool same(const sockaddr_in &a, const sockaddr_in &b) { return a.sin_addr.s_addr
 void onJoin(State &s, const sockaddr_in &from, Reader &r)
 {
     const uint64_t nonce = r.get<uint64_t>(), build = r.get<uint64_t>();
-    const uint8_t disc = r.get<uint8_t>();
     std::array<Person, kPerPc> people{};
     int count = 0;
     if (!s.v.host || !getSeats(r, people, count))
@@ -408,8 +406,6 @@ void onJoin(State &s, const sockaddr_in &from, Reader &r)
         }
     if (build != s.build)
         return sendRefuse(s, from, nonce, Why::OtherBuild);
-    if (disc != s.disc)
-        return sendRefuse(s, from, nonce, Why::OtherDisc);
     if (s.v.phase != Phase::Lobby)
         return sendRefuse(s, from, nonce, Why::InRace);
     if (s.v.people + count > kPeople)
@@ -650,7 +646,6 @@ void service(State &s)
         Writer w = begin(s, TJoin);
         w.put(s.nonce);
         w.put(s.build);
-        w.put(s.disc);
         putSeats(w, s);
         return send(s, s.hostAddress, w);
     }
@@ -790,12 +785,11 @@ bool begin(State *s, uint16_t port)
 
 uint16_t port() { return static_cast<uint16_t>(envInt("RC_NET_PORT", kPort)); }
 
-bool host(uint16_t port, uint64_t build, uint8_t disc, const Seat *seats, int count)
+bool host(uint16_t port, uint64_t build, const Seat *seats, int count)
 {
     std::random_device random;
     State *s = new State;
     s->build = build;
-    s->disc = disc;
     s->session = random() | 1u;
     s->v.host = true;
     s->v.phase = Phase::Lobby;
@@ -804,12 +798,11 @@ bool host(uint16_t port, uint64_t build, uint8_t disc, const Seat *seats, int co
     return begin(s, port);
 }
 
-bool join(const std::string &address, uint64_t build, uint8_t disc, const Seat *seats, int count)
+bool join(const std::string &address, uint64_t build, const Seat *seats, int count)
 {
     std::random_device random;
     State *s = new State;
     s->build = build;
-    s->disc = disc;
     s->nonce = static_cast<uint64_t>(random()) << 32 | random();
     s->v.phase = Phase::Joining;
     s->seats.assign(seats, seats + std::clamp(count, 1, kPerPc));

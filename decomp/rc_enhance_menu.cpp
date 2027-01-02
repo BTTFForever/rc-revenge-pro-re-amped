@@ -47,7 +47,6 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_check_log.h"
 #include "rc_padfx.h"
-#include "rc_disc.h"
 #include "rc_online.h"
 #include "rc_online_menu.h"
 #include "rc_players.h"
@@ -1461,7 +1460,6 @@ const char *why(net::Why w)
     case net::Why::NoAnswer: return "Nobody hosts a race at that address";
     case net::Why::Full: return "That race has no room for more players";
     case net::Why::OtherBuild: return "The host has another version of the game";
-    case net::Why::OtherDisc: return "The host plays from the other region's disc";
     case net::Why::InRace: return "That race is on; try again when it is over";
     case net::Why::HostLeft: return "The host has left";
     case net::Why::Lost: return "The connection was lost";
@@ -1486,9 +1484,9 @@ void seats(bool ready)
     if (net::view().phase == net::Phase::Off || net::view().phase == net::Phase::Failed)
     {
         if (o.hosts)
-            net::host(net::port(), online::build(), disc::europe() ? 1 : 0, seat, s.onlinePeople);
+            net::host(net::port(), online::build(), seat, s.onlinePeople);
         else
-            net::join(o.address, online::build(), disc::europe() ? 1 : 0, seat, s.onlinePeople);
+            net::join(o.address, online::build(), seat, s.onlinePeople);
     }
     else
         net::setSeats(seat, s.onlinePeople);

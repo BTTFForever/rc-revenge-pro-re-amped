@@ -1,7 +1,6 @@
 #include "ps2_host_platform.h"
 #include "runtime/ps2_check_log.h"
 #include "ps2_runtime.h"
-#include "games_database.h"
 #include "runtime/ps2_display_options.h"
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
 #include "ps2_debug_panel.h"
@@ -125,24 +124,6 @@ namespace
                                std::abort(); });
     }
 
-    std::string normalizeGameId(const std::string &folderName)
-    {
-        std::string result = folderName;
-
-        size_t underscore = result.find('_');
-        if (underscore != std::string::npos)
-            result[underscore] = '-';
-
-        size_t dot = result.find('.');
-        if (dot != std::string::npos)
-            result.erase(dot, 1);
-
-        std::ranges::transform(result, result.begin(), [](unsigned char character)
-                               { return static_cast<char>(std::toupper(character)); });
-
-        return result;
-    }
-
     std::filesystem::path getExecutablePath(int argc, char *argv[])
     {
         if (argc >= 2 && argv[1] && argv[1][0] != '\0')
@@ -180,20 +161,9 @@ int main(int argc, char *argv[])
 
         std::string filePathStr = pathObj.string();
         std::string elfName = pathObj.filename().string();
-        std::string normalizedId = normalizeGameId(elfName);
 
-        // RC: the project's name, then the version and its disc code ("RC Revenge Pro: Re-Amped - USA (SLUS-20153)"),
-        // the region taken from the games database's "RC Revenge Pro (USA)".
-        std::string windowTitle = "RC Revenge Pro: Re-Amped";
-        if (const char *gameName = getGameName(normalizedId))
-        {
-            const std::string name = gameName;
-            const size_t open = name.rfind('(');
-            const size_t close = name.rfind(')');
-            if (open != std::string::npos && close != std::string::npos && close > open + 1)
-                windowTitle += " - " + name.substr(open + 1, close - open - 1);
-        }
-        windowTitle += " (" + normalizedId + ")";
+        // RC: the project's name only; it is one game with either disc.
+        const std::string windowTitle = "RC Revenge Pro: Re-Amped";
 
         PS2Runtime runtime;
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)

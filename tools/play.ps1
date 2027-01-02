@@ -1,6 +1,6 @@
 # Plays the game on Windows (the counterpart of tools/play.sh), optionally recording or replaying the controller.
-#   tools\play.ps1                          plays the USA disc (no recording)
-#   tools\play.ps1 -Version eu              plays the Europe disc ($env:RC_VERSION=eu does the same)
+#   tools\play.ps1                          plays the disc that is set up, USA's if both are (no recording)
+#   tools\play.ps1 -Version eu              the same game from the Europe disc ($env:RC_VERSION=eu does the same)
 #   tools\play.ps1 record <name>            writes decomp\recordings\<name>.pad
 #   tools\play.ps1 replay <name>            plays it back (<name> with a \ or / in it: that .pad file)
 # The memory cards are kept between runs in %LOCALAPPDATA%\rc-revenge-pro\<version>\game\mc0, mc1 (the launcher's;

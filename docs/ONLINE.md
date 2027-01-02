@@ -15,7 +15,7 @@ Up to 8 people in one race, each on their own PC with their own full picture. Up
 
 ## What you need
 
-- The same version of the game, and discs of the same region (all USA or all Europe).
+- The same version of the game. The discs may differ: a USA and a Europe disc can race each other.
 - The host's PC must be reachable: on the same home network, on a virtual network (Hamachi, ZeroTier, Tailscale and the like), or over the
   internet with UDP port 5510 forwarded to it in the router. Only the host needs that.
 - Windows asks once whether the game may use the network. Allow it, at least for private networks.

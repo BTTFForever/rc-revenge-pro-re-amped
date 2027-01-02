@@ -8022,3 +8022,12 @@ Stage 1 of ONE_VERSION_DESIGN.md. The USA build also plays SLES_500.77: `tools\p
 - Pictures: levels 4, the editor and the card entries the same draw for draw; level 9 and the six repacked levels are not, and the six draw 0.2 to 2% less. Levels 5, 8 and 11
   looked at side by side for the first 16 s of a race: nothing missing. In the menus the one lasting difference is a text: Europe's disc says "Surround", USA's "Dolby Surround".
 - Saves made by the Europe build load and are written over under their own name.
+
+## One game, whichever disc (2027-01-03)
+
+- **The region is no longer shown**: the window is called "RC Revenge Pro: Re-Amped", and the launcher speaks of "the disc image". The disc's code is only where it helps:
+  the launcher's check of an image, its log and the crash report. `tools\play.ps1` takes the disc that is set up. Each disc keeps its own folder of saves.
+- **A USA and a Europe disc race each other online**: the check for the same region is gone. Both copies compared every tick, two people driving, 7,500 to 11,100 ticks a track: tracks 1 to
+  24, and the six repacked ones (5, 8, 11, 17, 20, 23) in reverse too. Every car's place the same on both. Mirror, and the other tracks in reverse, were not run.
+- **Sounds of people on another PC** (found by the user): the pickup sound, the lock-on tone, the last lap's sound and music have no position, so every PC played them
+  for everybody. `players::isHere` asks whether the person plays on this PC. The music after the race also goes by who won here.

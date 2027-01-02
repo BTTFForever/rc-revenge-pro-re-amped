@@ -1,10 +1,14 @@
 # Dot-sourced by the Windows scripts (play.ps1, setup.ps1, release\build.ps1): the counterpart of tools/version.sh.
-# The paths of the game version chosen by -Version or $env:RC_VERSION: usa (SLUS-20153, the default) or eu (SLES-50077).
+# The paths of the disc chosen by -Version or $env:RC_VERSION: usa (SLUS-20153) or eu (SLES-50077); by default the one that is set
+# up, USA's if both are.
 # One program runs both discs (ONE_VERSION_DESIGN.md): the build folders are the same.
 
 function Get-RcVersion([string]$Version = '') {
-    if (-not $Version) { $Version = if ($env:RC_VERSION) { $env:RC_VERSION } else { 'usa' } }
     $root = Split-Path $PSScriptRoot -Parent
+    if (-not $Version) {
+        $onlyEurope = (Test-Path (Join-Path $root 'game\eu\disc')) -and -not (Test-Path (Join-Path $root 'game\usa\disc'))
+        $Version = if ($env:RC_VERSION) { $env:RC_VERSION } elseif ($onlyEurope) { 'eu' } else { 'usa' }
+    }
     $cardsBase = if ($env:RC_CARDS) { $env:RC_CARDS } else { $null }
     switch ($Version) {
         'usa' { $elf = 'SLUS_201.53'; $iso = 'RC Revenge Pro (USA).iso'; $build = 'build-decomp'; $oracle = 'build-oracle'; $out = 'output' }
