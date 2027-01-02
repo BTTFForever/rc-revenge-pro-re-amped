@@ -19,10 +19,6 @@
 #include "../rc_realtime.h"
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 
-// Europe variant: AINodeGetReSpawnNode differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(AINodeGetReSpawnNode)
-
 namespace rc {
 
 angle ArcTan(int32 x, int32 y);

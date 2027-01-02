@@ -23,10 +23,6 @@
 #include "../rc_speaker.h"
 #include "../rc_sound_pace.h"
 
-// Europe variant: SfxDoSfx differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(SfxDoSfx)
-
 namespace rc {
 
 ptr32<void> ResReadAlloc(); // res.cpp

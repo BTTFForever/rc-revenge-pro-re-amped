@@ -4,9 +4,6 @@
 //
 // Written from the instructions (Ghidra's C as a first reading). The functions that test a car tag call TagToCar,
 // which returns its caller's $a1 for a tag it does not know: the natives pass what the original holds there.
-//
-// Europe: BuildKeyDefinitions leaves the page's y alone, ProcessRewardMessage flies the camera to the menus when the
-// "game loaded" message (14) is dismissed, and DisplayRCRevengeBanner's logo comes 6 lines further down (PAL).
 
 #include "tedit.h"
 #include "front.h"
@@ -23,10 +20,6 @@
 #include "../rc_widescreen.h"
 #include "runtime/ps2_input_bindings.h"
 
-RC_VERSION_VARIANT(ParseSelectionTags)
-RC_VERSION_VARIANT(BuildKeyDefinitions)
-RC_VERSION_VARIANT(ProcessRewardMessage)
-RC_VERSION_VARIANT(DisplayRCRevengeBanner)
 
 namespace rc {
 
@@ -878,16 +871,14 @@ void BuildKeyDefinitions(ptr32<sAMenuHeader> pHeader)
         return;
     const ptr32<sMenuItemStd> pFirst = pHeader->pMenuStart;
     pHeader->width = 0x1c2;
-#if !RC_VERSION_EU
     pHeader->y = 0x13;
-#endif
     ptr32<sMenuItemStd> p = pFirst->pNext;
     p->flags = static_cast<uint16>(p->flags | 0x40u);
     for (p = p->pNext; p; p = p->pNext)
         p->flags = static_cast<uint16>(p->flags | 0x60u);
     const uint32_t groupTag = pHeader->pUIgroup->selectionTag;
-    // Outside a pad configuration group the configuration is a register the caller left: $a2 (USA), $a3 (Europe).
-    int32_t config = static_cast<int32_t>(incoming(RC_VERSION_EU ? 7 : 6));
+    // Outside a pad configuration group the configuration is a register the caller left: $a2.
+    int32_t config = static_cast<int32_t>(incoming(6));
     if (groupTag == 0x10000214u)
         config = fe().gameStateData.playerConfig[0].controllerConfig;
     else if (groupTag == 0x10000215u)
@@ -966,10 +957,6 @@ void ProcessRewardMessage()
     for (const uint8 key : {uint8(0xe), uint8(0xc)})
         if (InputHit(key) || InputHit(static_cast<uint8>(key + 0x10)))
         {
-#if RC_VERSION_EU
-            if (f.cupsWonMessage == 0x0e) // the saved game loaded: on to the menus
-                G(flyTheBleedinCameraG) = 1;
-#endif
             dismissed = true;
             f.cupsWonMessage = 0;
             menuSystem().executeCode = 0;
@@ -1025,11 +1012,7 @@ void HandlePersistentCars()
 // The game's logo slides in at the top while the main menu (0x10000283) is up, and out again after.
 void DisplayRCRevengeBanner()
 {
-#if RC_VERSION_EU
-    constexpr int32_t kBannerLow = 0x24;
-#else
     constexpr int32_t kBannerLow = 0x1e;
-#endif
     const ptr32<sAMenuHeader> pMenu = menuSystem().pActiveMenu;
     if (!pMenu || G(memoryCardDontCareG) != 1)
         return;

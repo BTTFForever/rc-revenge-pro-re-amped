@@ -5,12 +5,11 @@
 // start) and the resource handles. The flag picks the sections: 1 no sound, 2 no textures, 8 no handles; the sound is
 // read raw without 0x30, all of it with 0x10, only its ambient effects with 0x20 (the generic ones once only).
 //
-// Written from the instructions. The Europe version differs only in register use and store order (shared body).
+// Written from the instructions.
 
 #include "res_fuzz.h"
 #include "../rc_speaker.h"
 
-RC_VERSION_VARIANT(BBLoad)
 
 namespace rc {
 

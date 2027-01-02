@@ -12,16 +12,6 @@
 #include "../rc_cars.h"
 #include "../rc_ui_pace.h"
 
-// Europe variants (the PAL screen and the text offsets; NOTES.md "Europe version"): GetNewMenuFiddleFactor (the
-// other four offsets, plus 3), AMenuSnapsize, AMenuRectClipEnd, AMenuDrawScreenBox (a 256-line screen), AMenuDrawRect
-// (one line lower), AMenuDrawBorder (top row 10 lines lower, one more side row in a box 30 or more high).
-RC_VERSION_VARIANT(GetNewMenuFiddleFactor)
-RC_VERSION_VARIANT(AMenuSnapsize)
-RC_VERSION_VARIANT(AMenuDrawRect)
-RC_VERSION_VARIANT(AMenuDrawBorder)
-RC_VERSION_VARIANT(AMenuDrawScreenBox)
-RC_VERSION_VARIANT(AMenuRectClipEnd)
-
 namespace rc {
 
 using namespace amenu;
@@ -197,17 +187,6 @@ void AMenuAddTextToTGRP(ptr32<sTextGroup> pTextGroup, ptr32<char> pText)
 // The text offset for the working language in a scrolling menu.
 int32_t GetNewMenuFiddleFactor(ptr32<sAMenuHeader> pHeader)
 {
-#if RC_VERSION_EU
-    // Europe: the tofsp offsets, plus 3 (3 for no language).
-    switch (language())
-    {
-    case 0: return pHeader->tofspEnglish + 3;
-    case 1: return pHeader->tofspFrench + 3;
-    case 2: return pHeader->tofspGerman + 3;
-    case 3: return pHeader->tofspSpanish + 3;
-    default: return 3;
-    }
-#else
     switch (language())
     {
     case 0: return pHeader->tofsnEnglish;
@@ -216,7 +195,6 @@ int32_t GetNewMenuFiddleFactor(ptr32<sAMenuHeader> pHeader)
     case 3: return pHeader->tofsnSpanish;
     default: return 0;
     }
-#endif
 }
 
 // Sets all eight text offsets to 2 ff, keeping each one's lowest bit.
@@ -553,7 +531,7 @@ void AMenuDrawRect(ptr32<sAMenuHeader> pHeader, int32_t arg1)
     const ptr32<sBorderSet> pBorderSet = AMenuGetBorderSet(pHeader);
     const uint32_t yCurve = pBorderSet->yCurve, xCurve = pBorderSet->xCurve;
     const sAMenuHeader &h = *pHeader;
-    const uint32_t top = static_cast<uint32_t>(h.y) - yCurve + (RC_VERSION_EU ? 11u : 10u); // Europe: one line lower
+    const uint32_t top = static_cast<uint32_t>(h.y) - yCurve + 10u;
     const uint32_t left = static_cast<uint32_t>(h.x) - xCurve;
     const uint32_t bottom = at<uint16_t>(sym::ffRectBottomG) + top + (h.height + yCurve * 2u) - 0xfu;
     const uint32_t right = at<uint16_t>(sym::ffRectRightG) + left + (h.width + xCurve * 2u);
@@ -609,8 +587,7 @@ void AMenuDrawBorder(ptr32<sAMenuHeader> pHeader, int32_t arg1)
     const sAMenuHeader &h = *pHeader;
     const auto part = [&](int index, int32_t x, int32_t y) { HudMenuBorder(pBorderSet->pBorderPart[index], x, y, static_cast<int32>(shine())); };
     const auto inside = [&](int16_t x) { return !(h.x + h.width - 0x1e < x); };
-    // Europe: the top row 5 lines above the menu instead of 15.
-    int16_t x = i16(static_cast<uint16_t>(h.x) - 0x1e), y = i16(static_cast<uint16_t>(h.y) - (RC_VERSION_EU ? 5 : 0xf));
+    int16_t x = i16(static_cast<uint16_t>(h.x) - 0x1e), y = i16(static_cast<uint16_t>(h.y) - 0xf);
     const int16_t leftEdge = x;
     part(0, leftEdge, y);
     for (x = i16(x + 0x1e); inside(x); x = i16(x + 0x1e))
@@ -618,15 +595,7 @@ void AMenuDrawBorder(ptr32<sAMenuHeader> pHeader, int32_t arg1)
     const int16_t rightEdge = x;
     part(2, rightEdge, y);
     y = i16(y + 0xf);
-#if RC_VERSION_EU
-    // Europe: one more side row (15 lines) in a box 30 or more high whose bottom is not above the row.
-    const int32_t bottom = h.y + h.height;
-    int32_t lowest = bottom - 0x19;
-    if (!(h.height < 0x1e) && !(bottom - 0xa < y))
-        lowest += 0xf;
-#else
     const int32_t lowest = h.y + h.height - 0x19;
-#endif
     for (; !(lowest < y); y = i16(y + 0xf))
     {
         part(4, i16(leftEdge - at<uint16_t>(sym::ffBordLeftG)), y);
@@ -669,8 +638,8 @@ void AMenuDrawScreenBox(ptr32<sAMenuHeader> pHeader, int32_t arg1)
     RectRender(f.ptr<_sRect>(0), constant(sym::lit4_327590));
     const ptr32<sBorderSet> pBorderSet = AMenuGetBorderSet(pHeader);
     const auto part = [&](int index, int32_t x, int32_t y) { HudMenuBorder(pBorderSet->pBorderPart[index], x, y, static_cast<int32>(shine())); };
-    // The bottom row and the last side row: 0xcc and 0xbd, in Europe 0xef and 0xe0 (a 256-line screen).
-    constexpr int32_t bottomRow = RC_VERSION_EU ? 0xef : 0xcc, lastSide = RC_VERSION_EU ? 0xe0 : 0xbd;
+    // The bottom row and the last side row.
+    constexpr int32_t bottomRow = 0xcc, lastSide = 0xbd;
     for (int32_t x = 0x1e; x < 0x245; x += 0x1e)
     {
         part(1, x, 3);

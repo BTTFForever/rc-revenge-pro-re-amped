@@ -13,13 +13,6 @@
 #include "rc_decomp.h"
 #include "runtime/ps2_test_clock.h"
 
-// Europe variants (NOTES.md "Europe version"): timer 0's period is 0x3d09 ticks (bus clock / 256 at the 15,625 Hz PAL
-// line rate) instead of 0x3d86 (15,734 Hz NTSC), in SysTimerInit, SysTimerAdd, SysTimerGet and SysTimerHandler.
-RC_VERSION_VARIANT(SysTimerInit)
-RC_VERSION_VARIANT(SysTimerAdd)
-RC_VERSION_VARIANT(SysTimerGet)
-RC_VERSION_VARIANT(SysTimerHandler)
-
 namespace rc {
 
 namespace {
@@ -30,7 +23,7 @@ constexpr uint32_t kAddIntcHandler2 = sym::AddIntcHandler2, kRemoveIntcHandler =
                    kEnableIntc = sym::EnableIntc;
 constexpr uint32_t kSysTimerHandler = sym::SysTimerHandler, kSysTimer = sym::sysTimerVarG, kProgramCounter = (sym::sysTimerVarG + 0x18u), kListHead = (sym::sysTimerVarG + 0x14u);
 constexpr int32_t kIntcTimer0 = 9;
-constexpr uint32_t kTicksPerPeriod = RC_VERSION_EU ? 0x3d09u : 0x3d86u;
+constexpr uint32_t kTicksPerPeriod = 0x3d86u;
 
 template <typename T>
 T load(uint32_t address)

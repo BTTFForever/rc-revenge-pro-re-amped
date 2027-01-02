@@ -12,10 +12,6 @@
 #include "rc_decomp.h"
 #include <cstdio>
 
-// Europe variant: LevelLoadGameLevel differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(LevelLoadGameLevel)
-
 namespace rc {
 
 void TBoxSetupClass(); // tbox.cpp

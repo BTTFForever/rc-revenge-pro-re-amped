@@ -429,7 +429,7 @@ std::optional<fs::path> gameBinary(const Release &r)
     const fs::path here = exeDir();
     const fs::path candidates[] = {
         here / (std::string("rc_revenge_pro_") + r.id + kExe), // a release
-        here.parent_path() / (std::string(r.id) == "eu" ? "build-eu" : "build-decomp") / (std::string("rc_revenge_pro") + kExe), // the source tree
+        here.parent_path() / "build-decomp" / (std::string("rc_revenge_pro") + kExe), // the source tree
     };
     for (const fs::path &p : candidates)
     {

@@ -6,7 +6,7 @@
 // offsets at the kick; later the renderer reads them as draw keys.
 //
 // Rules for every call site (they keep game behaviour, guest memory, EE cycles and the oracle untouched):
-//   1. Only in native functions, after any RC_DIVERT_IF_CHANGED. Arguments are built inside `if (rc::gfx::live())` or
+//   1. Only in native functions. Arguments are built inside `if (rc::gfx::live())` or
 //      by a Span* constructor, from values the function already has: no guest_call, no guest_checkpoint, no hardware
 //      access, no allocation from the game's heap.
 //   2. The channel reads guest RAM (the anchors) and never writes it; it charges no EE cycles and cannot yield.

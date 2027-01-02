@@ -3,8 +3,9 @@
 #   tools\setup.ps1 [-Oracle] [-NoBuild] [-Jobs N] <disc image>
 #
 # <disc image>: a .iso (2048-byte sectors), or a raw .bin (2352-byte sectors) or its .cue. The version is read from the
-# disc: SLUS-20153 (USA, NTSC) or SLES-50077 (Europe, PAL). Run it once per version you own; both can sit side by side.
-#   -Oracle     also build the offline oracle (build-oracle or build-oracle-eu)
+# disc: SLUS-20153 (USA) or SLES-50077 (Europe). The program is built from the USA disc and plays both: a Europe disc is
+# only extracted (steps 1 and 2).
+#   -Oracle     also build the offline oracle (build-oracle)
 #   -NoBuild    stop after generating the code (recompiled code, headers, VU1 code) and configuring
 #   -Jobs N     parallel build jobs (default: ninja's)
 #
@@ -12,15 +13,15 @@
 #   pacman -S --needed mingw-w64-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,ffmpeg,glslang,xxhash,zlib}
 # and Python 3 for Windows (python.org or the Microsoft Store), plus network access on the first configure.
 #
-# What it does (all output is ignored by git: game\, output*\, vu1*\, decomp\generated\, build*\):
+# What it does (all output is ignored by git: game\, output\, vu1*\, decomp\generated\, build*\):
 #   1. game\<version>\: the disc's files in disc\; the image itself is read where it is (its path is kept in
 #      disc-image.txt; no links on Windows), a .bin is converted once to game\<version>\<name>.iso.
 #   2. Checks the executable is the one this project was made from.
 #   3. Builds the recompiler (third_party\ps2recomp\ps2xRecomp) in build-tools\ps2recomp.
-#   4. Recompiles the executable into output\ or output_eu\.
+#   4. Recompiles the executable into output\.
 #   5. Generates the headers the decompiled code compiles against.
 #   6. Converts the VU1 microprograms into vu1\.
-#   7. Configures and builds the game in build-decomp (USA) or build-eu (Europe).
+#   7. Configures and builds the game in build-decomp.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Image,
     [switch]$Oracle,
@@ -70,8 +71,8 @@ $Image = (Resolve-Path -LiteralPath $Image).Path
 Step 'Reading the disc'
 $elf = (Py @('tools\iso_extract.py', 'boot', $Image)).Trim()
 switch ($elf) {
-    'SLUS_201.53' { $id = 'usa'; $sha1 = 'a3f472d489e688525ea5e5513ce4c9dc6e6acd93'; $config = 'config.toml' }
-    'SLES_500.77' { $id = 'eu'; $sha1 = '6957407aeb69c89f614a8a675bfcaae92dca83b3'; $config = 'config_eu.toml' }
+    'SLUS_201.53' { $id = 'usa'; $sha1 = 'a3f472d489e688525ea5e5513ce4c9dc6e6acd93' }
+    'SLES_500.77' { $id = 'eu'; $sha1 = '6957407aeb69c89f614a8a675bfcaae92dca83b3' }
     default { throw "this disc boots ${elf}: not RC Revenge Pro USA (SLUS_201.53) or Europe (SLES_500.77)" }
 }
 $v = Get-RcVersion $id
@@ -97,6 +98,10 @@ New-Item -ItemType Directory -Force (Join-Path $v.Disc 'mc0'), (Join-Path $v.Dis
 $actual = (Py @('tools\iso_extract.py', 'sha1', (Join-Path $v.Disc $elf))).Trim()
 if ($actual -ne $sha1) { throw "$elf has SHA-1 $actual, expected ${sha1}: a different release of the game, which this project does not support" }
 Write-Host "$elf matches the expected executable"
+if ($id -ne 'usa') {
+    Write-Host "`nDone. The program built from the USA disc (tools\setup.ps1 with that one) plays it: tools\play.ps1 -Version eu"
+    exit 0
+}
 $elfPath = "game\$id\disc\$elf"
 $out = Split-Path $v.Output -Leaf
 $gameBuild = Split-Path $v.GameBuild -Leaf
@@ -110,20 +115,16 @@ Run ninja (@('-C', 'build-tools\ps2recomp') + $ninjaJobs + @('ps2_recomp'))
 Step "Recompiling $elf into $out\"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory $out | Out-Null
-Run 'build-tools\ps2recomp\ps2_recomp.exe' @($config) "build-tools\recompile-$id.log"
+Run 'build-tools\ps2recomp\ps2_recomp.exe' @('config.toml') "build-tools\recompile-$id.log"
 Write-Host "$((Get-ChildItem $out).Count) files (log: build-tools\recompile-$id.log)"
 
 Step 'Generating the headers for the decompiled code'
 Py @('tools\stabs2c.py', $elfPath, "decomp\generated\$id") | Out-Null
-if ($id -eq 'usa') {
-    Py @('tools\stabs2c.py', $elfPath, 'decomp\generated') | Out-Null # the reference listings the decompilation tools read
-    Py @('tools\gen_addrs.py', $elfPath, $out, 'decomp\generated\usa')
-} else {
-    Py @('tools\gen_addrs.py', $elfPath, $out, 'decomp\generated\eu', 'decomp\generated\eu\lit4_map.txt', 'decomp\generated\eu\changed_functions.txt')
-}
+Py @('tools\stabs2c.py', $elfPath, 'decomp\generated') | Out-Null # the reference listings the decompilation tools read
+Py @('tools\gen_addrs.py', $elfPath, $out, 'decomp\generated\usa')
 
 Step "Configuring $gameBuild"
-Run cmake @('-S', '.', '-B', $gameBuild, '-G', 'Ninja', "-DRC_VERSION=$id")
+Run cmake @('-S', '.', '-B', $gameBuild, '-G', 'Ninja')
 
 Step 'Converting the VU1 microprograms'
 Run ninja (@('-C', $gameBuild) + $ninjaJobs + @('vu1_recomp'))
@@ -132,7 +133,7 @@ if (Test-Path vu1) { Remove-Item -Recurse -Force vu1 }
 New-Item -ItemType Directory vu1 | Out-Null
 Run "$gameBuild\vu1_recomp.exe" @('vu1_images', 'vu1') "build-tools\vu1-$id.log"
 Run cmake @('-S', '.', '-B', $gameBuild) "build-tools\configure-$id.log" # picks up vu1\
-if ($Oracle) { Run cmake @('-S', '.', '-B', $oracleBuild, '-G', 'Ninja', "-DRC_VERSION=$id") "build-tools\configure-oracle-$id.log" }
+if ($Oracle) { Run cmake @('-S', '.', '-B', $oracleBuild, '-G', 'Ninja') "build-tools\configure-oracle-$id.log" }
 
 if ($NoBuild) {
     Write-Host "`nGenerated and configured. Build with: ninja -C $gameBuild rc_revenge_pro"
@@ -144,4 +145,4 @@ if ($Oracle) {
     Step "Building the offline oracle in $oracleBuild"
     Run ninja (@('-C', $oracleBuild) + $ninjaJobs + @('rc_oracle'))
 }
-Write-Host "`nDone. Play with: tools\play.ps1$(if ($id -eq 'eu') { ' -Version eu' })"
+Write-Host "`nDone. Play with: tools\play.ps1"

@@ -8,15 +8,6 @@
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "rc_decomp.h"
 
-// Europe variants (NOTES.md "Europe version"): RdrState_SetStateBlockToDefaults and RdrState_Init (the scissor's bottom
-// 0xfd: kScreenScissor), RdrPolyInitCamera (the split screens' y centres 1984 and 2112 instead of 1992 and 2104);
-// GfxP2_Tex, GfxP2_TexExt and GfxP2_TexFX store gLstTex at another point (the same body).
-RC_VERSION_VARIANT(GfxP2_Tex)
-RC_VERSION_VARIANT(GfxP2_TexExt)
-RC_VERSION_VARIANT(GfxP2_TexFX)
-RC_VERSION_VARIANT(RdrState_SetStateBlockToDefaults)
-RC_VERSION_VARIANT(RdrState_Init)
-RC_VERSION_VARIANT(RdrPolyInitCamera)
 #include "../rc_frame_tick.h"
 #include "../rc_draw3d.h"
 #include "../rc_players.h"
@@ -237,8 +228,6 @@ void Rdr_SetupCamera(ptr32<_sRdrCamera> pCamera, tAngle viewAngle)
     cam.dValY = halfD * aspect;
     cam.dValX = scaledD * half;
     cam.dVal = scaledD * half;
-    if (const float t = rc::pictureTall(); t != 1.0f) // Europe's shape (rc_decomp.h)
-        cam.dValY = cam.dValY * ee_float(t);
     // Widescreen (rc_settings): Hor+, the x projection scaled by (4/3)/aspect and the side planes widened.
     ee_float sideHalf = rc::settings::widescreen() ? ee_float(rc::widescreen::widenHalfAngle(static_cast<float>(x))) : x;
     ee_float topHalf = x;

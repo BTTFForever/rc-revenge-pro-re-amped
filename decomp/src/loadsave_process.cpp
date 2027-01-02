@@ -6,17 +6,10 @@
 // The state machine starts at most one card command a frame and polls for its end. Steps that take an address for
 // their result keep it in the original's frame (GuestFrame, the same offsets). While a page is up the selected card's
 // status is checked in the background (pollSelectedCard), and the page ends when the card goes.
-//
-// Europe (SLES-50077): selecting a track to load no longer resets the confirmation's selection, a track load returns
-// 1 at once (no "Load successful" page), and LoadSaveCheckModeAvailable frees the read buffer and shows an error when
-// a game save cannot be read or fails its checksum (USA offers to overwrite it), and does not reset the load
-// question's selection.
 
 #include "card.h"
 #include "card_fuzz.h"
 
-RC_VERSION_VARIANT(LoadSaveProcess)
-RC_VERSION_VARIANT(LoadSaveCheckModeAvailable)
 
 namespace rc {
 
@@ -50,6 +43,14 @@ bool present(int32_t status) { return status != CARD_NOT_PRESENT && status != CA
 
 sMenuSystem &ms() { return *menuSystem(); }
 void showMsg(int i) { ms().pActiveMenu = msg(i); }
+// "Overwrite the save?", with No chosen. Also for a save that cannot be read or fails its checksum (gameSaveLoaded stays
+// 0: Yes writes a new one in its place), where the USA game asked only "Save game?" and the Europe one refused to save.
+void askOverwrite()
+{
+    ls().status = STATE_GAME_SAVE_Q;
+    showMsg(0x1e);
+    msg(0x1e)->selection = 1;
+}
 void sfx(int16_t sound, int32_t pitch = 0x100) { guest_call<void>(sym::SfxPlay, sound, 0x80, 0xf, 0xf, pitch, 0, 0); }
 bool hit(int key) { return guest_call<int32_t>(sym::InputHit, key) != 0; }
 void resetHit(int key) { guest_call<void>(sym::InputResetHit, key); }
@@ -810,9 +811,7 @@ int32 LoadSaveProcess(uint32 frameCnt)
             l.status = STATE_TRACK_LOAD_CONFIRM;
             showMsg(0xf);
             ms().executeCode = 0;
-#if !RC_VERSION_EU
             msg(0xf)->selection = 0;
-#endif
         }
         break;
     }
@@ -856,13 +855,9 @@ int32 LoadSaveProcess(uint32 frameCnt)
             guest_call<int32_t>(sym::TEditExtractTrackDescFromSaveBuffer) != 0)
         {
             memFree(kSaveBuffer);
-#if RC_VERSION_EU
-            return 1;
-#else
             l.status = STATE_LOAD_SUCCESSFUL;
             showMsg(0x2a);
             ms().executeCode = 0;
-#endif
         }
         else
         {
@@ -1304,33 +1299,19 @@ void LoadSaveCheckModeAvailable()
         savePath(sp, sym::revolt2GameId);
         if (CardReadData(l.cardSelected, ptr32<char>(sp), 0x2000u, l.pSaveGameBuffer.cast<uint8>()) == 0)
         {
-#if RC_VERSION_EU
-            memFree(kSaveBuffer);
-            showError(0x15);
-#else
-            l.status = STATE_GAME_SAVE_Q;
-            showMsg(0x17);
-#endif
+            askOverwrite();
             return;
         }
         const uint32_t buffer = l.pSaveGameBuffer.address;
         if (checksum(buffer) != at<uint32_t>(buffer + 0x200u))
         {
-#if RC_VERSION_EU
-            memFree(kSaveBuffer);
-            showError(0x1a);
-#else
-            l.status = STATE_GAME_SAVE_Q;
-            showMsg(0x17);
-#endif
+            askOverwrite();
             return;
         }
         memAlloc(kGameSaveData, 0x130u);
         memSet(l.pGameSaveData.address, 0x130u);
         LoadSaveExtractGameSaveData();
-        l.status = STATE_GAME_SAVE_Q;
-        showMsg(0x1e); // overwrite the save?
-        msg(0x1e)->selection = 1;
+        askOverwrite();
         l.gameSaveLoaded = 1;
         return;
     }
@@ -1362,9 +1343,7 @@ void LoadSaveCheckModeAvailable()
         LoadSaveExtractGameSaveData();
         l.status = STATE_GAME_LOAD_Q;
         showMsg(0x18);
-#if !RC_VERSION_EU
         msg(0x18)->selection = 0;
-#endif
         return;
     }
     case LOADSAVE_MODE_TRACKSAVE: {

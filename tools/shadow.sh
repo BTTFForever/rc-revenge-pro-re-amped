@@ -1,7 +1,7 @@
 #!/bin/bash
 # Compares every decompiled function against its recompiled original while a demo race runs.
 #   tools/shadow.sh <level> <seconds> [random inputs per function, default 2000]
-# Results: build-decomp/shadow/level<n>.txt (per function) and .log (any mismatches); build-eu/shadow with RC_VERSION=eu.
+# Results: build-decomp/shadow/level<n>.txt (per function) and .log (any mismatches).
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/tools/version.sh"

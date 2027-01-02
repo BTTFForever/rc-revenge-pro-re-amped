@@ -4,30 +4,19 @@
 //
 // Written from the instructions (Ghidra's C as a first reading). Several functions return a register the caller left
 // set for tags they do not know (TagToCar, CarToTag, TagToCup, WorldTrackToLevel): read from the running context.
-//
-// Europe (SLES-50077): FrontSetupClass, PathPilotEndCallbackHOP and FEStartPos leave the menu alone until a language
-// has been chosen (activeLanguage -1: the language menu comes first), and ScreenAdjust's box is 16 lines taller (PAL).
-// FrontEndInit, FrontEndProcess and CameraDestination differ only in register use and store order: one body.
 
 #include "front.h"
 #include "front_fuzz.h"
 #include "../rc_frame_tick.h"
 #include "../rc_front_interp.h"
 #include "../rc_save_icon.h"
+#include "../rc_settings.h"
 #include "../rc_padfx.h"
 #include "../rc_unlock.h"
 #include "../rc_sound_pace.h"
 #include "../rc_ui_pace.h"
 
 #include <optional>
-
-RC_VERSION_VARIANT(FrontSetupClass)
-RC_VERSION_VARIANT(FrontEndInit)
-RC_VERSION_VARIANT(FrontEndProcess)
-RC_VERSION_VARIANT(CameraDestination)
-RC_VERSION_VARIANT(ScreenAdjust)
-RC_VERSION_VARIANT(PathPilotEndCallbackHOP)
-RC_VERSION_VARIANT(FEStartPos)
 
 namespace rc::enhance {
 void poll(); // rc_enhance_menu.cpp
@@ -57,22 +46,25 @@ void activateFirstMenu()
 
 } // namespace
 
+// RC: the texts' language is the setting's (rc_settings.h; Game Options > Language), where the USA game always had English. The
+// first page of the front end's level asks for it on the Europe disc; it is not shown.
+void RcApplyLanguage()
+{
+    mainClass &m = mainVars();
+    m.activeLanguage = m.workingLanguage = static_cast<eLanguages>(settings::language());
+}
+
 // The front end's level data is loaded: the menu system gets its first menu, borders, colours and font.
 void FrontSetupClass()
 {
     std::optional<GuestFrame> frame(std::in_place, 0x20u);
     const ptr32<_sFELevelData> pFELevelData = feLevel();
-#if !RC_VERSION_EU
-    mainVars().activeLanguage = static_cast<eLanguages>(0);
-#endif
+    RcApplyLanguage();
     sMenuSystem &ms = menuSystem();
     ms.pActiveMenu = pFELevelData->pUIGroup->pSourceHeader;
     ms.pLastBorderSet = pFELevelData->pBorderSet;
     ms.pLastColourSet = pFELevelData->pColourSet;
     ms.pLastActiveMenu = nullptr;
-#if RC_VERSION_EU
-    if (static_cast<int32_t>(mainVars().activeLanguage) != kNoLanguage) // else the language menu (the first group's)
-#endif
         activateFirstMenu();
     guest_call<void>(sym::LoadSaveSetupClass, pFELevelData->pLoadSaveData);
     rc::saveIcon::capture(); // RC: the window's icon from the card icon now in place
@@ -944,7 +936,7 @@ int32_t TagToCup(uint32 tag)
     }
 }
 
-// The screen position menu: a box 288 wide, 208 high (224 in PAL).
+// The screen position menu: a box 288 wide, 208 high.
 void ScreenAdjust()
 {
     std::optional<GuestFrame> frame(std::in_place, 0x20u);
@@ -952,11 +944,7 @@ void ScreenAdjust()
     AMenuInitHeader(pHeader, 0x20);
     pHeader->y = 0x10;
     pHeader->width = 0x120;
-#if RC_VERSION_EU
-    pHeader->height = 0xe0;
-#else
     pHeader->height = 0xd0;
-#endif
     pHeader->x = 0x10;
     guest_call<void>(sym::AMenuSnapsize, pHeader);
     frame.reset(); // the original leaves its frame before this tail jump
@@ -989,13 +977,8 @@ void PathPilotEndCallbackHOP(ptr32<void> pData)
     at<int32_t>(sym::visFxVarG + 0x2730u) = 0; // iResultTrigger
     guest_call<void>(sym::PathPilotEndCallback, pData);
     menuSystem().pActiveMenu = pFELevelData->pUIGroup->pSourceHeader;
-#if RC_VERSION_EU
-    if (static_cast<int32_t>(mainVars().activeLanguage) != kNoLanguage)
-        activateFirstMenu();
-#else
-    mainVars().activeLanguage = static_cast<eLanguages>(0);
+    RcApplyLanguage();
     activateFirstMenu();
-#endif
     frame.reset(); // the original leaves its frame before this tail jump
     guest_call<void>(sym::SetCameraToThisTag, 0x100000e6u, feLevel()->pCameras);
 }
@@ -1027,16 +1010,11 @@ void FECarouselInit(tTime time)
     CarouselSetAvailability();
 }
 
-// The menus start at the first menu (Europe: once a language has been chosen).
+// The menus start at the first menu.
 void FEStartPos()
 {
     mainClass &m = mainVars();
-#if RC_VERSION_EU
-    if (static_cast<int32_t>(m.activeLanguage) == kNoLanguage)
-        return;
-#else
-    m.activeLanguage = static_cast<eLanguages>(0);
-#endif
+    RcApplyLanguage();
     activateFirstMenu();
 }
 

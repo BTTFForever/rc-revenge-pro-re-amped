@@ -1,8 +1,8 @@
 # One game for both discs
 
 Asked for by the user on 2027-01-02: stop building a USA game and a Europe game; one program that plays from either disc, and
-where the two differ, one way for everybody. Status: stage 1 built
-(2027-01-02, NOTES.md "The Europe disc in the USA program").
+where the two differ, one way for everybody. Status: stages 1 and 2
+built (2027-01-02, NOTES.md "The Europe disc in the USA program", "One way for both discs").
 
 ## What the discs have in common (measured 2027-01-02)
 
@@ -38,7 +38,7 @@ program. Only that table goes into the release: no game data, as now.
 | Race and menu speed | 60 a second | So in both since 0.4 |
 | Language | All four for everybody: Windows' language at the first start, then a row in Options. Europe's language page at every start goes | The USA disc has the texts, with no way to choose them |
 | Split screen | The line in the middle (Europe's) | Done 2027-01-02 |
-| A damaged save | Europe's message, or USA's offer to write over it | To compare on screen; whichever loses nothing |
+| A damaged save | Asks whether to overwrite it, with No chosen | USA's wrote over it as if there were none, Europe's refused to save: this loses nothing unasked and nobody is stuck |
 | A loaded track | USA's "loaded" message | Says what happened |
 | Level files | Each disc's own | They are the player's disc. Online play will have to check that both have the same |
 

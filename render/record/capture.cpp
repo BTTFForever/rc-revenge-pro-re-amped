@@ -6,6 +6,8 @@
 #include "picture.h"
 #include "writer.h"
 
+#include "../../decomp/rc_disc.h"
+
 #include "../gfx/tags.h"
 
 #include "ps2_capture_hooks.h"
@@ -27,9 +29,6 @@
 #include <unordered_map>
 #include <vector>
 
-#ifndef RC_VERSION_EU
-#define RC_VERSION_EU 0
-#endif
 #ifndef RC_ELF_NAME
 #define RC_ELF_NAME "unknown"
 #endif
@@ -255,10 +254,10 @@ namespace rc::rec
             void addLive(Consumer *c)
             {
                 FileInfo info;
-                info.header.gameVersion = RC_VERSION_EU ? 1u : 0u;
+                info.header.gameVersion = rc::disc::europe() ? 1u : 0u;
                 info.header.width = 640u;
-                info.header.height = RC_VERSION_EU ? 256u : 240u;
-                info.header.fieldRateMilliHz = RC_VERSION_EU ? 50000u : 59940u;
+                info.header.height = 240u;
+                info.header.fieldRateMilliHz = 59940u;
                 info.header.ramBytes = kRamBytes;
                 info.header.scratchpadBytes = kScratchpadBytes;
                 info.header.pageBytes = kPageBytes;
@@ -898,10 +897,10 @@ namespace rc::rec
                 m_tracker = std::make_unique<PageTracker>();
                 FileInfo info;
                 FileHeader &h = info.header;
-                h.gameVersion = RC_VERSION_EU ? 1u : 0u;
+                h.gameVersion = rc::disc::europe() ? 1u : 0u;
                 h.width = 640u;
-                h.height = RC_VERSION_EU ? 256u : 240u;
-                h.fieldRateMilliHz = RC_VERSION_EU ? 50000u : 59940u;
+                h.height = 240u;
+                h.fieldRateMilliHz = 59940u;
                 h.ramBytes = kRamBytes;
                 h.scratchpadBytes = kScratchpadBytes;
                 h.pageBytes = kPageBytes;
@@ -1102,7 +1101,7 @@ namespace rc::rec
                     e.pmode = g.pmode;
                     e.refFbp = fbp;
                     e.refWidth = 640u;
-                    e.refHeight = RC_VERSION_EU ? 256u : 240u;
+                    e.refHeight = 240u;
                     e.kickCount = m_kickIndex;
                     info.index = static_cast<uint32_t>(m_cycle);
                     for (Consumer *c : m_live)

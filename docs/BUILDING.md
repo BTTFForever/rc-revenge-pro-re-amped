@@ -18,10 +18,9 @@ yourself and for working on it. The project is Windows only.
    - an **offline oracle** (`tools/oracle.sh`): both versions run on the same RAM snapshots of real game states with
      random inputs, and their results, all of guest memory and any hardware register writes are compared;
    - **live shadow comparisons** (`RC_SHADOW=1`): while the game runs, sampled calls are run both ways and compared.
-4. **USA and Europe from one source.** The native code never writes a raw address. It names symbols, and per-version
-   headers generated from each executable give their addresses. Functions that differ between the two releases have
-   both variants in one body under `#if RC_VERSION_EU`. Every function that differs (101) runs native in both builds, so fixes and enhancements reach
-   both releases (`tools/variant_status.py`).
+4. **One program for both discs.** The program is made from the USA executable. With a Europe disc, the data of its
+   executable is moved to the USA places as the game starts (`decomp/rc_disc.h`), and everything after that is the same.
+   The native code never writes a raw address: it names symbols.
 
 ## Requirements
 
@@ -48,23 +47,25 @@ tools\setup.ps1 "C:\path\to\RC Revenge Pro (USA).iso"     # -Oracle, -NoBuild, -
 `tools\setup.ps1` reads the version from the disc, then:
 
 1. puts the image and its extracted files in `game/usa/` or `game/eu/`;
-2. builds the recompiler (`third_party/ps2recomp/ps2xRecomp`) and recompiles the executable into `output/` or `output_eu/`;
+2. builds the recompiler (`third_party/ps2recomp/ps2xRecomp`) and recompiles the executable into `output/`;
 3. generates the headers the native code compiles against from the executable's debug data;
 4. converts the VU1 microprograms;
-5. builds the game in `build-decomp/` (USA) or `build-eu/` (Europe).
+5. builds the game in `build-decomp/`.
+
+The program is built from the USA disc and plays both discs. For a Europe disc the setup stops after step 1.
 
 
 An `.iso` is read where it is (its path is kept in `game\<version>\disc-image.txt` and passed to the game as
 `RC_DISC_IMAGE`); a `.bin` is converted once into `game\<version>\`.
 
-The first build takes a while (the recompiled code is large; roughly 15 minutes on 8 cores). Run it once for each
-version you own. Everything it creates is ignored by git. Details and the manual steps are in `NOTES.md`, "Rebuilding".
+The first build takes a while (the recompiled code is large; roughly 15 minutes on 8 cores). Run it with the USA
+disc, and with the Europe one too if you want to play that. Everything it creates is ignored by git. Details and the manual steps are in `NOTES.md`, "Rebuilding".
 
 ## Running
 
 ```powershell
-tools\play.ps1                  # USA
-tools\play.ps1 -Version eu      # Europe
+tools\play.ps1                  # the USA disc
+tools\play.ps1 -Version eu      # the Europe disc
 tools\play.ps1 record <name>    # record the controller; replay <name> plays it back
 ```
 
@@ -79,7 +80,7 @@ tools\play.ps1 record <name>    # record the controller; replay <name> plays it 
 `cmake -S launcher -B build-launcher -G Ninja && ninja -C build-launcher`. On the first run it asks for your disc image
 (`.iso`, or `.bin`/`.cue`; a raw `.bin` is converted to an `.iso` once), checks it is the USA or Europe release with the
 expected executable, copies only that executable, and starts the matching game binary: `rc_revenge_pro_usa.exe` or
-`rc_revenge_pro_eu.exe` beside it, or in this source tree `build-decomp\` or `build-eu\`. Later runs go straight into
+`rc_revenge_pro_eu.exe` beside it, or in this source tree `build-decomp\`. Later runs go straight into
 the game. Its choice is kept in `%APPDATA%\rc-revenge-pro\launcher.ini`, everything else in
 `%LOCALAPPDATA%\rc-revenge-pro\<usa|eu>\` (`game\` with the executable and the memory cards, `logs\` with
 `session.log` and the previous run's `session.prev.log`, `shaders\`); an `.iso` is read where it is. After a crash the
@@ -98,7 +99,7 @@ for scripts). `RC_GAME_BINARY=<path>` starts another game binary.
 ## Release builds
 
 `tools\release\build.ps1 [-Versions usa,eu]` (MSYS2 as for `setup.ps1`, plus `make` and `diffutils`) builds the
-launcher and both games with a minimal static FFmpeg (built once from ffmpeg.org into `C:\msys64\opt\rc-ffmpeg-7.1.1`)
+launcher and the game (one program for both discs) with a minimal static FFmpeg (built once from ffmpeg.org into `C:\msys64\opt\rc-ffmpeg-7.1.1`)
 and static libstdc++, collects them with the few DLLs they need in `dist\rc-revenge-pro-windows\`, and zips that folder
 (`dist\RC_Revenge_Pro_Re-Amped-<version>-windows-x86_64.zip` and its `.sha256`). These files contain the compiled game
 code: they are for releases, never for the repository.
@@ -108,13 +109,13 @@ code: they are for releases, never for the repository.
 From an MSYS2 shell:
 
 ```sh
-tools/setup.sh --oracle <image>   # builds build-oracle (or build-oracle-eu) as well
+tools/setup.sh --oracle <image>   # builds build-oracle as well
 tools/capture_dumps.sh            # runs the game on a few levels and saves RAM snapshots (game data: kept local)
 tools/oracle.sh --all             # every native function against its recompiled original
 tools/shadow.sh <level> <seconds> # live comparison during a demo race
 ```
 
-Prefix with `RC_VERSION=eu` for the Europe version. See `NOTES.md`, "Offline oracle".
+Prefix with `RC_VERSION=eu` for the Europe disc. See `NOTES.md`, "Offline oracle".
 
 ## Repository layout
 
@@ -131,7 +132,7 @@ Prefix with `RC_VERSION=eu` for the Europe version. See `NOTES.md`, "Offline ora
 | `third_party/ico_platform/` | The fiber layer from ico-pc |
 | `third_party/ico_rhi/` | ico-pc's render hardware interface, Vulkan backend (`VENDORED.md`); checked by `tools/rhi_triangle` |
 | `third_party/port_engine/` | ps2-port-engine's experimental Vulkan GS renderer (`PS2X_GS_VK=1`) |
-| `config.toml`, `config_eu.toml`, `functions_*.csv` | Recompiler configuration and function maps (names and addresses) |
+| `config.toml`, `functions_*.csv` | Recompiler configuration and function maps (names and addresses) |
 | `docs/` | The detail pages linked from the README |
 | `NOTES.md` | The working notes: how everything works, findings, history |
 | `RENDERER_PLAN.md`, `ICO_RENDER_STUDY.md` | The native renderer plan and the study behind it |

@@ -36,10 +36,11 @@
 //   renderer=vulkan|opengl (the picture: the native Vulkan renderer, the default since 2026-12-10, or the emulated GS on
 //   OpenGL, the fallback and reference; Graphics page; applies at the next start; RC_RENDERER=vk|gs wins over it, and
 //   when Vulkan cannot start the run falls back to OpenGL without changing the file: platform/vk_host.cpp)
+//   language=auto|english|french|german|spanish (the texts; auto: Windows' language; Game Options > Language)
 //   cheat_cars, cheat_tracks, cheat_reversed, cheat_mirror, cheat_cups =0|1: the game's own cheats as switches
 //   (rc_unlock.cpp; Game Options > Cheats; never saved to the memory card). An older file's unlock_all=1 turns on
 //   the first four.
-// An environment variable, where one exists, wins over the file for that run (RC_ASPECT / RC_WIDESCREEN,
+// An environment variable, where one exists, wins over the file for that run (RC_LANGUAGE, RC_ASPECT / RC_WIDESCREEN,
 // RC_HUD_ANCHOR, RC_HUD_SCALE, RC_MENU_SCALE, RC_BUTTON_PROMPTS, RC_SPLIT, RC_CARS_SINGLE, RC_CARS_MULTI, PS2X_FULLSCREEN, RC_ANTIALIAS, RC_HUD_FILTER, RC_TEXTURE_FILTER, PS2X_REFRESH_HZ, RC_INTERP, PS2X_VSYNC, PS2X_VRR,
 // PS2X_PAD1_DEVICE, PS2X_PAD2_DEVICE, PS2X_BIND_<button>, RC_MENU_HAPTICS, RC_LIGHT_BAR, RC_TRIGGER_EFFECTS,
 // RC_SPEAKER, RC_AUDIO_LATENCY=low|normal, RC_AUDIO=emu|native, RC_LOADING_SCREENS=2s|original, RC_TEDIT_VIEW=whole|original, RC_UNLOCK_ALL: the first four cheats), so test scripts keep working.
@@ -74,9 +75,12 @@ enum Prompts : int { PromptsPs2 = 0, PromptsMatch, PromptsOff, PromptsCount };
 enum Split : int { SplitHorizontal = 0, SplitVertical, SplitCount };
 // The renderer (read once, before main: applies at the next start).
 enum Renderer : int { RendererVulkan = 0, RendererOpenGL, RendererCount };
+// The texts' language: Windows' (English when the game has no such texts), or one of the game's four (its own numbers).
+enum Language : int { LanguageAuto = -1, LanguageEnglish = 0, LanguageFrench, LanguageGerman, LanguageSpanish, LanguageCount };
 
 struct Settings
 {
+    int language = LanguageAuto; // the texts (front.cpp, RcApplyLanguage)
     int aspect = Aspect4x3;
     bool hudCorrected = true; // HUD corners pinned and menus pillarboxed in widescreen (else stretched)
     int screen = 0; // ps2_host_display::ScreenMode: a window, borderless or exclusive fullscreen (settings key fullscreen)
@@ -131,6 +135,7 @@ inline bool smoothMotion() { return get().smoothMotion; }
 inline float hudScale() { return static_cast<float>(kUiScales[get().hudScale]) / 100.0f; }
 inline float menuScale() { return static_cast<float>(kUiScales[get().menuScale]) / 100.0f; }
 inline int prompts() { return get().prompts; }
+int language();                           // the texts' language, 0 to 3: LanguageAuto resolved
 // The 2D sprite code marks its vertices (Q = 1.0's next float, ps2_host_display::kOverlayQ) when a texture filter
 // option is on, so the renderer can tell the overlay from the world; with both off, the packets are the original's.
 inline bool markOverlay() { return get().hudFilter != HudFilterOriginal || get().textureFilter != TextureFilterOriginal; }

@@ -25,21 +25,9 @@
 #include <cstdio>
 #include <cstdlib>
 
-RC_VERSION_VARIANT(printf) // Europe also stores $f12-$f18
-// Europe's MainGameProcess is 8 bytes longer only from code generation: the end-of-frame "timer resumed" block stores
-// iDrawDownG = 1 on each path instead of in one delay slot (same effect) and an alignment nop moved. The native race
-// loop (and with it the race frame rate and smooth motion hooks) runs in both versions; its callees that differ in
-// Europe (SetFrameWindow, MainScreenGameInit, CheckPads) divert to Europe's own functions.
-RC_VERSION_VARIANT(MainGameProcess)
-// The PAL screen (256 lines; NOTES.md "Europe version"): MainInit (the 3D window and Init3d's second argument 0xe6
-// instead of 0x111), MainScreenGameInit (the windows; the split screen's bottom half 0x3f high), SetFrameWindow (the
-// scissors and the split screen's offsets 64 instead of 60).
-RC_VERSION_VARIANT(MainInit)
-RC_VERSION_VARIANT(MainScreenGameInit)
-RC_VERSION_VARIANT(SetFrameWindow)
-
 namespace rc {
 
+void RcApplyLanguage(); // front.cpp
 namespace enhance {
 void editorPass(); // rc_enhance_menu.cpp: Track Editor > Options > View range
 }
@@ -169,7 +157,7 @@ void defineWindow(const GuestFrame &frame, uint32_t window, int32_t s0, int32_t 
     at<int32_t>(frame.local<uint8_t>(0x10).address) = s10;
     at<int32_t>(frame.local<uint8_t>(0x18).address) = s18;
     at<int32_t>(frame.local<uint8_t>(0x20).address) = s20;
-    constexpr int32_t half = kScreenLines / 2; // 0x78, in Europe 0x80
+    constexpr int32_t half = kScreenLines / 2; // 0x78
     guest_call(kView3dDefine3dDeviceWindow, window, -0xa0, -half, 0xa0, half, 0xa0, half, -0xa0);
 }
 
@@ -248,6 +236,7 @@ void MainInit()
     call(kDisplayEnable);
     call(kPhysicsInit);
     guest_call(kSfxInit, 1);
+    RcApplyLanguage(); // RC (front.cpp)
     // Test aid: RC_SOUND_MODE=0|1|2 (mono, stereo, Dolby Surround) presets the mode a fresh card leaves at stereo, so an
     // RC_BOOT_LEVEL race can be traced in Dolby mode (NOTES.md "Native sound batch 2"). A loaded save sets its own.
     if (const char *mode = std::getenv("RC_SOUND_MODE"); mode && *mode >= '0' && *mode <= '2')
@@ -257,7 +246,7 @@ void MainInit()
     guest_call(kRCMusicInit, 0x24);
     call(kSfxInitReverb);
     guest_call(kTSOSetSFXCallBack, kRevSfxTSO);
-    if (guest_call<uint32_t>(kInit3d, 0x3436, RC_VERSION_EU ? 0xe6 : 0x111, 5, 0x2000, 0x7d0, 0x2328, 0x25800) == 0)
+    if (guest_call<uint32_t>(kInit3d, 0x3436, 0x111, 5, 0x2000, 0x7d0, 0x2328, 0x25800) == 0)
     {
         call(kInit3dClean);
         guest_call(kExit, 1);
@@ -876,21 +865,14 @@ void MainTerm()
 void MainScreenGameInit(int32_t i)
 {
     {
-        GuestFrame frame(RC_VERSION_EU ? 0x90 : 0xa0);
+        GuestFrame frame(0xa0);
         if (i == 0)
             defineWindow(frame, kWindow0, -kScreenLines / 2, 0xa0, kScreenLines / 2, 0xa0, kScreenLines / 2);
         else
         {
-#if RC_VERSION_EU
-            // Europe: halves of a 256-line screen; the bottom one's height is 0x3f, not 0x40.
-            defineWindow(frame, kWindow0, -0x40, 0xa0, 0x40, 0xa0, 0x40);
-            defineWindow(frame, kWindow1, -0x40, 0xa0, 0x3f, 0xa0, 0xc0);
-            defineWindow(frame, kWindow2, -0x80, 0xa0, 0x80, 0xa0, 0x80);
-#else
             defineWindow(frame, kWindow0, -0x3c, 0xa0, 0x3c, 0xa0, 0x3c);
             defineWindow(frame, kWindow1, -0x3c, 0xa0, 0x3c, 0xa0, 0xb4);
             defineWindow(frame, kWindow2, -0x78, 0xa0, 0x78, 0xa0, 0x78);
-#endif
             guest_call(kInit3dWindows, kWindow0, 0);
             guest_call(kInit3dWindows, kWindow1, 1);
         }
@@ -927,7 +909,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
                 else
                     guest_call(kRdrStateSetScissor, 0, scissorLeft(), scissorTop(), scissorRight(), split::kSecondHalfTop - 1);
                 at<uint32_t>(kFrameSplit) = 1;
-                send(sideBySide ? 0u : RC_VERSION_EU ? 0xc2800000u : 0xc2700000u); // -64.0f, USA -60.0f
+                send(sideBySide ? 0u : 0xc2700000u); // -60.0f
             }
             else
             {
@@ -945,7 +927,7 @@ void SetFrameWindow(int32_t windowId, tTime time)
             else
                 guest_call(kRdrStateSetScissor, 0, scissorLeft(), split::kSecondHalfTop, scissorRight(), scissorBottom());
             at<uint32_t>(kFrameSplit) = static_cast<uint32_t>(split::viewOfWindow(windowId) + 1);
-            send(sideBySide ? 0u : RC_VERSION_EU ? 0x42800000u : 0x42700000u); // 64.0f, USA 60.0f
+            send(sideBySide ? 0u : 0x42700000u); // 60.0f
         }
         else
         {
@@ -971,10 +953,6 @@ void printf()
         const uint64_t value = GPR_U64((&ctx), r);
         std::memcpy(guest_host(frame + 0x48u + 8u * static_cast<uint32_t>(r - 5)), &value, 8);
     }
-#if RC_VERSION_EU
-    for (uint32_t i = 0; i < 4; ++i)
-        std::memcpy(guest_host(frame + 0x38u + 4u * i), &ctx.f[12 + 2 * i], 4);
-#endif
 }
 
 // The boot: the IOP rebooted with the game's image and its modules loaded, then the mode loop. MainLoop returns only
@@ -1110,10 +1088,6 @@ void printfInstructions(uint8_t *, R5900Context *ctx, PS2Runtime *)
         const uint64_t value = GPR_U64(ctx, r);
         std::memcpy(rc::guest_host(sp + 0x48u + 8u * static_cast<uint32_t>(r - 5)), &value, 8); // sd $a1-$t3, 0x48-0x78
     }
-#if RC_VERSION_EU
-    for (int i = 0; i < 4; ++i)
-        std::memcpy(rc::guest_host(sp + 0x38u + 4u * static_cast<uint32_t>(i)), &ctx->f[12 + 2 * i], 4); // swc1 $f12-$f18, 0x38-0x44
-#endif
     ctx->pc = getRegU32(ctx, 31);
 }
 } // namespace

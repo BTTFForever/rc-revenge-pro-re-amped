@@ -6,7 +6,7 @@
     corpus.py record [quick|full|NAME ...]  makes the expected results (twice: they must repeat) and the data
     corpus.py compare A.log B.log           compares two check logs
 
-Options: --version usa|eu|both (default both), --build FOLDER (a build folder or an .exe; default build-decomp / build-eu),
+Options: --version usa|eu|both (default both), --build FOLDER (a build folder or an .exe; default build-decomp),
 --only game,picture,movie,sound,card (what to compare; leave movie out for a release build: another FFmpeg), --set NAME=VALUE (an extra environment variable, to try a difference),
 --like usa (run --version's disc with the other one's input against its expected results: one program for both discs, ONE_VERSION_DESIGN.md),
 --data FOLDER (the local data; default $RC_CORPUS or ../corpus beside the repository), --jobs N (runs at once),
@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSIONS = {'usa': ('SLUS_201.53', 'RC Revenge Pro (USA).iso', 'build-decomp'),
-            'eu': ('SLES_500.77', 'RC Revenge Pro (Europe).iso', 'build-eu')}
+            'eu': ('SLES_500.77', 'RC Revenge Pro (Europe).iso', 'build-decomp')}
 KINDS = {'game': 'RPFS', 'picture': 'LN', 'movie': 'M', 'sound': 'A', 'card': 'C'}
 BLOCK = 60  # race ticks between two expected hashes, and display cycles in one picture hash
 BUTTONS = {'start': 0x0008, 'select': 0x0001, 'up': 0x0010, 'right': 0x0020, 'down': 0x0040, 'left': 0x0080,
@@ -250,7 +250,7 @@ def run_game(entry, version, exe, data, folder, extra, dump=False, like=None):
 
 
 # The same for every entry, whatever the player's own defaults become. The prompts are the PS2's, so no controller matters.
-DEFAULT_SETTINGS = {'race_fps': 60, 'smooth_motion': 1, 'aspect': '16:9', 'hud': 'corrected', 'fullscreen': 0, 'vsync': 'off', 'vrr': 0,
+DEFAULT_SETTINGS = {'language': 'english', 'race_fps': 60, 'smooth_motion': 1, 'aspect': '16:9', 'hud': 'corrected', 'fullscreen': 0, 'vsync': 'off', 'vrr': 0,
                     'button_prompts': 'ps2', 'split': 'horizontal', 'hud_scale': 100, 'menu_scale': 100}
 
 

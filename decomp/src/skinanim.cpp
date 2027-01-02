@@ -13,10 +13,6 @@
 
 #include "rc_decomp.h"
 
-// Europe variant: SvfConstructDaemon differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(SvfConstructDaemon)
-
 namespace rc {
 
 void ResTypeSetConstructDaemon(ptr32<char> pType, uint32 constructDaemon, int16 options); // res.cpp

@@ -13,12 +13,6 @@
 
 #include <algorithm>
 
-// Europe variants (NOTES.md "Europe version"): AMenuProcessScreenAdjust (the 2D offset's y 8 lines more: a 256-line
-// screen); AMenuProcessAreaMenu and AMenuProcessAll differ only in instruction order (the same body).
-RC_VERSION_VARIANT(AMenuProcessScreenAdjust)
-RC_VERSION_VARIANT(AMenuProcessAreaMenu)
-RC_VERSION_VARIANT(AMenuProcessAll)
-
 namespace rc {
 
 using namespace amenu;
@@ -749,7 +743,7 @@ void AMenuProcessScreenAdjust(ptr32<sAMenuHeader> pHeader)
     if (!(-0xb < y))
         y = -0xa;
     const uint64_t dx = static_cast<uint32_t>(x * 3 + 0x290) & 0xfffu;
-    const uint64_t dy = static_cast<uint64_t>(static_cast<uint32_t>(y + (RC_VERSION_EU ? 0x38 : 0x30)) & 0x7ffu) << 12;
+    const uint64_t dy = static_cast<uint64_t>(static_cast<uint32_t>(y + 0x30) & 0x7ffu) << 12;
     for (const uint32_t display : {(sym::gGfxP2_DBuff + 0x40u), (sym::gGfxP2_DBuff + 0x18u)})
     {
         uint64_t &value = at<uint64_t>(display);

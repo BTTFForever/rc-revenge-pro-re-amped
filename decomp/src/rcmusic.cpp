@@ -23,10 +23,6 @@
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
 
-// Europe variant: RCMusicFadeControl differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(RCMusicFadeControl)
-
 namespace rc {
 
 uint16 RandomGetNDRange(uint16 lower, uint16 upper); // math_core.cpp

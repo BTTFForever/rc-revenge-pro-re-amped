@@ -12,9 +12,6 @@
 #include "../rc_players.h"
 #include "runtime/ps2_input_bindings.h"
 
-// Europe variant: CheckPads stores pauseReasonG in another order (the same body).
-RC_VERSION_VARIANT(CheckPads)
-
 namespace rc {
 
 void menuSfxBack();       // amenu_process.cpp

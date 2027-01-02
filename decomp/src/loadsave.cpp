@@ -402,11 +402,7 @@ void LoadSaveMergeGameDataWithLoadedData()
     at<uint16_t>(game + 0x12cu) = adjustX;
     at<int32_t>(game + 0x54u) = at<int32_t>(saved + 0x54u);
     const uint16_t adjustY = at<uint16_t>(saved + 0x12eu);
-#if RC_VERSION_EU
-    constexpr int32_t kTop = 0x38; // PAL
-#else
     constexpr int32_t kTop = 0x30;
-#endif
     const uint64_t x = static_cast<uint64_t>((static_cast<int16_t>(adjustX) * 3 + 0x290) & 0xfff);
     const uint64_t y = static_cast<uint64_t>((static_cast<int16_t>(adjustY) + kTop) & 0x7ff) << 12;
     const uint64_t keep = 0xffffffffff800fffull & ~0xfffull;
@@ -606,11 +602,7 @@ eLoadSaveFreeSpace LoadSaveKeepCheckingFreeSpaceOnCards(uint32 frameCnt)
         return l.card2Status == CARD_OKAY ? LOADSAVE_FS_CARDFULL_BOTH : LOADSAVE_FS_CARDFULL_1;
     if (l.card2Status == CARD_OKAY)
         return LOADSAVE_FS_CARDFULL_2;
-#if RC_VERSION_EU
-    return LOADSAVE_FS_SPACE_OK; // Europe: neither card ready (both full, bad or new) counts as room
-#else
     return LOADSAVE_FS_CARDFULL_BOTH;
-#endif
 }
 
 bool_ LoadSaveWriteFile(eCard card, ptr32<char> fileName, uint32 numBytes, ptr32<uint8> pData, ptr32<bool_> result)
@@ -659,8 +651,6 @@ bool_ LoadSaveFileRename(eCard card, ptr32<char> oldName, ptr32<char> newName, p
 
 } // namespace rc
 
-RC_VERSION_VARIANT(LoadSaveMergeGameDataWithLoadedData)
-RC_VERSION_VARIANT(LoadSaveKeepCheckingFreeSpaceOnCards)
 
 RC_DECOMP_FN_BLOCKING_SETUP(LoadSaveCreateGameSaveDirAndIcon, rc::fuzz::lsCreateDir)
 RC_DECOMP_FN_BLOCKING_SETUP(LoadSaveCreateTrackSaveDirAndIcon, rc::fuzz::lsCreateDir)

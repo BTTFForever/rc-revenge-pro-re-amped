@@ -67,6 +67,7 @@
 
 namespace rc {
 void RcRefreshRaceUpdate(); // gametask.cpp
+void RcApplyLanguage();     // front.cpp
 }
 
 namespace rc::enhance {
@@ -237,7 +238,7 @@ bool &cheatOf(settings::Settings &s, int i)
 // menu's (in the front end the game's own Controller configuration page has the player links). A player's page: the
 // device, links to the buttons and the d-pad and sticks (a page each: twelve rows fit a page), reset.
 // Quit: the front end's main menu's Quit Game confirmation (No, Yes). The player pages stay last (PagePlayer1 on).
-enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PagePlayer1, PageButtons1 = PagePlayer1 + 4, PageSticks1 = PageButtons1 + 4, PageCount = PageSticks1 + 4 };
+enum PageId { PageDisplay, PageOptions, PageSound, PageControls, PageCheats, PageAudio, PageGraphics, PageQuit, PageMultiplayer, PageLocal, PageOnline, PageLanguage, PagePlayer1, PageButtons1 = PagePlayer1 + 4, PageSticks1 = PageButtons1 + 4, PageCount = PageSticks1 + 4 };
 constexpr int kControlPlayers = PageButtons1 - PagePlayer1;
 // RoleAnswer: the Quit Game page's No (control 0: back to the main menu, as Triangle) and Yes (control 1: kQuitTag).
 // RolePlayers: the Local page's rows, each the game's own Multiplayer Race item for that many players (control).
@@ -511,6 +512,15 @@ void refreshControlTexts()
     }
 }
 
+// The Language row (the front end's Game Options, the pause menu's) shows the language in use.
+constexpr int kLanguageRow = 3; // in PageOptions
+constexpr std::pair<PageId, int> kLanguageRows[] = {{PageLanguage, 0}, {PageOptions, kLanguageRow}};
+void showLanguage(int language)
+{
+    for (const auto &[page, item] : kLanguageRows)
+        feedback(g.defs[page], item) = g.defs[page].last[static_cast<size_t>(item)] = language;
+}
+
 // The controller effects' rows show the settings.
 void showPadValues(const settings::Settings &now)
 {
@@ -550,6 +560,13 @@ bool makeDefs()
     o.items.push_back({g.copied[CopiedAudioSetup], 0, 0, PageSound});
     o.items.push_back({g.displayText, 0, 0, PageDisplay});
     o.items.push_back({g.graphicsText, 0, 0, PageGraphics});
+    // Language: here (item kLanguageRow) and, in the front end, chained into the game's own Game Options (PageLanguage's one
+    // item; its page itself is never shown), as Audio latency below.
+    const Item language{textGroup4({"Language: %s", "Langue: %s", "Sprache: %s", "Idioma: %s"}, 24),
+                        textGroup("English*Fran\xa7" "ais*Deutsch*Espa\xb1" "ol"), settings::LanguageCount, -1};
+    o.items.push_back(language);
+    g.defs[PageLanguage].title = g.copied[CopiedGameOptions];
+    g.defs[PageLanguage].items.push_back(language);
     o.items.push_back({g.copied[CopiedControls], 0, 0, PageControls});
     o.items.push_back({1, 0, 0, -1, RoleMoved, 0, MovedDebug});
     PageDef &snd = g.defs[PageSound];
@@ -644,6 +661,7 @@ bool makeDefs()
     }
     feedback(g.defs[PageAudio], 0) = g.defs[PageAudio].last[0] = now.lowLatencyAudio ? 1 : 0;
     feedback(g.defs[PageSound], 2) = g.defs[PageSound].last[2] = now.lowLatencyAudio ? 1 : 0;
+    showLanguage(settings::language());
     showPadValues(now);
     g.made = true;
     refreshControlTexts();
@@ -1111,6 +1129,7 @@ void install(ptr32<sUIgroup> pUIGroup)
             feedback(u, i) = u.last[static_cast<size_t>(i)] = cheatOf(copy, i) ? 1 : 0;
         feedback(g.defs[PageAudio], 0) = g.defs[PageAudio].last[0] = now.lowLatencyAudio ? 1 : 0;
         feedback(g.defs[PageSound], 2) = g.defs[PageSound].last[2] = now.lowLatencyAudio ? 1 : 0;
+        showLanguage(settings::language());
         showPadValues(now);
         refreshControlTexts();
     }
@@ -1196,14 +1215,17 @@ void install(ptr32<sUIgroup> pUIGroup)
                 menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
             }
         }
-        // Graphics, the row below Display.
+        // Graphics and Language, the rows below Display.
         const ptr32<sMenuItemStd> display = screenAdjust ? screenAdjust : ptr32<sMenuItemStd>(g.frontFallbackLink);
         if (display && (g.frontGraphicsLink || (g.frontGraphicsLink = alloc(kItemBytes))) && display->pNext.address != g.frontGraphicsLink)
         {
             makeLink(g.frontGraphicsLink, linkItem, g.graphicsText, set[PageGraphics].header);
-            ptr32<sMenuItemStd>(g.frontGraphicsLink)->pNext = display->pNext;
+            fill(set, PageLanguage, model, choiceItem, linkItem, menu);
+            const ptr32<sMenuItemStd> language(set[PageLanguage].items[0]);
+            language->pNext = display->pNext;
+            ptr32<sMenuItemStd>(g.frontGraphicsLink)->pNext = language;
             display->pNext = ptr32<sMenuItemStd>(g.frontGraphicsLink);
-            menu->menuItems = static_cast<uint8>(menu->menuItems + 1);
+            menu->menuItems = static_cast<uint8>(menu->menuItems + 2);
         }
         // Audio latency, the last row of the game's own Audio options page (the page holding the music volume).
         for (ptr32<sMenuItemStd> p = menu->pMenuStart; p; p = p->pNext)
@@ -1470,6 +1492,18 @@ void poll()
         std::fprintf(stderr, "[enhance] audio latency %s\n", v ? "low" : "normal");
         break;
     }
+    // Language (Game Options, in the front end and the pause menu): the texts change at once.
+    bool languageChanged = false;
+    for (const auto &[page, item] : kLanguageRows)
+    {
+        const int v = feedback(g.defs[page], item);
+        if (v == g.defs[page].last[static_cast<size_t>(item)] || v < 0 || v >= settings::LanguageCount)
+            continue;
+        s.language = v;
+        changed = languageChanged = true;
+        showLanguage(v);
+        break;
+    }
     // Cheats (front end's Game Options > Cheats...).
     PageDef &u = g.defs[PageCheats];
     bool cheatsChanged = false;
@@ -1485,6 +1519,8 @@ void poll()
     if (changed)
     {
         settings::set(s);
+        if (languageChanged)
+            RcApplyLanguage();
         if (cheatsChanged)
             unlock::changed(); // the game's own rebuild of what is unlocked, with the switches
         if (hapticsChanged)

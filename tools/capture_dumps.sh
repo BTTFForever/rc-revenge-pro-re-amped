@@ -5,7 +5,7 @@
 #   tools/capture_dumps.sh [level|menu ...]     default: 5 17 18 20
 # RC_RAMDUMP_FRAME (default 600) is the frame after the level started (after boot for the menu, default 1500).
 # Uses build-oracle/rc_revenge_pro (ninja -C build-oracle rc_revenge_pro), so the build-decomp game is left alone.
-# RC_VERSION=eu: the Europe version, build-oracle-eu (see tools/version.sh).
+# RC_VERSION=eu: the Europe disc (see tools/version.sh).
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/tools/version.sh"

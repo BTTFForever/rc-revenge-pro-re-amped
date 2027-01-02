@@ -2,12 +2,13 @@
 # RC_VERSION, usa (SLUS-20153, the default) or eu (SLES-50077). Expects $root (the repository folder).
 #   RC_DISC        extracted disc files            RC_ELF     the executable's file name
 #   RC_ISO         the disc image the game reads   RC_GAME_BUILD / RC_ORACLE_BUILD   the build folders
+# One program runs both discs (ONE_VERSION_DESIGN.md): the build folders are the same.
 # tools/setup.sh puts the disc files in game/<version>/ (disc/ and the image, named as the game code expects).
 case "${RC_VERSION:-usa}" in
     usa) RC_DISC="$root/game/usa/disc"; RC_ELF=SLUS_201.53; RC_ISO="$root/game/usa/RC Revenge Pro (USA).iso"
          RC_GAME_BUILD="$root/build-decomp"; RC_ORACLE_BUILD="$root/build-oracle" ;;
     eu)  RC_DISC="$root/game/eu/disc"; RC_ELF=SLES_500.77; RC_ISO="$root/game/eu/RC Revenge Pro (Europe).iso"
-         RC_GAME_BUILD="$root/build-eu"; RC_ORACLE_BUILD="$root/build-oracle-eu" ;;
+         RC_GAME_BUILD="$root/build-decomp"; RC_ORACLE_BUILD="$root/build-oracle" ;;
     *) echo "RC_VERSION must be usa or eu, not ${RC_VERSION}" >&2; exit 2 ;;
 esac
 # The player's memory cards, kept between runs (tools/play.sh): one pair per version.

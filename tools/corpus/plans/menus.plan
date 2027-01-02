@@ -1,4 +1,4 @@
-# Through the option pages: Audio Setup, Display, Graphics, then Quit Game
+# Through the option pages: Audio Setup, Display, Graphics, the four languages, then Quit Game
 0 4000 0
 down 150 500
 down 150 500
@@ -50,6 +50,11 @@ down 150 500
 right 150 600
 left 150 600
 triangle 150 1500
+down 150 500
+right 150 900
+right 150 900
+right 150 900
+right 150 900
 triangle 150 1500
 up 150 500
 cross 150 1500

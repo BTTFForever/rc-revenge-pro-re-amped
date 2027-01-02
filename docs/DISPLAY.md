@@ -93,6 +93,10 @@ Game Options > Cheats... has the game's own cheats as switches: Every vehicle, E
 
 ## USA and Europe
 
-All settings work in both versions. In Europe (PAL, 50 Hz video) the menus' logic keeps its 50 Hz ticks (shown at
-the chosen rate with Smooth motion, else at 50) and races run at the chosen rate; the physics step is the same 20 ms in
-both, so game speed is unchanged.
+Both discs play the same: the USA version's layout of the screen, at 60 steps a second in the menus and races.
+
+## Language
+
+**Game Options > Language** (in the front end and the pause menu): English, Français, Deutsch or Español; both discs have all
+four. Until one is chosen the game uses Windows' language, or English when that is none of the four (settings.ini
+`language=auto|english|french|german|spanish`; `RC_LANGUAGE` for one run). The settings this port added are in English only.

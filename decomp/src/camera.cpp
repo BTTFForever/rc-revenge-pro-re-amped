@@ -15,10 +15,6 @@
 #include "../rc_vfx_pace.h"
 #include "../rc_players.h"
 
-// Europe variant: CameraFree differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(CameraFree)
-
 #define F(value) ::rc::ee_float(value##f)
 
 namespace rc {

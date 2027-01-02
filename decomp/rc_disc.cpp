@@ -9,8 +9,6 @@
 #include <string>
 #include <vector>
 
-#if !RC_VERSION_EU
-
 namespace rc::disc {
 
 namespace {
@@ -66,9 +64,3 @@ static_assert(kUsaEntry == kEuropeEntry && sizeof(kUsaSegments) == sizeof(Segmen
 bool europe() { return g_europe; }
 
 } // namespace rc::disc
-
-#else
-
-bool rc::disc::europe() { return true; }
-
-#endif

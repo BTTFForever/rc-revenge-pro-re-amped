@@ -59,23 +59,12 @@ add_subdirectory(third_party/ico_platform EXCLUDE_FROM_ALL)
 target_link_libraries(ps2_runtime PUBLIC rc_ico_platform)
 target_compile_definitions(ps2_runtime PUBLIC PS2X_EE_FIBERS=1)
 
-# Which executable the build is for: usa (SLUS_201.53, game/usa) or eu (SLES_500.77, game/eu). Each version has its own
-# recompiled code (output/, output_eu/) and its own address headers (decomp/generated/<version>/, tools/gen_addrs.py);
-# the native code is the same source, compiled against them. See NOTES.md, "Europe version".
-set(RC_VERSION "usa" CACHE STRING "Game version: usa or eu")
-set_property(CACHE RC_VERSION PROPERTY STRINGS usa eu)
-if(RC_VERSION STREQUAL "usa")
-    set(RC_OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/output")
-    set(RC_ELF_NAME "SLUS_201.53")
-    set(RC_VERSION_EU 0)
-elseif(RC_VERSION STREQUAL "eu")
-    set(RC_OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/output_eu")
-    set(RC_ELF_NAME "SLES_500.77")
-    set(RC_VERSION_EU 1)
-else()
-    message(FATAL_ERROR "RC_VERSION must be usa or eu, not ${RC_VERSION}")
-endif()
-set(RC_GENERATED_VERSION_DIR "${CMAKE_CURRENT_SOURCE_DIR}/decomp/generated/${RC_VERSION}")
+# The program is made for the USA executable (SLUS_201.53): its recompiled code is in output/, its address headers in
+# decomp/generated/usa/ (tools/gen_addrs.py). It runs the Europe disc (SLES_500.77) too, whose data is put into the USA
+# layout as it is loaded (decomp/rc_disc.h; NOTES.md, "The Europe disc in the USA program").
+set(RC_OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/output")
+set(RC_ELF_NAME "SLUS_201.53")
+set(RC_GENERATED_VERSION_DIR "${CMAKE_CURRENT_SOURCE_DIR}/decomp/generated/usa")
 foreach(f rc_addrs.h rc_fns.h rc_globals.h rc_types.h rc_layout_check.cpp)
     if(NOT EXISTS "${RC_GENERATED_VERSION_DIR}/${f}")
         message(FATAL_ERROR "${RC_GENERATED_VERSION_DIR}/${f} is missing: run tools/setup.sh (README.md)")
@@ -113,9 +102,9 @@ set_source_files_properties(${DECOMP_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUS
     COMPILE_OPTIONS "-O2;-fwrapv;-fno-strict-aliasing"
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/decomp;${RC_GENERATED_VERSION_DIR};${CMAKE_CURRENT_SOURCE_DIR}/decomp/generated;${CMAKE_CURRENT_SOURCE_DIR}/decomp/vu1;${PS2RECOMP_DIR}/ps2xRuntime/src/lib/vu")
 
-# The version defines reach only the hand-written code (the recompiled code is per version already).
+# The executable's name reaches only the hand-written code.
 set_property(SOURCE ${OVERRIDE_SOURCES} ${DECOMP_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/decomp/oracle/rc_oracle.cpp"
-    APPEND PROPERTY COMPILE_DEFINITIONS RC_VERSION_EU=${RC_VERSION_EU} RC_ELF_NAME="${RC_ELF_NAME}")
+    APPEND PROPERTY COMPILE_DEFINITIONS RC_ELF_NAME="${RC_ELF_NAME}")
 # Side tags (render/gfx/tags.h, RENDERER_FRAME_RECORD.md section 5): on in the game's own build of the native and
 # override code only. The same sources compiled into rc_oracle (or any other target) keep RC_GFX_TAGS 0, so every tag
 # call compiles to nothing there.
@@ -193,7 +182,7 @@ if(WIN32)
     endif()
     set_source_files_properties(platform/crash_report.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/decomp;${RC_GENERATED_VERSION_DIR};${CMAKE_CURRENT_SOURCE_DIR}/decomp/generated"
-        COMPILE_DEFINITIONS "RC_VERSION_EU=${RC_VERSION_EU};RC_BUILD_VERSION=\"${RC_CRASH_VERSION} (commit ${RC_CRASH_COMMIT})\"")
+        COMPILE_DEFINITIONS "RC_BUILD_VERSION=\"${RC_CRASH_VERSION} (commit ${RC_CRASH_COMMIT})\"")
 endif()
 set_source_files_properties(platform/vk_host.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -223,7 +212,7 @@ if(NOT RC_BUILD_DESCRIBE)
 endif()
 target_sources(rc_revenge_pro PRIVATE "${RC_RECORD_DIR}/capture.cpp")
 set_source_files_properties("${RC_RECORD_DIR}/capture.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE COMPILE_OPTIONS "-O2"
-    COMPILE_DEFINITIONS "RC_VERSION_EU=${RC_VERSION_EU};RC_ELF_NAME=\"${RC_ELF_NAME}\";RC_BUILD_DESCRIBE=\"${RC_BUILD_DESCRIBE}\";RC_GFX_TAGS=1")
+    COMPILE_DEFINITIONS "RC_ELF_NAME=\"${RC_ELF_NAME}\";RC_BUILD_DESCRIBE=\"${RC_BUILD_DESCRIBE}\";RC_GFX_TAGS=1")
 target_link_libraries(rc_revenge_pro PRIVATE rc_record_emu rc_record)
 # rc_replay (tools/rc_replay): reads dumps and feeds consumers; links the runtime and the VU1 library, no recompiled
 # game code, no disc. ninja -C build-decomp rc_replay. rc_record_test: the container's round trip without the game.

@@ -5,7 +5,6 @@
 #include "tedit.h"
 #include "tedit_fuzz.h"
 
-RC_VERSION_VARIANT(TEditRender2DModule)
 
 namespace rc {
 
@@ -359,11 +358,7 @@ void TEditRender2DModule(int16 xPos, int16 yPos, int8 tileId, int16, uint8 tileO
     uint32_t flags = at<uint8_t>(sp + 0x20u + (tileOrientation & 0x7fu));
     if ((tileOrientation & 0x80u) != 0)
         flags |= 0x20u;
-#if RC_VERSION_EU
-    constexpr int32_t kTop = 0x2d; // PAL: the map 12 lines lower
-#else
     constexpr int32_t kTop = 0x21;
-#endif
     at<uint32_t>(sp) = flags;
     at<int16_t>(sp + 4u) = static_cast<int16_t>(xPos * 20 + 0xa1);
     at<int16_t>(sp + 6u) = static_cast<int16_t>((15 - yPos) * 10 + kTop);

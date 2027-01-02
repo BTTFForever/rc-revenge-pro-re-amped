@@ -7,11 +7,6 @@
 #include "rc_decomp.h"
 #include "rc_paints.h"
 
-// Europe variants: GfxTex_ManageTexture and GfxTex_Update store the counters and nextTexAddr in another order (the
-// same body).
-RC_VERSION_VARIANT(GfxTex_ManageTexture)
-RC_VERSION_VARIANT(GfxTex_Update)
-
 namespace rc {
 
 void ResTypeSetConstructDaemon(ptr32<char> pType, uint32 constructDaemon, int16 options);

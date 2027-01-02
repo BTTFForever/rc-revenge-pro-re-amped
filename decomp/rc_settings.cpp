@@ -19,6 +19,10 @@
 #include <mutex>
 #include <string>
 
+#ifdef _WIN32
+extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILanguage(void);
+#endif
+
 namespace rc::settings {
 
 namespace {
@@ -26,7 +30,7 @@ namespace {
 constexpr float kAspects[AspectCount] = {4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f, 21.0f / 9.0f, 0.0f}; // auto: 0, the window's
 constexpr const char *kAspectNames[AspectCount] = {"4:3", "16:9", "16:10", "21:9", "auto"};
 constexpr const char *kResolutionNames[ResolutionCount] = {"auto", "2160", "1440", "1080", "720", "480", "ps2"};
-constexpr int kResolutionLines[ResolutionCount] = {0, 2160, 1440, 1080, 720, 480, -2 * kScreenLines}; // ps2: both fields' lines, 480 or 512
+constexpr int kResolutionLines[ResolutionCount] = {0, 2160, 1440, 1080, 720, 480, -2 * kScreenLines}; // ps2: both fields' lines, 480
 constexpr const char *kAntiAliasNames[AntiAliasCount] = {"off", "fxaa", "2x", "4x"};
 constexpr const char *kHudFilterNames[HudFilterCount] = {"original", "sharp", "nearest"};
 constexpr const char *kTextureFilterNames[TextureFilterCount] = {"original", "nearest", "aniso2", "aniso4", "aniso8", "aniso16"};
@@ -102,6 +106,17 @@ int vsyncFromText(const std::string &text)
     if (text == "on" || text == "1")
         return VsyncOn;
     return VsyncOff;
+}
+
+constexpr const char *kLanguageNames[LanguageCount] = {"english", "french", "german", "spanish"};
+const char *languageName(int language) { return language == LanguageAuto ? "auto" : kLanguageNames[language]; }
+
+int languageFromText(const std::string &text)
+{
+    for (int i = 0; i < LanguageCount; ++i)
+        if (text == kLanguageNames[i])
+            return i;
+    return LanguageAuto;
 }
 
 constexpr const char *kPromptNames[PromptsCount] = {"ps2", "match", "off"};
@@ -293,7 +308,9 @@ void readFile(Settings &s)
         };
         const std::string key = trimmed(line.substr(0, eq)), value = trimmed(line.substr(eq + 1));
         const int number = std::atoi(value.c_str());
-        if (key == "aspect")
+        if (key == "language")
+            s.language = languageFromText(value);
+        else if (key == "aspect")
             s.aspect = aspectFromText(value);
         else if (key == "hud")
             s.hudCorrected = value != "stretched";
@@ -411,13 +428,15 @@ void writeFile(const Settings &s)
         return;
     }
     out << "# RC Revenge Pro enhanced recomp settings (also in Game Options > Display, Graphics and Controls)\n"
+        << "# Language of the texts: auto (Windows' language), english, french, german or spanish\n"
+        << "language=" << languageName(s.language) << "\n"
         << "aspect=" << kAspectNames[s.aspect] << "\n"
         << "hud=" << (s.hudCorrected ? "corrected" : "stretched") << "\n"
         << "# Screen mode: 0 a window of the resolution's size, 1 borderless (the monitor as it is, the picture scaled),\n"
         << "# 2 exclusive (the monitor set to the resolution)\n"
         << "fullscreen=" << s.screen << "\n"
         << "# Resolution: auto (the picture is drawn at its size in the window), 2160, 1440, 1080, 720 or 480 lines, or ps2\n"
-        << "# (the PS2's television picture: 640 x 480, 512 in Europe)\n"
+        << "# (the PS2's television picture: 640 x 480)\n"
         << "resolution=" << kResolutionNames[s.resolution] << "\n"
         << "# Anti-aliasing: off, fxaa, 2x or 4x (supersampling)\n"
         << "antialias=" << kAntiAliasNames[s.antiAlias] << "\n"
@@ -479,8 +498,8 @@ void writeFile(const Settings &s)
 void describe(const Settings &s)
 {
     char text[sizeof ps2x::crashinfo::g_settings];
-    std::snprintf(text, sizeof text, "aspect %s, hud %s, fullscreen %d, resolution %s, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
-                 kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.screen, kResolutionNames[s.resolution], kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
+    std::snprintf(text, sizeof text, "language %s, aspect %s, hud %s, fullscreen %d, resolution %s, anti-aliasing %s, hud filter %s, texture filter %s, race fps %d, smooth motion %d, vsync %s, vrr %d, hud scale %d%%, menu scale %d%%, prompts %s, split %s, cars %d/%d, menu haptics %d%%, light bar %d, trigger effects %d, speaker %d%%, sound %s, renderer %s",
+                 languageName(s.language), kAspectNames[s.aspect], s.hudCorrected ? "corrected" : "stretched", s.screen, kResolutionNames[s.resolution], kAntiAliasNames[s.antiAlias], kHudFilterNames[s.hudFilter], kTextureFilterNames[s.textureFilter], kRaceFps[s.raceFps], s.smoothMotion,
                  kVsyncNames[s.vsync], s.vrr, kUiScales[s.hudScale], kUiScales[s.menuScale], kPromptNames[s.prompts], kSplitNames[s.split], s.carsSingle, s.carsMulti,
                  s.menuHaptics, s.lightBar, s.triggerEffects, s.speaker, s.nativeAudio ? "native" : "emu", kRendererNames[s.renderer]);
     ps2x::crashinfo::set(ps2x::crashinfo::g_settings, text);
@@ -531,6 +550,8 @@ __attribute__((constructor(101))) void load()
             if (g_sawPad[i])
                 migrateThrottle(players[i], i);
     const char *v = nullptr;
+    if (envSet("RC_LANGUAGE", v))
+        s.language = languageFromText(v);
     if (envSet("RC_ASPECT", v))
         s.aspect = aspectFromText(v);
     else if (envSet("RC_WIDESCREEN", v))
@@ -709,6 +730,27 @@ void saveControls()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     writeFile(g_settings);
+}
+
+int language()
+{
+    if (get().language != LanguageAuto)
+        return get().language;
+#ifdef _WIN32
+    static const int windows = []
+    {
+        switch (GetUserDefaultUILanguage() & 0x3ff) // the primary language
+        {
+        case 0x0c: return static_cast<int>(LanguageFrench);
+        case 0x07: return static_cast<int>(LanguageGerman);
+        case 0x0a: return static_cast<int>(LanguageSpanish);
+        default: return static_cast<int>(LanguageEnglish);
+        }
+    }();
+    return windows;
+#else
+    return LanguageEnglish;
+#endif
 }
 
 } // namespace rc::settings

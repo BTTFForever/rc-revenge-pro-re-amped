@@ -1,14 +1,10 @@
-// Decompiled from TEDIT.c: the edit menu's starting layout, the resource meter and the 2D map's grid lines, the three
-// with Europe variants (the PAL screen is taller: the meter 10 lines higher, the map 12 lower, the menu 10 higher).
+// Decompiled from TEDIT.c: the edit menu's starting layout, the resource meter and the 2D map's grid lines.
 // See tedit.h.
 
 #include "tedit.h"
 #include "rc_widescreen.h" // enhanced recomp: the panels at the screen's sides in widescreen
 #include "tedit_fuzz.h"
 
-RC_VERSION_VARIANT(TEditInitialiseEditMenu)
-RC_VERSION_VARIANT(TEditRenderResourceMeter)
-RC_VERSION_VARIANT(TEditDisplay2DGridLines)
 
 namespace rc {
 
@@ -20,11 +16,7 @@ using namespace tedit;
 void TEditInitialiseEditMenu()
 {
     sEditMenuState &e = te().editMenu;
-#if RC_VERSION_EU
-    e.screenYPos = 0xa;
-#else
     e.screenYPos = 0x14;
-#endif
     e.screenXPos = 0x177;
     e.moduleNdx = 3;
     e.slopeNdx = 2;
@@ -62,13 +54,8 @@ void TEditInitialiseEditMenu()
 void TEditRenderResourceMeter()
 {
     const widescreen::AnchorScope panel(rc::gfx::AnchorTopLeft, widescreen::AnchorScope::Panel); // widescreen: at the screen's side
-#if RC_VERSION_EU
-    GuestFrame frame(0xf0);
-    constexpr int16_t kTop = 0xa, kBottom = 0x1a, kBarTop = 0xb, kBarBottom = 0x19;
-#else
     GuestFrame frame(0xe0);
     constexpr int16_t kTop = 0x14, kBottom = 0x24, kBarTop = 0x15, kBarBottom = 0x23;
-#endif
     const uint32_t rect = frame.local<uint8_t>(0).address, grect = rect + 0x20u, sprite = rect + 0x50u;
     const uint32_t bar = te().resourceMemoryUsed * 0x9cu / 0x19000u + 0x16u;
     at<int16_t>(rect + 0x10u) = 0x14;
@@ -134,11 +121,7 @@ void TEditRenderResourceMeter()
 // The 2D map's background and its 17 x 17 grid lines (20 pixels across, 10 down), each line at its own depth.
 void TEditDisplay2DGridLines()
 {
-#if RC_VERSION_EU
-    constexpr int16_t kTop = 0x2c, kBottom = 0xcc;
-#else
     constexpr int16_t kTop = 0x20, kBottom = 0xc0;
-#endif
     GuestFrame frame(0xa0);
     const uint32_t line = frame.local<uint8_t>(0).address, rect = line + 0x10u;
     at<int16_t>(rect + 0xeu) = kBottom;

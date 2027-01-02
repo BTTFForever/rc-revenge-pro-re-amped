@@ -7,10 +7,6 @@
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "rc_decomp.h"
 
-// Europe variants (NOTES.md "Europe version"): VfxRenderer_SpinPickup (the pickup flies to the weapon icon from 0x80,
-// half a 256-line screen, instead of 0x78), VfxRenderer_ReadySteadyGo (the scissor's bottom 0xfd, kScreenScissor).
-RC_VERSION_VARIANT(VfxRenderer_SpinPickup)
-RC_VERSION_VARIANT(VfxRenderer_ReadySteadyGo)
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "ai_fuzz.h"

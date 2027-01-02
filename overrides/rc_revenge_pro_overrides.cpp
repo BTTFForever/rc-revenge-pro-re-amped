@@ -913,8 +913,6 @@ namespace
     }
 }
 
-// The executable this build was made for (CMake RC_VERSION): its name, as the runtime matches it, and its entry point.
+// The executable this program is made for and the one put into its layout (rc_disc.h): the name, as the runtime matches it, and the entry point.
 PS2_REGISTER_GAME_OVERRIDE("RC Revenge Pro disc access", RC_ELF_NAME, sym::_start, 0u, &applyRcRevengePro)
-#if !RC_VERSION_EU
 PS2_REGISTER_GAME_OVERRIDE("RC Revenge Pro disc access (Europe)", rc::disc::kEuropeElf, sym::_start, 0u, &applyRcRevengePro) // rc_disc.h
-#endif

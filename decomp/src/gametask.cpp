@@ -24,10 +24,6 @@
 
 #include "rc_decomp.h"
 
-// Europe variant: GameTaskSpecialPhysicsCases differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(GameTaskSpecialPhysicsCases)
-
 namespace rc {
 
 bool_ AColDownCast(ptr32<_sColCellVecPSX> pPos, ptr32<_sColCellVecPSX> pPoi, ptr32<_sColNormalPSX> pNormal,

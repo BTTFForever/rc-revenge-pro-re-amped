@@ -14,9 +14,6 @@
 #include <cstring>
 #include "rc_split.h"
 
-// Europe variant (NOTES.md "Europe version"): DisplaySetMode (a 256-line screen, display driver 0).
-RC_VERSION_VARIANT(DisplaySetMode)
-
 namespace rc {
 
 bool_ HeapInit(uint32 heapSize); // heap.cpp
@@ -62,7 +59,7 @@ void DisplaySetMode()
     display.dispDef.modulo = 0x280;
     display.dispDef.colourDepth = 0x100;
     display.state.pDispDef = ptr32<_sDisplayDefinition>(guest_addr(&display.dispDef));
-    display.state.driverId = RC_VERSION_EU ? 0 : 1; // Europe: driver 0
+    display.state.driverId = 1;
     display.dispDef.xResolution = 0x280;
     display.state.pDeviceWindow = nullptr;
     display.state.pPort = nullptr;

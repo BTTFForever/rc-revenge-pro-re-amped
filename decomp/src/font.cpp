@@ -6,9 +6,6 @@
 #include "rc_prompts.h" // enhanced recomp: button prompts
 #include "ee_math.h"
 
-// Europe variant: FontSpecialCharacterOrColourChange stores in another order (the same body).
-RC_VERSION_VARIANT(FontSpecialCharacterOrColourChange)
-
 namespace rc {
 
 void ResTypeSetConstructDaemon(ptr32<char> pType, uint32 constructDaemon, int16 options);

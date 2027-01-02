@@ -5,7 +5,6 @@
 #include "rc_widescreen.h" // enhanced recomp: the panels at the screen's sides in widescreen
 #include "tedit_fuzz.h"
 
-RC_VERSION_VARIANT(TEditDEBUGDisplayCursor)
 
 namespace rc {
 
@@ -73,11 +72,7 @@ Window window()
 // The panel at the top left: the cursor's slope, whether it is above or below ground, and its height in levels.
 void TEditDEBUGDisplayCursor()
 {
-#if RC_VERSION_EU
-    constexpr int32_t kTop = 0x1c, kBottom = 0x2c, kSignTop = 0x1e, kSignBottom = 0x2a;
-#else
     constexpr int32_t kTop = 0x26, kBottom = 0x36, kSignTop = 0x28, kSignBottom = 0x34;
-#endif
     const widescreen::AnchorScope panel(rc::gfx::AnchorTopLeft, widescreen::AnchorScope::Panel); // widescreen: at the screen's side
     GuestFrame frame(0xc0);
     const uint32_t sprite = frame.local<uint8_t>(0).address, rect = sprite + 0x20u;

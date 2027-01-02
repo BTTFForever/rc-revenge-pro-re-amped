@@ -8,6 +8,7 @@
 #include "front.h"
 #include "front_fuzz.h"
 #include "../rc_unlock.h"
+#include "../rc_settings.h"
 
 #include <optional>
 
@@ -132,6 +133,11 @@ void SetCheatResults(ptr32<sCheatKeyData> pCheatKeyData)
         m.workingLanguage = static_cast<eLanguages>(static_cast<uint32_t>(m.workingLanguage) + 1u);
         if (static_cast<uint32_t>(m.workingLanguage) >= 4u)
             m.workingLanguage = static_cast<eLanguages>(0);
+        {
+            settings::Settings s = settings::get(); // RC: kept, as the language row's choice is
+            s.language = static_cast<int>(m.workingLanguage);
+            settings::set(s);
+        }
         break;
     case 5:
     {

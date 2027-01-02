@@ -12,9 +12,6 @@
 #include <cstdio>
 #include "rc_decomp.h"
 
-// Europe variants: VfxUpdate and Vfx2PodiumPlay store in another order (the same body).
-RC_VERSION_VARIANT(VfxUpdate)
-RC_VERSION_VARIANT(Vfx2PodiumPlay)
 #include "vifpk.h"
 #include "visfx.h"
 #include "../rc_frame_tick.h"

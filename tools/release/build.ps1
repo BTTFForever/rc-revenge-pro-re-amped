@@ -36,7 +36,7 @@ function Run {
 
 if ($Versions.Count -eq 0) {
     if ((Test-Path output) -and (Test-Path decomp\generated\usa\rc_addrs.h)) { $Versions += 'usa' }
-    if ((Test-Path output_eu) -and (Test-Path decomp\generated\eu\rc_addrs.h)) { $Versions += 'eu' }
+    if ($Versions.Count) { $Versions += 'eu' } # the same program (ONE_VERSION_DESIGN.md)
 }
 if ($Versions.Count -eq 0) { throw 'no version set up: run tools\setup.ps1 with your disc first' }
 
@@ -57,21 +57,18 @@ $jobArgs = if ($Jobs -gt 0) { @('-j', "$Jobs") } else { @() }
 Write-Host '== building the launcher'
 Run cmake @('-S', 'launcher', '-B', 'build-release-win-launcher', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
 Run ninja (@('-C', 'build-release-win-launcher') + $jobArgs)
-foreach ($v in $Versions) {
-    if ($v -notin 'usa', 'eu') { throw "usa or eu, not $v" }
-    Write-Host "== building $v"
-    # The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static, no save states (a
-    # development aid: NOTES.md, "Save states: development builds only") and no IOP emulator (only the reference for
-    # RC_IOP=emu and RC_AUDIO=emu: NOTES.md, "The IOP emulator out of the releases").
-    Run cmake @('-S', '.', '-B', "build-release-win-$v", '-G', 'Ninja', "-DRC_VERSION=$v", '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
-    Run ninja (@('-C', "build-release-win-$v", 'rc_revenge_pro') + $jobArgs)
-}
+Write-Host '== building the game'
+# The same options as the development builds (no build type, RC_GAME_OPT=-O1), FFmpeg static, no save states (a
+# development aid: NOTES.md, "Save states: development builds only") and no IOP emulator (only the reference for
+# RC_IOP=emu and RC_AUDIO=emu: NOTES.md, "The IOP emulator out of the releases").
+Run cmake @('-S', '.', '-B', "build-release-win-usa", '-G', 'Ninja', '-DPS2X_FFMPEG_STATIC=ON', '-DRC_SAVE_STATES=OFF', '-DRC_IOP_EMULATOR=OFF', "-DRC_RELEASE_NAME=$Name", "-DCMAKE_EXE_LINKER_FLAGS=$static")
+Run ninja (@('-C', "build-release-win-usa", 'rc_revenge_pro') + $jobArgs)
 
 $dist = Join-Path $root 'dist\rc-revenge-pro-windows'
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item build-release-win-launcher\rc-launcher.exe $dist
-foreach ($v in $Versions) { Copy-Item "build-release-win-$v\rc_revenge_pro.exe" (Join-Path $dist "rc_revenge_pro_$v.exe") }
+foreach ($v in $Versions) { Copy-Item build-release-win-usa\rc_revenge_pro.exe (Join-Path $dist "rc_revenge_pro_$v.exe") }
 # The programs with their symbols, beside the package and never in it: tools\crash_lookup.py turns a crash report's offsets
 # into functions with them. Keep the folder of every release.
 $symbols = Join-Path $root "dist\symbols-$describe"

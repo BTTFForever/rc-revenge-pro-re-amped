@@ -26,8 +26,7 @@ bool g_fourThree = false;
 void showFourThree(bool on)
 {
     g_fourThree = on;
-    // Europe's 240 lines lie 8 down in its 256 (kMovieTop, backdrop.cpp's kTop): the bars go, as its shape does (pictureTall).
-    ps2_host_display::setKeepFourThree(on, pictureTall() == 1.0f ? 0.0f : 8.0f / static_cast<float>(kScreenLines));
+    ps2_host_display::setKeepFourThree(on, 0.0f);
 }
 } // namespace
 
@@ -222,7 +221,7 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
         dy = ay - srcRow;
         if (hud && anchor == kAuto && col != 0)
         {
-            // The weapon box's place for each player (hudVarG.iPickupY: player 1's 0x1c, player 2's 200, Europe 0xe8):
+            // The weapon box's place for each player (hudVarG.iPickupY: player 1's 0x1c, player 2's 200):
             // player 2's goes up to player 1's height.
             const int32_t y1 = at<int32_t>(sym::hudVarG + 0x8cu), y2 = at<int32_t>(sym::hudVarG + 0x90u);
             dy = first ? 0.0f : static_cast<float>((y1 - y2) << 4);
@@ -231,7 +230,7 @@ void sideBySideMap(Walker &w, bool hud, int half, uint32_t anchor, float hs, flo
     // x' = ax + (x + dx - ax) hs s, y' = ay + (y + dy - ay) s
     w.kx = hs * s;
     w.bx = ax * (1.0f - w.kx) + dx * w.kx;
-    w.ky = s * pictureTall();
+    w.ky = s;
     w.by = ay * (1.0f - w.ky) + dy * w.ky;
 }
 
@@ -249,7 +248,7 @@ void sharedMap(Walker &w, float hs, float s)
     const float size = s * (free ? 1.4f : 1.0f);
     w.kx = hs * size;
     w.bx = x - static_cast<float>(w.minX + w.maxX) * 0.5f * w.kx;
-    w.ky = size * pictureTall();
+    w.ky = size;
     w.by = y - static_cast<float>(w.minY + w.maxY) * 0.5f * w.ky;
 }
 
@@ -310,7 +309,7 @@ AnchorScope::AnchorScope(uint32_t anchor, Kind kind) : m_kind(kind), m_anchor(an
         m_sideBySide = sideBySide && race && kind == Ui;
         m_menuRow = race ? 0 : g_menuRow;
     }
-    if (kind != Point && !m_widescreen && m_scale >= 1.0f && !m_sideBySide && m_quarter < 0 && pictureTall() == 1.0f)
+    if (kind != Point && !m_widescreen && m_scale >= 1.0f && !m_sideBySide && m_quarter < 0)
         return;
     if (anchorX(anchor) == 0)
         return;
@@ -397,7 +396,7 @@ void AnchorScope::apply()
     if (m_kind == Point)
     {
         w.kx = m_point[2] * hs;
-        w.ky = m_point[2] * pictureTall();
+        w.ky = m_point[2];
         w.bx = m_point[0] * 16.0f - w.kx * (static_cast<float>(w.minX) + static_cast<float>(w.maxX - w.minX) * m_point[3]);
         w.by = m_point[1] * 16.0f - w.ky * (static_cast<float>(w.minY) + static_cast<float>(w.maxY - w.minY) * m_point[4]);
         putInPlace();
@@ -409,7 +408,7 @@ void AnchorScope::apply()
         putInPlace();
         return;
     }
-    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f && m_quarter < 0)
+    if (hs >= 1.0f && s >= 1.0f && m_quarter < 0)
         return;
     int32_t wsAnchor = anchorX(m_anchor);
     if (m_split && m_anchor == kAuto)
@@ -461,7 +460,7 @@ void AnchorScope::apply()
         seenX = static_cast<float>(x == kLeftX ? side : x == kRightX ? -side : 0);
     }
     compose(w.kx, w.bx, hs, static_cast<float>(wsAnchor), s, ax);
-    compose(w.ky, w.by, 1.0f, 0.0f, s * pictureTall(), ay); // Europe's shape (rc_decomp.h)
+    compose(w.ky, w.by, 1.0f, 0.0f, s, ay);
     w.bx += seenX * (1.0f - s);
     w.by += seenY * (1.0f - s);
     if (m_toLeft)
@@ -509,13 +508,13 @@ bool menuScissor(int32_t &x1, int32_t &y1, int32_t &x2, int32_t &y2)
         return false;
     const float hs = settings::uiPillarbox() ? settings::hscale() : 1.0f;
     const float s = raceNonMenu() ? settings::hudScale() : settings::menuScale();
-    if (hs >= 1.0f && s >= 1.0f && pictureTall() == 1.0f)
+    if (hs >= 1.0f && s >= 1.0f)
         return false;
     // The scissor is in pixels from the menus' 2D origin (0x6c0, 0x780).
     float kx, bx, ky, by;
     compose(kx, bx, hs, static_cast<float>(kCentreX), s, static_cast<float>(kCentreX));
     const float ay = g_menuRow < 0 ? static_cast<float>(kCentreY - kHalfLines) : g_menuRow > 0 ? static_cast<float>(kCentreY + kHalfLines) : static_cast<float>(kCentreY);
-    compose(ky, by, 1.0f, 0.0f, s * pictureTall(), raceNonMenu() ? static_cast<float>(kCentreY) : ay);
+    compose(ky, by, 1.0f, 0.0f, s, raceNonMenu() ? static_cast<float>(kCentreY) : ay);
     const auto mapX = [&](int32_t v) { return (kx * static_cast<float>((v + 0x6c0) << 4) + bx) / 16.0f - 0x6c0; };
     const auto mapY = [&](int32_t v) { return (ky * static_cast<float>((v + 0x780) << 4) + by) / 16.0f - 0x780; };
     x1 = static_cast<int32_t>(std::floor(mapX(x1)));

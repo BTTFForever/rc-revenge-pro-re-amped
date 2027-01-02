@@ -7,8 +7,6 @@
 #include "../rc_frame_tick.h"
 #include "../rc_realtime.h"
 
-RC_VERSION_VARIANT(GfxP2_Init)                // Europe: the PAL display mode
-RC_VERSION_VARIANT(GfxP2_RenderDmaSendActual) // Europe: gLastTex cleared later, the same behaviour
 
 namespace rc {
 
@@ -71,11 +69,7 @@ void GfxP2_Init(s32 wd, s32 ht)
     for (const uint32_t reset : {sym::sceDevVif0Reset, sym::sceDevVif1Reset, sym::sceDevVu0Reset, sym::sceDevVu1Reset, sym::sceGsResetPath})
         guest_call(reset);
     guest_call(sym::sceDmaReset, 1);
-#if RC_VERSION_EU
-    guest_call(sym::sceGsResetGraph, 0, 1, 3, 1); // PAL, interlaced, frame mode
-#else
     guest_call(sym::sceGsResetGraph, 0, 1, 2, 1); // NTSC, interlaced, frame mode
-#endif
     sceGsDBuff &dbuff = G(gGfxP2_DBuff);
     const int32_t w = static_cast<int16_t>(wd), h = static_cast<int16_t>(ht);
     guest_call(sym::sceGsSetDefDBuff, guest_addr(&dbuff), 0, w, h, 3, 0x30, 1);
@@ -127,15 +121,10 @@ void GfxP2_RenderDmaSendActual()
     const uint32_t tag = gfx.gifTagIdx != -1 ? full + (static_cast<uint32_t>(gfx.gifTagIdx) << 4) : full;
     const uint64_t eop = mem64(tag) | 0x8000u;
     const uint32_t buff0 = G(gpGfx_DmaBuff0).address;
-#if !RC_VERSION_EU
     G(gLastTex).address = 0;
-#endif
     mem64(tag) = eop;
     const bool wasBuff0 = full == buff0;
     gfx.pDmaBuff.address = wasBuff0 ? G(gpGfx_DmaBuff1).address : buff0;
-#if RC_VERSION_EU
-    G(gLastTex).address = 0;
-#endif
     if (gfx.buffIdx >= 6)
     {
         guest_call(sym::FlushCache, 0);

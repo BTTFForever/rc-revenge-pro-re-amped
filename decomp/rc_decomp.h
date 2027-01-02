@@ -54,8 +54,6 @@ struct Entry
 };
 
 void registerEntry(Entry &entry, RecompFn shadow);
-// A native whose function differs in this version of the game (FnInfo::sameAsReference false): not registered, listed.
-void notRegistered(const char *name);
 void shadowCall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Entry &entry);
 
 // Called once when the game is loaded.
@@ -243,13 +241,7 @@ struct Thunk<Fn>
 
 struct Registrar
 {
-    Registrar(Entry &entry, RecompFn shadow, bool registered)
-    {
-        if (registered)
-            registerEntry(entry, shadow);
-        else
-            notRegistered(entry.name);
-    }
+    Registrar(Entry &entry, RecompFn shadow) { registerEntry(entry, shadow); }
 };
 
 template <typename R, typename... A>
@@ -367,32 +359,10 @@ inline uint32_t ee_divu(uint32_t a, uint32_t b)
 
 } // namespace rc
 
-// A native written for every version of the game: where its function differs (tools/version_diff.py), the body
-// follows each version's own instructions (#if RC_VERSION_EU around the differing parts). Declaring it, before the
-// function's RC_DECOMP_FN* line, registers the native in every build, the versions where the function changed
-// included. A native without it is registered only where its function is the same as the USA one. Write it near the
-// top of the file, before anything that asks whether the function is registered (RC_DIVERT_IF_CHANGED, which such a
-// native does not need, and the registration line).
-//   RC_VERSION_VARIANT(ScreenAdjust)
-//   RC_DECOMP_FN_SETUP(ScreenAdjust, rc::fuzz::frontScreenAdjust)
 namespace rc {
-template <const FnInfo &F>
-inline constexpr bool versionVariant = false;
-// Registered in this build: the same as the USA function, or written for every version.
-template <const FnInfo &F>
-inline constexpr bool registeredHere = F.sameAsReference || versionVariant<F>;
-} // namespace rc
-#define RC_VERSION_VARIANT(name)                                                                     \
-    namespace rc {                                                                                   \
-    template <>                                                                                      \
-    inline constexpr bool versionVariant<fns::name> = true;                                          \
-    }
-
-namespace rc {
-// The 2D screen's height in lines: 240 in the USA version (NTSC), 256 in the Europe version (PAL). Many of the Europe
-// variants' differences are this one (screen boxes, clip rectangles, centring).
-inline constexpr int32_t kScreenLines = RC_VERSION_EU ? 0x100 : 0xf0;
-// The PS2 picture's border. The 3D scissor is x 3 to 0x27d, y 3 to the screen's height less 3 (0xed, in Europe 0xfd):
+// The 2D screen's height in lines (the Europe game's was 256).
+inline constexpr int32_t kScreenLines = 0xf0;
+// The PS2 picture's border. The 3D scissor is x 3 to 0x27d, y 3 to the screen's height less 3 (0xed):
 // a 3-pixel unpainted border, which a TV's overscan hid and a monitor shows as a black frame. The scissor also hides
 // geometry the renderer squashes into the first lines (seen at the top of level 1's trees when it was opened up).
 // Enhanced (the default): the scissor stays, the 3D projection is shrunk about the screen's centre by overscanZoom()
@@ -418,14 +388,6 @@ inline float overscanZoom()
                                   : static_cast<float>(kScreenLines - 6) / static_cast<float>(kScreenLines);
     return zoom;
 }
-// Europe's picture has 256 lines where USA's has 240, in the same height on the screen, and the game's shapes were not
-// changed for it: everything was 6% too short. Enhanced: the 3D's y scale (Rdr_SetupCamera, the alpha camera) and the 2D's
-// (rc_widescreen.cpp) are 256/240 of the game's there. RC_EU_SHAPE=0: the game's own. USA: 1.
-inline float pictureTall()
-{
-    static const float tall = !RC_VERSION_EU || envIs("RC_EU_SHAPE", '0') ? 1.0f : static_cast<float>(kScreenLines) / 240.0f;
-    return tall;
-}
 inline int32_t scissorLeft() { return fullFrameScissor() ? 0 : 3; }
 inline int32_t scissorRight() { return fullFrameScissor() ? 0x27f : 0x27d; }
 inline int32_t scissorTop() { return fullFrameScissor() ? 0 : 3; }
@@ -437,15 +399,6 @@ inline uint64_t screenScissor()
 }
 } // namespace rc
 
-// The first statement of a native whose function differs in some version of the game (a changed function, listed by
-// tools/version_diff.py), when other native code calls it directly: in a version where it differs, the call goes to
-// that version's recompiled function instead, as guest code's calls do (the native is not registered there).
-//   int32_t SysTimerGet() { RC_DIVERT_IF_CHANGED(SysTimerGet); ... }
-//   void HudSprite(ptr32<_sSprite> s, ee_float x, ...) { RC_DIVERT_IF_CHANGED(HudSprite, s, x, ...); ... }
-#define RC_DIVERT_IF_CHANGED(name, ...)                                                              \
-    if constexpr (!::rc::registeredHere<::rc::fns::name>)                                            \
-        return ::rc::guest_call<decltype(::rc::name(__VA_ARGS__))>(::rc::fns::name.address __VA_OPT__(, ) __VA_ARGS__)
-
 // A function that is never compared live still counts its calls (the "calls" column of RC_SHADOW_LOG).
 #define RC_DECOMP_COUNTED(name)                                                                      \
     static void rc_counted_##name(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)            \
@@ -453,7 +406,7 @@ inline uint64_t screenScissor()
         rc_entry_##name.calls.fetch_add(1u, std::memory_order_relaxed);                              \
         ::rc::Thunk<&::rc::name>::run(rdram, ctx, runtime);                                          \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_counted_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_counted_##name);
 
 // For a function that can block: it runs natively and cannot be compared call by call, because the
 // comparison needs to run it twice from one state.
@@ -483,7 +436,7 @@ inline uint64_t screenScissor()
     {                                                                                                \
         ::rc::shadowCall(rdram, ctx, runtime, rc_entry_##name);                                      \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name);
 
 // For a function that follows pointers stored in its data, where random bytes would be meaningless. The random test
 // calls setup(ctx, state, scratch) instead of randomising the arguments: it builds valid inputs in the scratch area
@@ -496,7 +449,7 @@ inline uint64_t screenScissor()
     {                                                                                                \
         ::rc::shadowCall(rdram, ctx, runtime, rc_entry_##name);                                      \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name);
 
 // As RC_DECOMP_FN_SETUP, for a function that allocates from the game's heap: the random test compares all of guest
 // RAM instead of the scratch area and the globals, on fewer inputs because that is slow.
@@ -508,7 +461,7 @@ inline uint64_t screenScissor()
     {                                                                                                \
         ::rc::shadowCall(rdram, ctx, runtime, rc_entry_##name);                                      \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name);
 
 // As RC_DECOMP_FN_SETUP, for a function the recompiler replaced by a runtime stub (printf: the stub prints, the game's
 // own printf only stores its arguments): live and random comparisons run `reference`, a transcription of the original's
@@ -520,7 +473,7 @@ inline uint64_t screenScissor()
     {                                                                                                \
         ::rc::shadowCall(rdram, ctx, runtime, rc_entry_##name);                                      \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name);
 
 #define RC_DECOMP_FN(name)                                                                  \
     static ::rc::Entry rc_entry_##name{#name, ::rc::fns::name.address, &::rc::Thunk<&::rc::name>::run,               \
@@ -530,4 +483,4 @@ inline uint64_t screenScissor()
     {                                                                                                \
         ::rc::shadowCall(rdram, ctx, runtime, rc_entry_##name);                                      \
     }                                                                                                \
-    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name, ::rc::registeredHere<::rc::fns::name>);
+    static ::rc::Registrar rc_registrar_##name(rc_entry_##name, &rc_shadow_##name);

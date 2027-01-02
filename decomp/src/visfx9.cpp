@@ -7,8 +7,6 @@
 #include "../rc_exact_pos.h" // enhanced recomp: what the whole-unit positions cut off
 #include "rc_decomp.h"
 
-// Europe variant: VfxRenderer_DamageLightning computes in another order (the same body).
-RC_VERSION_VARIANT(VfxRenderer_DamageLightning)
 #include "ee_math.h"
 #include "vifpk.h"
 #include "visfx.h"

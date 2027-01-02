@@ -19,10 +19,6 @@
 #include "../rc_realtime.h"
 #include "../rc_sound_pace.h"
 
-// Europe variant: RevSfxUpdateAmbient differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(RevSfxUpdateAmbient)
-
 namespace rc {
 
 // sfx.cpp

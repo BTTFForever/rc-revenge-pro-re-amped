@@ -6,10 +6,6 @@
 #include "rc_settings.h" // enhanced recomp: widescreen
 #include "rc_decomp.h"
 
-// Europe variant (NOTES.md "Europe version"): RdrAlphaCameraToRdrCamera's split-screen offset is 64 lines (half of a
-// 128-line half of the PAL screen) instead of 56; alphaCamera holds it, so RdrAlphaAddToDmaChain and
-// RdrAlphaAddTriangles, which call it in the original, follow too.
-RC_VERSION_VARIANT(RdrAlphaCameraToRdrCamera)
 #include "rc_widescreen.h"
 #include "rc_split.h"
 #include "../rc_draw3d.h"
@@ -736,8 +732,6 @@ void alphaCamera(_sRdrCamera &cam)
     const ee_float dValX = ee_float(1.0f) / (sine / cosine) * ee_itof(G(gGfxP2).wd) * ee_float(0.5f);
     cam.dValX = rc::settings::widescreen() ? dValX * ee_float(rc::settings::hscale()) : dValX; // widescreen: Hor+
     cam.dValY = dValX * *static_cast<ee_float *>(guest_host(sym::lit4_327bcc));
-    if (const float t = rc::pictureTall(); t != 1.0f) // Europe's shape (rc_decomp.h)
-        cam.dValY = cam.dValY * ee_float(t);
     const int32_t player = G(gRdrPolyPlayer);
     constexpr float offset = rc::split::kSecondViewDown;
     cam.vertDrawOffset = player == 1 ? -offset : player == 2 ? offset : 0.0f;

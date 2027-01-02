@@ -15,12 +15,6 @@
 
 #include "rc_decomp.h"
 
-// Europe variants: CarColColDetCars, TColComputeCellResidency, TColMakePolyList differ only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(CarColColDetCars)
-RC_VERSION_VARIANT(TColComputeCellResidency)
-RC_VERSION_VARIANT(TColMakePolyList)
-
 #define F(value) ::rc::ee_float(value##f)
 
 namespace rc {

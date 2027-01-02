@@ -16,10 +16,6 @@
 #include "../rc_vfx_pace.h"
 #include "../rc_players.h"
 
-// Europe variant: ObjectInitRendObj differs only in register use and instruction order (the same body;
-// tools/asm_listing.py NAME --diff).
-RC_VERSION_VARIANT(ObjectInitRendObj)
-
 namespace rc {
 
 using namespace object;

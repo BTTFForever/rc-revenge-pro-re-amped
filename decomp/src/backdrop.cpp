@@ -11,10 +11,6 @@
 #include "rc_decomp.h"
 #include "rc_widescreen.h"
 
-// Europe variant (NOTES.md "Europe version"): BackdropDisplayBMP24 uploads the 240-line picture 8 lines down, centred
-// in the 256-line PAL frame buffer.
-RC_VERSION_VARIANT(BackdropDisplayBMP24)
-
 namespace rc {
 
 bool_ MemBlockAllocLo(ptr32<memHandle> pHandle, uint32 size); // mem.cpp
@@ -35,7 +31,6 @@ constexpr uint32_t kLegal = (sym::sec_rodata + 0x1c8u), kLeftVag = (sym::sec_rod
 // sec_rodata + 0x228: the Dolby Surround screen's name, between kAscScreen and kLogoScreen; no longer shown (below).
 constexpr uint32_t kGsLoadImage = sym::gs_limage, kErrorFn = (sym::resVarG + 0x3d0u); // gs_limage, resVarG.pfLoadErrorFunction
 constexpr uint32_t kWidth = 640u, kHalfHeight = 0x80u;
-constexpr uint32_t kTop = RC_VERSION_EU ? 8u : 0u; // the picture's first line in the frame buffer
 // Pad keys InputHit takes (16 and up are pad 2's): start ends the sequence, cross moves to the next screen.
 constexpr uint32_t kKeyStart = 0x03u, kKeyStart2 = 0x13u, kKeyCross = 0x0eu, kKeyCross2 = 0x1eu;
 
@@ -122,11 +117,11 @@ void BackdropDisplayBMP24(ptr32<void> pBmp, uint32 buffer)
         store<uint8_t>(load<uint32_t>(handle) + out + 3u, 0);
     }
     const auto base = [buffer] { return (G(gRdr).frameNumber & 1u) == buffer ? 0xa00u : 0u; };
-    guest_call(kSetDefLoadImage, kGsLoadImage, base(), kWidth >> 6, 0, 0, kTop, kWidth, kHalfHeight);
+    guest_call(kSetDefLoadImage, kGsLoadImage, base(), kWidth >> 6, 0, 0, 0u, kWidth, kHalfHeight);
     guest_call(kFlushCache, 0);
     guest_call(kExecLoadImage, kGsLoadImage, load<uint32_t>(handle));
     guest_call(kSyncPath, 0, 0);
-    guest_call(kSetDefLoadImage, kGsLoadImage, base(), kWidth >> 6, 0, 0, kTop + kHalfHeight, kWidth, kHalfHeight);
+    guest_call(kSetDefLoadImage, kGsLoadImage, base(), kWidth >> 6, 0, 0, kHalfHeight, kWidth, kHalfHeight);
     guest_call(kFlushCache, 0);
     guest_call(kExecLoadImage, kGsLoadImage, load<uint32_t>(handle) + kHalfHeight * kWidth * 4u);
     guest_call(kSyncPath, 0, 0);

@@ -28,26 +28,6 @@
 #include <cstring>
 #include <optional>
 
-// Europe variants (NOTES.md "Europe version"): the PAL screen is 256 lines, so the 2D origin's y is 0x780 instead of
-// 0x788 (HudSprite*, HudWrongWayX, HudLost, HudMenuBorder; kScreenTop), and the panel's layout moves: HudCreate (the
-// second player's weapon 0xe8 down instead of 200), HudTopRight (the position 8 to the right), HudBottomRight (the
-// speedometer 0x20 lower, 12 to the right; the second player's panels are half a screen down in both versions now,
-// rc_split.h kSecondHalfTop), HudBottomLeft (the map 0x10 from the left, 0xf6 or 0xa0 down), HudMiddle
-// (the second half's signs at 0xb0, the weapon count 4 below its icon's top instead of 12), HudPanel ("DEMO" at 0xdc).
-RC_VERSION_VARIANT(HudCreate)
-RC_VERSION_VARIANT(HudSprite)
-RC_VERSION_VARIANT(HudSpriteMirror)
-RC_VERSION_VARIANT(HudSpriteHI)
-RC_VERSION_VARIANT(HudRotSpriteHI)
-RC_VERSION_VARIANT(HudWrongWayX)
-RC_VERSION_VARIANT(HudLost)
-RC_VERSION_VARIANT(HudMenuBorder)
-RC_VERSION_VARIANT(HudTopRight)
-RC_VERSION_VARIANT(HudBottomRight)
-RC_VERSION_VARIANT(HudBottomLeft)
-RC_VERSION_VARIANT(HudMiddle)
-RC_VERSION_VARIANT(HudPanel)
-
 namespace rc {
 
 void ResTypeSetConstructDaemon(ptr32<char> pType, uint32 constructDaemon, int16 options); // res.cpp
@@ -95,7 +75,7 @@ constexpr uint32_t kAINode = sym::aiNodeVarG, kVsyncInc = (sym::displayVarG + 0x
 constexpr uint32_t kSprintf = sym::sprintf, kTimerGet = sym::TimerGet, kReadyGoFade = sym::RevSfxReadyGoFade, kInitialReverb = sym::RevSfxInitialReverb;
 constexpr uint32_t kAMenuDisplayPsxKey = sym::AMenuDisplayPsxKey, kTEditBestLap = sym::TEditGetBestLapTimeFromPermSaveBuffer, kResLoad = sym::ResLoad, kHudTask = sym::HudTask;
 constexpr uint32_t kTimeTrial = 0x100001feu;
-// The 2D origin's y in the GS (2048 less half the screen): 0x788 (1928), in Europe 0x780 (1920, 256 lines).
+// The 2D origin's y in the GS (2048 less half the screen): 0x788 (1928).
 constexpr int32_t kScreenTop = 0x800 - kScreenLines / 2;
 const ee_float kScreenTopF = ee_float(static_cast<float>(kScreenTop));
 
@@ -293,7 +273,7 @@ void HudCreate()
     if (at<uint8_t>(kMainSplit) != 0 && !players::quarters())
     {
         at<int32_t>(kHud + 0x8cu) = 0x1c;
-        at<int32_t>(kHud + 0x90u) = RC_VERSION_EU ? 0xe8 : 200;
+        at<int32_t>(kHud + 0x90u) = 200;
         at<int32_t>(kHud + 0x88u) = 0x2c;
         at<int32_t>(kHud + 0x84u) = 0x2c;
     }
@@ -493,7 +473,7 @@ void HudTopRight(ptr32<_sObject> pObj, int8 arg1, int8 player)
                 at<uint16_t>(car + 0x13eu) = at<uint16_t>(car + 0x13cu);
             const int32_t position = at<int32_t>(car + 0xe8u) != 0 ? at<int16_t>(car + 0x13cu) : at<int16_t>(car + 0x13eu);
             lift = 0;
-            HudSprite(ptr32<_sSprite>(at<uint32_t>(res + 0x24u + 4u * static_cast<uint32_t>(position))), ee_itof(slide() + (left ? 0x212 : RC_VERSION_EU ? 0x230 : 0x228)),
+            HudSprite(ptr32<_sSprite>(at<uint32_t>(res + 0x24u + 4u * static_cast<uint32_t>(position))), ee_itof(slide() + (left ? 0x212 : 0x228)),
                       ee_itof(down - (slide() - 8)), 0x2808080);
             laps = at<int16_t>(car + 0x104u);
         }
@@ -546,13 +526,12 @@ void HudBottomRight(ptr32<_sObject> pObj, int8 size, int8 player)
     const rc::gfx::HudTag hud{rc::gfx::HudBottomRight, rc::gfx::AnchorBottomRight, {}};
     rc::widescreen::AnchorScope anchorScope(hud.anchor); // widescreen: HUD corners anchored
     if (leftQuarter())
-        anchorScope.toLeft(leftBy(0x1e4 + (RC_VERSION_EU ? 0xc : 0), 6));
+        anchorScope.toLeft(leftBy(0x1e4, 6));
     const rc::gfx::Span2D span(rc::gfx::DrawKey{rc::gfx::DrawHud, pObj.address, rc::gfx::HudBottomRight, static_cast<uint32_t>(player)}, &hud);
     const rc::draw2d::Nudge nudge(g_slideRest, size == 2 ? g_slideRest * 0.5f : g_slideRest);
     const uint32_t res = hudRes();
-    // Europe: 0x20 lower and 12 to the right (dial and digits), no lift for the second player in a split screen.
-    constexpr int32_t kRight = RC_VERSION_EU ? 0xc : 0;
-    int32_t y = slide() + (RC_VERSION_EU ? 0xb8 : 0x98);
+    constexpr int32_t kRight = 0;
+    int32_t y = slide() + 0x98;
     uint32_t speedSpr0, speedSpr1;
     ee_float digitsY, x0, x1;
     uint32_t rgb;
@@ -717,8 +696,7 @@ void HudBottomLeft(ptr32<_sObject> arg0, int8 size, int8 player)
     if (player != 0 || at<uint32_t>(res + 8u) == 0)
         return;
     const uint32_t map = at<uint32_t>(res + 8u);
-    // Europe: 0x10 from the left, 0xf6 (split screen 0xa0) down.
-    constexpr int32_t kLeft = RC_VERSION_EU ? 0x10 : 0x1a, kDown = RC_VERSION_EU ? 0xf6 : 0xd8, kDownSplit = RC_VERSION_EU ? 0xa0 : 0x98;
+    constexpr int32_t kLeft = 0x1a, kDown = 0xd8, kDownSplit = 0x98;
     int32_t y0 = size == 2 ? kDownSplit : kDown;
     int32_t x0 = at<int32_t>(kMainMirror) != 0 ? static_cast<int32_t>(at<uint8_t>(map + 6u)) * 2 + kLeft : kLeft;
     if (at<uint8_t>(kMainLevel) == 0x61)
@@ -803,7 +781,7 @@ void HudPlayerTag(int8 size, int8 player)
     const int32_t tagWidth = static_cast<int32_t>(FontLength(tag)), deviceWidth = device[0] != 0 ? static_cast<int32_t>(FontLength(device)) + 8 : 0;
     // From the edge, past the number (which is away while paused).
     const int32_t in = at<uint16_t>(kMainPauseMenu) != 0 ? 24 : quarter ? 50 : mirrored ? 122 : 96;
-    const int32_t y = (quarter ? 14 : 26) - (RC_VERSION_EU ? 6 : 0) + (size == 2 && player != 0 ? split::kSecondHalfTop : 0);
+    const int32_t y = (quarter ? 14 : 26) + (size == 2 && player != 0 ? split::kSecondHalfTop : 0);
     const bool tagFirst = left || mirrored; // the tag is next to the number, the device further in
     const int32_t start = left ? in : 640 - in - tagWidth - deviceWidth;
     const players::Colour c = players::colourOf(who);
@@ -850,14 +828,14 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
         if (at<int32_t>(car + 0xf0u) >= 0x3b7 && (at<uint8_t>(kHudFlash) & 8) != 0)
         {
             if (size == 2)
-                HudWrongWayX(0x140, at<int32_t>(kMainWhichSplit) != 0 ? (RC_VERSION_EU ? 0xb0 : 0xa8) : 0x30, 0x10);
+                HudWrongWayX(0x140, at<int32_t>(kMainWhichSplit) != 0 ? 0xa8 : 0x30, 0x10);
             else
                 HudWrongWayX(0x140, 0x40, 0x20);
         }
         if (at<int32_t>(car + 0xecu) >= 0x15 && (at<uint8_t>(kHudFlash) & 8) != 0)
         {
             if (size == 2)
-                HudLost(0x140, at<int32_t>(kMainWhichSplit) != 0 ? (RC_VERSION_EU ? 0xb0 : 0xa8) : 0x30, 0x10);
+                HudLost(0x140, at<int32_t>(kMainWhichSplit) != 0 ? 0xa8 : 0x30, 0x10);
             else
                 HudLost(0x140, 0x48, 0x18);
         }
@@ -891,7 +869,7 @@ void HudMiddle(ptr32<_sObject> pObj, int8 size, int8 arg2)
         rgb = static_cast<uint32_t>(held) * 0x10101u | 0x80000000u;
         guest_call(kSprintf, kBuff, (sym::sec_sdata + 0x218u), static_cast<int32_t>(at<int8_t>(car + 0x194u))); // "%d"
         weaponScope.emplace(rc::widescreen::AnchorScope::kAuto);
-        print(px + 0xd, py + (RC_VERSION_EU ? 4 : 0xc), kBuff);
+        print(px + 0xd, py + 0xc, kBuff);
         fx = ee_itof(px - 0x20);
         fy = ee_itof(py - 0x10);
         const int32_t next = at<int8_t>(car + 0x1afu);
@@ -1041,7 +1019,7 @@ void HudPanel(ptr32<_sObject> pObj, int8 player)
             return;
         }
     }
-    FontCentre(RC_VERSION_EU ? 0xdc : 0xcc, ptr32<char>((sym::sec_sdata + 0x228u))); // "DEMO", a tail call
+    FontCentre(0xcc, ptr32<char>((sym::sec_sdata + 0x228u))); // "DEMO", a tail call
 }
 
 // The front end's locked tracks: at each locked track's camera a car shadow and a padlock.

@@ -14,12 +14,6 @@
 #include "rc_decomp.h"
 #include "rc_paints.h"
 
-// Europe variants (NOTES.md "Europe version"): LsFrameInit (the split-screen offset 64 lines instead of 56).
-RC_VERSION_VARIANT(LsFrameInit)
-// Europe: CarListConstructDaemon and RendObjRender store in another order (the same body).
-RC_VERSION_VARIANT(CarListConstructDaemon)
-RC_VERSION_VARIANT(RendObjRender)
-
 namespace {
 constexpr rc::ee_float operator""_f(long double v) { return rc::ee_float(static_cast<float>(v)); }
 } // namespace

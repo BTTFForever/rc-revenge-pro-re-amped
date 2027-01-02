@@ -2412,11 +2412,11 @@ The goal is a full behaviour-matching decompilation in the style of ico-pc (`../
 |---|---|---|
 | Your disc image (`.iso`, or `.bin`/`.cue`), anywhere | The source of everything; `tools/setup.sh <image>` reads it | Yes |
 | `game/usa/`, `game/eu/` (ignored) | Per version: the disc image the game reads at run time (a link to your `.iso`, or one converted from a `.bin`, named `RC Revenge Pro (USA).iso` / `RC Revenge Pro (Europe).iso`) and `disc/`, every file extracted from it (the ELF `SLUS_201.53` / `SLES_500.77`) plus empty `mc0`/`mc1` | Required at run time |
-| `CMakeLists.txt`, `config.toml`, `config_eu.toml`, `overrides/`, `tools/`, `decomp/` (except `generated/`), `platform/`, `render/`, `audio/` | Hand-written project files, the decompiled code, the host platform, the native renderer's parts and the native sound's (`audio/`: Spu2Mixer, "Native sound batch 2") | Tracked in git |
+| `CMakeLists.txt`, `config.toml`, `overrides/`, `tools/`, `decomp/` (except `generated/`), `platform/`, `render/`, `audio/` | Hand-written project files, the decompiled code, the host platform, the native renderer's parts and the native sound's (`audio/`: Spu2Mixer, "Native sound batch 2") | Tracked in git |
 | `third_party/ps2recomp/` | The runtime and recompiler (PS2Recomp, SotC fork at d06a4ab, with the local changes); see its `VENDORED.md` | Tracked in git |
-| `functions_filtered.csv`, `functions_eu.csv` | The recompiler's function maps (name, start, end, size). The USA one came from the Ghidra export (`tools/filter_function_map.py`); the Europe one from `tools/function_map_from_elf.py` with the USA one as reference | Tracked in git |
-| `decomp/generated/eu/changed_functions.txt`, `lit4_map.txt` | Which functions differ in Europe (`tools/version_diff.py`) and the .lit4 alignment (`tools/gen_addrs.py --lit4-map`): the parts of the Europe headers that need the USA executable, kept so a Europe-only build needs only the Europe disc | Tracked in git |
-| `output/`, `output_eu/`, `vu1/`, `vu1_images/` | Recompiled code per version; VU1 microcode and its recompiled code (shared: the microcode is byte-identical) | Regenerable (`tools/setup.sh`) |
+| `functions_filtered.csv` | The recompiler's function map (name, start, end, size), from the Ghidra export (`tools/filter_function_map.py`) | Tracked in git |
+| `decomp/generated/eu/changed_functions.txt` | Which functions differ in Europe's executable (`tools/version_diff.py`), for `tools/addr_convert.py` | Tracked in git |
+| `output/`, `vu1/`, `vu1_images/` | Recompiled code (the USA executable's); VU1 microcode and its recompiled code (shared: the microcode is byte-identical) | Regenerable (`tools/setup.sh`) |
 | `decomp/generated/` (rest) | Per-version headers the native code compiles against (`usa/`, `eu/`: `rc_addrs.h`, `rc_fns.h`, `rc_globals.h`, `rc_types.h`) and the USA reference listings | Regenerable |
 | `build-tools/ps2recomp/` | The recompiler build | Regenerable |
 | `build-decomp/`, `build-oracle/` (USA); `build-eu/`, `build-oracle-eu/` (Europe) | Decomp game and offline oracle builds per version; the oracle's RAM dumps in `<oracle build>/dumps` | Regenerable |
@@ -2597,17 +2597,16 @@ upstream files unchanged ("Vendor PS2Recomp (upstream d06a4ab, unmodified)") is 
 `git diff <that commit> -- third_party/ps2recomp` shows every local change.
 
 ## Rebuilding
-`tools/setup.sh [--oracle] <disc image>` does everything below for the version on the disc (checked from a clean clone
-on 2026-11-19). By hand, from this folder, for USA (`game/usa/disc/SLUS_201.53`, `output`, `build-decomp`, `build-oracle`)
-or Europe (`game/eu/disc/SLES_500.77`, `output_eu`, `build-eu`, `build-oracle-eu`):
+`tools/setup.sh [--oracle] <disc image>` does everything below for a USA disc (checked from a clean clone on 2026-11-19),
+and step 1 alone for a Europe one: one program, made from the USA executable, runs both (2027-01-02). By hand, from this
+folder (`<elf>` is `game/usa/disc/SLUS_201.53`):
 1. Disc: `tools/iso_extract.py extract <image> game/<version>/disc` and the image as `game/<version>/RC Revenge Pro (USA).iso`
    (or `(Europe).iso`; `tools/iso_extract.py to-iso` converts a raw `.bin`).
 2. Recompiler: `cmake -S third_party/ps2recomp/ps2xRecomp -B build-tools/ps2recomp -G Ninja && ninja -C build-tools/ps2recomp ps2_recomp`.
-3. Recompiled code: `mkdir -p output && build-tools/ps2recomp/ps2_recomp config.toml` (Europe: `output_eu`, `config_eu.toml`).
-4. Headers: `tools/stabs2c.py <elf> decomp/generated/<version>` (USA also into `decomp/generated` for the reference files), then
-   USA `tools/gen_addrs.py <elf> output decomp/generated/usa`, Europe
-   `tools/gen_addrs.py <elf> output_eu decomp/generated/eu decomp/generated/eu/lit4_map.txt decomp/generated/eu/changed_functions.txt`.
-5. `cmake -S . -B build-decomp -G Ninja` (Europe: `-B build-eu -DRC_VERSION=eu`), `ninja -C build-decomp vu1_recomp`,
+3. Recompiled code: `mkdir -p output && build-tools/ps2recomp/ps2_recomp config.toml`.
+4. Headers: `tools/stabs2c.py <elf> decomp/generated/usa` (also into `decomp/generated` for the reference files), then
+   `tools/gen_addrs.py <elf> output decomp/generated/usa`.
+5. `cmake -S . -B build-decomp -G Ninja`, `ninja -C build-decomp vu1_recomp`,
    `tools/make_vu1_images.py <elf> vu1_images`, `build-decomp/vu1_recomp vu1_images vu1`, `cmake -S . -B build-decomp` again.
 6. `ninja -C build-decomp rc_revenge_pro`; the oracle: `cmake -S . -B build-oracle -G Ninja && ninja -C build-oracle rc_oracle`.
    Each recompiled-code build takes about 15 minutes.
@@ -2617,13 +2616,10 @@ or Europe (`game/eu/disc/SLES_500.77`, `output_eu`, `build-eu`, `build-oracle-eu
 Regenerating the tracked version files (needs both executables, so `game/usa` and `game/eu` set up):
 - USA map from a Ghidra export: `tools/filter_function_map.py game/usa/disc/SLUS_201.53 <ghidra>/functions.csv functions_filtered.csv`.
   (`tools/function_map_from_elf.py` on the USA executable alone gives the same functions but without the 5 `entry_*` rows Ghidra adds.)
-- Europe: `tools/version_diff.py game/usa/disc/SLUS_201.53 game/eu/disc/SLES_500.77 decomp/generated/eu` (the changed list),
-  `tools/gen_addrs.py --lit4-map game/usa/disc/SLUS_201.53 game/eu/disc/SLES_500.77 decomp/generated/eu/lit4_map.txt`,
-  `tools/function_map_from_elf.py game/eu/disc/SLES_500.77 functions_eu.csv game/usa/disc/SLUS_201.53 functions_filtered.csv`,
-  `tools/config_for_version.py config.toml game/usa/disc/SLUS_201.53 game/eu/disc/SLES_500.77 functions_eu.csv output_eu config_eu.toml`.
-- Running: `RC_VERSION=eu tools/play.sh [record|replay <name>]`, `RC_VERSION=eu tools/shadow.sh`, `RC_VERSION=eu tools/capture_dumps.sh`
-  (`CAPTURE_BINARY=$PWD/build-eu/rc_revenge_pro` saves building the game a second time in build-oracle-eu),
-  `RC_VERSION=eu tools/oracle.sh`. `tools/version.sh` holds the per-version paths.
+- Europe: `tools/version_diff.py game/usa/disc/SLUS_201.53 game/eu/disc/SLES_500.77 decomp/generated/eu` (the changed list)
+  and `tools/disc_table.py` (the table that moves its data, `decomp/rc_disc_table.inc`).
+- Running with the Europe disc: `RC_VERSION=eu` before `tools/play.sh`, `tools/shadow.sh`, `tools/capture_dumps.sh` or
+  `tools/oracle.sh` (`-Version eu` for `tools/play.ps1`). `tools/version.sh` holds each disc's paths.
 
 ## Compiler findings
 - GCC with the profile: menu 45-55 fps. GCC without: 40-43 fps. With VU1 flag skipping added: a steady 60 fps at the menu.
@@ -3724,6 +3720,8 @@ Comparing every call (`RC_SHADOW_ALWAYS`) copies and compares the 32 MB of RAM s
 7. Give agents whole families at once (functions that are near-copies, such as SpeedUp/BoostSpeedUp or a scenery effect's handler and renderer) so they share one helper.
 
 ## Europe version (2026-11-18)
+(History: since 2027-01-02 there is no second build; one program runs both discs, "One way for both discs".)
+
 The Europe disc (SLES-50077, `../disc_eu/`, `SYSTEM.CNF` VMODE = PAL, four languages) runs both recompiled-only and with the natives, from the same native source as USA. Its executable is unstripped too, with the same 5,525 symbols in the same order, the same 2,486 functions and byte-identical VU microcode (`vu1/` is shared). Section sizes match except `.text` (+0x240) and `.lit4` (one float less, 0x327bf8's 2104.0, read only by `RdrPolyInitCamera`); everything from `.data` on starts 0x280 later, and `.sdata` has a few statics in a different order. Data that differs: `origSpeedClutG`, the `revolt2*Id` strings, `moduleToColListG`, `arcTanTableG` (12 words), a few unnamed `.rodata` words and `.sdata` 0x3280c0 (the version string).
 
 **Which functions differ** (`tools/version_diff.py`, output `decomp/generated/eu/version_diff.txt` and `changed_functions.txt`). Method: per function by symbol key (rcelf.py: the name, or name#n for the n-th of a repeated name); equal bytes: identical; otherwise compare with the j/jal targets and the 16-bit immediates of lui, addiu, daddiu, ori and every load/store masked; if equal, every masked field is then explained: the addresses the code computes (jal/j targets, lui+lo pairs, $gp-relative accesses) must map USA -> Europe through the symbols (symbol + offset, else the same section offset; `.lit4` by the value read), and any other differing immediate is a constant change. Result: 650 identical, 1,735 relocated only, and 101 that behave differently: 39 with constant changes only (masked-equal: the masking alone would have hidden them), 12 different at the same size, 50 resized. In the Europe build their 77 natives are not registered (`rc::fns::X.sameAsReference` is false, generated from the list), and each starts with `RC_DIVERT_IF_CHANGED`, so other natives' direct calls go to the Europe recompiled function.
@@ -7960,10 +7958,28 @@ OpenGL; a race restarted on a level where cars turn into boats.
 was read. 111 more starts of the same and its neighbours did not repeat it. One weak spot found by reading was closed (`HudCarNames` with a camera that
 is not set yet), without proof that it was the cause. Look here first if a report shows a crash at a race's start.
 
+## One way for both discs (2027-01-02)
+
+Stage 2 of ONE_VERSION_DESIGN.md: the Europe build is gone. `RC_VERSION_EU`, `RC_VERSION_VARIANT`, CMake's `RC_VERSION`, `config_eu.toml`,
+`functions_eu.csv` and the tools that made them are taken out; every place they chose between now has USA's side. The release scripts build the
+game once and, until stage 3, put it in the package under both names the launcher looks for.
+
+- **Building needs the USA disc.** `tools/setup` with a Europe disc only extracts it. Playing needs either disc.
+- **Language:** `Game Options > Language`, in the front end below Graphics and in the pause menu (settings.ini `language`, `RC_LANGUAGE`). `auto`,
+  the value until one is chosen, is Windows' language if it is one of the four, else English. `RcApplyLanguage` (front.cpp) puts it into `mainClassG` at
+  start and wherever the USA game set English. Europe's language page is not shown. The game's own language cheat changes the setting too. Texts this port added, and a few of the
+  game's own ("Lap", "Best lap"), are English only.
+- **A damaged save:** saving over one asked "Save Game?" in the USA game, as if there were none, and was refused in Europe's. Now it asks "Overwrite
+  existing data?" with No chosen (`askOverwrite`, loadsave_process.cpp). Checked on both discs with a save with one byte changed: No leaves the
+  file as it was, Yes writes a good one.
+- **The corpus:** both discs have the same input. The card and menu inputs have one press more for the new row, and `menus` goes through the four languages.
+- **Checks:** USA disc, all 41 entries against the recordings from before, pictures included: 37 the same; the other four are the card and menu entries,
+  which show the new row (recorded again). Europe disc with USA's results: the same differences as in stage 1 (below), and the save folder's name. Its 41
+  entries were recorded anew with this build, each twice the same.
+
 ## The Europe disc in the USA program (2027-01-02)
 
-Stage 1 of ONE_VERSION_DESIGN.md. The USA build also plays SLES_500.77: `tools\play.ps1 -Version eu -One`. The launcher and the release still
-start the Europe build for it until stage 3.
+Stage 1 of ONE_VERSION_DESIGN.md. The USA build also plays SLES_500.77: `tools\play.ps1 -Version eu`.
 
 - **How:** `loadELF` gives the file's bytes to a transform (`ps2_game_overrides::setElfTransform`, game_overrides.h) before it reads them.
   `decomp/rc_disc.cpp` makes a file in the USA layout from Europe's: 4 runs of data copied to their USA places, then 1,936 words that still differ (1,931

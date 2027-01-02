@@ -5,7 +5,7 @@
 #   tools/oracle.sh --all [--level N]... [--cases N]     the reference suite: every function with a random setup
 # Dumps: build-oracle/dumps/level<N>.bin (default: every level dump there; menu.bin and tedit.bin, the Track Editor,
 # only if named with --level menu or --level tedit).
-# RC_VERSION=eu runs the Europe version's oracle (build-oracle-eu, its dumps and executable; see tools/version.sh).
+# RC_VERSION=eu runs it on the Europe disc (its dumps and executable; see tools/version.sh).
 # Prints one line per function and a summary; functions in tools/oracle_known.txt show as "known" and do not fail. Exit 0 if nothing failed, 1 if something did, 2 on a usage error.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
